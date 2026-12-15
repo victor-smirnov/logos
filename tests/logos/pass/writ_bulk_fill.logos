@@ -1,0 +1,78 @@
+// W1 (Memoria request, ADR 0062 U21): the bulk fill of Writ/Logos arrays, the Rust names for
+// Writ/C++'s: WArray<T>::reserve / extend_from_slice / as_slice / as_mut_ptr + set_len / capacity,
+// Writ::tarray_from (C++ TypedArray<T>::create_from), WArray<WAny>::reserve / extend_from_slice (each Ref
+// re-anchored). Values read back after growth and after compactify; the image of the document is a
+// function of the value (wod_serialize twice: the same bytes). Prints `ok 7 8 40 3 efghijk 12 bcd`, exit 0.
+package writ_bulk_fill;
+use logos.std.fmt;
+use logos.lang.writ.container;
+use logos.lang.writ.array;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.writ.compactify;
+use logos.lang.writ.objdata;
+use logos.lang.rc;
+use logos.lang.ops;
+use logos.mem.collections.vec;
+use logos.lang.result;
+
+fn tarr<'a, T: WArrTag>(v: WAny<'a>) -> &'a WArray<T> { return unsafe { &*(v.resolve() as *const WArray<T>) }; }
+
+fn main() -> i32 {
+    let rc: Rc<Writ> = writ_rc(4096);
+    let h: &Writ = rc.deref();
+    let xs: [i64; 5] = [1, -2, 3, -4, 5];
+    let t1: &mut WArray<i64> = h.tarray::<i64>(0);
+    t1.extend_from_slice(&xs);
+    t1.extend_from_slice(&xs[0..2]);
+    if t1.len() != 7i64 || t1.capacity() != 10i64 || t1.get(5) != 1i64 || t1.get(6) != -2i64 { return 1; }
+    let s1: i64 = t1.as_slice().iter().sum();
+    if s1 != 2i64 { return 2; }
+    let t1v: WAny = unsafe { WAny::ref_to(t1 as *const WArray<i64> as *const u8) };
+
+    let t2: &mut WArray<u8> = h.tarray::<u8>(3);
+    t2.reserve(7);                                     // 0 + 7 > 3: grows to 7 (twice 3 is 6)
+    unsafe {
+        let p: *mut u8 = t2.as_mut_ptr();
+        let mut i: usize = 0;
+        while i < 7 { *p.add(i) = (10 + i) as u8; i = i + 1; }
+        t2.set_len(7);
+    }
+    t2.reserve(33);                                    // 7 + 33 > 14: grows to 40
+    t2.push(99u8);
+    if t2.len() != 8i64 || t2.capacity() != 40i64 || t2.get(0) != 10u8 || t2.get(6) != 16u8 || t2.get(7) != 99u8 { return 3; }
+    let t2v: WAny = unsafe { WAny::ref_to(t2 as *const WArray<u8> as *const u8) };
+
+    let ds: [f64; 3] = [0.5, 1.5, 2.5];
+    let t3: &mut WArray<f64> = h.tarray_from::<f64>(&ds);
+    if t3.len() != 3i64 || t3.capacity() != 3i64 || t3.as_slice()[2] != 2.5 { return 4; }
+    let t3v: WAny = unsafe { WAny::ref_to(t3 as *const WArray<f64> as *const u8) };
+
+    let mut vals: Vec<WAny> = Vec::new();
+    for s in ["a", "bcd", "efghijk", ""] { vals.push(WAny::from(h.wstring(s))); }
+    vals.push(t1v); vals.push(t2v); vals.push(t3v);
+    vals.push(WAny::from(7i56));
+    let root: &mut WArray<WAny> = h.array(2);
+    root.extend_from_slice(vals.as_slice());           // one growth past 2: to 8
+    root.extend_from_slice(&vals.as_slice()[0..3]);    // to 16, every Ref re-anchored
+    root.reserve(64);
+    if root.len() != 11i64 { return 5; }
+    if root.get(2).as_string().as_str() != "efghijk" || root.get(9).as_string().as_str() != "bcd" { return 6; }
+    if tarr::<u8>(root.get(5)).get(7) != 99u8 || root.get(7).as_i56() != 7i64 { return 7; }
+
+    let rootv: WAny = WAny::from(&*root);
+    let rc2: Rc<Writ> = writ_rc(4096);
+    let c: WAny = compactify(rc2.deref(), rootv);
+    let ca: &WArray<WAny> = c.as_array();
+    let ct2: &WArray<u8> = tarr::<u8>(ca.get(5));
+    if ct2.len() != 8i64 || ct2.capacity() != 8i64 || ct2.get(7) != 99u8 { return 8; }
+    if tarr::<i64>(ca.get(4)).as_slice()[6] != -2i64 { return 9; }
+
+    let a: WritObjectData = match wod_serialize(rootv) { Result::Ok(d) => d, Result::Err(_) => { return 10; } };
+    let b: WritObjectData = match wod_serialize(rootv) { Result::Ok(d) => d, Result::Err(_) => { return 11; } };
+    if a.len() != b.len() { return 12; }
+    let mut i: i64 = 0;
+    while i < a.len() { unsafe { if *a.as_ptr().add(i as usize) != *b.as_ptr().add(i as usize) { return 13; } } i = i + 1; }
+    println!("ok {} {} {} {} {} {} {}", t1.len(), t2.len(), t2.capacity(), t3.len(), ca.get(2).as_string().as_str(), root.len() + 1, ca.get(9).as_string().as_str());
+    return 0;
+}

@@ -47,7 +47,7 @@ pub fn future_slot_new<T: Send>() -> *mut FutureSlot<T> {
 
 /// Stores `val` into `slot` and wakes its waiting consumer, if any.
 /// Wakes cross-thread via `cross_thread_enqueue` when the waiter lives on another thread.
-pub fn future_complete<T: Send>(slot: *mut FutureSlot<T>, val: T) {
+pub unsafe fn future_complete<T: Send>(slot: *mut FutureSlot<T>, val: T) {
     let vp: *mut T = unsafe { alloc(Layout::new::<T>()) } as *mut T;
     unsafe { logos.lang.ptr::write(vp, val); }
     unsafe { slot.value_ptr = vp; }
@@ -76,7 +76,7 @@ pub fn future_complete<T: Send>(slot: *mut FutureSlot<T>, val: T) {
 
 /// Returns the value from `slot`, suspending the current fiber until it is ready.
 /// Caller is responsible for freeing `slot` itself after `future_get` returns.
-pub fn future_get<T: Send>(slot: *mut FutureSlot<T>) -> T {
+pub unsafe fn future_get<T: Send>(slot: *mut FutureSlot<T>) -> T {
     // Fast path: value already available.
     let vp0: i64 = unsafe { slot.value_ptr } as i64;
     if vp0 != 0 {

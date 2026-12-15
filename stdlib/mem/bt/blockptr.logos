@@ -25,29 +25,35 @@ package logos.mem.bt.blockptr;
 use logos.mem.pkd;                // PkdAlloc
 use logos.mem.bt.node;            // the block header + node_copy_region
 use logos.mem.pkd.pdtbuf;         // PdtBuf — the child / foreign-root column walk in block_privatize
+use logos.lang.marker;            // PhantomData — the handle borrows its snapshot
 
 /// The MemoryStore block pointer: a thin handle over a block address.
 /// `id() == addr` here (no block mapping); a disk store's pointer resolves a
 /// real BlockID instead, which is why containers must go through the store.
-pub struct MemBlockPtr { addr: *mut u8 }
+/// `'s` borrows the block plane it came from (ADR 0066 R5): the snapshot's
+/// drop frees the blocks it allocated, so a handle never outlives it.
+pub struct MemBlockPtr<'s> { addr: *mut u8, _s: PhantomData<&'s u8> }
 
-impl Copy for MemBlockPtr {}
-impl Clone for MemBlockPtr {
-    fn clone(&self) -> MemBlockPtr { return MemBlockPtr { addr: self.addr }; }
+impl Copy for MemBlockPtr<'_> {}
+impl<'s> Clone for MemBlockPtr<'s> {
+    fn clone(&self) -> MemBlockPtr<'s> { return MemBlockPtr { addr: self.addr, _s: PhantomData }; }
 }
 
 /// The null handle (an absent block).
-pub fn block_null() -> MemBlockPtr { return MemBlockPtr { addr: 0 as *mut u8 }; }
+/// SAFETY: its readers dereference the address; the caller tests `is_null()`
+/// or replaces the handle before any of them runs.
+pub unsafe fn block_null<'s>() -> MemBlockPtr<'s> { return MemBlockPtr { addr: 0 as *mut u8, _s: PhantomData }; }
 
 /// Wrap a raw block address. Store-internal: containers obtain handles from
 /// their snapshot (`resolve` / `alloc_block`), never by wrapping an address.
-pub fn block_from_addr(p: *mut u8) -> MemBlockPtr { return MemBlockPtr { addr: p }; }
+/// SAFETY: `p` is a live block of the store `'s` borrows, and stays one for `'s`.
+pub unsafe fn block_from_addr<'s>(p: *mut u8) -> MemBlockPtr<'s> { return MemBlockPtr { addr: p, _s: PhantomData }; }
 
 /// The cell that stores a reference to the block in hand at `p` — the one way
 /// a handle becomes something a child column may hold.
-pub fn block_cell<S: BlockStore>(s: &S, p: *mut u8) -> u64 { return s.cell_of(s.id_of(block_from_addr(p))); }
+pub unsafe fn block_cell<S: BlockStore>(s: &S, p: *mut u8) -> u64 { return s.cell_of(s.id_of(block_from_addr(p))); }
 /// Give up one stored reference to the subtree rooted at handle `p`.
-pub fn block_retire<S: BlockStore>(s: &S, p: *mut u8, level: u32) { s.retire(s.id_of(block_from_addr(p)), level); }
+pub unsafe fn block_retire<S: BlockStore>(s: &S, p: *mut u8, level: u32) { s.retire(s.id_of(block_from_addr(p)), level); }
 /// A fresh node block from the store: `block_size` bytes TOTAL, `nslots`
 /// column slots plus the metadata slot, rc = 1, childless, stamped `snp`.
 pub fn block_alloc<S: BlockStore>(s: &S, block_size: u32, nslots: u32, snp: u64) -> *mut u8 {
@@ -57,10 +63,10 @@ pub fn block_alloc<S: BlockStore>(s: &S, block_size: u32, nslots: u32, snp: u64)
 }
 /// Return ONE block to the store; its references are the caller's business
 /// (moved elsewhere, or walked by the caller).
-pub fn block_free<S: BlockStore>(s: &S, p: *mut u8) { s.free_block(s.id_of(block_from_addr(p))); }
+pub unsafe fn block_free<S: BlockStore>(s: &S, p: *mut u8) { s.free_block(s.id_of(block_from_addr(p))); }
 /// Grow the block at `p` to `total` bytes through its store; returns the
 /// block's (possibly new) handle — the caller re-points whatever refers to it.
-pub fn block_grow<S: BlockStore>(s: &S, p: *mut u8, total: u32) -> *mut u8 {
+pub unsafe fn block_grow<S: BlockStore>(s: &S, p: *mut u8, total: u32) -> *mut u8 {
     return s.resize_block(s.id_of(block_from_addr(p)), total).ptr();
 }
 
@@ -101,30 +107,34 @@ pub unsafe fn block_privatize<S: BlockStore>(s: &S, root: *mut u8, level: u32, c
     return n;
 }
 
-impl MemBlockPtr {
-    pub fn is_null(self: &MemBlockPtr) -> bool { return self.addr == (0 as *mut u8); }
+impl<'s> MemBlockPtr<'s> {
+    /// The same handle, no longer tied to the plane it came from — for the one holder that keeps
+    /// the block alive by itself: a snapshot descriptor's directory root.
+    /// SAFETY: the holder owns a reference to the block and reads the handle under `unsafe` only.
+    pub unsafe fn into_static(self: Self) -> MemBlockPtr<'static> { return MemBlockPtr { addr: self.addr, _s: PhantomData }; }
+    pub fn is_null(self: &Self) -> bool { return self.addr == (0 as *mut u8); }
 
     /// The raw block base — for the packed-column access the node types do.
-    pub fn ptr(self: &MemBlockPtr) -> *mut u8 { return self.addr; }
+    pub fn ptr(self: &Self) -> *mut u8 { return self.addr; }
 
     // — header access through the handle (so container code stops reaching for
     //   node_* on a raw pointer) —
-    pub fn pkd(self: &MemBlockPtr) -> *mut PkdAlloc { return unsafe { node_pkd(self.addr) }; }
-    pub fn block_size(self: &MemBlockPtr) -> u32 { return unsafe { node_block_size(self.addr) }; }
-    pub fn snapshot(self: &MemBlockPtr) -> u64 { return unsafe { node_snapshot(self.addr) }; }
-    pub fn set_snapshot(self: &MemBlockPtr, snp: u64) { unsafe { node_set_snapshot(self.addr, snp); } }
-    pub fn level(self: &MemBlockPtr) -> u32 { return unsafe { node_level(self.addr) }; }
-    pub fn set_level(self: &MemBlockPtr, lv: u32) { unsafe { node_set_level(self.addr, lv); } }
-    pub fn child_slot(self: &MemBlockPtr) -> u32 { return unsafe { node_child_slot(self.addr) }; }
-    pub fn set_child_slot(self: &MemBlockPtr, s: u32) { unsafe { node_set_child_slot(self.addr, s); } }
-    pub fn value_ref_slot(self: &MemBlockPtr) -> u32 { return unsafe { node_value_ref_slot(self.addr) }; }
-    pub fn set_value_ref_slot(self: &MemBlockPtr, s: u32) { unsafe { node_set_value_ref_slot(self.addr, s); } }
-    pub fn elements(self: &MemBlockPtr) -> u32 { return unsafe { (*node_pkd(self.addr)).elements() }; }
+    pub fn pkd(self: &Self) -> *mut PkdAlloc { return unsafe { node_pkd(self.addr) }; }
+    pub fn block_size(self: &Self) -> u32 { return unsafe { node_block_size(self.addr) }; }
+    pub fn snapshot(self: &Self) -> u64 { return unsafe { node_snapshot(self.addr) }; }
+    pub fn set_snapshot(self: &Self, snp: u64) { unsafe { node_set_snapshot(self.addr, snp); } }
+    pub fn level(self: &Self) -> u32 { return unsafe { node_level(self.addr) }; }
+    pub fn set_level(self: &Self, lv: u32) { unsafe { node_set_level(self.addr, lv); } }
+    pub fn child_slot(self: &Self) -> u32 { return unsafe { node_child_slot(self.addr) }; }
+    pub fn set_child_slot(self: &Self, s: u32) { unsafe { node_set_child_slot(self.addr, s); } }
+    pub fn value_ref_slot(self: &Self) -> u32 { return unsafe { node_value_ref_slot(self.addr) }; }
+    pub fn set_value_ref_slot(self: &Self, s: u32) { unsafe { node_set_value_ref_slot(self.addr, s); } }
+    pub fn elements(self: &Self) -> u32 { return unsafe { (*node_pkd(self.addr)).elements() }; }
     /// COLUMN slots — the count the node was made with (its header), not `elements()`.
     /// This, not `elements()`, is what a clone passes back to `alloc_block`.
-    pub fn ncols(self: &MemBlockPtr) -> u32 { return unsafe { node_ncols(self.addr) }; }
+    pub fn ncols(self: &Self) -> u32 { return unsafe { node_ncols(self.addr) }; }
     /// The container-metadata slot index (the first slot after the columns).
-    pub fn meta_slot(self: &MemBlockPtr) -> u32 { return unsafe { node_meta_slot(self.addr) }; }
+    pub fn meta_slot(self: &Self) -> u32 { return unsafe { node_meta_slot(self.addr) }; }
 }
 
 /// The store capability a container reaches for blocks (ADR 0039 M7).
@@ -149,27 +159,32 @@ impl MemBlockPtr {
 pub trait BlockStore {
     type BlockId: Copy + PartialEq;
     /// The id a stored reference cell holds.
-    fn id_at(self: &Self, cell: u64) -> Self::BlockId;
+    /// SAFETY: `cell` is a reference cell this store wrote (`cell_of`) and still
+    /// owns: any other integer answers an id whose handle reads arbitrary memory.
+    unsafe fn id_at(self: &Self, cell: u64) -> Self::BlockId;
     /// The cell that stores a reference to `id`.
     fn cell_of(self: &Self, id: Self::BlockId) -> u64;
     /// The id of a block in hand (resolved or freshly allocated).
-    fn id_of(self: &Self, bp: MemBlockPtr) -> Self::BlockId;
+    fn id_of(self: &Self, bp: MemBlockPtr<'_>) -> Self::BlockId;
     /// Turn an id into a usable handle (MemoryStore: the wrapped address; an
     /// external store: a cache lookup, filling the block if absent).
-    fn resolve(self: &Self, id: Self::BlockId) -> MemBlockPtr;
+    fn resolve(self: &Self, id: Self::BlockId) -> MemBlockPtr<'_>;
     /// `resolve(id_at(cell))`: follow a stored reference.
-    fn resolve_at(self: &Self, cell: u64) -> MemBlockPtr { return self.resolve(self.id_at(cell)); }
+    /// SAFETY: as `id_at`.
+    unsafe fn resolve_at(self: &Self, cell: u64) -> MemBlockPtr<'_> { return self.resolve(self.id_at(cell)); }
     /// Allocate a fresh block of `block_size` bytes with `nslots` slots,
     /// stamped with this snapshot's id.
-    fn alloc_block(self: &Self, block_size: u32, nslots: u32) -> MemBlockPtr;
+    fn alloc_block(self: &Self, block_size: u32, nslots: u32) -> MemBlockPtr<'_>;
     /// Return the one block `id` to the store. Its references are not
     /// touched: the caller moved them elsewhere or walks them itself.
-    fn free_block(self: &Self, id: Self::BlockId);
+    /// SAFETY: no handle to `id` is read afterwards, and no reference cell still names it.
+    unsafe fn free_block(self: &Self, id: Self::BlockId);
     /// Grow the block `id` to `total` bytes (never shrinks). The block MAY
     /// MOVE: the returned handle is the block from now on, and the caller
     /// re-points every reference to it (in practice: a container root, whose
     /// one reference is the directory entry being republished anyway).
-    fn resize_block(self: &Self, id: Self::BlockId, total: u32) -> MemBlockPtr;
+    /// SAFETY: every older handle to `id` is dead from now on (the block may move).
+    unsafe fn resize_block(self: &Self, id: Self::BlockId, total: u32) -> MemBlockPtr<'_>;
     /// Was `id` allocated by the open write transaction and not yet published
     /// (ADR 0040 D3: a PROVISIONAL block)? Commit publishes every such block.
     fn is_provisional(self: &Self, id: Self::BlockId) -> bool;
@@ -177,7 +192,9 @@ pub trait BlockStore {
     fn share(self: &Self, id: Self::BlockId);
     /// Copy-on-write replaced this version of the subtree at `id` (height
     /// `level`); the old version is no longer referenced from the new path.
-    fn retire(self: &Self, id: Self::BlockId, level: u32);
+    /// SAFETY: one stored reference to `id` really was dropped (the count may reach 0 and free it).
+    unsafe fn retire(self: &Self, id: Self::BlockId, level: u32);
     /// The whole tree at `id` (height `level`) is let go.
-    fn drop_tree(self: &Self, id: Self::BlockId, level: u32);
+    /// SAFETY: as `retire`, for the whole tree.
+    unsafe fn drop_tree(self: &Self, id: Self::BlockId, level: u32);
 }

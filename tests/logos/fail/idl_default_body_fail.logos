@@ -1,0 +1,11 @@
+// ADR 0064 I1: an interface is a specification its implementations meet (D4): no default bodies.
+package test;
+use logos.lang.idl;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+
+#[interface]
+pub trait Counter { fn get(&self) -> i64 { return 0i64; } }
+fn main() -> i32 { return 0i32; }

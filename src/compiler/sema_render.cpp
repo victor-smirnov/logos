@@ -310,7 +310,7 @@ std::string SemaChecker::render_expr_src(TinyMapView node) {
             s += std::string(str_of(node.get(la::FIELD.code)));
         else if (node.has_key(la::NAME))
             s += std::string(str_of(node.get(la::NAME.code)));
-        else if (node.has_key(la::NAME_VAR))
+        else if (la::has_name_var(node))
             s += "<antiquot>";
         return s;
     }
@@ -1041,7 +1041,7 @@ std::string SemaChecker::render_stmt_src(TinyMapView node) {
             if (!m.is_null() && m.is_value() && m.as_value<uint8_t>() != 0) s += "mut ";
         }
         if (node.has_key(la::NAME)) s += std::string(str_of(node.get(la::NAME.code)));
-        else if (node.has_key(la::NAME_VAR)) s += "<antiquot>";
+        else if (la::has_name_var(node)) s += "<antiquot>";
         if (node.has_key(la::TYPE)) {
             s += ": ";
             s += render_type_src(map_of(node.get(la::TYPE.code)));
@@ -1080,15 +1080,13 @@ std::string SemaChecker::render_stmt_src(TinyMapView node) {
     case la::EXPR_STMT: {
         auto v = map_of(node.get(la::VALUE.code));
         std::string s = render_expr_src(v);
-        // ⚠ A BLOCK-SHAPED expression statement takes NO trailing semicolon.
-        // Unlike Rust, this grammar has no `block_expr ';'` statement form:
-        // `{ … };`, `if c { … };`, `match x { … };`, `unsafe { … };` and the
-        // loop forms are all syntax errors, so an unconditional `;` renders a
-        // dump that does not reparse. Reached whenever an emitter puts a bare
-        // scope at statement position (the Canon factory does, one per column).
+        // A block-shaped expression statement: `{ … };`, `if c { … };`, `match x { … };`,
+        // `unsafe { … };` are EXPR_STMTs of the grammar (block_stmt's `X SEMI`), so the `;`
+        // is rendered — without it the dump reparses as the bare statement (BLOCK_STMT /
+        // UNSAFE_BLOCK / IF / MATCH), not this node. The loop forms have no `X SEMI`
+        // statement: they take none.
         if (!v.is_null()) {
             switch (code_of(v)) {
-            case la::BLOCK: case la::UNSAFE_BLOCK: case la::IF: case la::MATCH:
             case la::WHILE: case la::LOOP: case la::LABELED_LOOP:
             case la::FOR: case la::FOR_EACH:
                 return s;
@@ -1324,7 +1322,9 @@ std::string SemaChecker::render_stmt_src(TinyMapView node) {
             if (code_of(inner) == la::BLOCK) return render_block_src(inner);
             return render_stmt_src(inner);
         }
-        return "{}";
+        // No BODY: the EMPTY statement (a lone `;`, as after `unsafe { .. };` or `if .. {};`), which reparses as
+        // itself. `{}` reparsed as a scoping block WITH a body — the --gen-dir round trip refused it.
+        return ";";
     }
 
     default:
@@ -1371,7 +1371,7 @@ lir::LExprPtr SemaChecker::make_metacall_placeholder_expr(TypeRef ty) {
     if (k == K::Bool) return builder().lit_bool(false, ty);
     if (k == K::F32 || k == K::F64 || k == K::FloatLit)
         return builder().lit_float(0.0, ty);
-    if (k == K::Slice && ty.elem() && (ty.elem().kind() == K::U8 || ty.elem().kind() == K::Str))
+    if (slice_pointee_of(ty) && k != K::Ptr && is_byte_elem(seq_elem_of(ty)))
         return builder().lit_str("", ty);
     // All integer kinds (and IntLit) accept lit_int.
     return builder().lit_int(0, ty);
@@ -1380,7 +1380,7 @@ lir::LExprPtr SemaChecker::make_metacall_placeholder_expr(TypeRef ty) {
 std::string SemaChecker::render_ctfe_lit(const ctfe::CtfeValue& v) {
     using K = LogosType::Kind;
     if (v.kind == K::Bool) return v.b ? "true" : "false";
-    if (v.kind == K::Slice) {
+    if (v.kind == K::Str) {
         std::string s = "\"";
         for (char c : v.s) {
             switch (c) {
@@ -1547,7 +1547,7 @@ std::string SemaChecker::render_type_param_src_(TinyMapView node) {
     if (code_of(node) == la::CONST_PARAM) {
         s += "const ";
         if (node.has_key(la::NAME)) s += std::string(str_of(node.get(la::NAME.code)));
-        else if (node.has_key(la::NAME_VAR)) s += "<antiquot>";
+        else if (la::has_name_var(node)) s += "<antiquot>";
         if (flag_set(node, la::IS_VARIADIC)) s += "...";
         if (node.has_key(la::TYPE)) {
             s += ": ";
@@ -1556,7 +1556,7 @@ std::string SemaChecker::render_type_param_src_(TinyMapView node) {
         return s;
     }
     if (node.has_key(la::NAME)) s += std::string(str_of(node.get(la::NAME.code)));
-    else if (node.has_key(la::NAME_VAR)) s += "<antiquot>";
+    else if (la::has_name_var(node)) s += "<antiquot>";
     // G158-6 where-predicate subject: `where &T: Trait` / `where T::A: Trait`
     // is a TYPE_PARAM whose subject sits in TYPE, not NAME.
     else if (node.has_key(la::TYPE)) s += render_type_src(map_of(node.get(la::TYPE.code)));
@@ -1808,7 +1808,7 @@ std::string SemaChecker::render_item_src(TinyMapView node) {
         // (grammar slot 120). Like TYPE_ALIAS but never carries a visibility
         // prefix. Needed to render an impl body emitted through quote_item!
         // (the ADR 0021 CtrFamily impl's `type Handle = Hs<hex>;`).
-        std::string s = "type ";
+        std::string s = node.has_key(la::spec::SPEC_DEFAULT) ? "default type " : "type ";
         s += std::string(str_of(node.get(la::NAME.code)));
         if (node.has_key(la::TYPE_PARAMS))
             s += render_type_param_list_(map_of(node.get(la::TYPE_PARAMS.code)));
@@ -1818,11 +1818,25 @@ std::string SemaChecker::render_item_src(TinyMapView node) {
         return s;
     }
 
+    case la::ASSOC_CONST_IMPL: {
+        // An impl-level associated const `[default] [pub] const N: T = v;`.
+        std::string s = node.has_key(la::spec::SPEC_DEFAULT) ? "default " : "";
+        s += render_vis_prefix_(node);
+        s += "const ";
+        s += std::string(str_of(node.get(la::NAME.code)));
+        s += ": ";
+        s += render_type_src(map_of(node.get(la::TYPE.code)));
+        s += " = ";
+        s += render_expr_src(map_of(node.get(la::VALUE.code)));
+        s += ";";
+        return s;
+    }
+
     case la::ENUM: {
         std::string s = render_vis_prefix_(node);
         s += "enum ";
         if (node.has_key(la::NAME)) s += std::string(str_of(node.get(la::NAME.code)));
-        else if (node.has_key(la::NAME_VAR)) s += "<antiquot>";
+        else if (la::has_name_var(node)) s += "<antiquot>";
         if (node.has_key(la::TYPE_PARAMS))
             s += render_type_param_list_(map_of(node.get(la::TYPE_PARAMS.code)));
         if (node.has_key(la::TYPE)) {
@@ -1850,7 +1864,7 @@ std::string SemaChecker::render_item_src(TinyMapView node) {
         std::string s = render_vis_prefix_(node);
         s += "struct ";
         if (node.has_key(la::NAME)) s += std::string(str_of(node.get(la::NAME.code)));
-        else if (node.has_key(la::NAME_VAR)) s += "<antiquot>";
+        else if (la::has_name_var(node)) s += "<antiquot>";
         if (node.has_key(la::TYPE_PARAMS))
             s += render_type_param_list_(map_of(node.get(la::TYPE_PARAMS.code)));
         // Field-less / unit struct: STRUCT with TYPE-only (newtype) — rare,
@@ -1975,7 +1989,9 @@ std::string SemaChecker::render_item_src(TinyMapView node) {
     case la::EXTERN_FN:
     case la::STATIC_FN:
     case la::ABSTRACT_FN: {
-        std::string s = render_vis_prefix_(node);
+        // ADR 0061: an impl method's `default` lead precedes the whole item.
+        std::string s = node.has_key(la::spec::SPEC_DEFAULT) ? "default " : "";
+        s += render_vis_prefix_(node);
         if (c == la::STATIC_FN.code)       s += "static ";
         if (flag_set(node, la::IS_UNSAFE)) s += "unsafe ";
         if (c == la::EXTERN_FN.code)       s += "extern ";
@@ -2096,7 +2112,7 @@ std::string SemaChecker::render_item_src(TinyMapView node) {
         if (flag_set(node, la::IS_UNSAFE)) s += "unsafe ";
         s += "trait ";
         if (node.has_key(la::NAME)) s += std::string(str_of(node.get(la::NAME.code)));
-        else if (node.has_key(la::NAME_VAR)) s += "<antiquot>";
+        else if (la::has_name_var(node)) s += "<antiquot>";
         if (node.has_key(la::TYPE_PARAMS))
             s += render_type_param_list_(map_of(node.get(la::TYPE_PARAMS.code)));
         if (node.has_key(la::SUPERS)) {
@@ -2229,7 +2245,8 @@ std::string SemaChecker::render_item_src(TinyMapView node) {
         std::string lead(str_of(node.get(la::REL_KW.code)));
         if (lead.empty()) lead = "rel";
         std::string s = lead + " ";
-        s += std::string(str_of(node.get(la::NAME.code)));
+        s += std::string(str_of(node.has_key(la::NAME) ? node.get(la::NAME.code)
+                                                        : map_of(node.get(la::TYPE_NAME.code)).get(la::NAME.code)));
         s += " = ";
         s += std::string(str_of(node.get(la::VALUE.code)));
         s += ";";
@@ -2275,7 +2292,7 @@ std::string SemaChecker::render_col_list_(TinyMapView node) {
         if (i) s += ", ";
         auto col = map_of(cols.get(i));
         if (col.has_key(la::NAME)) s += rel_col_text_(col);
-        else if (col.has_key(la::NAME_VAR)) s += "<antiquot>";
+        else if (la::has_name_var(col)) s += "<antiquot>";
     }
     return s + ")";
 }
@@ -2543,7 +2560,7 @@ std::string SemaChecker::render_type_src_syntactic_(TinyMapView node) {
     switch (c) {
     case la::TYPE_REF: {
         if (node.has_key(la::NAME)) return std::string(str_of(node.get(la::NAME.code))) + qual_suffix_(node);
-        if (node.has_key(la::NAME_VAR)) return "<antiquot>";
+        if (la::has_name_var(node)) return "<antiquot>";
         return "_";
     }
     case la::QUAL_TYPE:
@@ -2552,7 +2569,7 @@ std::string SemaChecker::render_type_src_syntactic_(TinyMapView node) {
     case la::GENERIC_INST: {
         std::string s;
         if (node.has_key(la::NAME)) s = std::string(str_of(node.get(la::NAME.code)));
-        else if (node.has_key(la::NAME_VAR)) s = "<antiquot>";
+        else if (la::has_name_var(node)) s = "<antiquot>";
         s += "<";
         if (node.has_key(la::ITEMS)) {
             auto items = arr_of(node.get(la::ITEMS.code));
@@ -2741,7 +2758,32 @@ std::string SemaChecker::render_type_src_syntactic_(TinyMapView node) {
         return s + bounds;
     }
     case la::FN_PTR_TYPE: {
-        std::string s = "fn(";
+        // Every qualifier the grammar captures round-trips: `for<..>`, `unsafe`,
+        // `extern "ABI"`, a trailing C-variadic `...`.
+        std::string s;
+        if (node.has_key(la::HRTB_BINDERS)) {
+            auto hb = map_of(node.get(la::HRTB_BINDERS.code));
+            if (!hb.is_null() && hb.has_key(la::ITEMS)) {
+                auto lts = arr_of(hb.get(la::ITEMS.code));
+                if (lts.size() > 0) {
+                    s += "for<";
+                    for (uint64_t i = 0; i < lts.size(); ++i) {
+                        if (i) s += ", ";
+                        auto lt = map_of(lts.get(i));
+                        if (!lt.is_null() && lt.has_key(la::NAME))
+                            s += std::string(str_of(lt.get(la::NAME.code)));
+                    }
+                    s += "> ";
+                }
+            }
+        }
+        if (flag_set(node, la::IS_UNSAFE)) s += "unsafe ";
+        if (node.has_key(la::VALUE)) {
+            std::string abi(str_of(node.get(la::VALUE.code)));
+            s += abi.starts_with('"') ? "extern " + abi + " " : "extern \"" + abi + "\" ";
+        }
+        s += "fn(";
+        bool any_param = false;
         if (node.has_key(la::PARAMS)) {
             auto pm = map_of(node.get(la::PARAMS.code));
             if (pm.has_key(la::ITEMS)) {
@@ -2749,9 +2791,11 @@ std::string SemaChecker::render_type_src_syntactic_(TinyMapView node) {
                 for (uint64_t i = 0; i < items.size(); ++i) {
                     if (i) s += ", ";
                     s += recur(map_of(items.get(i)));
+                    any_param = true;
                 }
             }
         }
+        if (flag_set(node, la::IS_VARIADIC)) s += any_param ? ", ..." : "...";
         s += ")";
         if (node.has_key(la::RET_TYPE)) {
             s += " -> ";

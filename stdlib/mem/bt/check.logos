@@ -202,13 +202,13 @@ impl CheckReport {
         if self.structural() { return Option::Some(Resolution::RollbackSnapshot); }
         return Option::Some(Resolution::RevertContainer);
     }
-    pub fn push(self: &mut CheckReport, kind: ViolationKind, node: *mut u8, level: u32,
+    pub unsafe fn push(self: &mut CheckReport, kind: ViolationKind, node: *mut u8, level: u32,
                 index: u64, got: u64, exp: u64) {
         self.viol.push(Violation { kind: kind, node: node as u64, level: level, index: index, got: got, exp: exp });
     }
     /// Whether the walk enters `node`: always in Full mode; in Snapshot mode
     /// only a node this snapshot wrote.
-    pub fn enters(self: &CheckReport, node: *mut u8) -> bool {
+    pub unsafe fn enters(self: &CheckReport, node: *mut u8) -> bool {
         match self.mode {
             CheckMode::Full => { return true; }
             CheckMode::Snapshot => { return unsafe { node_snapshot(node) } == self.snap; }
@@ -238,7 +238,7 @@ impl CheckReport {
     }
 }
 
-unsafe fn slot0(node: *mut u8) -> PdtBuf { return pdtbuf_adopt((*node_pkd(node)).get::<u8>(0u32)); }
+unsafe fn slot0<'a>(node: *mut u8) -> PdtBuf<'a> { return pdtbuf_adopt((*node_pkd(node)).get::<u8>(0u32)); }
 
 // Bytes order: memcmp over the common length, then the shorter is less.
 fn bytes_order(x: &[u8], y: &[u8]) -> i32 {
@@ -436,20 +436,20 @@ unsafe fn check_ordered(node: *mut u8, ko: KeyOrd, rep: &mut CheckReport) {
 ///                   for a child holding no key, sep[i-1]; under SUM keys
 ///                   sep[i] == the gap sum through child i; a single-column
 ///                   SUM count == child i's entry count.
-pub fn check_tree_into<S: BlockStore>(s: &S, root: *mut u8, level: u32, signed: bool, rep: &mut CheckReport) {
+pub unsafe fn check_tree_into<S: BlockStore>(s: &S, root: *mut u8, level: u32, signed: bool, rep: &mut CheckReport) {
     check_tree_counted(s, root, level, signed, NODE_NO_CHILDREN, rep);
 }
 
 /// `check_tree_into` for a family whose branches keep their entry counts in
 /// slot `cnt`, a column that does not say so itself (BTSS: an unordered
 /// size column). NODE_NO_CHILDREN finds a single-column SUM slot instead.
-pub fn check_tree_counted<S: BlockStore>(s: &S, root: *mut u8, level: u32, signed: bool, cnt: u32,
+pub unsafe fn check_tree_counted<S: BlockStore>(s: &S, root: *mut u8, level: u32, signed: bool, cnt: u32,
                                          rep: &mut CheckReport) {
     check_tree_counted_by(s, root, level, key_ord_cells(signed), cnt, rep);
 }
 
 /// `check_tree_counted` with the keys checked under `ko`.
-pub fn check_tree_counted_by<S: BlockStore>(s: &S, root: *mut u8, level: u32, ko: KeyOrd, cnt: u32,
+pub unsafe fn check_tree_counted_by<S: BlockStore>(s: &S, root: *mut u8, level: u32, ko: KeyOrd, cnt: u32,
                                          rep: &mut CheckReport) {
     unsafe {
         if rep.enters(root) { check_node(s, root, level, ko, cnt, rep); }
@@ -555,13 +555,13 @@ unsafe fn check_node<S: BlockStore>(s: &S, root: *mut u8, level: u32, ko: KeyOrd
 
 /// Recursively verify `(root, level)` in full, appending diagnostics to `out`.
 /// Returns the violation count (0 = well-formed). Keys compare unsigned.
-pub fn check_tree<S: BlockStore>(s: &S, root: *mut u8, level: u32, out: &mut String) -> u64 {
+pub unsafe fn check_tree<S: BlockStore>(s: &S, root: *mut u8, level: u32, out: &mut String) -> u64 {
     return check_tree_keyed(s, root, level, false, out);
 }
 
 /// `check_tree` for a key column compared under `signed` (an ordered map of
 /// signed keys orders them as signed; the plain form compares unsigned).
-pub fn check_tree_keyed<S: BlockStore>(s: &S, root: *mut u8, level: u32, signed: bool, out: &mut String) -> u64 {
+pub unsafe fn check_tree_keyed<S: BlockStore>(s: &S, root: *mut u8, level: u32, signed: bool, out: &mut String) -> u64 {
     let mut rep: CheckReport = CheckReport::new(CheckMode::Full, 0u64);
     check_tree_into(s, root, level, signed, &mut rep);
     rep.write_lines(out);
@@ -570,7 +570,7 @@ pub fn check_tree_keyed<S: BlockStore>(s: &S, root: *mut u8, level: u32, signed:
 
 /// Convenience: check a tree, returning the diagnostics string (empty-ish when
 /// clean) and the violation count via the leading line.
-pub fn check_tree_report<S: BlockStore>(s: &S, root: *mut u8, level: u32) -> String {
+pub unsafe fn check_tree_report<S: BlockStore>(s: &S, root: *mut u8, level: u32) -> String {
     let mut rep: CheckReport = CheckReport::new(CheckMode::Full, 0u64);
     check_tree_into(s, root, level, false, &mut rep);
     return rep.render();

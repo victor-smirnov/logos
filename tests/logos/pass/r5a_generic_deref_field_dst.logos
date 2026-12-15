@@ -1,0 +1,30 @@
+package r5a_generic_deref_field_dst;
+use logos.std.fmt;
+// `(*p).f` in a generic body whose `p` an instance makes a pointer to a custom DST: the field projects off
+// the pointer's {data, meta} pair (a prefix field at its offset; the tail with the pair's metadata).
+trait Tr { fn get(&self) -> u64; }
+struct W { x: u64 }
+impl Tr for W { fn get(&self) -> u64 { return self.x; } }
+impl Drop for W { fn drop(&mut self) { println!("drop W {}", self.x); } }
+struct S<T: ?Sized> { n: u64, t: T }
+unsafe fn step<T: ?Sized>(p: *const S<T>) -> u64 {
+    (*(p as *mut S<T>)).n = (*p).n + 10;
+    return (*p).n;
+}
+unsafe fn kill<T: ?Sized>(p: *const S<T>) {
+    logos.lang.ptr::drop_in_place((&mut (*(p as *mut S<T>)).t) as *mut T);
+}
+fn main() {
+    let mut s = S { n: 1, t: W { x: 22 } };
+    let p: *const S<dyn Tr> = &s as *const S<W> as *const S<dyn Tr>;
+    unsafe {
+        println!("step {}", step(p));
+        println!("get {}", (*p).t.get());
+        kill(p);
+    }
+    let mut s2 = S { n: 3, t: [4u64, 5u64] };
+    let q: *const S<[u64]> = &s2 as *const S<[u64; 2]> as *const S<[u64]>;
+    unsafe { println!("slice {} {}", step(q), (&(*q).t).len()); }
+    logos.lang.mem::forget(s);
+    println!("end");
+}

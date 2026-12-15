@@ -24,7 +24,7 @@ impl Drop for Owner { fn drop(self: &mut Self) { unsafe { *self.i += 1i64; } } }
 #[self_describing]
 struct Buf { count: i64, data: [i32] }
 impl SelfDescribing for Buf {
-    fn dst_len(self: *const Buf) -> i64 { return unsafe { (*self).count }; }
+    unsafe fn dst_len(self: *const Buf) -> i64 { return unsafe { (*self).count }; }
 }
 
 // --- fat-pointer custom-DST tail ---

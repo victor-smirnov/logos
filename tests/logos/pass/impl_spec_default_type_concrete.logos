@@ -1,0 +1,19 @@
+// ADR 0061 D4: a `default type` normalizes at a concrete Self (no more specific impl can apply there);
+// generic code knows only the trait's bounds on it.
+package impl_spec_default_type_concrete;
+use logos.std.fmt;
+
+trait Tr { type Out: Default + Display; fn get(&self) -> Self::Out; }
+impl<T> Tr for T {
+    default type Out = i32;
+    default fn get(&self) -> Self::Out { Default::default() }
+}
+impl Tr for u8 { type Out = bool; fn get(&self) -> bool { true } }
+
+fn show<T: Tr>(t: T) -> String { t.get().to_string() }
+
+fn main() {
+    let x: bool = 5u8.get();
+    let y: i32 = 5i32.get();
+    println!("{} {} {} {}", x, y, show(5u8), show(7i64));
+}

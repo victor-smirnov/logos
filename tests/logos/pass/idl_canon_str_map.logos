@@ -1,0 +1,125 @@
+// ADR 0064 I5b: the container interface over `str` columns. A `str` key or
+// value is the owned `String` in `OrderedMap<C>` (an associated type has no
+// lifetime to borrow with); the family's impl hands its handle `&str` and owns
+// the bytes the handle answers. Four families over the two factory paths: the
+// `value unbounded` maps (btfl bytes) str -> str and u64 -> str, and the CoW
+// maps str -> u64 (a VLE key) and u64 -> str (a VLE value). Commands go as
+// documents through `OrderedMap__dispatch`.
+//
+// Expected by hand, per family (a fresh map each):
+//   Names (str -> str):   upsert ada lovelace -> none; upsert ada byron ->
+//                         lovelace; find ada byron; find bob none; size 1;
+//                         remove ada byron; size 0
+//   Tags (u64 -> str):    upsert 7 seven -> none; find 7 seven; remove 7 seven;
+//                         find 7 none
+//   Ids (str -> u64):     upsert k 42 -> none; upsert k 43 -> 42; find k 43
+//   Short (u64 -> str):   upsert 5 five -> none; upsert 5 V -> five; find 5 V;
+//                         find 6 none; remove 5 V
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.idl;
+use logos.lang.idl;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.rc;
+use logos.lang.result;
+use logos.lang.option;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.lang.writ.wstring;
+use logos.mem.string;
+use logos.std.io;
+
+container Names { kind ordered_map; entry { key: str, val: str } value unbounded; measure max(key); }
+container Tags { kind ordered_map; entry { key: u64, val: str } value unbounded; measure max(key); }
+container Ids { kind ordered_map; entry { key: str, val: u64 } measure max(key); }
+container Short { kind ordered_map; entry { key: u64, val: str } measure max(key); }
+
+type N = typeof(Names);
+type NH = <typeof(Names) as CtrFamily>::Handle;
+type T = typeof(Tags);
+type TH = <typeof(Tags) as CtrFamily>::Handle;
+type I = typeof(Ids);
+type IH = <typeof(Ids) as CtrFamily>::Handle;
+type SS = typeof(Short);
+type SH = <typeof(Short) as CtrFamily>::Handle;
+
+// An Option<String> / Option<u64> reply: null = None.
+fn ostr(o: &mut String, v: WAny) { if v.is_null() { o.push_str(" none"); } else { o.push_str(" "); o.push_str(v.as_wstr()); } }
+fn ou64(o: &mut String, v: WAny) { if v.is_null() { o.push_str(" none"); } else { o.push_str(" "); o.push_u64(v.as_u64()); } }
+// A Result<Option<_>, &str> reply: a one-entry tiny map, 0 = Ok.
+fn ok(v: WAny) -> WAny { let m = v.schema_map(); if m.contains(0u8) { return m.get(0u8); } panic("err"); }
+
+fn names(o: &mut String, h: &Writ, rw: &Writ, s: &Rc<dyn Snapshot>) {
+    let srv: Served<NH> = Served::<NH>::new(<N as CtrFamily>::create(s, 1u64).unwrap());
+    let send = |c: WAny| -> WAny { match OrderedMap__dispatch::<N, Served<NH>>(&srv, c, rw) { Option::Some(v) => v, Option::None => panic("no command") } };
+    let u1 = h.make::<OrderedMap__upsert<N>>(); u1.k = String::from("ada"); u1.v = String::from("lovelace");
+    o.push_str("names upsert ada lovelace ->"); ostr(o, ok(send(WAny::from(u1.m)))); o.push_str("\n");
+    let u2 = h.make::<OrderedMap__upsert<N>>(); u2.k = String::from("ada"); u2.v = String::from("byron");
+    o.push_str("names upsert ada byron ->"); ostr(o, ok(send(WAny::from(u2.m)))); o.push_str("\n");
+    let f1 = h.make::<OrderedMap__find<N>>(); f1.k = String::from("ada");
+    o.push_str("names find ada"); ostr(o, send(WAny::from(f1.m))); o.push_str("\n");
+    let f2 = h.make::<OrderedMap__find<N>>(); f2.k = String::from("bob");
+    o.push_str("names find bob"); ostr(o, send(WAny::from(f2.m))); o.push_str("\n");
+    let sz = h.make::<OrderedMap__size<N>>();
+    o.push_str("names size "); o.push_u64(send(WAny::from(sz.m)).as_u64()); o.push_str("\n");
+    let r1 = h.make::<OrderedMap__remove<N>>(); r1.k = String::from("ada");
+    o.push_str("names remove ada"); ostr(o, ok(send(WAny::from(r1.m)))); o.push_str("\n");
+    o.push_str("names size "); o.push_u64(send(WAny::from(sz.m)).as_u64()); o.push_str("\n");
+}
+
+fn tags(o: &mut String, h: &Writ, rw: &Writ, s: &Rc<dyn Snapshot>) {
+    let srv: Served<TH> = Served::<TH>::new(<T as CtrFamily>::create(s, 2u64).unwrap());
+    let send = |c: WAny| -> WAny { match OrderedMap__dispatch::<T, Served<TH>>(&srv, c, rw) { Option::Some(v) => v, Option::None => panic("no command") } };
+    let u1 = h.make::<OrderedMap__upsert<T>>(); u1.k = 7u64; u1.v = String::from("seven");
+    o.push_str("tags upsert 7 seven ->"); ostr(o, ok(send(WAny::from(u1.m)))); o.push_str("\n");
+    let f1 = h.make::<OrderedMap__find<T>>(); f1.k = 7u64;
+    o.push_str("tags find 7"); ostr(o, send(WAny::from(f1.m))); o.push_str("\n");
+    let r1 = h.make::<OrderedMap__remove<T>>(); r1.k = 7u64;
+    o.push_str("tags remove 7"); ostr(o, ok(send(WAny::from(r1.m)))); o.push_str("\n");
+    o.push_str("tags find 7"); ostr(o, send(WAny::from(f1.m))); o.push_str("\n");
+}
+
+fn ids(o: &mut String, h: &Writ, rw: &Writ, s: &Rc<dyn Snapshot>) {
+    let srv: Served<IH> = Served::<IH>::new(<I as CtrFamily>::create(s, 3u64).unwrap());
+    let send = |c: WAny| -> WAny { match OrderedMap__dispatch::<I, Served<IH>>(&srv, c, rw) { Option::Some(v) => v, Option::None => panic("no command") } };
+    let u1 = h.make::<OrderedMap__upsert<I>>(); u1.k = String::from("k"); u1.v = 42u64;
+    o.push_str("ids upsert k 42 ->"); ou64(o, ok(send(WAny::from(u1.m)))); o.push_str("\n");
+    let u2 = h.make::<OrderedMap__upsert<I>>(); u2.k = String::from("k"); u2.v = 43u64;
+    o.push_str("ids upsert k 43 ->"); ou64(o, ok(send(WAny::from(u2.m)))); o.push_str("\n");
+    let f1 = h.make::<OrderedMap__find<I>>(); f1.k = String::from("k");
+    o.push_str("ids find k"); ou64(o, send(WAny::from(f1.m))); o.push_str("\n");
+}
+
+fn short(o: &mut String, h: &Writ, rw: &Writ, s: &Rc<dyn Snapshot>) {
+    let srv: Served<SH> = Served::<SH>::new(<SS as CtrFamily>::create(s, 4u64).unwrap());
+    let send = |c: WAny| -> WAny { match OrderedMap__dispatch::<SS, Served<SH>>(&srv, c, rw) { Option::Some(v) => v, Option::None => panic("no command") } };
+    let u1 = h.make::<OrderedMap__upsert<SS>>(); u1.k = 5u64; u1.v = String::from("five");
+    o.push_str("short upsert 5 five ->"); ostr(o, ok(send(WAny::from(u1.m)))); o.push_str("\n");
+    let u2 = h.make::<OrderedMap__upsert<SS>>(); u2.k = 5u64; u2.v = String::from("V");
+    o.push_str("short upsert 5 V ->"); ostr(o, ok(send(WAny::from(u2.m)))); o.push_str("\n");
+    let f1 = h.make::<OrderedMap__find<SS>>(); f1.k = 5u64;
+    o.push_str("short find 5"); ostr(o, send(WAny::from(f1.m))); o.push_str("\n");
+    let f2 = h.make::<OrderedMap__find<SS>>(); f2.k = 6u64;
+    o.push_str("short find 6"); ostr(o, send(WAny::from(f2.m))); o.push_str("\n");
+    let r1 = h.make::<OrderedMap__remove<SS>>(); r1.k = 5u64;
+    o.push_str("short remove 5"); ostr(o, ok(send(WAny::from(r1.m)))); o.push_str("\n");
+}
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let h: Writ = writ_new(8192i64);
+    let rw: Writ = writ_new(8192i64);
+    let mut o: String = String::new();
+    names(&mut o, &h, &rw, &s1);
+    tags(&mut o, &h, &rw, &s1);
+    ids(&mut o, &h, &rw, &s1);
+    short(&mut o, &h, &rw, &s1);
+    print(o.as_str());
+    return 0i32;
+}

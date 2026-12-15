@@ -1,0 +1,7 @@
+// ADR 0061 D3 clause 2: a specializing impl may not repeat a type parameter in its head
+// (`(T, T)` compares two types up to regions).
+package impl_spec_repeated_param_fail;
+trait Tr { fn n(&self) -> i32; }
+impl<T, U> Tr for (T, U) { default fn n(&self) -> i32 { 1 } }
+impl<T> Tr for (T, T) { fn n(&self) -> i32 { 2 } }
+fn main() -> i32 { return 0; }

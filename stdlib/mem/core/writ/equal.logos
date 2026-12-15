@@ -25,6 +25,7 @@ package logos.mem.writ.equal;
 use logos.lang.writ.anyval;     // WAny, w_type_code
 use logos.lang.writ.array;      // WArray<WAny>
 use logos.lang.writ.wmap;       // WMap<WString, WAny>
+use logos.lang.writ.ordmap;     // WOrdMap
 use logos.lang.writ.wstring;    // WString
 use logos.lang.str;
 use logos.lang.writ.row;        // WRow
@@ -120,6 +121,22 @@ fn writ_equal_d_v(a: WAny, b: WAny, depth: i64, path: *const EqPath) -> bool {
                 if ta.contains(k) != tb.contains(k) { return false; }
                 if ta.contains(k) && !writ_equal_d(ta.get(k), tb.get(k), depth + 1i64, path) { return false; }
                 k = k + 1u8;
+            }
+            return true;
+        }
+    }
+    // Entrywise in stored order (a SORTED_PG map's order is its keys', so set equality).
+    if a.is_ordmap() || b.is_ordmap() {
+        if !(a.is_ordmap() && b.is_ordmap()) { return false; }
+        unsafe {
+            let oa: &WOrdMap = &*(a.resolve() as *const WOrdMap);
+            let ob: &WOrdMap = &*(b.resolve() as *const WOrdMap);
+            if oa.len() != ob.len() { return false; }
+            let mut i: i64 = 0i64;
+            while i < oa.len() {
+                if !str_eq(oa.key_str(i), ob.key_str(i)) { return false; }
+                if !writ_equal_d(oa.val_at(i), ob.val_at(i), depth + 1i64, path) { return false; }
+                i = i + 1i64;
             }
             return true;
         }

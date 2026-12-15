@@ -62,7 +62,7 @@ pub fn http_send(host_ip: u32, port: u16, req: &Request) -> Result<Response, Htt
     let mut off: i64 = 0;
     while off < blen {
         let p: *const u8 = vec_at_const_u8(&buf, off);
-        let nw: i64 = (&s).async_send(p, blen - off);
+        let nw: i64 = unsafe { (&s).async_send(p, blen - off) };
         if nw <= 0 { s.close(); return Result::Err(HttpError::Io); }
         off = off + nw;
     }
@@ -70,7 +70,7 @@ pub fn http_send(host_ip: u32, port: u16, req: &Request) -> Result<Response, Htt
     let mut rx: Vec<u8> = Vec::<u8>::new();
     let mut chunk: [u8; 4096] = [0 as u8; 4096];
     loop {
-        let n: i64 = (&s).async_recv(&mut chunk[0], 4096 as i64);
+        let n: i64 = unsafe { (&s).async_recv(&mut chunk[0], 4096 as i64) };
         if n < 0 { s.close(); return Result::Err(HttpError::Io); }
         if n == 0 { break; }
         let mut k: i64 = 0;
@@ -80,7 +80,7 @@ pub fn http_send(host_ip: u32, port: u16, req: &Request) -> Result<Response, Htt
 
     let rx_ptr: *const u8 = vec_at_const_u8(&rx, 0 as i64);
     let rx_len: i64 = vec_len_u8(&rx);
-    return parse_response_buf(rx_ptr, rx_len);
+    return unsafe { parse_response_buf(rx_ptr, rx_len) };
 }
 
 /// Issues a GET for `path` against `host_ip:port`, building a minimal `Request`
@@ -126,7 +126,7 @@ pub fn http_get(url_str: &str) -> Result<Response, HttpError> {
         while k < np {
             let b: u8 = vec_get_u8(&tmp, k);
             let one: [u8; 1] = [b];
-            host_hdr.push_bytes(&one[0] as *const u8, 1);
+            unsafe { host_hdr.push_bytes(&one[0] as *const u8, 1) };
             k = k + 1;
         }
     }

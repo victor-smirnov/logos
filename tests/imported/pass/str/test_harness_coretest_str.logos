@@ -146,16 +146,16 @@ fn test_str_eq() {
 fn test_pattern() {
     let s: &str = "hello, world";
     // str pattern.
-    assert!(str_find_pat::<&str>(s, "world") == 7i64);
-    assert!(str_find_pat::<&str>(s, "xyz") == -1i64);
-    assert!(str_contains_pat::<&str>(s, "lo"));
-    assert!(str_starts_with_pat::<&str>(s, "hello"));
-    assert!(!str_starts_with_pat::<&str>(s, "world"));
-    // u8 pattern.
-    assert!(str_find_pat::<u8>(s, 44u8) == 5i64);     // ','
-    assert!(str_find_pat::<u8>(s, 122u8) == -1i64);   // 'z'
-    assert!(str_contains_pat::<u8>(s, 32u8));         // ' '
-    assert!(str_starts_with_pat::<u8>(s, 104u8));     // 'h'
+    assert!(s.find("world") == Some(7));
+    assert!(s.find("xyz") == None);
+    assert!(s.contains("lo"));
+    assert!(s.starts_with("hello"));
+    assert!(!s.starts_with("world"));
+    // char pattern.
+    assert!(s.find(',') == Some(5));
+    assert!(s.find('z') == None);
+    assert!(s.contains(' '));
+    assert!(s.starts_with('h'));
     // Empty needle matches at start.
-    assert!(str_find_pat::<&str>(s, "") == 0i64);
+    assert!(s.find("") == Some(0));
 }

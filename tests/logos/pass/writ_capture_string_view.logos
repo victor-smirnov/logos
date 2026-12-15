@@ -25,7 +25,7 @@ use logos.lang.rc;
 use logos.std.fmt;
 fn main() -> i32 { unsafe {
     let s: &str = "hello";
-    let sv: StringView = StringView { ptr: s.as_ptr(), len: 5u64 };
+    let sv: StringView = StringView::from_raw(s.as_ptr(), 5u64);
     let doc: Rc<Writ> = @{"s": $sv};
     let h: &Writ = doc.deref();
     let root: WAny = h.root();

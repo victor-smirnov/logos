@@ -88,7 +88,7 @@ pub fn table_meta(ms: &MemorySnapshot, ctr_id: u64) -> Result<TableMetaRef, Tabl
 /// Writes the schema; the container's instance is emptied by the write.
 fn table_meta_write(ms: &MemorySnapshot, ctr_id: u64, t: &TableMetadata) -> Result<(), TableError> {
     let b: Vec<u8> = t.blob()?;
-    match ctr_meta_set(ms, ctr_id, ((b.as_ptr() as i64) + 8i64) as *const u8) {
+    match unsafe { ctr_meta_set(ms, ctr_id, ((b.as_ptr() as i64) + 8i64) as *const u8) } {
         Result::Ok(_) => { return Result::Ok(()); }
         Result::Err(e) => { return Result::Err(put_err(e)); }
     }

@@ -28,11 +28,11 @@ use logos.std.io;
 #[metaprog_handler("derive_show")]
 fn derive_show_struct_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
 
     let item: WAny = view.node_at(target_offset);
     let name: SView = view.ast_node_name(item);
-    if name.len == 0 { return; }
+    if name.len() == 0 { return; }
 
     let nf: u64 = view.ast_struct_field_count(item);
     if nf == 0 { return; }
@@ -55,8 +55,8 @@ fn derive_show_struct_hook(target_offset: u32) -> () {
             }
             let tp: SView = view.ast_type_param_name(item, k);
             unsafe {
-                tys.push_bytes(tp.ptr, tp.len as usize);
-                bounds.push_bytes(tp.ptr, tp.len as usize);
+                tys.push_bytes(tp.ptr(), tp.len() as usize);
+                bounds.push_bytes(tp.ptr(), tp.len() as usize);
             }
             bounds.push_str(": Debug");
             k = k + 1;
@@ -98,11 +98,11 @@ fn derive_show_struct_hook(target_offset: u32) -> () {
 #[metaprog_handler("derive_show_enum")]
 fn derive_show_enum_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
 
     let item: WAny = view.node_at(target_offset);
     let name: SView = view.ast_node_name(item);
-    if name.len == 0 { return; }
+    if name.len() == 0 { return; }
 
     let nv: u64 = view.ast_enum_variant_count(item);
     if nv == 0 { return; }
@@ -156,11 +156,11 @@ fn derive_show_enum_hook(target_offset: u32) -> () {
 #[metaprog_handler("derive_arity")]
 fn derive_arity_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
 
     let item: WAny = view.node_at(target_offset);
     let name: SView = view.ast_node_name(item);
-    if name.len == 0 { return; }
+    if name.len() == 0 { return; }
 
     let mut n: u64 = view.ast_struct_field_count(item);
     if n == 0 { n = view.ast_enum_variant_count(item); }

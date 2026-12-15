@@ -24,9 +24,9 @@ fn main() -> i32 { unsafe {
     let b: WritStatic = Foo::SHAPE;
     let c: WritStatic = Bar::SHAPE;
 
-    if a.ptr != b.ptr { return 11; }
+    if a.as_ptr() != b.as_ptr() { return 11; }
     if a.size() != b.size() { return 12; }
-    if a.ptr == c.ptr { return 13; }
+    if a.as_ptr() == c.as_ptr() { return 13; }
     if a.size() == 0u64 { return 14; }
     if c.size() == 0u64 { return 15; }
     return 0;

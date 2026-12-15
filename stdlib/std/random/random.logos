@@ -16,7 +16,7 @@ extern fn getrandom(buf: *mut u8, buflen: i64, flags: u32) -> i64;
 
 /// Fills `buf` with `len` cryptographic-quality random bytes from the OS.
 /// Returns the number of bytes written (`len` on success) or -1 on error.
-pub fn os_random(buf: *mut u8, len: i64) -> i64 {
+pub unsafe fn os_random(buf: *mut u8, len: i64) -> i64 {
     unsafe { return getrandom(buf, len, 0 as u32); }
 }
 

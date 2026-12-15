@@ -103,8 +103,8 @@ fn run_all() -> i32 {
         let m: &MemorySnapshot = ms_of(&s1);
         { let mut h = create_ctr::<typeof(Ledger)>(&s1, 1u64).unwrap(); h.insert(1u64, 1u64).unwrap(); }
         { let mut h = create_ctr::<typeof(Ledger)>(&s1, 2u64).unwrap(); h.insert(2u64, 2u64).unwrap(); }
-        ctr_meta_set(m, 1u64, doc_ptr(&three)).unwrap();
-        ctr_meta_set(m, 2u64, doc_ptr(&five)).unwrap();
+        (unsafe { ctr_meta_set(m, 1u64, doc_ptr(&three)) }).unwrap();
+        (unsafe { ctr_meta_set(m, 2u64, doc_ptr(&five)) }).unwrap();
         // one instance per container; the document read once
         if !Rc::ptr_eq(&m.ctr_instance(1u64), &m.ctr_instance(1u64)) { return 10i32; }
         if Rc::ptr_eq(&m.ctr_instance(1u64), &m.ctr_instance(2u64)) { return 11i32; }
@@ -119,7 +119,7 @@ fn run_all() -> i32 {
         if derived_cols(m, 2u64) != -1i64 { return 15i32; }
         if Rc::strong_count(&probe) != 2 { return 16i32; }
         // a metadata write empties the instance
-        ctr_meta_set(m, 1u64, doc_ptr(&seven)).unwrap();
+        (unsafe { ctr_meta_set(m, 1u64, doc_ptr(&seven)) }).unwrap();
         let c: CtrMetaRef = ctr_meta_cached(m, 1u64);
         if c.same(&a) || cols_of(&c) != 7i64 { return 20i32; }
         if derived_cols(m, 1u64) != -1i64 { return 21i32; }
@@ -127,10 +127,10 @@ fn run_all() -> i32 {
         if cols_of(&a) != 3i64 { return 23i32; }      // a reader's copy outlives the reset
         // a document past the root block (a nested container) resets it too
         let big: Vec<u8> = table_named(600i64, 2000i64);
-        ctr_meta_set(m, 1u64, doc_ptr(&big)).unwrap();
+        (unsafe { ctr_meta_set(m, 1u64, doc_ptr(&big)) }).unwrap();
         let g: CtrMetaRef = ctr_meta_cached(m, 1u64);
         if g.doc().mode() == 1u32 || cols_of(&g) != 600i64 { return 24i32; }
-        ctr_meta_set(m, 1u64, doc_ptr(&seven)).unwrap();
+        (unsafe { ctr_meta_set(m, 1u64, doc_ptr(&seven)) }).unwrap();
         let c: CtrMetaRef = ctr_meta_cached(m, 1u64);
         if c.same(&g) || cols_of(&c) != 7i64 { return 25i32; }
         // removal drops the instance; a new registration starts empty
@@ -155,7 +155,7 @@ fn run_all() -> i32 {
         if derived_cols(m2, 1u64) != -1i64 { return 41i32; }
         let f: CtrMetaRef = ctr_meta_cached(m2, 1u64);
         if f.same(&c) || cols_of(&f) != 7i64 { return 42i32; }
-        ctr_meta_set(m2, 1u64, doc_ptr(&three)).unwrap();
+        (unsafe { ctr_meta_set(m2, 1u64, doc_ptr(&three)) }).unwrap();
         if cols_of(&ctr_meta_cached(m2, 1u64)) != 3i64 { return 43i32; }
         if !ctr_meta_cached(m, 1u64).same(&c) || derived_cols(m, 1u64) != 7i64 { return 44i32; }
         if Rc::strong_count(&probe) != 2 { return 45i32; }

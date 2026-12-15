@@ -110,8 +110,8 @@ Source roots:
 
 | File | Logos | Status | Coretest | Notes |
 |---|---|---|---|---|
-| `once.rs` | `lang/cell/cell.logos` | ⚠️ partial | — | `OnceCell<T>` ported via free-fn `once_cell_new::<T>()` (T: Default workaround for lack of MaybeUninit-in-lang). Surface: `is_set`/`get`/`get_ptr`/`set`/`get_or_init`/`into_inner`. `wait`/blocking variants live in `std::sync::OnceLock`, not core. |
-| `lazy.rs` | `lang/cell/cell.logos` | ⚠️ partial | — | `LazyCell<T>` ported via free-fn `lazy_cell_new::<T>(init: fn() -> T)` (Default bound inherited from OnceCell). Surface: `force`. `into_inner` deferred (needs Result<T, fn()->T> returning the unconsumed closure on empty). Closure type is plain `fn`, not Fn-family — captures wait on priority #1. |
+| `once.rs` | `lang/cell/cell.logos` | ✅ | — | `OnceCell<T>` is Rust's `UnsafeCell<Option<T>>`: `new`/`get`/`get_mut`/`set`/`get_or_init`/`into_inner`/`take`, `Default`, `Clone`, `Debug` (in `mem/core/fmt`). `wait`/blocking variants live in `std::sync::OnceLock`, not core. |
+| `lazy.rs` | `lang/cell/cell.logos` | ✅ | — | `LazyCell<T, F = fn() -> T>` is Rust's `Uninit(F) \| Init(T) \| Poisoned`: `new(f)` with any `F: FnOnce() -> T` (closures included), `force`/`get`/`into_inner` as associated fns, `Deref`, `Default`, `Debug`. |
 
 (`UnsafeCell` lives in parent `cell.rs` → `lang/cell/cell.logos`, see above.)
 

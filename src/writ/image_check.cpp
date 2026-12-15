@@ -130,6 +130,33 @@ bool Ctx::object(size_t obj, int depth) {
         }
         return true;
     }
+    if (code == c::ORDMAP) {   // {count, cap, data, flags}: entries [0, count) all live, keys strings
+        if (!body(32)) return false;
+        const int64_t n = i64(obj), cap = i64(obj + 8);
+        if (n < 0 || cap < 0 || n > cap) return fail("size past capacity");
+        if (uint64_t(cap) > size / 16) return fail("buffer out of bounds");
+        const uint64_t fl = u64(obj + 24);
+        if (fl & ~uint64_t(1)) return fail("unknown ordered map flags");
+        size_t d; if (!buffer(obj + 16, uint64_t(cap) * 16, &d)) return false;
+        std::string_view prev;
+        for (int64_t i = 0; i < n; ++i) {
+            const size_t ks = d + size_t(i) * 16;
+            const uint64_t kw = u64(ks);
+            if (kw == 0 || (kw & 1)) return fail("map key not a string");
+            const size_t kt = target(ks, static_cast<int64_t>(kw));
+            if (kt == SIZE_MAX || kt < 9 || base[kt - 1] != c::STRING) return fail("map key not a string");
+            if (!object(kt, depth + 1)) return false;
+            const uint8_t first = base[kt];
+            size_t vl = 1; uint64_t len = first;
+            if (first >= 249) { vl = 1 + size_t(first - 248); len = 0; for (size_t j = 1; j < vl; ++j) len |= uint64_t(base[kt + j]) << ((j - 1) * 8); }
+            const std::string_view k(reinterpret_cast<const char*>(base + kt + vl), len);
+            if ((fl & 1) && i && (prev.size() > k.size() || (prev.size() == k.size() && prev >= k)))
+                return fail("ordered map keys not in jsonb order");
+            prev = k;
+            if (!child(ks + 8, depth, "." + std::string(k))) return false;
+        }
+        return true;
+    }
     if (code == c::TINYMAP) {
         if (!body(24)) return false;
         const uint64_t h = u64(obj);
@@ -199,8 +226,17 @@ bool Ctx::object(size_t obj, int depth) {
         return true;
     }
     if (const UserDatatype* dt = find_user_datatype(code)) {   // registered (ADR 0062 R11g)
-        if (!body(dt->size)) return false;
-        const char* why = dt->check ? dt->check(base + obj) : nullptr;
+        uint32_t len = dt->size;
+        size_t at = obj;
+        if (dt->size == 0) {   // { len, 0 } then the bytes: bounded before `check` reads them
+            if (!body(USER_VALUE_HEADER)) return false;
+            uint32_t zero;
+            std::memcpy(&len, base + obj, 4); std::memcpy(&zero, base + obj + 4, 4);
+            if (zero != 0 || len > USER_VALUE_MAX) return fail("user value header");
+            at = obj + USER_VALUE_HEADER;
+        }
+        if (!in(at, len)) return fail("body out of bounds");
+        const char* why = dt->check ? dt->check(base + at, len) : nullptr;
         return why ? fail(why) : true;
     }
     if (code >= 129) {                                         // a user datatype: the hook, or opaque

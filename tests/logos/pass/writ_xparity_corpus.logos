@@ -13,6 +13,10 @@
 // known difference). After the values, `<id>\tREFUSE\t<text>\t<pos>\t<msg>` lines
 // (ADR 0062 R4b): a malformed text, the byte where `writ_parse` refuses it and why;
 // Writ/C++ text_parse must refuse it at the same byte for the same reason. Then
+// `<id>\tPARSE\t<source hex>\t<pos>\t<result>`: a text given by its bytes (it may
+// hold tabs and newlines), here texts with comments; `-` and its stringify when
+// `writ_parse` accepts it, else the byte and the reason; Writ/C++ text_parse must
+// agree. Then
 // `<id>\tTYPEDOC\t<facts>` (R5): a corpus type document's facts through TypeDoc,
 // which Writ/C++ TypeDoc must read the same from the value's image. Then
 // `<a>\tSCHEMAEVO\t<b>\t<compat>\t<evolves>` (ADR 0065 W6): schema_compat and schema_evolves of two
@@ -36,6 +40,7 @@ use logos.lang.writ.decimal;
 use logos.lang.writ.parameter;
 use logos.lang.writ.typed_value;
 use logos.lang.writ.row;
+use logos.lang.writ.ordmap;
 use logos.lang.writ.allocator;
 use logos.lang.writ.type_doc;
 use logos.lang.writ.objdata;      // wimage_write, wimage_root
@@ -387,6 +392,19 @@ fn main() -> i32 { unsafe {
     let xa: &mut WArray<WAny> = h.array(2i64);
     xa.push(WAny::external_ref(0u32, 0u32)); xa.push(WAny::external_ref(1u32, 2u32));
     emit(c, "ext_ref_in_array", WAny::from(&*xa));
+    // Ordered maps (tc 103, WOrdMap): stored order is the value — text, bytes, hash and
+    // equality follow it; `pg` keeps jsonb's key order (length, then bytes).
+    emit(c, "ord_given", parse(h, "<Ordered> {\"b\": 1, \"a\": [2, 3], \"c\": null}"));
+    emit(c, "ord_swapped", parse(h, "<Ordered> {\"a\": [2, 3], \"b\": 1, \"c\": null}"));
+    let og: &mut WOrdMap = h.ordmap(2i64, false);
+    og.set("b", 1i64); og.set("a", parse(h, "[2, 3]")); og.set("c", WAny::null());
+    emit(c, "ord_given_again", WAny::from(&*og));
+    emit(c, "ord_pg", parse(h, "<Ordered pg> {\"bb\": 1, \"a\": 2, \"bb\": 3, \"c\": {\"x\": 1}}"));
+    let op: &mut WOrdMap = h.ordmap(1i64, true);
+    op.set("c", parse(h, "{\"x\": 1}")); op.set("bb", 3i64); op.set("a", 2i64);
+    emit(c, "ord_pg_again", WAny::from(&*op));
+    emit(c, "ord_empty", parse(h, "<Ordered> {}"));
+    emit(c, "ord_nested", parse(h, "<Ordered> {\"z\": <Ordered pg> {\"\": true, \"y\": \"s\"}, \"m\": {\"k\": 1}}"));
     print_all(c);
     print_mutations(c);
     print_edges(h);
@@ -438,10 +456,37 @@ fn main() -> i32 { unsafe {
     refuse(h, "extref_obj_wide", "<ExtRef> [0, 4294967296]");
     refuse(h, "extref_one_id", "<ExtRef> [1]");
     refuse(h, "extref_no_bracket", "<ExtRef> 1");
+    refuse(h, "ordered_key_twice", "<Ordered> {\"a\": 1, \"b\": 2, \"a\": 3}");
+    refuse(h, "ordered_no_brace", "<Ordered> [1]");
+    refuse(h, "ordered_bad_mode", "<Ordered jsonb> {}");
     let mut deep: String = String::new();
     let mut i: i64 = 0i64;
     while i < 600i64 { deep.push_str("["); i = i + 1i64; }
     refuse(h, "nest_600", deep.as_str());
+
+    // Comments (writ.peg %skip): `// ..` to the end of the line, `/* .. */`, wherever
+    // whitespace may stand; none inside a string.
+    parses(h, "cm_line_in_map", "{ // c\n a: 1 }");
+    parses(h, "cm_around_colon", "{\"a\" /* k */ : /* v */ 1, b // k\n : // v\n 2}");
+    parses(h, "cm_in_array", "[1, /* x */ 2 // y\n, 3 /* z */]");
+    parses(h, "cm_before_after", "/* head */ // line\n[1] // tail");
+    parses(h, "cm_block_lines", "[1, /* a\n b * / c / * d */ 2]");
+    parses(h, "cm_no_space", "[null/**/,true//x\n,1/**/,\"s\"/**/]");
+    parses(h, "cm_in_string", "{u: \"http://x/*y*/\"} // z");
+    parses(h, "cm_typed", "<I32> [1, // c\n 2] /* t */");
+    parses(h, "cm_tiny", "<Tiny> { /* k */ 0 /* : */ : 1 }");
+    parses(h, "cm_tmap", "<I64, AnyVal> { 1: /* v */ \"a\" }");
+    parses(h, "cm_param", "$p /* n */ = // v\n 1");
+    parses(h, "cm_tvalue", "@I64 /* c */ = 42");
+    parses(h, "cm_crlf", "[1, // c\r\n 2]");
+    parses(h, "cm_only", "// nothing");
+    parses(h, "cm_empty_block", "/**/");
+    parses(h, "cm_unclosed", "[1, /* x");
+    parses(h, "cm_unclosed_after", "1 /* x */ /* y");
+    parses(h, "cm_unclosed_star", "[1] /*/");
+    parses(h, "cm_slash_alone", "[1 / 2]");
+    parses(h, "cm_slash_end", "1 /");
+    parses(h, "cm_nested", "[1 /* a /* b */ c */]");
     return 0;
 } }
 
@@ -522,6 +567,16 @@ fn schemaevo(ida: &str, a: TypeDoc, idb: &str, b: TypeDoc) {
     let c: String = reasons(schema_compat(a, b));
     let e: String = reasons(schema_evolves(a, b));
     println!("{}\tSCHEMAEVO\t{}\t{}\t{}", ida, idb, c.as_str(), e.as_str());
+}
+
+fn parses(h: &Writ, id: &str, text: &str) {
+    let mut b: Vec<u8> = Vec::<u8>::new();
+    let mut i: i64 = 0i64;
+    while i < text.len() as i64 { b.push(str_byte_at(text, i)); i = i + 1i64; }
+    match writ_parse(h, text) {
+        Result::Ok(v) => { println!("{}\tPARSE\t{}\t-\t{}", id, hex(&b), stringify(v)); }
+        Result::Err(e) => { println!("{}\tPARSE\t{}\t{}\t{}", id, hex(&b), e.pos as i64, e.msg); }
+    }
 }
 
 fn refuse(h: &Writ, id: &str, text: &str) {

@@ -84,7 +84,7 @@ impl PkdAllocatable {
 
     /// Points the back-reference at `alc` (self must live INSIDE alc's block,
     /// above it in memory — the offset is positive by construction).
-    pub fn set_allocator_offset(self: &mut PkdAllocatable, alc: *const PkdAlloc) {
+    pub unsafe fn set_allocator_offset(self: &mut PkdAllocatable, alc: *const PkdAlloc) {
         let sp: *mut PkdAllocatable = self;
         unsafe {
             sp.alc_off = (sp as *const u8).byte_offset_from(alc as *const u8) as u32;
@@ -125,7 +125,7 @@ pub struct PkdAlloc {
 /// The `[u8]` tail spans everything after the header: layout + bitmap +
 /// element payloads = block_size − my_size().
 impl SelfDescribing for PkdAlloc {
-    fn dst_len(self: *const PkdAlloc) -> i64 {
+    unsafe fn dst_len(self: *const PkdAlloc) -> i64 {
         return unsafe { ((*self).block_size - my_size()) as i64 };
     }
 }

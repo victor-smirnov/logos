@@ -13,6 +13,7 @@ package logos.mem.writ.hashing;
 use logos.lang.writ.anyval;     // WAny, w_type_code
 use logos.lang.writ.array;      // WArray<WAny>
 use logos.lang.writ.wmap;       // WMap<WString, WAny>, WMap<Wu6, WAny>
+use logos.lang.writ.ordmap;     // WOrdMap
 use logos.lang.writ.wstring;    // WString
 use logos.lang.str;
 use logos.lang.arith;          // wrapping_mul (FNV intentionally wraps)
@@ -85,6 +86,19 @@ fn writ_hash_d(v: WAny, depth: i64) -> u64 {
             while i < n {
                 h = fnv_mix_u64(h, writ_hash_d(a.get(i), depth + 1i64));
                 i = i + 1;
+            }
+            return h;
+        }
+    }
+    if v.is_ordmap() {   // order-sensitive, as its equality
+        unsafe {
+            let m: &WOrdMap = &*(v.resolve() as *const WOrdMap);
+            let mut h: u64 = fnv_mix_u64(fnv_init(), 8u64);
+            h = fnv_mix_u64(h, m.len() as u64);
+            let mut i: i64 = 0i64;
+            while i < m.len() {
+                h = fnv_mix_u64(fnv_mix_u64(h, writ_hash(m.key_at(i))), writ_hash_d(m.val_at(i), depth + 1i64));
+                i = i + 1i64;
             }
             return h;
         }

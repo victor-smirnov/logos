@@ -1,0 +1,46 @@
+// A const whose initializer runs code is frozen as its bytes (A2); a pointer INSIDE an enum freezes too
+// (squeue const_value_relocation_refused, narrowed): the admission takes an enum when every
+// variant's payload freezes, and the frozen value's own variant is read from its bytes by the layout law's
+// shape — tagged (the 4-byte disc word, payload at align_up(4, align)), primitive repr (`#[repr(u8)]`: the
+// tag, each variant `{ tag, fields }`), niche (`Option<Vec<i64>>`: the null word) — and only that variant's
+// pointer words are judged (a dangling `Vec::new()` pointer freezes, as rustc's const keeps it). Nested
+// enums and arrays of them included. Expected output is rustc 1.98.1's (the fns `const fn`).
+package const_enum_value_frozen;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+enum E { A(Vec<i64>), B(i64), C }
+#[repr(u8)]
+enum R { X(i64, Vec<i64>) = 3, Y(u8) = 9 }
+fn none() -> Option<Vec<i64>> { return Option::None; }
+fn some() -> Option<Vec<i64>> { return Option::Some(Vec::new()); }
+fn ea() -> E { return E::A(Vec::new()); }
+fn eb() -> E { return E::B(-5); }
+fn ec() -> E { return E::C; }
+fn rx() -> R { return R::X(4, Vec::new()); }
+fn ry() -> R { return R::Y(2); }
+fn nn() -> Option<Option<Vec<i64>>> { return Option::Some(Option::None); }
+fn ok() -> Result<Vec<i64>, i64> { return Result::Ok(Vec::new()); }
+fn er() -> Result<Vec<i64>, i64> { return Result::Err(12); }
+fn arr() -> [Option<Vec<i64>>; 3] { return [Option::None, Option::Some(Vec::new()), Option::None]; }
+const O: Option<Vec<i64>> = none();
+const P: Option<Vec<i64>> = some();
+const EA: E = ea();
+const EB: E = eb();
+const EC: E = ec();
+const RX: R = rx();
+const RY: R = ry();
+const NN: Option<Option<Vec<i64>>> = nn();
+const OK: Result<Vec<i64>, i64> = ok();
+const ER: Result<Vec<i64>, i64> = er();
+const AR: [Option<Vec<i64>>; 3] = arr();
+fn de(e: E) -> i64 { match e { E::A(v) => 100 + v.len() as i64, E::B(x) => x, E::C => 7 } }
+fn dr(r: R) -> i64 { match r { R::X(a, v) => a + v.len() as i64, R::Y(b) => b as i64 } }
+fn main() -> i32 {
+    println!("{} {}", O.is_none(), P.unwrap().len());
+    println!("{} {} {}", de(EA), de(EB), de(EC));
+    println!("{} {}", dr(RX), dr(RY));
+    println!("{} {} {}", NN.unwrap().is_none(), OK.unwrap().len(), ER.unwrap_err());
+    let a = AR;
+    println!("{} {} {}", a[0].is_none(), a[1].is_some(), a[2].is_none());
+    return 5;
+}

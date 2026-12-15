@@ -138,13 +138,13 @@ fn check_keys(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32
         }
         let k: BtflKey = key_of(id);
         let sk: BtflSeek = btfl_seek_k::<2, CowProfile>(snap, t, &k);
-        if !sk.found {
+        if !sk.found() {
             return 4i32;
         }
-        if sk.rank != rank {
+        if sk.rank() != rank {
             return 5i32;
         }
-        let lk: BtflKey = btfl_leaf_key_k::<CowProfile>(sk.leaf, sk.kidx);
+        let lk: BtflKey = unsafe { btfl_leaf_key_k::<CowProfile>(sk.leaf(), sk.kidx()) };
         if bytes_cmp(btfl_key_slice(&lk), kb.as_slice()) != 0i32 {
             return 6i32;
         }
@@ -168,7 +168,7 @@ fn check_keys(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32
     return 0i32;
 }
 
-fn drive(snap: &mut MemorySnapshot, t: &mut Btfl<2, CowProfile>, md: &mut Model, lcg: &mut Lcg,
+fn drive(snap: &MemorySnapshot, t: &mut Btfl<2, CowProfile>, md: &mut Model, lcg: &mut Lcg,
          steps: i64, span: u64) -> i32 {
     let mut i: i64 = 0i64;
     while i < steps {
@@ -229,7 +229,7 @@ fn drive(snap: &mut MemorySnapshot, t: &mut Btfl<2, CowProfile>, md: &mut Model,
     return 0i32;
 }
 
-fn run(snap: &mut MemorySnapshot, leaf: u32, branch: u32, seed: u64, steps: i64, span: u64, tag: &str) -> i32 {
+fn run(snap: &MemorySnapshot, leaf: u32, branch: u32, seed: u64, steps: i64, span: u64, tag: &str) -> i32 {
     let mut codes: Vec<u64> = Vec::<u64>::new();
     codes.push(BTFL_KIND_FSE64);
     let mut t: Btfl<2, CowProfile> = btfl_create_keyed::<2, CowProfile>(snap, leaf, branch, BTFL_KIND_VLE, &codes);
@@ -245,7 +245,7 @@ fn run(snap: &mut MemorySnapshot, leaf: u32, branch: u32, seed: u64, steps: i64,
     // a branch holds two children or more, a leaf an entry or more: the height
     // is logarithmic in the entries (a one-child chain is not)
     let ents: u64 = btfl_count::<2, CowProfile>(&t, 0u64) + btfl_count::<2, CowProfile>(&t, 1u64);
-    if t.level > 0u32 && (1u64 << ((t.level - 1u32) as u64)) > ents {
+    if t.level() > 0u32 && (1u64 << ((t.level() - 1u32) as u64)) > ents {
         return 2i32;
     }
     let mut msg: String = String::new();
@@ -255,17 +255,17 @@ fn run(snap: &mut MemorySnapshot, leaf: u32, branch: u32, seed: u64, steps: i64,
     msg.push_str(" values ");
     msg.push_u64(btfl_count::<2, CowProfile>(&t, 1u64));
     msg.push_str(" level ");
-    msg.push_u64(t.level as u64);
+    msg.push_u64(t.level() as u64);
     println_string(&msg);
     btfl_drop::<2, CowProfile>(snap, &t);
     return 0i32;
 }
 
 fn main() -> i32 {
-    let mut snap: MemorySnapshot = MemorySnapshot::with_id(91u64);
-    let mut code: i32 = run(&mut snap, 2048u32, 1280u32, 0x5e2bu64, 400i64, 300u64, "small");
+    let snap: MemorySnapshot = MemorySnapshot::with_id(91u64);
+    let mut code: i32 = run(&snap, 2048u32, 1280u32, 0x5e2bu64, 400i64, 300u64, "small");
     if code == 0i32 {
-        code = run(&mut snap, 4096u32, 2048u32, 0x77a1u64, 600i64, 2000u64, "wide");
+        code = run(&snap, 4096u32, 2048u32, 0x77a1u64, 600i64, 2000u64, "wide");
     }
     if code == 0i32 {
         return 0i32;

@@ -6,6 +6,7 @@
 #include <logos/writ/arena_string.hpp>
 #include <logos/writ/object_array.hpp>
 #include <logos/writ/object_map.hpp>
+#include <logos/writ/ordered_map.hpp>
 #include <logos/writ/tiny_object_map.hpp>
 #include <logos/writ/typed_array.hpp>
 #include <logos/writ/map.hpp>
@@ -176,6 +177,17 @@ void str_obj(const uint8_t* obj, std::string& out) {
         }
         out += '}'; break;
     }
+    case tc::ORDMAP: {   // in stored order: the order is the value
+        auto* m = reinterpret_cast<const OrderedMap*>(obj);
+        out += m->sorted_pg() ? "<Ordered pg> {" : "<Ordered> {";
+        bool first = true;
+        m->for_each([&](std::string_view k, AnyVal v) {
+            if (!first) out += ", ";
+            first = false;
+            quote(k, out); out += ": "; str_av(v, out);
+        });
+        out += '}'; break;
+    }
     case tc::TINYMAP: {
         auto* t = reinterpret_cast<const TinyObjectMap*>(obj);
         out += "<Tiny";
@@ -255,7 +267,8 @@ void str_obj(const uint8_t* obj, std::string& out) {
         if (const UserDatatype* dt = find_user_datatype(tag)) {
             out += '@'; out += dt->name; out += " = ";
             std::string text;
-            dt->to_text(obj, text);
+            const UserValue uv = user_value_of(*dt, obj);
+            dt->to_text(uv.data, uv.len, text);
             quote(text, out);
         }
         else refuse(tag, out);

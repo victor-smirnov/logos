@@ -47,6 +47,9 @@
 # Box<str, A> / Box<[T], A> Clone (squeue boxed_str_clone_from_impls_refused): `impl<T: Clone, A: Allocator + Clone>
 # Clone for Box<[T], A>` and `impl<A: Allocator + Clone> Clone for Box<str, A>`. 46 R4 rows CLOSED (AGREE): clone / clonea at
 # `slice` 18, `bbslice` 21, `str` 6, and `bbslice_default` 1 (`impl<T> Default for Box<[T]>`). No row changed. Now: R4 1652; refuse: none.
+#, measured on logosc 0.194.0-preview+deem-g39f7e497: 48 R4 rows CLOSED (AGREE), `sdyn` / `sslice` x `poke` /
+# `usert` (12 each). Closed by main between ed9603dd4 (last green run) and 932746e20 (ADR 0055 R5b/R5c era);
+# the gate went red there with nobody running logos_32. No row changed. Now: R4 1604; refuse: none.
 bump_arr_default_conc MASKED R4
 bump_arr_display_conc MASKED R4
 bump_arr_display_gfn MASKED R4
@@ -248,18 +251,12 @@ bump_sdyn_nnrt_gst REFUSES R4
 bump_sdyn_ord_conc MASKED R4
 bump_sdyn_ord_gfn MASKED R4
 bump_sdyn_ord_gst MASKED R4
-bump_sdyn_poke_conc REFUSES R4
-bump_sdyn_poke_gfn REFUSES R4
-bump_sdyn_poke_gst REFUSES R4
 bump_sdyn_rawrt_conc REFUSES R4
 bump_sdyn_rawrt_gfn REFUSES R4
 bump_sdyn_rawrt_gst REFUSES R4
 bump_sdyn_send_conc MASKED R4
 bump_sdyn_send_gfn MASKED R4
 bump_sdyn_send_gst MASKED R4
-bump_sdyn_usert_conc REFUSES R4
-bump_sdyn_usert_gfn REFUSES R4
-bump_sdyn_usert_gst REFUSES R4
 bump_sized_clone_conc MASKED R4
 bump_sized_clone_gfn MASKED R4
 bump_sized_clone_gst MASKED R4
@@ -385,15 +382,9 @@ bump_sslice_nnrt_gst REFUSES R4
 bump_sslice_ord_conc MASKED R4
 bump_sslice_ord_gfn MASKED R4
 bump_sslice_ord_gst MASKED R4
-bump_sslice_poke_conc REFUSES R4
-bump_sslice_poke_gfn REFUSES R4
-bump_sslice_poke_gst REFUSES R4
 bump_sslice_rawrt_conc REFUSES R4
 bump_sslice_rawrt_gfn REFUSES R4
 bump_sslice_rawrt_gst REFUSES R4
-bump_sslice_usert_conc REFUSES R4
-bump_sslice_usert_gfn REFUSES R4
-bump_sslice_usert_gst REFUSES R4
 bump_zst_clone_conc MASKED R4
 bump_zst_clone_gfn MASKED R4
 bump_zst_clone_gst MASKED R4
@@ -721,18 +712,12 @@ glob_sdyn_nnrt_gst REFUSES R4
 glob_sdyn_ord_conc MASKED R4
 glob_sdyn_ord_gfn MASKED R4
 glob_sdyn_ord_gst MASKED R4
-glob_sdyn_poke_conc REFUSES R4
-glob_sdyn_poke_gfn REFUSES R4
-glob_sdyn_poke_gst REFUSES R4
 glob_sdyn_rawrt_conc REFUSES R4
 glob_sdyn_rawrt_gfn REFUSES R4
 glob_sdyn_rawrt_gst REFUSES R4
 glob_sdyn_send_conc MASKED R4
 glob_sdyn_send_gfn MASKED R4
 glob_sdyn_send_gst MASKED R4
-glob_sdyn_usert_conc REFUSES R4
-glob_sdyn_usert_gfn REFUSES R4
-glob_sdyn_usert_gst REFUSES R4
 glob_sized_clone_conc MASKED R4
 glob_sized_clone_gfn MASKED R4
 glob_sized_clone_gst MASKED R4
@@ -845,15 +830,9 @@ glob_sslice_nnrt_gst REFUSES R4
 glob_sslice_ord_conc MASKED R4
 glob_sslice_ord_gfn MASKED R4
 glob_sslice_ord_gst MASKED R4
-glob_sslice_poke_conc REFUSES R4
-glob_sslice_poke_gfn REFUSES R4
-glob_sslice_poke_gst REFUSES R4
 glob_sslice_rawrt_conc REFUSES R4
 glob_sslice_rawrt_gfn REFUSES R4
 glob_sslice_rawrt_gst REFUSES R4
-glob_sslice_usert_conc REFUSES R4
-glob_sslice_usert_gfn REFUSES R4
-glob_sslice_usert_gst REFUSES R4
 glob_str_default_conc REFUSES R4
 glob_str_getal_conc REFUSES R4
 glob_str_getal_gfn REFUSES R4
@@ -1105,18 +1084,12 @@ own_sdyn_nnrt_gst REFUSES R4
 own_sdyn_ord_conc MASKED R4
 own_sdyn_ord_gfn MASKED R4
 own_sdyn_ord_gst MASKED R4
-own_sdyn_poke_conc REFUSES R4
-own_sdyn_poke_gfn REFUSES R4
-own_sdyn_poke_gst REFUSES R4
 own_sdyn_rawrt_conc REFUSES R4
 own_sdyn_rawrt_gfn REFUSES R4
 own_sdyn_rawrt_gst REFUSES R4
 own_sdyn_send_conc MASKED R4
 own_sdyn_send_gfn MASKED R4
 own_sdyn_send_gst MASKED R4
-own_sdyn_usert_conc REFUSES R4
-own_sdyn_usert_gfn REFUSES R4
-own_sdyn_usert_gst REFUSES R4
 own_sized_clone_conc MASKED R4
 own_sized_clone_gfn MASKED R4
 own_sized_clone_gst MASKED R4
@@ -1251,18 +1224,12 @@ own_sslice_nnrt_gst REFUSES R4
 own_sslice_ord_conc MASKED R4
 own_sslice_ord_gfn MASKED R4
 own_sslice_ord_gst MASKED R4
-own_sslice_poke_conc REFUSES R4
-own_sslice_poke_gfn REFUSES R4
-own_sslice_poke_gst REFUSES R4
 own_sslice_rawrt_conc REFUSES R4
 own_sslice_rawrt_gfn REFUSES R4
 own_sslice_rawrt_gst REFUSES R4
 own_sslice_send_conc MASKED R4
 own_sslice_send_gfn MASKED R4
 own_sslice_send_gst MASKED R4
-own_sslice_usert_conc REFUSES R4
-own_sslice_usert_gfn REFUSES R4
-own_sslice_usert_gst REFUSES R4
 own_zst_clone_conc MASKED R4
 own_zst_clone_gfn MASKED R4
 own_zst_clone_gst MASKED R4
@@ -1510,18 +1477,12 @@ zsta_sdyn_nnrt_gst REFUSES R4
 zsta_sdyn_ord_conc MASKED R4
 zsta_sdyn_ord_gfn MASKED R4
 zsta_sdyn_ord_gst MASKED R4
-zsta_sdyn_poke_conc REFUSES R4
-zsta_sdyn_poke_gfn REFUSES R4
-zsta_sdyn_poke_gst REFUSES R4
 zsta_sdyn_rawrt_conc REFUSES R4
 zsta_sdyn_rawrt_gfn REFUSES R4
 zsta_sdyn_rawrt_gst REFUSES R4
 zsta_sdyn_send_conc MASKED R4
 zsta_sdyn_send_gfn MASKED R4
 zsta_sdyn_send_gst MASKED R4
-zsta_sdyn_usert_conc REFUSES R4
-zsta_sdyn_usert_gfn REFUSES R4
-zsta_sdyn_usert_gst REFUSES R4
 zsta_sized_clone_conc MASKED R4
 zsta_sized_clone_gfn MASKED R4
 zsta_sized_clone_gst MASKED R4
@@ -1653,15 +1614,9 @@ zsta_sslice_nnrt_gst REFUSES R4
 zsta_sslice_ord_conc MASKED R4
 zsta_sslice_ord_gfn MASKED R4
 zsta_sslice_ord_gst MASKED R4
-zsta_sslice_poke_conc REFUSES R4
-zsta_sslice_poke_gfn REFUSES R4
-zsta_sslice_poke_gst REFUSES R4
 zsta_sslice_rawrt_conc REFUSES R4
 zsta_sslice_rawrt_gfn REFUSES R4
 zsta_sslice_rawrt_gst REFUSES R4
-zsta_sslice_usert_conc REFUSES R4
-zsta_sslice_usert_gfn REFUSES R4
-zsta_sslice_usert_gst REFUSES R4
 zsta_zst_clone_conc MASKED R4
 zsta_zst_clone_gfn MASKED R4
 zsta_zst_clone_gst MASKED R4

@@ -6228,16 +6228,16 @@ fn check_fill_and_holder(cols: u32, shape: u32, rows: u64, maxlen: u64,
         h.push_rows(1u64, &vals);
         r = r + 1u64;
     }
-    if h.buf.size() != rows {
+    if h.view().size() != rows {
         return p6_code(1u32, cols);
     }
-    if !vbuf_matches_vmodel(&h.buf, &vm, shape) {
+    if !vbuf_matches_vmodel(&h.view(), &vm, shape) {
         return p6_code(2u32, cols);
     }
-    if !vle_offsets_agree(&h.buf, &vm, shape) {
+    if !vle_offsets_agree(&h.view(), &vm, shape) {
         return p6_code(3u32, cols);
     }
-    if h.buf.check() != 0i32 {
+    if h.view().check() != 0i32 {
         return p6_code(4u32, cols);
     }
 
@@ -6246,7 +6246,7 @@ fn check_fill_and_holder(cols: u32, shape: u32, rows: u64, maxlen: u64,
     // walk takes several fills and the maximality law gets real k < remaining
     // stops to bite on.
     let mut lp: Vec<u64> = p6_zero_payload(&d);
-    let used: Vec<u64> = h.buf.payload_used_all();
+    let used: Vec<u64> = h.view().payload_used_all();
     let mut li: usize = 0;
     while li < lp.length() {
         lp.set(li, used.get(li) / 3u64 + 8u64);
@@ -6266,7 +6266,7 @@ fn check_fill_and_holder(cols: u32, shape: u32, rows: u64, maxlen: u64,
                     return p6_code(5u32, cols);
                 }
             };
-            let k: u64 = pdtbuf_fill_from(&mut dst, &h.buf, consumed,
+            let k: u64 = pdtbuf_fill_from(&mut dst, &h.view(), consumed,
                                           PDT_CAP_KEEP);
             if k == 0u64 {
                 dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));

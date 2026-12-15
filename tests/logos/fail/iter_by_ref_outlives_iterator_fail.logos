@@ -1,0 +1,7 @@
+// `ByRefIter<'a, I, T>` holds the `&'a mut I` it was made from (Rust's `by_ref` is that borrow): returning one built on a
+// local iterator is refused (rustc E0515). Before it carried no lifetime and the wrapper advanced a dead iterator.
+package iter_by_ref_outlives_iterator_fail;
+use logos.lang.iter;
+use logos.lang.range;
+fn mk<'a>() -> ByRefIter<'a, RangeI32, i32> { let mut r = 0i32..5i32; return iter_by_ref::<RangeI32, i32>(&mut r); }
+fn main() -> i32 { let mut b = mk(); return match b.next() { Option::Some(x) => x, Option::None => 9 }; }

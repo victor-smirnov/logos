@@ -23,11 +23,11 @@ use logos.std.io;
 #[metaprog_handler("derive_debug_g")]
 fn derive_debug_g_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
 
     let item: WAny = view.node_at(target_offset);
     let name: SView = view.ast_node_name(item);
-    if name.len == (0 as u64) { return; }
+    if name.len() == (0 as u64) { return; }
 
     let nf: u64 = view.ast_struct_field_count(item);
     let np: u64 = view.ast_type_param_count(item);
@@ -45,21 +45,21 @@ fn derive_debug_g_hook(target_offset: u32) -> () {
         while k < np {
             if k > (0 as u64) { em.buf.push_str(", "); }
             let tp: SView = view.ast_type_param_name(item, k);
-            unsafe { em.buf.push_bytes(tp.ptr, tp.len as usize); }
+            unsafe { em.buf.push_bytes(tp.ptr(), tp.len() as usize); }
             em.buf.push_str(": Debug");
             k = k + (1 as u64);
         }
         em.buf.push_str(">");
     }
     em.buf.push_str(" Debug for ");
-    unsafe { em.buf.push_bytes(name.ptr, name.len as usize); }
+    unsafe { em.buf.push_bytes(name.ptr(), name.len() as usize); }
     if np > (0 as u64) {
         em.buf.push_str("<");
         let mut k: u64 = 0 as u64;
         while k < np {
             if k > (0 as u64) { em.buf.push_str(", "); }
             let tp: SView = view.ast_type_param_name(item, k);
-            unsafe { em.buf.push_bytes(tp.ptr, tp.len as usize); }
+            unsafe { em.buf.push_bytes(tp.ptr(), tp.len() as usize); }
             k = k + (1 as u64);
         }
         em.buf.push_str(">");
@@ -71,7 +71,7 @@ fn derive_debug_g_hook(target_offset: u32) -> () {
     em.buf.push_u8(10 as u8);
 
     em.buf.push_str("        let _ = __f.write_str(\"");
-    unsafe { em.buf.push_bytes(name.ptr, name.len as usize); }
+    unsafe { em.buf.push_bytes(name.ptr(), name.len() as usize); }
     em.buf.push_str(" {\");");
     em.buf.push_u8(10 as u8);
 
@@ -88,12 +88,12 @@ fn derive_debug_g_hook(target_offset: u32) -> () {
         em.buf.push_u8(10 as u8);
 
         em.buf.push_str("        let _ = __f.write_str(\"");
-        unsafe { em.buf.push_bytes(fname.ptr, fname.len as usize); }
+        unsafe { em.buf.push_bytes(fname.ptr(), fname.len() as usize); }
         em.buf.push_str(": \");");
         em.buf.push_u8(10 as u8);
 
         em.buf.push_str("        let _ = fmt_debug(&self.");
-        unsafe { em.buf.push_bytes(fname.ptr, fname.len as usize); }
+        unsafe { em.buf.push_bytes(fname.ptr(), fname.len() as usize); }
         em.buf.push_str(", __f);");
         em.buf.push_u8(10 as u8);
 

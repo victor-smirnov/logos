@@ -1,0 +1,87 @@
+// ADR 0064 I2: a method of an `#[interface]` trait that names no schema gets
+// one derived from it: `Trait__method`, fields = the parameters in order (keys
+// 0, 1, ..), the call's channels aside; its code is the command category over
+// the FNV-1a of `package::Trait::method`, and a generic interface's instances
+// get their own codes from their names. Oracle: the derived schema's type
+// document equals a hand-written schema's, field by field (name, key,
+// presence, type), and its documents are built and read like any schema's.
+package idl_command_schema;
+use logos.lang.idl;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.lang.writ.array;
+use logos.lang.writ.wstring;
+use logos.lang.writ.static_view;
+use logos.lang.writ.wstatic;
+use logos.lang.writ.type_doc;
+use logos.lang.str;
+
+#[interface]
+pub trait Store {
+    fn find(&self, k: i64, name: &str, deep: Option<bool>) -> Option<i64>;
+    fn scan(&self, from: i64, out: Out<i64>, limit: u32) -> u64;
+    fn ping(&self) -> bool;
+}
+
+#[interface]
+pub trait Bag<T: WritField> {
+    fn put(&self, v: T) -> bool;
+}
+
+// The trait's `where` goes to each derived schema.
+#[interface]
+pub trait Log<T> where T: WritField {
+    fn tail(&self, from: T, out: Out<T>) -> u64;
+}
+
+// By hand: what `find` and `scan` say.
+schema FindByHand : code(0x0005000000000001) { k: i64 = 0, name: &str = 1, deep: Option<bool> = 2 }
+schema ScanByHand : code(0x0005000000000002) { from: i64 = 0, limit: u32 = 1 }
+schema TailByHand : code(0x0005000000000003) { from: i64 = 0 }
+
+fn same(a: TypeDoc, b: TypeDoc) -> bool {
+    if !a.is_schema() || !b.is_schema() { return false; }
+    let n: u64 = a.schema_field_count();
+    if n != b.schema_field_count() { return false; }
+    let mut i: u64 = 0u64;
+    while i < n {
+        if !str_eq(a.schema_field_name(i), b.schema_field_name(i)) { return false; }
+        if a.schema_field_key(i) != b.schema_field_key(i) { return false; }
+        if a.schema_field_presence(i) != b.schema_field_presence(i) { return false; }
+        if !str_eq(a.schema_field_type_name(i), b.schema_field_type_name(i)) { return false; }
+        i = i + 1u64;
+    }
+    return true;
+}
+
+fn main() -> i32 {
+    let d: WritStatic = @{ "0": <type:Store__find>, "1": <type:FindByHand>, "2": <type:Store__scan>,
+                           "3": <type:ScanByHand>, "4": <type:Store__ping>,
+                           "5": <type:Bag__put<i64>>, "6": <type:Bag__put<bool>>,
+                           "7": <type:Log__tail<i64>>, "8": <type:TailByHand> };
+    let v: WView2 = unsafe { wview2_from_ptr(d.as_ptr()) };
+    let find: TypeDoc = TypeDoc::of(v.map_get(v.root(), "0"));
+    let scan: TypeDoc = TypeDoc::of(v.map_get(v.root(), "2"));
+    if !same(find, TypeDoc::of(v.map_get(v.root(), "1"))) { return 1i32; }
+    if !same(scan, TypeDoc::of(v.map_get(v.root(), "3"))) { return 2i32; }
+    let ping: TypeDoc = TypeDoc::of(v.map_get(v.root(), "4"));
+    if !same(TypeDoc::of(v.map_get(v.root(), "7")), TypeDoc::of(v.map_get(v.root(), "8"))) { return 9i32; }
+    if !ping.is_schema() || ping.schema_field_count() != 0u64 { return 3i32; }
+    // The command category (0x0009 in the top 16 bits), distinct codes.
+    if (find.schema_code() >> 48u64) != 9u64 || (scan.schema_code() >> 48u64) != 9u64 { return 4i32; }
+    if find.schema_code() == scan.schema_code() { return 5i32; }
+    // A generic interface: each instance its own code, the one `make` writes.
+    let pi: TypeDoc = TypeDoc::of(v.map_get(v.root(), "5"));
+    let pb: TypeDoc = TypeDoc::of(v.map_get(v.root(), "6"));
+    if pi.schema_code() == pb.schema_code() { return 6i32; }
+    let h: Writ = writ_new(256i64);
+    let c = h.make::<Bag__put<i64>>();
+    if c.m.schema_type_code() != pi.schema_code() { return 7i32; }
+    // A command document is built and read as any schema's.
+    let f = h.make::<Store__find>();
+    f.k = 42i64;
+    f.name = "users";
+    if f.k != 42i64 || !str_eq(f.name, "users") { return 8i32; }
+    return 0i32;
+}

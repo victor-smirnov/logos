@@ -17,7 +17,7 @@ use logos.lang.writ.wmap;
 use logos.lang.writ.wstring;
 use logos.mem.writ.datatype_parser;
 
-fn node_of<'a>(v: WAny) -> &'a WMap<Wu6, WAny> {
+fn node_of<'a>(v: WAny<'a>) -> &'a WMap<Wu6, WAny> {
     return unsafe { &*(v.resolve() as *const WMap<Wu6, WAny>) };
 }
 
@@ -34,7 +34,7 @@ fn code_of(v: WAny) -> i64 {
 
 fn is(v: WAny, code: i32) -> bool { return code_of(v) == code as i64; }
 
-fn text<'a>(v: WAny, key: u8) -> &'a str {
+fn text<'a>(v: WAny<'a>, key: u8) -> &'a str {
     let s: WAny = field(v, key);
     if s.is_null() || !s.is_string() { return ""; }
     return s.as_string().as_str();

@@ -1,0 +1,13 @@
+// #[rel(unique(c))] becomes `unique <rel> = c;` in the derived impl, so a
+// column the relation does not have is refused as a hand-written one is.
+package test;
+
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+
+struct Line { pub at: i64, pub lvl: i64 }
+
+#[derive_rel_source]
+struct Log { #[rel(unique(when))] pub lines: Vec<Line> }
+
+fn main() -> i32 { return 0; }

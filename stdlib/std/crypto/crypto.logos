@@ -103,7 +103,7 @@ fn rotr32(x: u32, n: u32) -> u32 {
 
 /// Computes SHA-256 of `[src, src+len)`, appending the 32-byte digest (big-endian) to `out`.
 /// `src` must be valid for `len` reads.
-pub fn sha256(src: *const u8, len: usize, out: &mut String) {
+pub unsafe fn sha256(src: *const u8, len: usize, out: &mut String) {
     unsafe {
         let mut h: [u32; 8] = [0 as u32; 8];
         h[0] = 0x6a09e667 as u32; h[1] = 0xbb67ae85 as u32;
@@ -168,7 +168,7 @@ pub fn sha256_str(s: &str, out: &mut String) {
 
 /// Computes SHA-256 of `[src, src+len)`, appending the 64-char lowercase hex digest to `out`.
 /// `src` must be valid for `len` reads.
-pub fn sha256_hex(src: *const u8, len: usize, out: &mut String) {
+pub unsafe fn sha256_hex(src: *const u8, len: usize, out: &mut String) {
     let mut bytes: String = String::new();
     unsafe { sha256(src, len, &mut bytes); }
     let mut i: usize = 0;
@@ -284,7 +284,7 @@ unsafe fn md5_process_block(block: *const u8, h: *mut u32) {
 
 /// Computes MD5 of `[src, src+len)`, appending the 16-byte digest (RFC 1321 order) to `out`.
 /// `src` must be valid for `len` reads. MD5 is cryptographically broken; legacy formats only.
-pub fn md5(src: *const u8, len: usize, out: &mut String) {
+pub unsafe fn md5(src: *const u8, len: usize, out: &mut String) {
     unsafe {
         let mut h: [u32; 4] = [0 as u32; 4];
         h[0] = 0x67452301 as u32;
@@ -349,7 +349,7 @@ pub fn md5_str(s: &str, out: &mut String) {
 
 /// Computes MD5 of `[src, src+len)`, appending the 32-char lowercase hex digest to `out`.
 /// `src` must be valid for `len` reads.
-pub fn md5_hex(src: *const u8, len: usize, out: &mut String) {
+pub unsafe fn md5_hex(src: *const u8, len: usize, out: &mut String) {
     let mut bytes: String = String::new();
     unsafe { md5(src, len, &mut bytes); }
     let mut i: usize = 0;

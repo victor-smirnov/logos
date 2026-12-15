@@ -13,8 +13,9 @@ package logos.lang.writ.wstatic;
 /// Compile-time handle to a `@`-literal writ blob laid out in rodata.
 pub struct WritStatic {
     /// Points at the first blob byte, past the 8-byte size prefix.
-    pub ptr: *const u8,
+    pub(crate) ptr: *const u8,
 }
+
 
 /// Reads the u64 blob size stored 8 bytes before `ptr`.
 /// `ptr` must point past an intact `[u64 size][bytes]` rodata blob header.
@@ -23,6 +24,10 @@ pub unsafe fn writ_static_size(ptr: *const u8) -> u64 {
 }
 
 impl WritStatic {
+    /// A handle on the rodata blob at `ptr` (past its `[u64 size]` prefix), or null for none.
+    pub unsafe fn from_raw(ptr: *const u8) -> WritStatic { return WritStatic { ptr: ptr }; }
+    /// The blob's address (reading it is safe; the field is not writable outside the module).
+    pub fn as_ptr(&self) -> *const u8 { return self.ptr; }
     /// Returns the blob's size in bytes, read from its rodata size prefix.
     pub fn size(self: &WritStatic) -> u64 {
         unsafe { return writ_static_size(self.ptr); }
@@ -35,9 +40,19 @@ impl WritStatic {
 /// Returned by string reads; a pure value — no allocation.
 pub struct StringView {
     /// Pointer to the first byte of the string within its blob.
-    pub ptr: *const u8,
+    pub(crate) ptr: *const u8,
     /// Length of the string in bytes.
-    pub len: u64,
+    pub(crate) len: u64,
 }
 
+
 impl Copy for StringView {}
+
+impl StringView {
+    /// A view of `len` bytes at `ptr`. The bytes must be valid UTF-8 and outlive every use of the view.
+    pub unsafe fn from_raw(ptr: *const u8, len: u64) -> StringView { return StringView { ptr: ptr, len: len }; }
+    /// The first byte's address.
+    pub fn as_ptr(&self) -> *const u8 { return self.ptr; }
+    /// The length in bytes.
+    pub fn len(&self) -> u64 { return self.len; }
+}

@@ -27,6 +27,19 @@
 
 namespace logos::compiler {
 
+// A bound's trait arguments as the obligation engine asks them. `F: FnMut(char) -> bool` keeps its
+// arguments as fn_params, not type_args: asked with none, every `impl FnMut<i32, i32, i32> for T3`
+// answered, and a blanket `impl<F: FnMut(char) -> bool> Tr for F` was instantiated at T3, its body's
+// `(*self)(c)` then finding no impl (mono "resolves to no Fn / FnMut / FnOnce impl"). Rust:
+// `FnMut<(char,)>` is not implemented for T3, the impl does not apply. (A callable's own family is
+// judged by its signature, obl's builtin; these arguments meet a nominal `impl Fn*<..>` only.)
+inline std::vector<TypeRef> obl_bound_args(lir_view::FnTraitBoundView b, const TypePoolImpl* pool) {
+    auto args = b.type_args(pool);
+    if (args.empty() && b.is_fn_family()) args = b.fn_params(pool);
+    return args;
+}
+
+
 using SubstMap = StrMap<TypeRef>;
 using PackMap  = StrMap<std::vector<TypeRef>>;
 
@@ -127,7 +140,7 @@ private:
     // A const's / static's initializer is moved verbatim, not cloned: while it
     // is scanned, a closure literal in it gets its body function in out_ here.
     const lir_view::ConstView* scanning_const_ = nullptr;
-    bool const_names_generic_ = false;   // scan_expr met a GenericRef in scanning_const_
+    bool const_names_generic_ = false;   // scan_expr met a GenericRef or a generic call in scanning_const_
     PackMap        cur_packs_;
 
 
@@ -153,10 +166,18 @@ private:
     // ADR 0044 D2/D5: an `#[inline]` fn the archive defines is still cloned with its body (mlir_gen emits it
     // available_externally), never reduced to a signature stub.
     // ADR 0050 D9: a generic instance keeps its body when hinted, or when generics are not shared.
+    // At -O0 (generics shared) only `#[inline(always)]` is inlined, so an `#[inline]` body is not kept.
     bool instance_keeps_body(lir_view::FunctionView tmpl) const { return inline_hinted(tmpl) || !in_.share_generics; }
-    static bool inline_hinted(lir_view::FunctionView fn) {
+    bool inline_hinted(lir_view::FunctionView fn) const {
         namespace dk = lir_schema::decl_keys;
-        return (fn.fn_hints() & (dk::HintInline | dk::HintAlways)) != 0;
+        return (fn.fn_hints() & dk::HintAlways) ||
+               ((fn.fn_hints() & (dk::HintInline | dk::HintCrossCrate)) && !in_.share_generics);
+    }
+    // An upstream fn whose body this compile does not keep: cloned as its signature.
+    bool upstream_stub(lir_view::FunctionView fn) const {
+        namespace dk = lir_schema::decl_keys;
+        return fn.from_binary_module() && (fn.fn_hints() & (dk::HintInline | dk::HintCrossCrate)) && !inline_hinted(fn) &&
+               !over_weak(fn);
     }
     // ADR 0056 R2c: a definition of a bare symbol an archive defines weakly is the program's own.
     static bool over_weak(lir_view::FunctionView fn) {
@@ -290,6 +311,9 @@ private:
     // ADR 0055 D2: the metadata of a pointer to `t`, by the layout law over `struct_tail_`, the last field
     // of the struct instance `t` names (a custom-DST pointer names its pointee's) after substitution (null: none).
     logos::compiler::layout::Meta pointee_meta_(TypeRef t);
+    bool dst_ptr_(TypeRef t);
+    bool dst_self_describing_(TypeRef s);
+    logos::compiler::layout::Meta dst_ptr_meta_(TypeRef t);
     TypeRef struct_tail_(TypeRef t);
     TypeRef dst_struct_(TypeRef t);   // a custom-DST pointer's pointee struct; any other type as is
     // The static align of an unsized struct: its sized fields', its nested tail's, a slice tail's element's.
@@ -543,6 +567,13 @@ private:
         std::vector<std::pair<std::string, ConstArgVal>> const_args;
     };
     std::vector<WorkItem> worklist_;
+    // A generic instance's origin, by its symbol: the template's symbol and the type arguments
+    // (the type oracle's fn_instance_origin; A2 names a frozen fn pointer to an instance by it).
+    std::unordered_map<std::string, std::pair<std::string, std::vector<TypeRef>>> fn_origins_;
+    // A closure cloned into an instance, by its (suffixed) id: the instance's symbol (closure_instance_owner).
+    std::unordered_map<std::string, std::string> closure_owners_;
+    std::string cur_instance_;   // the instance clone_fn is cloning
+    uint64_t    cur_closure_ord_ = 0;   // its closures cloned so far (their per-instance ordinal)
 
     // T2-24 (B): const-arg specialization state.
     //  * const_want_cache_: fn base name → param indices whose value, when a
@@ -986,7 +1017,7 @@ private:
     // A pointee whose pointer is fat (`dyn`, `[T]`, `str`, a struct over an unsized tail; ADR 0055 D2).
     bool unsized_pointee_(TypeRef t) {
         const auto k = t ? t.kind() : LogosType::Kind::Error;
-        return k == LogosType::Kind::UnsizedDyn || k == LogosType::Kind::UnsizedSlice ||
+        return k == LogosType::Kind::UnsizedDyn || is_len_pointee(t) ||
                ((k == LogosType::Kind::Struct || k == LogosType::Kind::ZonedStruct) &&
                 pointee_meta_(t) != logos::compiler::layout::Meta::Thin);
     }
@@ -1055,8 +1086,9 @@ private:
         return lir_mirror_block(out_, nb);
     }
 
+    // `inst`: the instance's symbol, when the clone is one (its closures are named by it).
     DeclBuilder clone_fn(lir_view::FunctionView fn, const SubstMap& s,
-                             const PackMap& packs = {});
+                             const PackMap& packs = {}, std::string_view inst = {});
 
     // Signature-only clone for binary-symbol fast path: copies name/flags
     // and substitutes param/return types, but leaves body empty (no deep
@@ -1072,6 +1104,8 @@ private:
     // concrete_impls_).  Used by clone_struct_def's bound gate and (future) auto-trait
     // verification at instantiation time.
     bool is_auto_satisfied(TypeRef tv, std::string_view trait_name, StrSet& visited);
+    // A16 structural Copy at a nominal instance (sema's struct_is_move / compute_auto_copy_types).
+    bool nominal_copy_(TypeRef t, int depth = 0);
 
     // L1.4: bound gate, factored out of clone_struct_def for re-use in
     // drain_method_worklist. Returns false when method `m`'s impl_type_params
@@ -1213,11 +1247,14 @@ private:
     const obl::ImplTable& obl_table_now_();
     const obl::Env& obl_env_();
     // ADR 0030 S9 row 4: the impls (indices into out_.impls) C-OBL selects for
-    // `self: trait<trait_args>` — the trait-item resolvers pick a method among them.
-    std::unordered_set<uint32_t> impl_candidates_(std::string_view trait, TypeRef self,
-                                                  const std::vector<TypeRef>* trait_args);
+    // `self: trait<trait_args>` — the trait-item resolvers pick a method among them —
+    // each with its rank in the specialization chain (ADR 0061 D5: 0 the most
+    // specific; an item is taken from the lowest rank that defines it).
+    std::unordered_map<uint32_t, int> impl_candidates_(std::string_view trait, TypeRef self,
+                                                       const std::vector<TypeRef>* trait_args);
     TypeRef project_assoc_(std::string_view trait, TypeRef self, const std::vector<TypeRef>& args,
-                           std::string_view name, const std::vector<TypeRef>& item_args = {});
+                           std::string_view name, const std::vector<TypeRef>& item_args = {},
+                           const std::vector<std::string>& item_lts = {});
 
     // ── Struct/enum cloning (large — defined in mono_clone.cpp) ─────
     DeclBuilder clone_struct_def(lir_view::StructView tmpl,
@@ -1248,7 +1285,6 @@ private:
         // check below would report a false mismatch against the concrete arg.
         if (p.kind() == LogosType::Kind::TypeVar ||
             p.kind() == LogosType::Kind::ConstVar) {
-            if (c.kind() == LogosType::Kind::Str) return false;   // `str` is not `[T]`
             auto tvn = p.type_var_name();
             auto it = bindings.find(tvn);
             if (it != bindings.end())
@@ -1256,15 +1292,13 @@ private:
             bindings[std::string(tvn)] = c;
             return true;
         }
-        // Slice patterns ([E]) match either slice spelling of the concrete —
-        // bare-[T]-as-type-arg canonicalises to UnsizedSlice, but Slice
-        // reaches here from some paths; one type at this level (mirrors
-        // sema's match_type_sema).
-        if ((p.kind() == LogosType::Kind::Slice ||
-             p.kind() == LogosType::Kind::UnsizedSlice) &&
-            (c.kind() == LogosType::Kind::Slice ||
-             c.kind() == LogosType::Kind::UnsizedSlice))
-            return match_type(c.elem(), p.elem(), bindings);
+        // `[E]` patterns also take a `&[E]` / `&mut [E]`: Logos keys an `impl … for &[T]`
+        // as the one for `[T]` (sema_collect's `$slice$` target), so its pattern is the `[T]`.
+        if (p.kind() == LogosType::Kind::UnsizedSlice) {
+            TypeRef cs = c.kind() == LogosType::Kind::UnsizedSlice ? c : slice_ref_pointee_of(c);
+            return cs && cs.kind() == LogosType::Kind::UnsizedSlice && match_type(cs.elem(), p.elem(), bindings);
+        }
+        if (p.kind() == LogosType::Kind::Str) return is_str_type(c) && c.kind() != LogosType::Kind::Ptr;   // and a `&str`
         if (p.kind() != c.kind()) return false;
         switch (p.kind()) {
         case LogosType::Kind::Ptr:
@@ -1281,6 +1315,28 @@ private:
         default:
             return types_equal(c, p);
         }
+    }
+
+    // The leading type arguments of a method template at Self = `self`: its IMPL's parameters,
+    // bound by unifying the impl's self pattern with `self` (`impl<'a, I, T> Tr for Cp<I, &'a T>`
+    // at `Cp<V, &i64>`: [V, i64]). The struct's own arguments only when the method has no impl
+    // pattern or a parameter stays unbound — copied positionally they named T := &i64.
+    std::vector<TypeRef> impl_leading_args_(lir_view::FunctionView fn, TypeRef self) noexcept {
+        TypeRef pat = fn ? fn.impl_target_pattern(out_.type_pool.impl()) : TypeRef{};
+        if (pat && !fn.impl_type_params().empty()) {
+            SubstMap ib;
+            if (unify_impl_target(self, pat, ib)) {
+                std::vector<TypeRef> args;
+                bool ok = true;
+                for (auto& tp : fn.impl_type_params()) {
+                    auto it = ib.find(std::string(tp.name()));
+                    if (it == ib.end() || !it->second) { ok = false; break; }
+                    args.push_back(it->second);
+                }
+                if (ok) return args;
+            }
+        }
+        return TypeRef(self).type_args();
     }
 
     // CP-cm-16 follow-up: deep unification used by instantiate_enum_templates
@@ -1300,7 +1356,6 @@ private:
         // check below would report a false mismatch against the concrete arg.
         if (p.kind() == LogosType::Kind::TypeVar ||
             p.kind() == LogosType::Kind::ConstVar) {
-            if (c.kind() == LogosType::Kind::Str) return false;   // `str` is not `[T]`
             auto tvn = p.type_var_name();
             auto it = bindings.find(tvn);
             if (it != bindings.end())
@@ -1308,16 +1363,11 @@ private:
             bindings[std::string(tvn)] = c;
             return true;
         }
-        // Slice patterns match either slice spelling (Slice / UnsizedSlice —
-        // bare-[T] type-args canonicalise to the latter; one type here).
-        {
-            auto is_sl = [](TypeRef t) {
-                return t.kind() == LogosType::Kind::Slice ||
-                       t.kind() == LogosType::Kind::UnsizedSlice;
-            };
-            if (is_sl(p) && is_sl(c))
-                return unify_impl_target(c.elem(), p.elem(), bindings);
+        if (p.kind() == LogosType::Kind::UnsizedSlice) {   // and a `&[E]`, as match_type
+            TypeRef cs = c.kind() == LogosType::Kind::UnsizedSlice ? c : slice_ref_pointee_of(c);
+            return cs && cs.kind() == LogosType::Kind::UnsizedSlice && unify_impl_target(cs.elem(), p.elem(), bindings);
         }
+        if (p.kind() == LogosType::Kind::Str) return is_str_type(c) && c.kind() != LogosType::Kind::Ptr;   // and a `&str`
         if (p.kind() != c.kind()) return false;
         switch (p.kind()) {
         case LogosType::Kind::Ptr:
@@ -1382,8 +1432,8 @@ private:
             if (!p.closure_ret() || !c.closure_ret()) return !p.closure_ret() && !c.closure_ret();
             return unify_impl_target(c.closure_ret(), p.closure_ret(), bindings);
         }
-        case LogosType::Kind::TraitObject: {
-            // As C-OBL's unify: the object's trait, form and trait arguments;
+        case LogosType::Kind::UnsizedDyn: {
+            // As C-OBL's unify: the object's trait, auto bounds and trait arguments;
             // not its region (`Box<dyn Error + 'a>` matches `Box<dyn Error>`).
             if (p.trait_name() != c.trait_name() || p.pkg_name() != c.pkg_name() ||
                 p.const_val().value_or(0) != c.const_val().value_or(0))
@@ -1504,7 +1554,7 @@ private:
                                    const SubstMap& subst,
                                    const PackMap& packs = {}) {
         ++depth_;
-        auto fn = clone_fn(tmpl, subst, packs);
+        auto fn = clone_fn(tmpl, subst, packs, mangled_name);
         fn.str_always(lir_schema::decl_keys::NAME, mangled_name);
         // Phase 2: instances are monomorphic — clone_fn already omits
         // TYPE_PARAMS (it never emits the rich fn type_params for clones),
@@ -1528,7 +1578,6 @@ private:
         case LogosType::Kind::Ref:
         case LogosType::Kind::MutRef:   collect_type_for_structs(tr.pointee()); break;
         case LogosType::Kind::Array:
-        case LogosType::Kind::Slice:
         case LogosType::Kind::UnsizedSlice: collect_type_for_structs(tr.elem()); break;
         // A TUPLE IS A COMPOSITION LIKE ANY OTHER. It was not walked, so
         // `sizeof::<(A<i64>, u8)>()` demanded nothing and answered 16 for a
@@ -1553,16 +1602,6 @@ private:
         case LogosType::Kind::Enum:
             record_needed_enum(tr);
             for (auto a : tr.type_args()) collect_type_for_structs(a);
-            break;
-        // ADR 0052 W12: an owning `Box<S<dyn Tr>>` is dropped by its struct's prefix fields
-        // (mlir-gen's owning-DST drop glue reads the instance `S<dyn Tr>`). D8: the niche of a
-        // raw `*const S<dyn Tr>` is its vtable half, and mlir-gen reads the tail from the instance.
-        case LogosType::Kind::DstRef:
-            if ((tr.owning_dst() || tr.raw_fat()) && !tr.type_args().empty()) {
-                auto ta = tr.type_args();
-                collect_type_for_structs(build_generic_struct_typeref(std::string(tr.struct_name()),
-                    std::vector<TypeRef>(ta.begin(), ta.end()), std::string(tr.pkg_name())));
-            }
             break;
         default: break;
         }

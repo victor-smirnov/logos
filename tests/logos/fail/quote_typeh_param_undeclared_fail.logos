@@ -8,7 +8,7 @@ use logos.lang.writ.anyval;
 #[metaprog_handler("pget")]
 fn pget_hook(t: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let tn: WAny = view.ast_type_child(view.ast_struct_field(view.node_at(t), 0u64));
     let tv: TypeH = type_of_node((tn.raw() - view.base_ptr() as i64) as u32);
     let blob: QuoteItemBlob = quote_item! { fn first(x: #tv) -> i64 { return 0; } };

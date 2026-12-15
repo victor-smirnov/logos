@@ -1,0 +1,11 @@
+// `WArray.len` was `pub`: safe code set `r.len = 1000000` and `r.get(999999)` passed the bounds check and read far
+// past the buffer (SIGSEGV). A field a safe method dereferences or bounds by is now private to its module
+// (`pub(crate)`), as Rust keeps `Vec.len` (E0616): 53 stdlib structs with raw-pointer fields (writ, fabric, slice,
+// iter, fmt, metaprog, mem/bt, parsers) and the lengths beside them. Readers outside the module go through getters;
+// construction through `unsafe fn from_raw`. Closed squeue row pub_field_invariant_trusted_by_safe_method_admits
+// (tier 1). rustc 1.98.1: E0616 / E0451.
+package pub_field_invariant_is_private_fail;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.array;
+fn main() -> i32 { let h: Writ = writ_new(256i64); let r: &mut WArray<WAny> = h.array(2i64); r.push(1i64); r.len = 1000000i64; return r.get(999999i64).as_i56() as i32; }

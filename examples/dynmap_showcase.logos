@@ -45,7 +45,7 @@ container Dyn {
 }
 
 fn section(label: &str) {
-    unsafe { printf("\n=== %.*s ===\n" as *const u8, label.len() as i32, label.as_ptr()); }
+    unsafe { printf("\n=== %.*s ===\n".as_ptr(), label.len() as i32, label.as_ptr()); }
 }
 
 fn main() -> i32 {
@@ -64,20 +64,20 @@ fn main() -> i32 {
             match m.get_at(i) {
                 Option::Some(kv) => {
                     let k: &str = kv.0.as_str();
-                    unsafe { printf("  %.*s -> %lu\n" as *const u8, k.len() as i32, k.as_ptr(), kv.1.to::<u64>()); }
+                    unsafe { printf("  %.*s -> %lu\n".as_ptr(), k.len() as i32, k.as_ptr(), kv.1.to::<u64>()); }
                 }
                 Option::None => {}
             }
             i = i + 1u64;
         }
         match m.get(DView::from_str("apple")) {
-            Option::Some(v) => { unsafe { printf("  get(\"apple\") = %lu\n" as *const u8, v.to::<u64>()); } }
+            Option::Some(v) => { unsafe { printf("  get(\"apple\") = %lu\n".as_ptr(), v.to::<u64>()); } }
             Option::None     => {}
         }
         let bad: i64 = 99i64;
         match m.try_insert(DView::from_str("durian"), DView::from(&bad)) {
-            Result::Ok(_)  => { unsafe { printf("  try_insert(\"durian\" -> i64) stored: values may mix types\n" as *const u8); } }
-            Result::Err(_) => { unsafe { printf("  try_insert(\"durian\" -> i64) unexpectedly refused\n" as *const u8); } }
+            Result::Ok(_)  => { unsafe { printf("  try_insert(\"durian\" -> i64) stored: values may mix types\n".as_ptr()); } }
+            Result::Err(_) => { unsafe { printf("  try_insert(\"durian\" -> i64) unexpectedly refused\n".as_ptr()); } }
         }
         if m.len() != 4u64 { return 1; }
     }
@@ -97,7 +97,7 @@ fn main() -> i32 {
             match m.get_at(i) {
                 Option::Some(kv) => {
                     let name: String = kv.1.to::<String>();   // owned copy, out of the tree
-                    unsafe { printf("  id %ld -> %.*s\n" as *const u8, kv.0.to::<i64>(), name.len() as i32, name.as_ptr()); }
+                    unsafe { printf("  id %ld -> %.*s\n".as_ptr(), kv.0.to::<i64>(), name.len() as i32, name.as_ptr()); }
                 }
                 Option::None => {}
             }
@@ -110,15 +110,15 @@ fn main() -> i32 {
     match store_fork_from(&mut store, c0) {
         Option::Some(sf) => {
             match open_ctr::<typeof(Dyn)>(&sf, 1u64).ok() {
-                Option::Some(w) => { unsafe { printf("  fork(c0): word map len = %lu\n" as *const u8, w.len()); } }
+                Option::Some(w) => { unsafe { printf("  fork(c0): word map len = %lu\n".as_ptr(), w.len()); } }
                 Option::None => { return 2; }
             }
             let id_present: bool = open_ctr::<typeof(Dyn)>(&sf, 2u64).is_ok();
-            unsafe { printf("  fork(c0): id map present = %d  (0 = unseen, added only in c1)\n" as *const u8, id_present as i32); }
+            unsafe { printf("  fork(c0): id map present = %d  (0 = unseen, added only in c1)\n".as_ptr(), id_present as i32); }
         }
         Option::None => { return 3; }
     }
 
-    unsafe { printf("\nOK: one runtime-typed B+tree family, two element-type pairs, snapshots.\n" as *const u8); }
+    unsafe { printf("\nOK: one runtime-typed B+tree family, two element-type pairs, snapshots.\n".as_ptr()); }
     return 0;
 }

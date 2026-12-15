@@ -154,7 +154,7 @@ fn refs_of(p: *mut u8) -> Vec<u64> {
 
 fn walk(ms: &MemorySnapshot, cell: u64, seen: &mut HashSet<u64>) {
     if !seen.insert(cell) { return; }
-    let rs: Vec<u64> = refs_of(ms.get_child(cell));
+    let rs: Vec<u64> = refs_of(unsafe { ms.get_child(cell) });
     let mut i: usize = 0;
     while i < rs.len() { walk(ms, rs.get(i), seen); i = i + 1; }
 }
@@ -171,7 +171,7 @@ fn reach(st: &mut Arc<MemoryStore>, a: u64, b: u64) -> u64 {
 struct Docs { small: Vec<u8>, mid: Vec<u8>, big: Vec<u8>, cs: i64, cm: i64, cb: i64 }
 
 fn cols_of(b: &Vec<u8>) -> i64 {
-    return match from_writ(wview2_from_ptr(doc_ptr(b)).root()) {
+    return match from_writ(unsafe { wview2_from_ptr(doc_ptr(b)) }.root()) {
         Result::Ok(t) => t.id_span(),
         Result::Err(_) => -1i64,
     };
@@ -226,13 +226,13 @@ fn full_leaf(s: &Rc<dyn Snapshot>) -> i32 {
     }
     let r: *mut u8 = m.root_of(11u64).root;
     if m.root_of(11u64).level != 0u32 { return 1i32; }
-    let free: usize = node_view_at(r).free_space() as usize;
-    let sys: usize = meta_size(r) as usize;
+    let free: usize = unsafe { node_view_at(r) }.free_space() as usize;
+    let sys: usize = unsafe { meta_size(r) } as usize;
     let mut cols: i64 = 0i64;
     while short_table(cols + 1i64).len() - 8 < sys { cols = cols + 1i64; }
     let small: Vec<u8> = short_table(cols);
     if small.len() - 8 <= free + 24 || small.len() - 8 >= sys { return 3i32; }
-    m.set_ctr_user_meta(11u64, doc_ptr(&small)).unwrap();
+    (unsafe { m.set_ctr_user_meta(11u64, doc_ptr(&small)) }).unwrap();
     if !m.has_ctr_user_meta(11u64) { return 2i32; }
     let r: i32 = same_doc(s, 11u64, &small, 1u32, cols_of(&small));
     if r != 0i32 { return 10i32 + r; }
@@ -257,16 +257,16 @@ fn run_all() -> i32 {
         { let mut h = create_ctr::<typeof(Ledger)>(&s1, B).unwrap(); h.insert(2u64, 2u64).unwrap(); }
         let f: i32 = full_leaf(&s1);
         if f != 0i32 { return 100i32 + f; }
-        ctr_meta_set(ms_of(&s1), A, doc_ptr(&d.big)).unwrap();
-        ctr_meta_set(ms_of(&s1), B, doc_ptr(&d.mid)).unwrap();
+        (unsafe { ctr_meta_set(ms_of(&s1), A, doc_ptr(&d.big)) }).unwrap();
+        (unsafe { ctr_meta_set(ms_of(&s1), B, doc_ptr(&d.mid)) }).unwrap();
         let r1: i32 = check_v1(&s1, &d);
         if r1 != 0i32 { return 200i32 + r1; }
         s1.commit().unwrap();
         v1_id = s1.snapshot_id();
 
         let s2: Rc<dyn Snapshot> = need(store_fork_from(&mut st, v1_id));
-        ctr_meta_set(ms_of(&s2), A, doc_ptr(&d.small)).unwrap();
-        ctr_meta_set(ms_of(&s2), B, doc_ptr(&d.big)).unwrap();
+        (unsafe { ctr_meta_set(ms_of(&s2), A, doc_ptr(&d.small)) }).unwrap();
+        (unsafe { ctr_meta_set(ms_of(&s2), B, doc_ptr(&d.big)) }).unwrap();
         let r2: i32 = same_doc(&s2, B, &d.big, 3u32, d.cb);
         if r2 != 0i32 { return 300i32 + r2; }
         if nested_count(&s2) != 1i64 { return 320i32; }

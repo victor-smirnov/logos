@@ -9,7 +9,7 @@ use logos.lang.str;
 
 /// Encodes `len` bytes from `src` as lowercase hex.
 /// Appends `2*len` chars to `out`.
-pub fn hex_encode(src: *const u8, len: usize, out: &mut String) {
+pub unsafe fn hex_encode(src: *const u8, len: usize, out: &mut String) {
     unsafe {
         let mut i: usize = 0;
         while i < len {
@@ -32,7 +32,7 @@ pub fn hex_encode_str(src: &str, out: &mut String) {
 
 /// Decodes hex string `src` (`len` must be even) and appends the bytes to `out`.
 /// Returns the number of bytes appended, or `-1` if `len` is odd or a char is not a hex digit.
-pub fn hex_decode(src: *const u8, len: usize, out: &mut String) -> i64 {
+pub unsafe fn hex_decode(src: *const u8, len: usize, out: &mut String) -> i64 {
     unsafe {
         if (len & 1) != 0 { return 0 - 1 as i64; }
         let mut i: usize = 0;

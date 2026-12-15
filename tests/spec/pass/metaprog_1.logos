@@ -91,7 +91,7 @@ fn main() -> i32 { unsafe {
     // @rule metaprog.writ-lit.content-keyed-dedup
     let dup_a: WritStatic = @[1, 2, 3];
     let dup_b: WritStatic = @[1, 2, 3];
-    if (dup_a.ptr as i64) != (dup_b.ptr as i64) { return 11; }
+    if (dup_a.as_ptr() as i64) != (dup_b.as_ptr() as i64) { return 11; }
 
     // ── metaprog.metacall.explicit-comptime-call ──────────────────
     // `metacall <call>` runs the callee at compile time; the result is

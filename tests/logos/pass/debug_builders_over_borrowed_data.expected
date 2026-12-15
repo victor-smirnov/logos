@@ -1,0 +1,2 @@
+exit: 4
+stdout: In { c: "xyz", s: "q" } Wrap { p: 5, k: 1 } [1, 2]T(2)

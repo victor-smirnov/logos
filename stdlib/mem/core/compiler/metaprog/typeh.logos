@@ -97,9 +97,9 @@ pub fn type_path(decl: &str) -> String {
     }
     let mut out: String = String::new();
     if c == n { out.push_str(decl); return out; }
-    out.push_bytes(p, c);
+    unsafe { out.push_bytes(p, c) };
     out.push_str(".");
-    out.push_bytes(unsafe { p.byte_add(c + 2usize) }, n - c - 2usize);
+    unsafe { out.push_bytes(unsafe { p.byte_add(c + 2usize) }, n - c - 2usize) };
     return out;
 }
 

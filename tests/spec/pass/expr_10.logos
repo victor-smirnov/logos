@@ -38,11 +38,11 @@ fn apply_once<F: FnOnce(i64) -> i64>(g: F, x: i64) -> i64 { return g(x); }
 fn apply2(g: fn(i64, i64) -> i64, a: i64, b: i64) -> i64 { return g(a, b); }
 
 // Stringify a Writ static literal's root.
-unsafe fn ss(hs: WritStatic) -> String { return stringify(wview2_from_ptr(hs.ptr).root()); }
+unsafe fn ss(hs: WritStatic) -> String { return stringify(wview2_from_ptr(hs.as_ptr()).root()); }
 // Read root as int / bool / null.
-unsafe fn iv(hs: WritStatic) -> i64 { let v = wview2_from_ptr(hs.ptr); return v.get_int(v.root()); }
-unsafe fn bv(hs: WritStatic) -> bool { let v = wview2_from_ptr(hs.ptr); return v.get_bool(v.root()); }
-unsafe fn isnull(hs: WritStatic) -> bool { let v = wview2_from_ptr(hs.ptr); return v.root().is_null(); }
+unsafe fn iv(hs: WritStatic) -> i64 { let v = wview2_from_ptr(hs.as_ptr()); return v.get_int(v.root()); }
+unsafe fn bv(hs: WritStatic) -> bool { let v = wview2_from_ptr(hs.as_ptr()); return v.get_bool(v.root()); }
+unsafe fn isnull(hs: WritStatic) -> bool { let v = wview2_from_ptr(hs.as_ptr()); return v.root().is_null(); }
 
 fn main() -> i64 {
     // ── deref ────────────────────────────────────────────────────────────────
@@ -123,7 +123,7 @@ fn main() -> i64 {
         // back into a metaprog Type (i32 → kind 1, nonzero uid).
         {
             let cfg: WritStatic = @{"t": <type:i32>};
-            let v: WView2 = wview2_from_ptr(cfg.ptr);
+            let v: WView2 = wview2_from_ptr(cfg.as_ptr());
             let inner: WAny = v.map_get(v.root(), "t");
             if inner.is_null() { return 17; }
             let t: Type = type_from_anyval(inner);
@@ -172,18 +172,18 @@ fn main() -> i64 {
         // Quotes stripped; \n \t \r \\ \" \0 recognized; unknown \x kept literally.
         {
             let lit1: WritStatic = @"a\nb";
-            let v = wview2_from_ptr(lit1.ptr);
+            let v = wview2_from_ptr(lit1.as_ptr());
             let sv = v.get_str_view(v.root());
-            if sv.len != 3u64 { return 31; }
-            if *(sv.ptr) != 97u8 { return 32; }                                   // a
-            if *((sv.ptr as i64 + 1i64) as *const u8) != 10u8 { return 33; }       // \n
-            if *((sv.ptr as i64 + 2i64) as *const u8) != 98u8 { return 34; }       // b
+            if sv.len() != 3u64 { return 31; }
+            if *(sv.as_ptr()) != 97u8 { return 32; }                                   // a
+            if *((sv.as_ptr() as i64 + 1i64) as *const u8) != 10u8 { return 33; }       // \n
+            if *((sv.as_ptr() as i64 + 2i64) as *const u8) != 98u8 { return 34; }       // b
             let lit2: WritStatic = @"\q";
-            let v2 = wview2_from_ptr(lit2.ptr);
+            let v2 = wview2_from_ptr(lit2.as_ptr());
             let sv2 = v2.get_str_view(v2.root());
-            if sv2.len != 2u64 { return 35; }
-            if *(sv2.ptr) != 92u8 { return 36; }                                  // backslash kept
-            if *((sv2.ptr as i64 + 1i64) as *const u8) != 113u8 { return 37; }     // q kept
+            if sv2.len() != 2u64 { return 35; }
+            if *(sv2.as_ptr()) != 92u8 { return 36; }                                  // backslash kept
+            if *((sv2.as_ptr() as i64 + 1i64) as *const u8) != 113u8 { return 37; }     // q kept
         }
 
         // @rule expr.writ.map-keys
@@ -191,7 +191,7 @@ fn main() -> i64 {
         // lowered values.
         {
             let litm: WritStatic = @{"a": [1, 2], "b": {"c": 3}};
-            let v = wview2_from_ptr(litm.ptr);
+            let v = wview2_from_ptr(litm.as_ptr());
             let r: WAny = v.root();
             if v.array_len(v.map_get(r, "a")) != 2u64 { return 38; }
             if v.get_int(v.array_get(v.map_get(r, "a"), 0u64)) != 1i64 { return 39; }
@@ -202,7 +202,7 @@ fn main() -> i64 {
         // Untyped `@[...]` lowers each element recursively, in order.
         {
             let lita: WritStatic = @[7, 8, 9];
-            let v = wview2_from_ptr(lita.ptr);
+            let v = wview2_from_ptr(lita.as_ptr());
             let r: WAny = v.root();
             if v.array_len(r) != 3u64 { return 41; }
             if v.get_int(v.array_get(r, 0u64)) != 7i64 { return 42; }
@@ -218,7 +218,7 @@ fn main() -> i64 {
         // @rule expr.writ.capturable-types
         // Scalar int / bool / str captures are admissible into a Writ @-literal.
         {
-            let v0: WView2 = WView2 { base: 0 as *const u8 };
+            let v0: WView2 = unsafe { wview2_from_ptr(0 as *const u8) };
             let n: i32 = 42;
             let flag: bool = true;
             let s: &str = "hi";
@@ -228,13 +228,13 @@ fn main() -> i64 {
             if r.is_null() { return 45; }
             if v0.get_int(v0.map_get(r, "n")) != 42i64 { return 46; }
             if !v0.get_bool(v0.map_get(r, "f")) { return 47; }
-            if v0.get_str_view(v0.map_get(r, "s")).len != 2u64 { return 48; }
+            if v0.get_str_view(v0.map_get(r, "s")).len() != 2u64 { return 48; }
         }
 
         // @rule expr.writ-capture.ident-dedup
         // Two `$ident` captures of the same name reuse one capture value.
         {
-            let v0: WView2 = WView2 { base: 0 as *const u8 };
+            let v0: WView2 = unsafe { wview2_from_ptr(0 as *const u8) };
             let k: i32 = 9;
             let doc: Rc<Writ> = @{"a": $k, "b": $k};
             let h: &Writ = doc.deref();

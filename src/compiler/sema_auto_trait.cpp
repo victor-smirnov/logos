@@ -10,12 +10,11 @@
 //   &mut T:         Send iff T: Send;  Sync iff T: Sync.
 //   Struct/ZonedStruct: explicit unsafe impl  OR  every field satisfies.
 //   Enum:           explicit unsafe impl  OR  every variant field satisfies.
-//   Array/Slice:    element type must satisfy.
+//   Array / [T]:    element type must satisfy (`&[T]` is a Ref).
 //   Tuple:          every element must satisfy.
 //   TypeVar:        satisfied iff bounds contain the trait name.
 //   TraitObject / UnsizedDyn: trait_object_auto (the `+ Send` / `+ Sync` bits,
 //                   or the trait's supertraits).
-//   Slice / DstRef: fat_ptr_auto (the pointer form's rule over its pointee).
 //   Other (Closure, ...): conservative false.
 
 #include "sema_impl.hpp"
@@ -117,24 +116,11 @@ bool SemaChecker::is_auto_trait_satisfied(
         for (size_t j = 0; j < std::min(args.size(), tps.size()); ++j) m[tps[j].name] = args[j];
         return m;
     };
-    // Send / Sync of a fat pointer over what it points at (`&[T]`, `Box<[T]>`,
-    // `&S<dyn Tr>`): `&` asks Sync, `&mut` and `Box` the trait itself, `Arc`
-    // both; `Rc` and a raw pointer are neither.
-    auto fat_ptr_auto = [&](TypeRef pointee, TypeRef ptr, TypeRef::OwningKind own) -> bool {
-        using O = TypeRef::OwningKind;
-        if (ptr.raw_fat()) return false;
-        switch (own) {
-        case O::Borrow: return is_auto_trait_satisfied(pointee, ptr.mut_ptr() && auto_trait_id == kSend ? "Send" : "Sync", visited);
-        case O::Box:    return is_auto_trait_satisfied(pointee, trait_name, visited);
-        case O::Arc:    return is_auto_trait_satisfied(pointee, "Send", visited) && is_auto_trait_satisfied(pointee, "Sync", visited);
-        default:        return false;
-        }
-    };
     // `trait Tr: Sync` makes `dyn Tr` Sync: the object's trait reaches the marker
     // through its supertraits (the obligation env's `dyn Tr: Tr` rule).
     bool sup_send = false, sup_sync = false;
-    if (tv.kind() == Kind::TraitObject || tv.kind() == Kind::UnsizedDyn) {
-        TypeRef ud = tv.kind() == Kind::UnsizedDyn ? tv : TypeRef(pool_->alloc(unsized_dyn_builder(tv)));
+    if (tv.kind() == Kind::UnsizedDyn) {
+        TypeRef ud = tv;
         const obl::Env& e = obl_env_();
         sup_send = kSend && e.object_implements(ud, defs_.path(kSend));
         sup_sync = kSync && e.object_implements(ud, defs_.path(kSync));
@@ -292,15 +278,6 @@ bool SemaChecker::is_auto_trait_satisfied(
             return tv.elem() ? is_auto_trait_satisfied(tv.elem(), trait_name, visited) : true;
         return false;
 
-    // `&S<dyn Tr>` / `Box<S<[T]>>` (a fat pointer to a custom-DST struct): the
-    // rule of its pointer form over the struct it points at. A raw one is
-    // neither Send nor Sync; Unpin / Fst keep the conservative default.
-    case Kind::DstRef: {
-        if (auto_trait_id != kSend && auto_trait_id != kSync) return false;
-        return fat_ptr_auto(make_generic_struct(tv.struct_name(), tv.type_args(), {}, tv.pkg_name()),
-                            tv, tv.dst_owning_kind());
-    }
-
     case Kind::Enum: {
         if (auto_trait_id == kFst && !drop_fn_for(tv).empty()) return false;
         int verdict = check_impl_for_struct(tv);
@@ -325,14 +302,6 @@ bool SemaChecker::is_auto_trait_satisfied(
     // ── Array: element must satisfy ─────────────────────────────────────────
     case Kind::Array:
         return tv.elem() ? is_auto_trait_satisfied(tv.elem(), trait_name, visited) : true;
-
-    // ── Slice &[T]: like &T, both Send and Sync require the element to be Sync ─
-    // Bug 2 fix: &[T] is a shared reference; must check T: Sync, not T: trait_name.
-    case Kind::Slice:
-        if (auto_trait_id == kFst) return false;    // a fat reference — never
-        if (tv.elem() && (auto_trait_id == kSend || auto_trait_id == kSync))
-            return fat_ptr_auto(tv.elem(), tv, tv.slice_owning_kind());   // `[T]` is T's answer
-        return tv.elem() ? is_auto_trait_satisfied(tv.elem(), "Sync", visited) : true;
 
     // ── Tuple: every element must satisfy ───────────────────────────────────
     case Kind::Tuple:

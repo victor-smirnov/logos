@@ -330,7 +330,7 @@ void Mono::drain_free_fn_queue() {
         // Binary-symbol fast path (mirrors the eager loop): the body lives in
         // a linked archive, so emit a signature-only stub and skip the scan —
         // the archive is self-contained for this fn's transitive closure.
-        if (!inline_hinted(fn) && !over_weak(fn) && binary_has_link(std::string(fn.name()), fn.package())) {
+        if (upstream_stub(fn) || (!inline_hinted(fn) && !over_weak(fn) && binary_has_link(std::string(fn.name()), fn.package()))) {
             auto stub = clone_fn_signature(fn, {}, {});
             out_.functions.push_back(stub.view<lir_view::FunctionView>());
             if (has_prev_out_) done_.insert(std::string(fn.name()));
@@ -359,7 +359,7 @@ void Mono::materialize_enum_fn_(const std::string& name) {
         st.str_always(lir_schema::decl_keys::NAME, name);
         out_.functions.push_back(st.view<lir_view::FunctionView>());
     } else {
-        auto nm = clone_fn(e.fn, e.subst, e.packs);
+        auto nm = clone_fn(e.fn, e.subst, e.packs, name);
         nm.str_always(lir_schema::decl_keys::NAME, name);
         auto nm_v = nm.view<lir_view::FunctionView>();
         out_.functions.push_back(nm_v);
@@ -484,6 +484,7 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
     out_.impls               = std::move(in_.impls);
     out_.dispatch_entries    = std::move(in_.dispatch_entries);
     out_.inst_annotations    = std::move(in_.inst_annotations);
+    out_.no_main             = in_.no_main;
     out_.type_pool           = std::move(in_.type_pool);
 
     if (has_prev_out_) {
@@ -1015,8 +1016,11 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
         // A tag-dispatch table entry is reached through the table, not a call.
         for (auto& de : out_.dispatch_entries) enqueue_free_fn(std::string(de.fn_symbol()));
         if (program_roots_)   // in source order: the output order must not follow a hash
+            // An upstream fn is a root of the module that defines it; here it is cloned only
+            // where a root reaches it (the library build has no binary_symbols yet).
             for (auto& fn : in_.functions)
-                if (fn && fn.type_params_empty() && (over_weak(fn) || !binary_has_link(std::string(fn.name()), fn.package())))
+                if (fn && fn.type_params_empty() && (over_weak(fn) ||
+                    (!fn.from_binary_module() && !binary_has_link(std::string(fn.name()), fn.package()))))
                     enqueue_free_fn(std::string(fn.name()));
         drain_free_fn_queue();
     } else {
@@ -1034,7 +1038,7 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
             // are already pre-baked in the same archive (otherwise the archive
             // wouldn't link), so dropping the scan can't leave the worklist
             // missing a required instantiation.
-            if (!inline_hinted(fn) && !over_weak(fn) && binary_has_link(std::string(fn.name()), fn.package())) {
+            if (upstream_stub(fn) || (!inline_hinted(fn) && !over_weak(fn) && binary_has_link(std::string(fn.name()), fn.package()))) {
                 auto stub = clone_fn_signature(fn, {}, {});
                 out_.functions.push_back(stub.view<lir_view::FunctionView>());
                 if (has_prev_out_) done_.insert(std::string(fn.name()));
@@ -1076,10 +1080,13 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
             scan_expr(c.value());
             scanning_const_ = nullptr;
             // A generic fn item the initializer names (`static F: fn(i64) -> i64 =
-            // idf::<i64>;`): the instance, as a body's GenericRef gets it
-            // (subst_expr enqueues it and rewrites the node to its VarRef).
-            if (const_names_generic_ && c.self.arena() == out_.type_pool.arena())
+            // idf::<i64>;`) or calls (`static S: i64 = k::<u32>();`): the instance, as a
+            // body's gets it: subst_expr names the instance (a GenericRef's it enqueues), and
+            // a scan of the renamed value enqueues a call's, as an instance body's scan does.
+            if (const_names_generic_ && c.self.arena() == out_.type_pool.arena()) {
                 DeclBuilder(out_, c.self.addr()).expr(lir_schema::decl_keys::VALUE, subst_expr(c.value(), {}));
+                scan_expr(c.value());
+            }
         }
 
     // Process function work-list.

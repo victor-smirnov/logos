@@ -25,9 +25,13 @@ pub enum FpCategory {
     /// Normal: neither zero, infinite, subnormal, nor NaN.
     Normal,
 }
-// Rust derives Clone, Copy for FpCategory.
+// Rust derives Clone, Copy, PartialEq, Eq, Debug for FpCategory (Debug is in logos.mem.fmt).
 impl Copy for FpCategory {}
 impl Clone for FpCategory { fn clone(&self) -> FpCategory { return *self; } }
+impl PartialEq for FpCategory {
+    #[inline] fn eq(&self, other: &FpCategory) -> bool { return (*self as i64) == (*other as i64); }
+}
+impl Eq for FpCategory {}
 
 // ── Bit-pattern access ───────────────────────────────────────────────────
 //
@@ -412,6 +416,8 @@ impl f64 {
     pub fn is_finite(self: f64) -> bool   { return f64_is_finite(self); }
     /// Returns `true` if `self` is normal: not zero, subnormal, infinite, or NaN.
     pub fn is_normal(self: f64) -> bool   { return f64_is_normal(self); }
+    /// The floating-point category of `self` (Rust's `f64::classify`).
+    pub fn classify(self: f64) -> FpCategory { return f64_classify(self); }
 }
 
 impl f32 {
@@ -423,4 +429,6 @@ impl f32 {
     pub fn is_finite(self: f32) -> bool   { return f32_is_finite(self); }
     /// Returns `true` if `self` is normal: not zero, subnormal, infinite, or NaN.
     pub fn is_normal(self: f32) -> bool   { return f32_is_normal(self); }
+    /// The floating-point category of `self` (Rust's `f32::classify`).
+    pub fn classify(self: f32) -> FpCategory { return f32_classify(self); }
 }

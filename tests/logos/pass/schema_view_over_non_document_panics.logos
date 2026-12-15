@@ -1,0 +1,23 @@
+// ADR 0065 V2: a view is never bound over an object that is not a schema
+// document; view (unlike view_checked) has no None to give, so it panics.
+// Before V2 the string's bytes were read as a map.
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+use logos.std.fmt;
+
+schema In : code(0x0008000000000111) { k: i64 = 0 }
+schema Old : code(0x0008000000000110) { s: &str = 0 }
+
+fn main() -> i32 {
+    let h: Writ = writ_new(256i64);
+    let g: Old = h.make::<Old>();
+    g.s = "a string, not a schema document";
+    println!("before");
+    let v: In = g.m.get(0u8).view::<In>();
+    println!("after {}", v.k);
+    return 0i32;
+}

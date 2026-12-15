@@ -1,0 +1,31 @@
+// An `impl dyn Tr` method whose own type parameter only the turbofish names
+// (rustc: `<dyn Any>::downcast_ref::<T>`): `d.m::<T>()` binds T before
+// inference, as at every method call. No argument carries T, so inference
+// alone fails. The Any receiver is named by its path only, so no import
+// brings the free `downcast_ref` into scope as a fallback (ADR 0064 I6: a
+// generated `I__serve` calls it this way).
+package test;
+use logos.lang.option;
+
+trait Shape { fn area(&self) -> i64; }
+impl dyn Shape {
+    fn scaled<T: Scale>(&self) -> i64 { return self.area() * T::factor(); }
+}
+trait Scale { fn factor() -> i64; }
+struct Double {}
+impl Scale for Double { fn factor() -> i64 { return 2; } }
+struct Sq { s: i64 }
+impl Shape for Sq { fn area(&self) -> i64 { return self.s * self.s; } }
+struct Other { n: i64 }
+
+fn main() -> i32 {
+    let q = Sq { s: 3 };
+    let d: &dyn Shape = &q;
+    if d.scaled::<Double>() != 18 { return 1i32; }
+    let a: &dyn logos.lang.any.Any = &q;
+    if !a.is::<Sq>() { return 2i32; }
+    if a.is::<Other>() { return 3i32; }
+    match a.downcast_ref::<Sq>() { Option::Some(x) => { if x.s != 3 { return 4i32; } } Option::None => { return 5i32; } }
+    match a.downcast_ref::<Other>() { Option::Some(_) => { return 6i32; } Option::None => {} }
+    return 0i32;
+}

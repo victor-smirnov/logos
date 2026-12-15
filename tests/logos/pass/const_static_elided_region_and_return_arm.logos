@@ -1,0 +1,11 @@
+// A const's / static's elided region is `'static` (`const C: &str`, `static S: &[i64]`), so `C` fills a
+// `&'static str` field and returns as one; the arms of `return if .. { h } else { C }` meet at the
+// return type, `'static` (rustc 1.98.1: "abc 2 abc"). Under ADR 0055 R5b step 2 `&str` is a Ref and its
+// region compared: the const's stayed elided and both were refused. Control: return_if_arm_local_borrow_fail.
+package const_static_elided_region_and_return_arm;
+use logos.std.fmt;
+const C: &str = "abc";
+static S: &[i64] = &[1, 2];
+struct K { n: &'static str }
+fn pick(h: &'static str) -> &'static str { return if h.len() > 0 { h } else { C }; }
+fn main() { let k = K { n: C }; println!("{} {} {}", pick(k.n), S.len(), pick("")); }

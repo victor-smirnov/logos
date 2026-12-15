@@ -7,7 +7,7 @@ use logos.std.compiler.metaprog;
 #[metaprog_handler("pk")]
 fn pk_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let t: ExprBlob = parse_type("i64");
     let b: QuoteItemBlob = quote_item! {
         fn fv(x: i64) -> i64 { return #(t); }

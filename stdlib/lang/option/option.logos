@@ -199,6 +199,11 @@ impl<T> Option<T> {
         }
     }
 
+    /// An iterator over the contained value, if any (Rust's `Option::iter`).
+    pub fn iter<'a>(self: &'a Option<T>) -> OptionRefIter<'a, T> {
+        return OptionRefIter { opt: self, done: false };
+    }
+
     /// Converts `&mut Option<T>` to `Option<&mut T>`.
     pub fn as_mut(self: &mut Option<T>) -> Option<&mut T> {
         match *self {
@@ -278,6 +283,16 @@ impl<T> Option<T> {
 
 // `Option<T: Default>` — the `unwrap_or_default` surface. A separate bounded
 // impl block (Rust puts the bound on the method's `where`; the effect is the same).
+/// `Option::iter`'s iterator (Rust's `option::Iter`); its `Iterator` impl is logos.lang.iter's.
+// It holds the `&Option<T>`, not an `Option<&T>`: mono clones a generic type's methods per instance, and
+// a field `Option<&'a T>` would instance `Option<&T>`, whose `iter` instances `Option<&&T>`, without end.
+pub struct OptionRefIter<'a, T> {
+    /// The option iterated.
+    pub opt: &'a Option<T>,
+    /// Set by the first `next` (from either end).
+    pub done: bool,
+}
+
 impl<T: Default> Option<T> {
     /// Returns the contained `Some` value or `T::default()`.
     pub fn unwrap_or_default(self: Option<T>) -> T {

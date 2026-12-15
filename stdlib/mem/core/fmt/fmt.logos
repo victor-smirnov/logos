@@ -29,11 +29,21 @@ use logos.mem.sync;
 use logos.lang.cell;
 use logos.lang.ops;
 use logos.lang.num.error;
+use logos.lang.num.float;   // FpCategory
+use logos.lang.marker;      // Infallible
 use logos.lang.convert;
 use logos.lang.range;
 use logos.lang.iter;
 use logos.lang.slice;
 use logos.lang.array;
+use logos.lang.char;        // EscapeDebugExtArgs, EscapeIterInner
+// The char and str escapes share Rust's names (`core::char::EscapeDebug`, `core::str::EscapeDebug`).
+use logos.lang.char.EscapeDebug as CharEscapeDebug;
+use logos.lang.char.EscapeDefault as CharEscapeDefault;
+use logos.lang.char.EscapeUnicode as CharEscapeUnicode;
+use logos.lang.str.EscapeDebug as StrEscapeDebug;
+use logos.lang.str.EscapeDefault as StrEscapeDefault;
+use logos.lang.str.EscapeUnicode as StrEscapeUnicode;
 
 // f32/f64 extern decls — same symbols mem.string uses for legacy
 // Display. The forward decls live up here so they precede the impl
@@ -91,7 +101,7 @@ pub trait FmtWrite {
     // sink auto-refs whether it's a value (`Collector`) or already a borrow
     // (`&mut Formatter` inside a Display::fmt). Default body wraps self.
     /// Returns a default-spec `Formatter` that streams directly into this sink.
-    fn as_formatter(&mut self) -> Formatter { return formatter_for_sink(self); }
+    fn as_formatter(&mut self) -> Formatter<'_> { return formatter_for_sink(self); }
 }
 
 // String is the canonical FmtWrite sink: a Formatter backed by a String
@@ -99,6 +109,7 @@ pub trait FmtWrite {
 // instead of a fixed `*mut String`, so format! renders into a String while
 // write!(sink, …) streams straight to any FmtWrite — zero String intermediate.)
 impl FmtWrite for String {
+    #[inline]
     fn write_str(&mut self, s: &str) -> Result<(), Error> { self.push_str(s); return ok(); }
     fn write_char(&mut self, c: u8) -> Result<(), Error> { self.push_u8(c); return ok(); }
 }
@@ -122,29 +133,51 @@ impl FmtWrite for String {
 /// Formatting state threaded through `Display`/`Debug` impls; mirror of `core::fmt::Formatter`.
 /// Bundles the output sink with the parsed spec of the current `{...}` placeholder.
 #[lang = "Formatter"]
-pub struct Formatter {
+pub struct Formatter<'a> {
     /// Output sink all writes go through.
-    pub w:          *mut dyn FmtWrite,   // sink (String for format!, any FmtWrite for write!)
+    pub(crate) w:          *mut dyn FmtWrite,   // sink (String for format!, any FmtWrite for write!)
     /// Fill byte used for width padding (default `' '`).
-    pub fill:       u8,
+    pub(crate) fill:       u8,
     /// Alignment code.
-    pub align_code: u8,    // 0=Unknown→Right, 1=Left, 2=Right, 3=Center
+    pub(crate) align_code: u8,    // 0=Unknown→Right, 1=Left, 2=Right, 3=Center
     /// Whether `+` was given: force a sign on non-negative numbers.
-    pub sign_plus:  bool,
+    pub(crate) sign_plus:  bool,
     /// Whether `#` (alternate form) was given.
-    pub alternate:  bool,
+    pub(crate) alternate:  bool,
     /// Whether `0` (zero padding) was given.
-    pub zero_pad:   bool,
+    pub(crate) zero_pad:   bool,
     /// Minimum field width.
-    pub width:      i64,   // -1 = unspecified
+    pub(crate) width:      i64,   // -1 = unspecified
     /// Maximum content length.
-    pub precision:  i64,   // -1 = unspecified
+    pub(crate) precision:  i64,   // -1 = unspecified
     /// Pretty-print nesting depth; preserved across `reset_spec`.
-    pub indent:     i64,   // pretty-print depth (alternate `{:#?}` only)
+    pub(crate) indent:     i64,   // pretty-print depth (alternate `{:#?}` only)
+    /// The borrow of the sink (Rust's `Formatter<'a>` holds `&'a mut dyn Write`): without it a
+    /// Formatter outlived the `String` it writes into, and the write went through freed memory.
+    pub(crate) _sink:      PhantomData<&'a mut ()>,
+}
+impl<'a> Formatter<'a> {
+    /// Reads `align_code` (the field is not writable outside its module).
+    pub fn align_code(&self) -> u8 { return self.align_code; }
+    /// Reads `alternate` (the field is not writable outside its module).
+    pub fn alternate(&self) -> bool { return self.alternate; }
+    /// Reads `fill` (the field is not writable outside its module).
+    pub fn fill(&self) -> u8 { return self.fill; }
+    /// Reads `precision` (the field is not writable outside its module).
+    pub fn precision(&self) -> i64 { return self.precision; }
+    /// Reads `width` (the field is not writable outside its module).
+    pub fn width(&self) -> i64 { return self.width; }
 }
 
+impl<'a> Formatter<'a> {
+    /// Reads `w` (the field is not writable outside its module).
+    pub fn w(&self) -> *mut dyn FmtWrite { return self.w; }
+}
+
+
 /// Creates a default-spec `Formatter` writing into `buf`.
-pub fn formatter_for(buf: &mut String) -> Formatter {
+#[inline]
+pub fn formatter_for(buf: &mut String) -> Formatter<'_> {
     unsafe {
         return Formatter {
             w:          buf as *mut dyn FmtWrite,
@@ -156,6 +189,7 @@ pub fn formatter_for(buf: &mut String) -> Formatter {
             width:      -1i64,
             precision:  -1i64,
             indent:     0i64,
+            _sink:      PhantomData,
         };
     }
 }
@@ -164,7 +198,7 @@ pub fn formatter_for(buf: &mut String) -> Formatter {
 // (no String intermediate). The metacall lowering for write!/writeln! uses
 // this so placeholders + their specs render directly into the sink.
 /// Creates a default-spec `Formatter` streaming into an arbitrary `FmtWrite` sink.
-pub fn formatter_for_sink(sink: &mut dyn FmtWrite) -> Formatter {
+pub fn formatter_for_sink(sink: &mut dyn FmtWrite) -> Formatter<'_> {
     unsafe {
         return Formatter {
             w:          sink as *mut dyn FmtWrite,
@@ -176,17 +210,18 @@ pub fn formatter_for_sink(sink: &mut dyn FmtWrite) -> Formatter {
             width:      -1i64,
             precision:  -1i64,
             indent:     0i64,
+            _sink:      PhantomData,
         };
     }
 }
 
-impl Formatter {
+impl Formatter<'_> {
     // Static constructor — used by the format! / println! / etc.
     // metacall lowering so the synthesized block doesn't need a
     // package-level `use logos.mem.fmt;`. Struct symbols are visible
     // globally even without the use, while free-fn names are not.
     /// Creates a default-spec `Formatter` over `buf`; static-call twin of `formatter_for`.
-    pub static fn new(buf: &mut String) -> Formatter {
+    pub static fn new(buf: &mut String) -> Formatter<'_> {
         return formatter_for(buf);
     }
 
@@ -242,7 +277,7 @@ impl Formatter {
 // `write!(f, …)` inside a Display/Debug impl can wrap the incoming Formatter.
 // FmtWrite is the sole provider of write_str/write_char, so `f.write_str(…)`
 // stays an unambiguous plain dispatch.
-impl FmtWrite for Formatter {
+impl FmtWrite for Formatter<'_> {
     fn write_str(&mut self, s: &str) -> Result<(), Error> {
         unsafe { return (*self.w).write_str(s); }
     }
@@ -251,7 +286,7 @@ impl FmtWrite for Formatter {
     }
 }
 
-impl Formatter {
+impl Formatter<'_> {
 
     // pad() — apply the Formatter's spec fields (width / fill / align /
     // precision / sign_plus / alternate / zero_pad) to `content`,
@@ -268,7 +303,22 @@ impl Formatter {
     /// Writes `prefix` then `content` applying the full spec: width, fill, alignment,
     /// precision, `sign_plus`, and zero padding; precision truncates `content` bytewise.
     /// Zero padding inserts `0`s between sign/prefix and content (`{:#05x}` → `0x0ff`).
+    #[inline]
     pub fn pad(&mut self, content: &str, prefix: &str) -> Result<(), Error> {
+        // No width, precision or `+`: the content goes out as one write (Rust's
+        // `Formatter::pad` fast path), not a byte at a time. Inlined; the spec path is not.
+        if self.width < 0i64 && self.precision < 0i64 && !self.sign_plus {
+            unsafe {
+                if prefix.len() > 0 { let _ = (*self.w).write_str(prefix); }
+                let _ = (*self.w).write_str(content);
+            }
+            return ok();
+        }
+        return self.pad_spec(content, prefix);
+    }
+
+    /// `pad` under a width, precision or `+`.
+    pub fn pad_spec(&mut self, content: &str, prefix: &str) -> Result<(), Error> {
         unsafe {
             let n_full: usize = content.len();
             let n_eff: usize =
@@ -304,13 +354,20 @@ impl Formatter {
                 while i < left_pad { let _ = (*self.w).write_char(self.fill); i = i + 1; }
             }
             if emit_sign { let _ = (*self.w).write_char(43u8); }
+            // Zero padding goes after the content's own sign, as Rust's `pad_integral`
+            // (`{:06}` of -42 is `-00042`).
+            let mut skip: usize = 0;
+            if is_zero_pad && left_pad > 0 && n_eff > 0 && (content[0] == 45u8 || content[0] == 43u8) {
+                let _ = (*self.w).write_char(content[0]);
+                skip = 1;
+            }
             let _ = (*self.w).write_str(prefix);
             if is_zero_pad {
                 i = 0;
                 while i < left_pad { let _ = (*self.w).write_char(48u8); i = i + 1; }
             }
             i = 0;
-            while i < n_eff { let _ = (*self.w).write_char(content[i]); i = i + 1; }
+            if n_eff > skip { let _ = (*self.w).write_str(str_from_raw((content.as_ptr() as usize + skip) as *const u8, n_eff - skip)); }
             if !is_zero_pad {
                 i = 0;
                 while i < right_pad { let _ = (*self.w).write_char(self.fill); i = i + 1; }
@@ -323,19 +380,27 @@ impl Formatter {
     }
 
     // Writes a signed-decimal integer through `pad()`. Renders to a
-    // scratch String first so width/align/precision apply uniformly
+    // stack buffer first so width/align/precision apply uniformly
     // (a sign-prefixed body counts toward the body width for centring).
     /// Writes `n` in signed decimal through `pad` (spec applies).
+    // The digits are rendered right-aligned and padded where they lie (no copy).
+    #[inline]
     pub fn write_int_dec_i64(&mut self, n: i64) -> Result<(), Error> {
-        let mut scratch: String = String::new();
-        scratch.push_i64(n);
-        return self.pad(scratch.as_str(), "");
+        let mut buf: [u8; 21] = [0u8; 21];
+        let p: *mut u8 = &mut buf as *mut [u8; 21] as *mut u8;
+        // The magnitude as u64: `0 - i64::MIN` does not fit an i64, `!(n as u64) + 1` does.
+        let m: u64 = if n < 0 { !(n as u64) + 1u64 } else { n as u64 };
+        let mut pos: i64 = unsafe { render_u64_tail((p as i64 + 1) as *mut u8, m) } + 1;
+        if n < 0 { pos = pos - 1; unsafe { p[pos] = 45u8; } }
+        return self.pad(unsafe { str_from_raw((p as i64 + pos) as *const u8, (21 - pos) as usize) }, "");
     }
     /// Writes `n` in unsigned decimal through `pad` (spec applies).
+    #[inline]
     pub fn write_int_dec_u64(&mut self, n: u64) -> Result<(), Error> {
-        let mut scratch: String = String::new();
-        scratch.push_u64(n);
-        return self.pad(scratch.as_str(), "");
+        let mut buf: [u8; 20] = [0u8; 20];
+        let p: *mut u8 = &mut buf as *mut [u8; 20] as *mut u8;
+        let pos: i64 = unsafe { render_u64_tail(p, n) };
+        return self.pad(unsafe { str_from_raw((p as i64 + pos) as *const u8, (20 - pos) as usize) }, "");
     }
     /// Writes `"true"` or `"false"` through `pad` (spec applies).
     pub fn write_bool(&mut self, b: bool) -> Result<(), Error> {
@@ -431,7 +496,7 @@ pub trait Debug {
 // Formatter (no width/precision/sign). Equivalent to Rust's
 // `format!("{}", v)` once the metacall migration lands.
 /// Renders `val` via `Display` into a new `String` using a default-spec `Formatter`.
-pub fn fmt_display_to_string<T: Display>(val: &T) -> String {
+pub fn fmt_display_to_string<T: Display + ?Sized>(val: &T) -> String {
     let mut buf: String = String::new();
     let mut f: Formatter = formatter_for(&mut buf);
     let _ = val.fmt(&mut f);
@@ -548,36 +613,38 @@ pub fn fmt_tuple_close1(f: &mut Formatter) -> Result<(), Error> {
 // fill / align / precision / sign / alt / zero) take effect uniformly.
 
 // ── Signed integers ─────────────────────────────────────────────────
-impl Display for i8    { fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_i64(*self as i64); } }
-impl Debug   for i8    { fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_i64(*self as i64); } }
-impl Display for i16   { fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_i64(*self as i64); } }
-impl Debug   for i16   { fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_i64(*self as i64); } }
+impl Display for i8    { #[inline] fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_i64(*self as i64); } }
+impl Debug   for i8    { #[inline] fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_i64(*self as i64); } }
+impl Display for i16   { #[inline] fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_i64(*self as i64); } }
+impl Debug   for i16   { #[inline] fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_i64(*self as i64); } }
 impl Display for i32 {
+    #[inline]
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
         return f.write_int_dec_i64(*self as i64);
     }
 }
 impl Debug for i32 {
+    #[inline]
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
         return f.write_int_dec_i64(*self as i64);
     }
 }
-impl Display for i64   { fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_i64(*self);        } }
-impl Debug   for i64   { fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_i64(*self);        } }
-impl Display for isize { fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_i64(*self as i64); } }
-impl Debug   for isize { fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_i64(*self as i64); } }
+impl Display for i64   { #[inline] fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_i64(*self);        } }
+impl Debug   for i64   { #[inline] fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_i64(*self);        } }
+impl Display for isize { #[inline] fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_i64(*self as i64); } }
+impl Debug   for isize { #[inline] fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_i64(*self as i64); } }
 
 // ── Unsigned integers ───────────────────────────────────────────────
-impl Display for u8    { fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_u64(*self as u64); } }
-impl Debug   for u8    { fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_u64(*self as u64); } }
-impl Display for u16   { fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_u64(*self as u64); } }
-impl Debug   for u16   { fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_u64(*self as u64); } }
-impl Display for u32   { fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_u64(*self as u64); } }
-impl Debug   for u32   { fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_u64(*self as u64); } }
-impl Display for u64   { fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_u64(*self);        } }
-impl Debug   for u64   { fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_u64(*self);        } }
-impl Display for usize { fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_u64(*self as u64); } }
-impl Debug   for usize { fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_u64(*self as u64); } }
+impl Display for u8    { #[inline] fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_u64(*self as u64); } }
+impl Debug   for u8    { #[inline] fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_u64(*self as u64); } }
+impl Display for u16   { #[inline] fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_u64(*self as u64); } }
+impl Debug   for u16   { #[inline] fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_u64(*self as u64); } }
+impl Display for u32   { #[inline] fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_u64(*self as u64); } }
+impl Debug   for u32   { #[inline] fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_u64(*self as u64); } }
+impl Display for u64   { #[inline] fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_u64(*self);        } }
+impl Debug   for u64   { #[inline] fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_u64(*self);        } }
+impl Display for usize { #[inline] fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_u64(*self as u64); } }
+impl Debug   for usize { #[inline] fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_int_dec_u64(*self as u64); } }
 
 // ── 128-bit integers ────────────────────────────────────────────────
 fn fmt_u128_dec(n: u128) -> String {
@@ -614,20 +681,13 @@ impl Display for char {
         return f.pad(s.as_str(), "");
     }
 }
+// Rust's: `'` + the char through `escape_debug_ext` (a grapheme extender and `'` escaped, `"` not) + `'`.
 impl Debug for char {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
-        let c: u32 = *self as u32;
-        let mut s: String = String::new();
-        s.push_u8(39u8);
-        if c == 39u32 { s.push_u8(92u8); s.push_u8(39u8); }
-        else if c == 92u32 { s.push_u8(92u8); s.push_u8(92u8); }
-        else if c == 10u32 { s.push_u8(92u8); s.push_u8(110u8); }
-        else if c == 9u32 { s.push_u8(92u8); s.push_u8(116u8); }
-        else if c == 13u32 { s.push_u8(92u8); s.push_u8(114u8); }
-        else if c == 0u32 { s.push_u8(92u8); s.push_u8(48u8); }
-        else { s.push_char(c); }
-        s.push_u8(39u8);
-        return f.write_str(s.as_str());
+        f.write_char(39u8)?;
+        let args = EscapeDebugExtArgs { escape_grapheme_extended: true, escape_single_quote: true, escape_double_quote: false };
+        for c in self.escape_debug_ext(args) { write_cp(f, c)?; }
+        return f.write_char(39u8);
     }
 }
 
@@ -647,33 +707,21 @@ impl Display for str {
         return f.pad(*self, "");
     }
 }
-// Rust `escape_debug`-style escaping shared by the `Debug` impls of `str`/`String`:
-// wrap in `"` and escape `"`, `\`, `\n`, `\t`, `\r`, and other control bytes as
-// `\u{XX}`, so the debug output is unambiguous and round-trips.
+// Rust's `Debug for str`, shared by `String`: `"` + each char through `escape_debug_ext` (a grapheme extender and
+// `"` escaped, `'` not) + `"`; a run of chars that need no escape is written as one slice.
 fn debug_write_escaped(s: &str, f: &mut Formatter) -> Result<(), Error> {
-    let _ = f.write_char(34u8);                    // opening "
-    let p: *const u8 = s.as_ptr();
-    let n: usize = s.len();
-    let mut i: usize = 0;
-    while i < n {
-        let c: u8 = unsafe { *(p.add(i)) };
-        if c == 34u8        { let _ = f.write_char(92u8); let _ = f.write_char(34u8); }   // \"
-        else if c == 92u8   { let _ = f.write_char(92u8); let _ = f.write_char(92u8); }   // \\
-        else if c == 10u8   { let _ = f.write_char(92u8); let _ = f.write_char(110u8); }  // \n
-        else if c == 9u8    { let _ = f.write_char(92u8); let _ = f.write_char(116u8); }  // \t
-        else if c == 13u8   { let _ = f.write_char(92u8); let _ = f.write_char(114u8); }  // \r
-        else if c < 32u8 || c == 127u8 {                                                  // \u{XX}
-            let _ = f.write_char(92u8); let _ = f.write_char(117u8); let _ = f.write_char(123u8);
-            let hi: u8 = c / 16u8;
-            let lo: u8 = c % 16u8;
-            let _ = f.write_char(if hi < 10u8 { 48u8 + hi } else { 87u8 + hi });
-            let _ = f.write_char(if lo < 10u8 { 48u8 + lo } else { 87u8 + lo });
-            let _ = f.write_char(125u8);                                                  // }
-        }
-        else                { let _ = f.write_char(c); }
-        i = i + 1;
+    f.write_char(34u8)?;
+    let args = EscapeDebugExtArgs { escape_grapheme_extended: true, escape_single_quote: false, escape_double_quote: true };
+    let mut from: usize = 0;
+    for (i, c) in s.char_indices() {
+        let e = c.escape_debug_ext(args);
+        if e.inner().literal().is_some() { continue; }
+        unsafe { f.write_str(str_slice_unchecked(s, from, i))?; }
+        for ec in e { write_cp(f, ec)?; }
+        from = i + c.len_utf8();
     }
-    return f.write_char(34u8);                      // closing "
+    unsafe { f.write_str(str_slice_unchecked(s, from, s.len()))?; }
+    return f.write_char(34u8);
 }
 
 /// Writes the bytes in `"` quotes through Rust's `escape_ascii`: printable ASCII
@@ -719,7 +767,7 @@ impl Display for *const u8 {
     /// Renders the pointed-to NUL-terminated C string; walks memory unchecked to the terminator.
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
         let p: *const u8 = *self;
-        let n: i64 = str_len(p);
+        let n: i64 = unsafe { str_len(p) };
         let s: &str = unsafe { str_from_raw(p, n as usize) };
         return f.pad(s, "");
     }
@@ -892,6 +940,51 @@ impl<T: Display> Display for RefMut<T> {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return (**self).fmt(f); }
 }
 
+// The cell family's Debug, in Rust's formats: `Cell { value: 5 }`, `RefCell { value: .. }` (`<borrowed>`
+// while mutably borrowed), `OnceCell(7)` / `OnceCell(<uninit>)`, `LazyCell(4)` / `LazyCell(<uninit>)`,
+// `UnsafeCell { .. }` (its value is not readable through `&self`).
+/// A placeholder whose `Debug` is its text verbatim — Rust's `format_args!("<uninit>")` in a builder field.
+struct DebugPlaceholder { s: &'static str }
+impl Debug for DebugPlaceholder {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_str(self.s); }
+}
+impl<T: Copy + Debug> Debug for Cell<T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        return f.debug_struct("Cell").field("value", &self.get()).finish();
+    }
+}
+impl<T: Debug> Debug for RefCell<T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        match self.try_borrow() {
+            Result::Ok(b) => { return f.debug_struct("RefCell").field("value", &*b).finish(); }
+            Result::Err(_) => {
+                return f.debug_struct("RefCell").field("value", &DebugPlaceholder { s: "<borrowed>" }).finish();
+            }
+        }
+    }
+}
+impl<T: Debug> Debug for OnceCell<T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        match self.get() {
+            Option::Some(v) => { return f.debug_tuple("OnceCell").field(v).finish(); }
+            Option::None => { return f.debug_tuple("OnceCell").field(&DebugPlaceholder { s: "<uninit>" }).finish(); }
+        }
+    }
+}
+impl<T: Debug, F: FnOnce() -> T> Debug for LazyCell<T, F> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        match LazyCell::<T, F>::get(self) {
+            Option::Some(v) => { return f.debug_tuple("LazyCell").field(v).finish(); }
+            Option::None => { return f.debug_tuple("LazyCell").field(&DebugPlaceholder { s: "<uninit>" }).finish(); }
+        }
+    }
+}
+impl<T: ?Sized> Debug for UnsafeCell<T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        return f.debug_struct("UnsafeCell").finish_non_exhaustive();
+    }
+}
+
 impl<T: Debug> Debug for Vec<T> {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
         let mut l: DebugList = f.debug_list();
@@ -922,22 +1015,214 @@ impl<'a, T: Debug> Debug for SliceIterMut<'a, T> {
 impl<T: Debug, const N: usize> Debug for ArrayIntoIter<T, N> {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("IntoIter").field(&self.as_slice()).finish(); }
 }
+// ── The iterator adapters format as Rust's: `Map { iter: IntoIter([1, 2]) }`, `Skip { iter: .., n: 1 }`, the closure
+// never shown; a state Rust keeps as an Option (`Fuse.iter`, `Chain.a`, `Flatten`'s front iterator) is shown as one. ──
+// One named field around a value: the nested shells Rust's adapters print (`Once { inner: IntoIter { inner: Item { opt: .. } } }`).
+struct DbgShell<'a, D> { name: &'static str, field: &'static str, v: &'a D }
+impl<'a, D: Debug> Debug for DbgShell<'a, D> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_struct(self.name).field(self.field, self.v).finish(); }
+}
+impl<I: Debug, T, R, F> Debug for MapIter<I, T, R, F> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_struct("Map").field("iter", &self.inner).finish(); }
+}
+impl<I: Debug, T, P> Debug for FilterIter<I, T, P> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_struct("Filter").field("iter", &self.inner).finish(); }
+}
+impl<I: Debug, T, B, F> Debug for FilterMapIter<I, T, B, F> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_struct("FilterMap").field("iter", &self.inner).finish(); }
+}
+impl<I: Debug, T, F> Debug for InspectIter<I, T, F> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_struct("Inspect").field("iter", &self.inner).finish(); }
+}
+impl<I: Debug, T> Debug for RevIter<I, T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_struct("Rev").field("iter", &self.inner).finish(); }
+}
+impl<I: Debug, T> Debug for SkipIter<I, T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        return f.debug_struct("Skip").field("iter", &self.inner).field("n", &self.remaining).finish();
+    }
+}
+impl<I: Debug, T> Debug for TakeIter<I, T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        return f.debug_struct("Take").field("iter", &self.inner).field("n", &self.remaining).finish();
+    }
+}
+impl<I: Debug, T, P> Debug for SkipWhileIter<I, T, P> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        return f.debug_struct("SkipWhile").field("iter", &self.inner).field("flag", &self.primed).finish();
+    }
+}
+impl<I: Debug, T, P> Debug for TakeWhileIter<I, T, P> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        return f.debug_struct("TakeWhile").field("iter", &self.inner).field("flag", &self.done).finish();
+    }
+}
+impl<I: Debug, T> Debug for StepByIter<I, T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let step_minus_one: usize = self.step - 1;
+        return f.debug_struct("StepBy").field("iter", &self.inner).field("step_minus_one", &step_minus_one)
+                .field("first_take", &self.first).finish();
+    }
+}
+impl<I: Debug, T: Debug> Debug for PeekableIter<I, T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let peeked: Option<Option<&T>> = match &self.peeked { Option::Some(v) => Option::Some(Option::Some(v)), Option::None => Option::None };
+        return f.debug_struct("Peekable").field("iter", &self.inner).field("peeked", &peeked).finish();
+    }
+}
+impl<I: Debug, T> Debug for FuseIter<I, T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let iter: Option<&I> = if self.done { Option::None } else { Option::Some(&self.inner) };
+        return f.debug_struct("Fuse").field("iter", &iter).finish();
+    }
+}
+impl<I: Debug, T> Debug for EnumIter<I, T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        return f.debug_struct("Enumerate").field("iter", &self.inner).field("count", &self.idx).finish();
+    }
+}
+impl<A: Debug, B: Debug, T> Debug for ChainIter<A, B, T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let a: Option<&A> = if self.first_done { Option::None } else { Option::Some(&self.first) };
+        let b: Option<&B> = Option::Some(&self.second);
+        return f.debug_struct("Chain").field("a", &a).field("b", &b).finish();
+    }
+}
+impl<A: Debug, B: Debug, T, U> Debug for ZipIter<A, B, T, U> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        return f.debug_struct("Zip").field("a", &self.left).field("b", &self.right).finish();
+    }
+}
+impl<I: Debug, T> Debug for CopiedIter<I, T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_struct("Copied").field("it", &self.inner).finish(); }
+}
+impl<I: Debug, R> Debug for Copied<I, R> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_struct("Copied").field("it", &self.inner).finish(); }
+}
+impl<I: Debug, R> Debug for Cloned<I, R> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_struct("Cloned").field("it", &self.inner).finish(); }
+}
+impl<I: Debug, T> Debug for CycleIter<I, T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        return f.debug_struct("Cycle").field("orig", &self.orig).field("iter", &self.active).finish();
+    }
+}
+impl<I: Debug, T, St: Debug, B, F> Debug for ScanIter<I, T, St, B, F> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        return f.debug_struct("Scan").field("iter", &self.inner).field("state", &self.state).finish();
+    }
+}
+// Rust's flatten keeps its outer iterator fused, and the inner one being walked as `frontiter`.
+impl<I: Debug, X: IntoIterator> Debug for Flatten<I, X> where X::IntoIter: Debug {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let outer: Option<&I> = Option::Some(&self.outer);
+        let back: Option<&X::IntoIter> = Option::None;
+        let fuse = DbgShell { name: "Fuse", field: "iter", v: &outer };
+        return f.debug_struct("Flatten").field("inner", &FlattenCompatDbg { iter: &fuse, front: &self.cur, back: &back }).finish();
+    }
+}
+impl<O: Debug, I: Debug, T> Debug for FlattenIter<O, I, T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let outer: Option<&O> = Option::Some(&self.outer);
+        let front: Option<&I> = if self.has_cur { Option::Some(&self.cur) } else { Option::None };
+        let back: Option<&I> = Option::None;
+        let fuse = DbgShell { name: "Fuse", field: "iter", v: &outer };
+        return f.debug_struct("Flatten").field("inner", &FlattenCompatDbg { iter: &fuse, front: &front, back: &back }).finish();
+    }
+}
+impl<I: Debug, T, F, II: IntoIterator, U> Debug for FlatMapIter<I, T, F, II, U> where II::IntoIter: Debug {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let map = DbgShell { name: "Map", field: "iter", v: &self.outer };
+        let outer: Option<&DbgShell<'_, I>> = Option::Some(&map);
+        let back: Option<&II::IntoIter> = Option::None;
+        let fuse = DbgShell { name: "Fuse", field: "iter", v: &outer };
+        return f.debug_struct("FlatMap").field("inner", &FlattenCompatDbg { iter: &fuse, front: &self.cur, back: &back }).finish();
+    }
+}
+struct FlattenCompatDbg<'a, A, B, C> { iter: &'a A, front: &'a B, back: &'a C }
+impl<'a, A: Debug, B: Debug, C: Debug> Debug for FlattenCompatDbg<'a, A, B, C> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        return f.debug_struct("FlattenCompat").field("iter", self.iter).field("frontiter", self.front)
+                .field("backiter", self.back).finish();
+    }
+}
+// The sources: `Once { inner: IntoIter { inner: Item { opt: Some(7) } } }` (an Option's iterator inside), `Empty`,
+// `Repeat { element: 7 }`, `RepeatN { count: 2, element: Some(7) }` (None once spent), `FromFn`, `Successors { next: .. }`.
+impl<T: Debug> Debug for OnceIter<T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let item = DbgShell { name: "Item", field: "opt", v: &self.val };
+        let it = DbgShell { name: "IntoIter", field: "inner", v: &item };
+        return f.debug_struct("Once").field("inner", &it).finish();
+    }
+}
+impl<T: Debug> Debug for OptionIter<T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let item = DbgShell { name: "Item", field: "opt", v: &self.state };
+        return f.debug_struct("IntoIter").field("inner", &item).finish();
+    }
+}
+impl<T: Debug> Debug for ResultIter<T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_struct("IntoIter").field("inner", &self.state).finish(); }
+}
+impl<T> Debug for EmptyIter<T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_str("Empty"); }
+}
+impl<T: Debug> Debug for RepeatIter<T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_struct("Repeat").field("element", &self.val).finish(); }
+}
+impl<T: Debug> Debug for RepeatNIter<T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let element: Option<&T> = if self.count > 0 { Option::Some(&self.value) } else { Option::None };
+        return f.debug_struct("RepeatN").field("count", &self.count).field("element", &element).finish();
+    }
+}
+impl<T, F> Debug for FromFnIter<T, F> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_struct("FromFn").finish(); }
+}
+impl<T: Debug, F> Debug for SuccessorsIter<T, F> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_struct("Successors").field("next", &self.next_val).finish(); }
+}
+impl<T: Debug, F> Debug for Successors<T, F> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_struct("Successors").field("next", &self.next_val).finish(); }
+}
+impl<T, F> Debug for OnceWithIter<T, F> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        if self.f.is_none() { return f.write_str("OnceWith(None)"); }
+        return f.write_str("OnceWith(Some(_))");
+    }
+}
+impl<T, F> Debug for RepeatWithIter<T, F> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_struct("RepeatWith").finish_non_exhaustive(); }
+}
+// Rust: `Bytes(Copied { it: Iter([97, 98]) })`, the bytes not yet yielded.
+impl<'a> Debug for Bytes<'a> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let mut rest: Vec<u8> = Vec::new();
+        for b in self.clone() { rest.push(b); }
+        let v: &[u8] = rest.as_slice();
+        return f.debug_tuple("Bytes").field(&DbgShell { name: "Copied", field: "it", v: &IterTupleDbg { v: &v } }).finish();
+    }
+}
+struct IterTupleDbg<'a, D> { v: &'a D }
+impl<'a, D: Debug> Debug for IterTupleDbg<'a, D> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("Iter").field(self.v).finish(); }
+}
 // Rust: `Chunks { v: [1, 2, 3], chunk_size: 2 }`, `Windows { v: [1, 2, 3], size: 2 }`, `v` the slice not yet walked.
 impl<'a, T: Debug> Debug for Chunks<'a, T> {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
-        let v: &[T] = unsafe { slice_from_raw::<T>(&self.data[self.pos] as *const T, self.len - self.pos) };
-        return f.debug_struct("Chunks").field("v", &v).field("chunk_size", &self.step).finish();
+        let v: &[T] = self.rest();
+        return f.debug_struct("Chunks").field("v", &v).field("chunk_size", &self.chunk_size()).finish();
     }
 }
 impl<'a, T: Debug> Debug for Windows<'a, T> {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
-        let v: &[T] = unsafe { slice_from_raw::<T>(&self.data[self.pos] as *const T, self.len - self.pos) };
-        return f.debug_struct("Windows").field("v", &v).field("size", &self.size).finish();
+        let v: &[T] = self.rest();
+        return f.debug_struct("Windows").field("v", &v).field("size", &self.window_size()).finish();
     }
 }
 // Rust: `Chars(['a', 'b'])` (written literally, not through a tuple builder), and
 // `CharIndices { front_offset: 0, iter: Chars(['a', 'b']) }`.
-impl Debug for Chars {
+impl<'a> Debug for Chars<'a> {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
         f.write_str("Chars(")?;
         let mut l: DebugList = f.debug_list();
@@ -946,11 +1231,285 @@ impl Debug for Chars {
         return f.write_str(")");
     }
 }
-impl Debug for CharIndices {
+impl<'a> Debug for CharIndices<'a> {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
-        let rest: Chars = self.as_str().chars();
+        let rest: Chars<'a> = self.as_str().chars();
         return f.debug_struct("CharIndices").field("front_offset", &self.offset()).field("iter", &rest).finish();
     }
+}
+// ── the str pattern API and iterators: Rust's derived / hand-written Debug ──
+impl Debug for SearchStep {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        match *self {
+            SearchStep::Match(a, b) => { return f.debug_tuple("Match").field(&a).field(&b).finish(); }
+            SearchStep::Reject(a, b) => { return f.debug_tuple("Reject").field(&a).field(&b).finish(); }
+            SearchStep::Done => { return f.write_str("Done"); }
+        }
+    }
+}
+impl<'a> Debug for CharSearcher<'a> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let (haystack, finger, finger_back, needle, utf8_size, utf8_encoded) = self.debug_parts();
+        return f.debug_struct("CharSearcher").field("haystack", &haystack).field("finger", &finger)
+                .field("finger_back", &finger_back).field("needle", &needle).field("utf8_size", &utf8_size)
+                .field("utf8_encoded", &utf8_encoded).finish();
+    }
+}
+impl<'a, C: MultiCharEq + Debug> Debug for MultiCharEqSearcher<'a, C> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let (char_eq, haystack, char_indices) = self.debug_parts();
+        return f.debug_struct("MultiCharEqSearcher").field("char_eq", char_eq).field("haystack", &haystack)
+                .field("char_indices", char_indices).finish();
+    }
+}
+impl<'a, const N: usize> Debug for CharArraySearcher<'a, N> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("CharArraySearcher").field(self.debug_inner()).finish(); }
+}
+impl<'a, 'b, const N: usize> Debug for CharArrayRefSearcher<'a, 'b, N> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("CharArrayRefSearcher").field(self.debug_inner()).finish(); }
+}
+impl<'a, 'b> Debug for CharSliceSearcher<'a, 'b> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("CharSliceSearcher").field(self.debug_inner()).finish(); }
+}
+// Rust's: the predicate is not shown.
+impl<'a, F: FnMut(char) -> bool> Debug for CharPredicateSearcher<'a, F> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let (_, haystack, char_indices) = self.debug_inner().debug_parts();
+        return f.debug_struct("CharPredicateSearcher").field("haystack", &haystack).field("char_indices", char_indices).finish();
+    }
+}
+impl<'a, 'b> Debug for StrSearcher<'a, 'b> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let (haystack, needle, searcher) = self.debug_parts();
+        return f.debug_struct("StrSearcher").field("haystack", &haystack).field("needle", &needle)
+                .field("searcher", searcher).finish();
+    }
+}
+impl Debug for StrSearcherImpl {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        match self {
+            StrSearcherImpl::Empty(e) => { return f.debug_tuple("Empty").field(e).finish(); }
+            StrSearcherImpl::TwoWay(t) => { return f.debug_tuple("TwoWay").field(t).finish(); }
+        }
+    }
+}
+impl Debug for EmptyNeedle {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let (position, end, is_match_fw, is_match_bw, is_finished) = self.debug_parts();
+        return f.debug_struct("EmptyNeedle").field("position", &position).field("end", &end)
+                .field("is_match_fw", &is_match_fw).field("is_match_bw", &is_match_bw)
+                .field("is_finished", &is_finished).finish();
+    }
+}
+impl Debug for TwoWaySearcher {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let (crit_pos, crit_pos_back, period, byteset, position, end, memory, memory_back) = self.debug_parts();
+        return f.debug_struct("TwoWaySearcher").field("crit_pos", &crit_pos).field("crit_pos_back", &crit_pos_back)
+                .field("period", &period).field("byteset", &byteset).field("position", &position)
+                .field("end", &end).field("memory", &memory).field("memory_back", &memory_back).finish();
+    }
+}
+impl<'a, P: Pattern> Debug for SplitInternal<'a, P> where P::Searcher<'a>: Debug {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let (start, end, matcher, allow_trailing_empty, finished) = self.debug_parts();
+        return f.debug_struct("SplitInternal").field("start", &start).field("end", &end)
+                .field("matcher", matcher).field("allow_trailing_empty", &allow_trailing_empty)
+                .field("finished", &finished).finish();
+    }
+}
+impl<'a, P: Pattern> Debug for Split<'a, P> where P::Searcher<'a>: Debug {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("Split").field(self.debug_inner()).finish(); }
+}
+impl<'a, P: Pattern> Debug for RSplit<'a, P> where P::Searcher<'a>: Debug {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("RSplit").field(self.debug_inner()).finish(); }
+}
+impl<'a, P: Pattern> Debug for SplitTerminator<'a, P> where P::Searcher<'a>: Debug {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("SplitTerminator").field(self.debug_inner()).finish(); }
+}
+impl<'a, P: Pattern> Debug for RSplitTerminator<'a, P> where P::Searcher<'a>: Debug {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("RSplitTerminator").field(self.debug_inner()).finish(); }
+}
+// Rust's: a struct with the field `0`.
+impl<'a, P: Pattern> Debug for SplitInclusive<'a, P> where P::Searcher<'a>: Debug {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_struct("SplitInclusive").field("0", self.debug_inner()).finish(); }
+}
+impl<'a, P: Pattern> Debug for SplitNInternal<'a, P> where P::Searcher<'a>: Debug {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let (iter, count) = self.debug_parts();
+        return f.debug_struct("SplitNInternal").field("iter", iter).field("count", &count).finish();
+    }
+}
+impl<'a, P: Pattern> Debug for SplitN<'a, P> where P::Searcher<'a>: Debug {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("SplitN").field(self.debug_inner()).finish(); }
+}
+impl<'a, P: Pattern> Debug for RSplitN<'a, P> where P::Searcher<'a>: Debug {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("RSplitN").field(self.debug_inner()).finish(); }
+}
+impl<'a, P: Pattern> Debug for MatchesInternal<'a, P> where P::Searcher<'a>: Debug {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("MatchesInternal").field(self.debug_inner()).finish(); }
+}
+impl<'a, P: Pattern> Debug for MatchIndicesInternal<'a, P> where P::Searcher<'a>: Debug {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("MatchIndicesInternal").field(self.debug_inner()).finish(); }
+}
+impl<'a, P: Pattern> Debug for Matches<'a, P> where P::Searcher<'a>: Debug {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("Matches").field(self.debug_inner()).finish(); }
+}
+impl<'a, P: Pattern> Debug for RMatches<'a, P> where P::Searcher<'a>: Debug {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("RMatches").field(self.debug_inner()).finish(); }
+}
+impl<'a, P: Pattern> Debug for MatchIndices<'a, P> where P::Searcher<'a>: Debug {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("MatchIndices").field(self.debug_inner()).finish(); }
+}
+impl<'a, P: Pattern> Debug for RMatchIndices<'a, P> where P::Searcher<'a>: Debug {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("RMatchIndices").field(self.debug_inner()).finish(); }
+}
+// `Lines(Map { iter: SplitInclusive { .. } })`, `LinesAny(Lines(..))`.
+impl<'a> Debug for Lines<'a> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        return f.debug_tuple("Lines").field(&DbgShell { name: "Map", field: "iter", v: self.debug_inner() }).finish();
+    }
+}
+impl<'a> Debug for LinesAny<'a> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("LinesAny").field(self.debug_inner()).finish(); }
+}
+// `SplitWhitespace { inner: Filter { iter: Split(..) } }`.
+impl<'a> Debug for SplitWhitespace<'a> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        return f.debug_struct("SplitWhitespace").field("inner", &DbgShell { name: "Filter", field: "iter", v: self.debug_inner() }).finish();
+    }
+}
+// `SplitAsciiWhitespace { inner: Map { iter: Filter { iter: Split { v: [bytes], finished } } } }` (a byte slice split).
+struct SliceSplitDbg<'a> { v: &'a [u8], finished: bool }
+impl<'a> Debug for SliceSplitDbg<'a> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        return f.debug_struct("Split").field("v", &self.v).field("finished", &self.finished).finish();
+    }
+}
+impl<'a> Debug for SplitAsciiWhitespace<'a> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let (v, finished) = self.debug_parts();
+        let split = SliceSplitDbg { v: v.as_bytes(), finished: finished };
+        let filter = DbgShell { name: "Filter", field: "iter", v: &split };
+        return f.debug_struct("SplitAsciiWhitespace").field("inner", &DbgShell { name: "Map", field: "iter", v: &filter }).finish();
+    }
+}
+impl<'a> Debug for EncodeUtf16<'a> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_struct("EncodeUtf16").finish_non_exhaustive(); }
+}
+// `c` as its UTF-8 bytes (`Formatter::write_char` writes one byte).
+fn write_cp(f: &mut Formatter, c: char) -> Result<(), Error> {
+    let cp: u32 = c as u32;
+    if cp < 0x80u32 { return f.write_char(cp as u8); }
+    if cp < 0x800u32 {
+        f.write_char((0xC0u32 | (cp >> 6)) as u8)?;
+        return f.write_char((0x80u32 | (cp & 0x3Fu32)) as u8);
+    }
+    if cp < 0x10000u32 {
+        f.write_char((0xE0u32 | (cp >> 12)) as u8)?;
+        f.write_char((0x80u32 | ((cp >> 6) & 0x3Fu32)) as u8)?;
+        return f.write_char((0x80u32 | (cp & 0x3Fu32)) as u8);
+    }
+    f.write_char((0xF0u32 | (cp >> 18)) as u8)?;
+    f.write_char((0x80u32 | ((cp >> 12) & 0x3Fu32)) as u8)?;
+    f.write_char((0x80u32 | ((cp >> 6) & 0x3Fu32)) as u8)?;
+    return f.write_char((0x80u32 | (cp & 0x3Fu32)) as u8);
+}
+// A char's escape: `EscapeIterInner('<the chars left>')`, written raw; `escape_debug` of a printable char shows that
+// char whether or not it was yielded (Rust's literal variant). Display writes the same chars.
+fn write_escape_rest(e: &EscapeIterInner, f: &mut Formatter) -> Result<(), Error> {
+    match e.literal() {
+        Option::Some(c) => { return write_cp(f, c); }
+        Option::None => {}
+    }
+    let mut i: usize = 0;
+    while i < e.len() { f.write_char(e.remaining_byte(i))?; i = i + 1; }
+    return Result::Ok(());
+}
+impl Debug for EscapeIterInner {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        f.write_str("EscapeIterInner('")?;
+        write_escape_rest(self, f)?;
+        return f.write_str("')");
+    }
+}
+impl Debug for CharEscapeDebug {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("EscapeDebug").field(self.inner()).finish(); }
+}
+impl Debug for CharEscapeDefault {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("EscapeDefault").field(self.inner()).finish(); }
+}
+impl Debug for CharEscapeUnicode {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("EscapeUnicode").field(self.inner()).finish(); }
+}
+impl Display for CharEscapeDebug {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return write_escape_rest(self.inner(), f); }
+}
+impl Display for CharEscapeDefault {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return write_escape_rest(self.inner(), f); }
+}
+impl Display for CharEscapeUnicode {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return write_escape_rest(self.inner(), f); }
+}
+// `FlatMap { inner: FlattenCompat { iter: Fuse { iter: Some(Map { iter: Chars([..]) }) }, frontiter, backiter: None } }`.
+struct EscFlatMapDbg<'a, 'c, E> { chars: &'c Chars<'a>, front: &'c Option<E> }
+impl<'a, 'c, E: Debug> Debug for EscFlatMapDbg<'a, 'c, E> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let map = DbgShell { name: "Map", field: "iter", v: self.chars };
+        let some: Option<&DbgShell<'_, Chars<'a>>> = Option::Some(&map);
+        let fuse = DbgShell { name: "Fuse", field: "iter", v: &some };
+        let back: Option<&E> = Option::None;
+        return f.debug_struct("FlatMap").field("inner", &FlattenCompatDbg { iter: &fuse, front: self.front, back: &back }).finish();
+    }
+}
+// str::EscapeDebug's Chain's first half: `Flatten { inner: FlattenCompat { iter: Fuse { iter: Some(IntoIter { inner:
+// Item { opt } }) }, frontiter, backiter: None } }`.
+struct EscFirstDbg<'c> { first: &'c Option<CharEscapeDebug>, front: &'c Option<CharEscapeDebug> }
+impl<'c> Debug for EscFirstDbg<'c> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let item = DbgShell { name: "Item", field: "opt", v: self.first };
+        let into = DbgShell { name: "IntoIter", field: "inner", v: &item };
+        let some: Option<&DbgShell<'_, DbgShell<'_, Option<CharEscapeDebug>>>> = Option::Some(&into);
+        let fuse = DbgShell { name: "Fuse", field: "iter", v: &some };
+        let back: Option<&CharEscapeDebug> = Option::None;
+        return f.debug_struct("Flatten").field("inner", &FlattenCompatDbg { iter: &fuse, front: self.front, back: &back }).finish();
+    }
+}
+struct EscChainDbg<'a, 'c> { e: &'c StrEscapeDebug<'a> }
+impl<'a, 'c> Debug for EscChainDbg<'a, 'c> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let (first_live, first_item, first_front, chars, front) = self.e.debug_parts();
+        let first = EscFirstDbg { first: first_item, front: first_front };
+        let a: Option<&EscFirstDbg<'_>> = if first_live { Option::Some(&first) } else { Option::None };
+        let rest = EscFlatMapDbg { chars: chars, front: front };
+        let b: Option<&EscFlatMapDbg<'_, '_, CharEscapeDebug>> = Option::Some(&rest);
+        return f.debug_struct("Chain").field("a", &a).field("b", &b).finish();
+    }
+}
+impl<'a> Debug for StrEscapeDebug<'a> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        return f.debug_struct("EscapeDebug").field("inner", &EscChainDbg { e: self }).finish();
+    }
+}
+impl<'a> Debug for StrEscapeDefault<'a> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let (chars, front) = self.debug_parts();
+        return f.debug_struct("EscapeDefault").field("inner", &EscFlatMapDbg { chars: chars, front: front }).finish();
+    }
+}
+impl<'a> Debug for StrEscapeUnicode<'a> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let (chars, front) = self.debug_parts();
+        return f.debug_struct("EscapeUnicode").field("inner", &EscFlatMapDbg { chars: chars, front: front }).finish();
+    }
+}
+impl<'a> Display for StrEscapeDebug<'a> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { for c in self.clone() { write_cp(f, c)?; } return Result::Ok(()); }
+}
+impl<'a> Display for StrEscapeDefault<'a> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { for c in self.clone() { write_cp(f, c)?; } return Result::Ok(()); }
+}
+impl<'a> Display for StrEscapeUnicode<'a> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { for c in self.clone() { write_cp(f, c)?; } return Result::Ok(()); }
 }
 // The integer range iterators format as the range they still cover: `0..3`, `0..=3` (` (exhausted)` once
 // it is), `0..`, and a reversed one `Rev { iter: 0..3 }`.
@@ -1229,6 +1788,24 @@ impl Debug for Ordering {
     }
 }
 
+impl Debug for FpCategory {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        match *self {
+            FpCategory::Nan       => { return f.write_str("Nan"); }
+            FpCategory::Infinite  => { return f.write_str("Infinite"); }
+            FpCategory::Zero      => { return f.write_str("Zero"); }
+            FpCategory::Subnormal => { return f.write_str("Subnormal"); }
+            FpCategory::Normal    => { return f.write_str("Normal"); }
+        }
+    }
+}
+impl Debug for Infallible {
+    fn fmt(&self, _f: &mut Formatter) -> Result<(), Error> { match *self {} }
+}
+impl Display for Infallible {
+    fn fmt(&self, _f: &mut Formatter) -> Result<(), Error> { match *self {} }
+}
+
 // ── Number-parsing errors ───────────────────────────────────────────
 //
 // Text and shape follow `core::num`: Debug prints the struct
@@ -1342,67 +1919,78 @@ impl Display for ParseFloatError {
 //   }
 
 /// Builder for struct-shape `Debug` output (`Foo { x: 1 }`); from `Formatter::debug_struct`.
-pub struct DebugStruct {
+pub struct DebugStruct<'a, 'b: 'a> {
     /// Backing formatter.
-    pub f:           *mut Formatter,
+    pub(crate) f:           *mut Formatter<'b>,
     /// Running result returned by `finish`.
-    pub result:      Result<(), Error>,
+    pub(crate) result:      Result<(), Error>,
     /// Whether any field has been written (drives comma/brace emission).
-    pub has_fields:  bool,
+    pub(crate) has_fields:  bool,
+    /// The borrow of the formatter (Rust's `&'a mut Formatter<'b>`): the builder does not outlive it.
+    pub(crate) _fmt: PhantomData<&'a mut Formatter<'b>>,
 }
 
 /// Builder for tuple-shape `Debug` output (`Foo(1, 2)`); from `Formatter::debug_tuple`.
-pub struct DebugTuple {
+pub struct DebugTuple<'a, 'b: 'a> {
     /// Backing formatter.
-    pub f:        *mut Formatter,
+    pub(crate) f:        *mut Formatter<'b>,
     /// Running result returned by `finish`.
-    pub result:   Result<(), Error>,
+    pub(crate) result:   Result<(), Error>,
     /// Count of fields written so far.
-    pub fields:   usize,
+    pub(crate) fields:   usize,
+    /// The borrow of the formatter (Rust's `&'a mut Formatter<'b>`): the builder does not outlive it.
+    pub(crate) _fmt: PhantomData<&'a mut Formatter<'b>>,
 }
 
 /// Builder for list-shape `Debug` output (`[a, b]`); from `Formatter::debug_list`.
-pub struct DebugList {
+pub struct DebugList<'a, 'b: 'a> {
     /// Backing formatter.
-    pub f:        *mut Formatter,
+    pub(crate) f:        *mut Formatter<'b>,
     /// Running result returned by `finish`.
-    pub result:   Result<(), Error>,
+    pub(crate) result:   Result<(), Error>,
     /// Whether any entry has been written (drives comma emission).
-    pub has_any:  bool,
+    pub(crate) has_any:  bool,
+    /// The borrow of the formatter (Rust's `&'a mut Formatter<'b>`): the builder does not outlive it.
+    pub(crate) _fmt: PhantomData<&'a mut Formatter<'b>>,
 }
 
 /// Builder for set-shape `Debug` output (`{a, b}`); from `Formatter::debug_set`.
-pub struct DebugSet {
+pub struct DebugSet<'a, 'b: 'a> {
     /// Backing formatter.
-    pub f:        *mut Formatter,
+    pub(crate) f:        *mut Formatter<'b>,
     /// Running result returned by `finish`.
-    pub result:   Result<(), Error>,
+    pub(crate) result:   Result<(), Error>,
     /// Whether any entry has been written (drives comma emission).
-    pub has_any:  bool,
+    pub(crate) has_any:  bool,
+    /// The borrow of the formatter (Rust's `&'a mut Formatter<'b>`): the builder does not outlive it.
+    pub(crate) _fmt: PhantomData<&'a mut Formatter<'b>>,
 }
 
 /// Builder for map-shape `Debug` output (`{k: v}`); from `Formatter::debug_map`.
-pub struct DebugMap {
+pub struct DebugMap<'a, 'b: 'a> {
     /// Backing formatter.
-    pub f:         *mut Formatter,
+    pub(crate) f:         *mut Formatter<'b>,
     /// Running result returned by `finish`.
-    pub result:    Result<(), Error>,
+    pub(crate) result:    Result<(), Error>,
     /// Whether any entry has been written (drives comma emission).
-    pub has_any:   bool,
+    pub(crate) has_any:   bool,
+    /// The borrow of the formatter (Rust's `&'a mut Formatter<'b>`): the builder does not outlive it.
+    pub(crate) _fmt: PhantomData<&'a mut Formatter<'b>>,
 }
 
-impl Formatter {
+impl<'b> Formatter<'b> {
     // Open a struct-shape Debug builder. Writes the name eagerly; the
     // first `.field()` call emits ` { name: value`. Empty finish keeps
     // just the name (Rust's `Foo` for unit struct, `Foo {}` only when
     // `.field()` was called).
     /// Creates a struct-shape `Debug` builder, writing `name` immediately.
     /// Braces appear only once `.field()` is called (unit structs render as bare `name`).
-    pub fn debug_struct(&mut self, name: &str) -> DebugStruct {
+    pub fn debug_struct(&mut self, name: &str) -> DebugStruct<'_, 'b> {
         let r: Result<(), Error> = self.write_str(name);
         unsafe {
             return DebugStruct {
-                f:          self as *mut Formatter,
+                _fmt: PhantomData,
+                f:          self as *mut Formatter<'b>,
                 result:     r,
                 has_fields: false,
             };
@@ -1410,11 +1998,12 @@ impl Formatter {
     }
 
     /// Creates a tuple-shape `Debug` builder, writing `name` immediately.
-    pub fn debug_tuple(&mut self, name: &str) -> DebugTuple {
+    pub fn debug_tuple(&mut self, name: &str) -> DebugTuple<'_, 'b> {
         let r: Result<(), Error> = self.write_str(name);
         unsafe {
             return DebugTuple {
-                f:      self as *mut Formatter,
+                _fmt: PhantomData,
+                f:      self as *mut Formatter<'b>,
                 result: r,
                 fields: 0,
             };
@@ -1422,11 +2011,12 @@ impl Formatter {
     }
 
     /// Creates a list-shape `Debug` builder, writing the opening `[` immediately.
-    pub fn debug_list(&mut self) -> DebugList {
+    pub fn debug_list(&mut self) -> DebugList<'_, 'b> {
         let r: Result<(), Error> = self.write_str("[");
         unsafe {
             return DebugList {
-                f:       self as *mut Formatter,
+                _fmt: PhantomData,
+                f:       self as *mut Formatter<'b>,
                 result:  r,
                 has_any: false,
             };
@@ -1434,11 +2024,12 @@ impl Formatter {
     }
 
     /// Creates a set-shape `Debug` builder, writing the opening `{` immediately.
-    pub fn debug_set(&mut self) -> DebugSet {
+    pub fn debug_set(&mut self) -> DebugSet<'_, 'b> {
         let r: Result<(), Error> = self.write_str("{");
         unsafe {
             return DebugSet {
-                f:       self as *mut Formatter,
+                _fmt: PhantomData,
+                f:       self as *mut Formatter<'b>,
                 result:  r,
                 has_any: false,
             };
@@ -1446,11 +2037,12 @@ impl Formatter {
     }
 
     /// Creates a map-shape `Debug` builder, writing the opening `{` immediately.
-    pub fn debug_map(&mut self) -> DebugMap {
+    pub fn debug_map(&mut self) -> DebugMap<'_, 'b> {
         let r: Result<(), Error> = self.write_str("{");
         unsafe {
             return DebugMap {
-                f:       self as *mut Formatter,
+                _fmt: PhantomData,
+                f:       self as *mut Formatter<'b>,
                 result:  r,
                 has_any: false,
             };
@@ -1458,9 +2050,9 @@ impl Formatter {
     }
 }
 
-impl DebugStruct {
+impl<'a, 'b: 'a> DebugStruct<'a, 'b> {
     /// Appends one `name: value` field rendered via `value`'s `Debug`.
-    pub fn field<T: Debug>(&mut self, name: &str, value: &T) -> &mut DebugStruct {
+    pub fn field<T: Debug>(&mut self, name: &str, value: &T) -> &mut DebugStruct<'a, 'b> {
         unsafe {
             let pretty: bool = (*self.f).alternate;
             if self.has_fields {
@@ -1533,9 +2125,9 @@ impl DebugStruct {
     }
 }
 
-impl DebugTuple {
+impl<'a, 'b: 'a> DebugTuple<'a, 'b> {
     /// Appends one tuple field rendered via `value`'s `Debug`.
-    pub fn field<T: Debug>(&mut self, value: &T) -> &mut DebugTuple {
+    pub fn field<T: Debug>(&mut self, value: &T) -> &mut DebugTuple<'a, 'b> {
         unsafe {
             let pretty: bool = (*self.f).alternate;
             if self.fields == 0 {
@@ -1578,9 +2170,9 @@ impl DebugTuple {
     }
 }
 
-impl DebugList {
+impl<'a, 'b: 'a> DebugList<'a, 'b> {
     /// Appends one entry rendered via `value`'s `Debug`.
-    pub fn entry<T: Debug>(&mut self, value: &T) -> &mut DebugList {
+    pub fn entry<T: Debug>(&mut self, value: &T) -> &mut DebugList<'a, 'b> {
         unsafe {
             let pretty: bool = (*self.f).alternate;
             if self.has_any {
@@ -1616,9 +2208,9 @@ impl DebugList {
     }
 }
 
-impl DebugSet {
+impl<'a, 'b: 'a> DebugSet<'a, 'b> {
     /// Appends one entry rendered via `value`'s `Debug`.
-    pub fn entry<T: Debug>(&mut self, value: &T) -> &mut DebugSet {
+    pub fn entry<T: Debug>(&mut self, value: &T) -> &mut DebugSet<'a, 'b> {
         unsafe {
             let pretty: bool = (*self.f).alternate;
             if self.has_any {
@@ -1654,11 +2246,11 @@ impl DebugSet {
     }
 }
 
-impl DebugMap {
+impl<'a, 'b: 'a> DebugMap<'a, 'b> {
     // Single-shot key-value entry. Most users want this over
     // separate `.key().value()` calls.
     /// Appends one `k: v` entry, rendering key and value via their `Debug` impls.
-    pub fn entry<K: Debug, V: Debug>(&mut self, k: &K, v: &V) -> &mut DebugMap {
+    pub fn entry<K: Debug, V: Debug>(&mut self, k: &K, v: &V) -> &mut DebugMap<'a, 'b> {
         unsafe {
             let pretty: bool = (*self.f).alternate;
             if self.has_any {
@@ -1704,8 +2296,46 @@ impl DebugMap {
 // it in the import order. Users with `use logos.mem.fmt;` automatically
 // get `.to_string()` on any Display-implementing type, the primitives
 // included.
-impl<T: Display> ToString for T {
-    fn to_string(self: T) -> String {
-        return fmt_display_to_string::<T>(&self);
+impl<T: Display + ?Sized> ToString for T {
+    default fn to_string(&self) -> String {
+        return fmt_display_to_string::<T>(self);
     }
 }
+
+// Rust's `impl ToString for String` / `char` / `bool`: no Formatter.
+impl ToString for String {
+    #[inline]
+    fn to_string(&self) -> String { return self.clone(); }
+}
+impl ToString for char {
+    #[inline]
+    fn to_string(&self) -> String { let mut s: String = String::with_capacity(4); s.push(*self); return s; }
+}
+impl ToString for bool {
+    #[inline]
+    fn to_string(&self) -> String { return String::from(if *self { "true" } else { "false" }); }
+}
+
+// Rust's `impl_to_string!` (alloc::string, ADR 0061 specialization): an integer's text is
+// rendered on the stack and written once into a String of its exact length, no Formatter.
+#[inline]
+fn int_to_string_(m: u64, neg: bool) -> String {
+    let mut buf: [u8; 21] = [0u8; 21];
+    let p: *mut u8 = &mut buf as *mut [u8; 21] as *mut u8;
+    let mut pos: i64 = unsafe { render_u64_tail((p as i64 + 1) as *mut u8, m) } + 1;
+    if neg { pos = pos - 1; unsafe { p[pos] = 45u8; } }
+    let n: usize = (21 - pos) as usize;
+    let mut s: String = String::with_capacity(n);
+    unsafe { s.push_bytes((p as i64 + pos) as *const u8, n); }
+    return s;
+}
+impl ToString for i8    { #[inline] fn to_string(&self) -> String { let n: i64 = *self as i64; return int_to_string_(if n < 0 { !(n as u64) + 1u64 } else { n as u64 }, n < 0); } }
+impl ToString for i16   { #[inline] fn to_string(&self) -> String { let n: i64 = *self as i64; return int_to_string_(if n < 0 { !(n as u64) + 1u64 } else { n as u64 }, n < 0); } }
+impl ToString for i32   { #[inline] fn to_string(&self) -> String { let n: i64 = *self as i64; return int_to_string_(if n < 0 { !(n as u64) + 1u64 } else { n as u64 }, n < 0); } }
+impl ToString for i64   { #[inline] fn to_string(&self) -> String { let n: i64 = *self as i64; return int_to_string_(if n < 0 { !(n as u64) + 1u64 } else { n as u64 }, n < 0); } }
+impl ToString for isize { #[inline] fn to_string(&self) -> String { let n: i64 = *self as i64; return int_to_string_(if n < 0 { !(n as u64) + 1u64 } else { n as u64 }, n < 0); } }
+impl ToString for u8    { #[inline] fn to_string(&self) -> String { return int_to_string_(*self as u64, false); } }
+impl ToString for u16   { #[inline] fn to_string(&self) -> String { return int_to_string_(*self as u64, false); } }
+impl ToString for u32   { #[inline] fn to_string(&self) -> String { return int_to_string_(*self as u64, false); } }
+impl ToString for u64   { #[inline] fn to_string(&self) -> String { return int_to_string_(*self as u64, false); } }
+impl ToString for usize { #[inline] fn to_string(&self) -> String { return int_to_string_(*self as u64, false); } }

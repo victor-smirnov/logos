@@ -35,11 +35,14 @@ DEFAULTED
 AssocType
 CfgSlotType
 ConstVar
+DstRefRetired
 Error
 FnItem
 Generic
 ImplTrait
 InferredType
+SliceRetired
+TraitObjectRetired
 TypeVar
 WStaticLit
 #
@@ -57,7 +60,6 @@ Array	5
 Bool	3
 Char	3
 Closure	6
-DstRef	4
 Enum	15
 F32	3
 F64	3
@@ -76,11 +78,9 @@ MutRef	4
 Never	3
 Ptr	4
 Ref	4
-Slice	4
 Str	3
 Struct	8
 TaggedPtr	4
-TraitObject	4
 Tuple	6
 U128	3
 U16	3

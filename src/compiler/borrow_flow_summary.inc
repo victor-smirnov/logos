@@ -521,8 +521,7 @@ private:
         // and `is_ref_kind` says no to the OWNING forms (`Box<dyn Fn>`'s
         // payload). Measured: without Closure here, `Box$G1$|| -> i64__new`
         // summarised `result<-0` and f4_closure_leak stayed rc=0.
-        if (k == LogosType::Kind::Closure || k == LogosType::Kind::TraitObject ||
-            k == LogosType::Kind::UnsizedDyn || k == LogosType::Kind::DstRef)
+        if (k == LogosType::Kind::Closure || k == LogosType::Kind::UnsizedDyn || dyn_pointee_of(t))
             return true;
         // ── D1 round 11 / X2: AN AGGREGATE THAT HOLDS A `&mut` CAN CARRY ───
         //
@@ -775,6 +774,22 @@ private:
                 alias_.add(dst, p);
             }
         });
+    }
+
+    // A `&mut` value that is a reborrow of places only (`o`, `&mut *o`, `&mut x.f`), each one an alias
+    // edge's source: its loans are those places', reached through the edge.
+    bool rebinds_to_places_(lir_view::ExprRef val) const {
+        if (!val) return false;
+        const auto* pool = prog_.type_pool.impl();
+        if (!is_mut_ref(val.type(pool))) return false;
+        std::vector<std::string> srcs;
+        ref_source_places(val, pool, srcs);
+        if (srcs.empty()) return false;
+        for (auto& p : srcs) {
+            std::string r = ref_place_root(p);
+            if (r.empty() || r == "_" || is_materialized_temp_name(r)) return false;
+        }
+        return true;
     }
 
     // `name` and every place it reborrows, transitively — RefGraph::each_root,
@@ -1472,7 +1487,8 @@ private:
                 SLetView v{sr};
                 note_buffer_ptr_(std::string(v.name()), v.value());
                 note_alias(std::string(v.name()), v.value());   // H0, before the deposit
-                add_taint(std::string(v.name()), taint_of(v.value()));
+                // A reborrow of places binds an alias (its loans are read through the edge): see Assign.
+                if (!rebinds_to_places_(v.value())) add_taint(std::string(v.name()), taint_of(v.value()));
                 call_effects(v.value());
                 break;
             }
@@ -1488,7 +1504,11 @@ private:
                 SAssignView v{sr};
                 note_buffer_ptr_(std::string(v.name()), v.value());
                 note_alias(std::string(v.name()), v.value());   // H0, before the deposit
-                add_taint(std::string(v.name()), taint_of(v.value()));
+                // `p = o` REBINDS a `&mut` local to another place: nothing is written through `p`, and what `o`
+                // holds is read through the alias edge note_alias just added. A deposit here charged `o`'s loans
+                // to every earlier referent of `p` (a parameter: `out0<-0x2`, rustc admits). A value with no
+                // place source (a call's result) still deposits, the conservative direction.
+                if (!rebinds_to_places_(v.value())) add_taint(std::string(v.name()), taint_of(v.value()));
                 call_effects(v.value());
                 break;
             }
@@ -1769,7 +1789,13 @@ private:
             // place under it contributes. The precision the keying buys is not
             // lost by this: what a SIBLING place holds no longer reaches the
             // other's referent, which is the false `out1<-0x4` X3 names.
-            uint64_t held = taint_of_name(pnames_[j]);
+            // The parameter's OWN slot, not its alias edges: an edge out of the parameter's name is a
+            // REBINDING of that name (`p = o`, or a `let mut p = p;` that shadows it), and what the new
+            // referent holds is not deposited in the caller's `*p` (rustc admits). A deposit through any
+            // reborrow of the parameter lands on this slot (add_taint walks every root, the parameter's
+            // included).
+            uint64_t held = 0;
+            if (auto it = taint_.find(pnames_[j]); it != taint_.end()) held = it->second;
             {
                 std::string pfx = pnames_[j] + ".";
                 for (auto& [n, m] : taint_)

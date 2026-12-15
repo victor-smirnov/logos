@@ -1,0 +1,1 @@
+`export Store`: method 'put' is generic over `V`: an export describes one command per method

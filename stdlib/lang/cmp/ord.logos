@@ -8,6 +8,7 @@ package logos.lang.cmp;
 
 use logos.lang.option;
 use logos.lang.clone;   // Copy, Clone for Ordering
+use logos.lang.marker;  // Infallible
 use logos.lang.arith;
 
 /// The result of a total-order comparison between two values.
@@ -129,6 +130,14 @@ impl Ord for Ordering {
 impl PartialOrd for Ordering {
     #[inline] fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
 }
+
+// Rust derives PartialEq, Eq, PartialOrd, Ord, Hash, Debug for Infallible (Hash in
+// logos.lang.hash, Debug and Display in logos.mem.fmt). No value exists: each body
+// matches on the empty enum.
+impl PartialEq for Infallible { fn eq(&self, _other: &Infallible) -> bool { match *self {} } }
+impl Eq for Infallible {}
+impl PartialOrd for Infallible { fn partial_cmp(&self, _other: &Infallible) -> Option<Ordering> { match *self {} } }
+impl Ord for Infallible { fn cmp(&self, _other: &Infallible) -> Ordering { match *self {} } }
 /// Trait for types that form a total order.
 /// Float types are intentionally excluded: `NaN` breaks totality.
 #[lang = "ord"]
@@ -150,6 +159,35 @@ pub trait Ord: Eq + PartialOrd {
         match self.cmp(&hi) { Ordering::Greater => { return hi; } _ => {} }
         return self;
     }
+}
+
+// Rust's free `std::cmp::{max, min, max_by, min_by, max_by_key, min_by_key}`: the second argument when the
+// two are equal for `max*`, the first for `min*`.
+/// The greater of `v1` and `v2`; `v2` when they are equal.
+pub fn max<T: Ord>(v1: T, v2: T) -> T { return v1.max(v2); }
+/// The lesser of `v1` and `v2`; `v1` when they are equal.
+pub fn min<T: Ord>(v1: T, v2: T) -> T { return v1.min(v2); }
+/// The greater of `v1` and `v2` by `compare`; `v2` when it says `Equal`.
+pub fn max_by<T, F: FnOnce(&T, &T) -> Ordering>(v1: T, v2: T, compare: F) -> T {
+    match compare(&v1, &v2) { Ordering::Greater => { return v1; } _ => { return v2; } }
+}
+/// The lesser of `v1` and `v2` by `compare`; `v1` when it says `Equal`.
+pub fn min_by<T, F: FnOnce(&T, &T) -> Ordering>(v1: T, v2: T, compare: F) -> T {
+    match compare(&v1, &v2) { Ordering::Greater => { return v2; } _ => { return v1; } }
+}
+/// The element with the greater key `f`; `v2` when the keys are equal.
+pub fn max_by_key<T, F: FnMut(&T) -> K, K: Ord>(v1: T, v2: T, f: F) -> T {
+    let mut f = f;
+    let k1 = f(&v1);
+    let k2 = f(&v2);
+    match k1.cmp(&k2) { Ordering::Greater => { return v1; } _ => { return v2; } }
+}
+/// The element with the lesser key `f`; `v1` when the keys are equal.
+pub fn min_by_key<T, F: FnMut(&T) -> K, K: Ord>(v1: T, v2: T, f: F) -> T {
+    let mut f = f;
+    let k1 = f(&v1);
+    let k2 = f(&v2);
+    match k1.cmp(&k2) { Ordering::Greater => { return v2; } _ => { return v1; } }
 }
 
 impl Ord for i8  { #[inline] fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
@@ -1607,4 +1645,55 @@ impl usize {
         if r > 18446744073709551615u128 { return Option::None; }
         return Option::Some(r as usize);
     }
+}
+
+// saturating_add / saturating_sub / saturating_mul for the remaining integer types (Rust's
+// inherent `saturating_*`), through `checked_*`: an overflow clamps to the bound it crossed.
+impl i8 {
+    /// Returns `self + other`, saturating at the type's bounds.
+    pub fn saturating_add(self: i8, other: i8) -> i8 { match self.checked_add(other) { Option::Some(r) => { return r; } Option::None => { return if other > 0i8 { 127i8 } else { (0i8 - 127i8 - 1i8) }; } } }
+    /// Returns `self - other`, saturating at the type's bounds.
+    pub fn saturating_sub(self: i8, other: i8) -> i8 { match self.checked_sub(other) { Option::Some(r) => { return r; } Option::None => { return if other < 0i8 { 127i8 } else { (0i8 - 127i8 - 1i8) }; } } }
+    /// Returns `self * other`, saturating at the type's bounds.
+    pub fn saturating_mul(self: i8, other: i8) -> i8 { match self.checked_mul(other) { Option::Some(r) => { return r; } Option::None => { return if (self < 0i8) != (other < 0i8) { (0i8 - 127i8 - 1i8) } else { 127i8 }; } } }
+}
+impl i16 {
+    /// Returns `self + other`, saturating at the type's bounds.
+    pub fn saturating_add(self: i16, other: i16) -> i16 { match self.checked_add(other) { Option::Some(r) => { return r; } Option::None => { return if other > 0i16 { 32767i16 } else { (0i16 - 32767i16 - 1i16) }; } } }
+    /// Returns `self - other`, saturating at the type's bounds.
+    pub fn saturating_sub(self: i16, other: i16) -> i16 { match self.checked_sub(other) { Option::Some(r) => { return r; } Option::None => { return if other < 0i16 { 32767i16 } else { (0i16 - 32767i16 - 1i16) }; } } }
+    /// Returns `self * other`, saturating at the type's bounds.
+    pub fn saturating_mul(self: i16, other: i16) -> i16 { match self.checked_mul(other) { Option::Some(r) => { return r; } Option::None => { return if (self < 0i16) != (other < 0i16) { (0i16 - 32767i16 - 1i16) } else { 32767i16 }; } } }
+}
+impl isize {
+    /// Returns `self + other`, saturating at the type's bounds.
+    pub fn saturating_add(self: isize, other: isize) -> isize { match self.checked_add(other) { Option::Some(r) => { return r; } Option::None => { return if other > 0isize { isize::MAX } else { isize::MIN }; } } }
+    /// Returns `self - other`, saturating at the type's bounds.
+    pub fn saturating_sub(self: isize, other: isize) -> isize { match self.checked_sub(other) { Option::Some(r) => { return r; } Option::None => { return if other < 0isize { isize::MAX } else { isize::MIN }; } } }
+    /// Returns `self * other`, saturating at the type's bounds.
+    pub fn saturating_mul(self: isize, other: isize) -> isize { match self.checked_mul(other) { Option::Some(r) => { return r; } Option::None => { return if (self < 0isize) != (other < 0isize) { isize::MIN } else { isize::MAX }; } } }
+}
+impl u8 {
+    /// Returns `self + other`, saturating at the type's bounds.
+    pub fn saturating_add(self: u8, other: u8) -> u8 { match self.checked_add(other) { Option::Some(r) => { return r; } Option::None => { return 255u8; } } }
+    /// Returns `self - other`, saturating at the type's bounds.
+    pub fn saturating_sub(self: u8, other: u8) -> u8 { match self.checked_sub(other) { Option::Some(r) => { return r; } Option::None => { return 0u8; } } }
+    /// Returns `self * other`, saturating at the type's bounds.
+    pub fn saturating_mul(self: u8, other: u8) -> u8 { match self.checked_mul(other) { Option::Some(r) => { return r; } Option::None => { return 255u8; } } }
+}
+impl u16 {
+    /// Returns `self + other`, saturating at the type's bounds.
+    pub fn saturating_add(self: u16, other: u16) -> u16 { match self.checked_add(other) { Option::Some(r) => { return r; } Option::None => { return 65535u16; } } }
+    /// Returns `self - other`, saturating at the type's bounds.
+    pub fn saturating_sub(self: u16, other: u16) -> u16 { match self.checked_sub(other) { Option::Some(r) => { return r; } Option::None => { return 0u16; } } }
+    /// Returns `self * other`, saturating at the type's bounds.
+    pub fn saturating_mul(self: u16, other: u16) -> u16 { match self.checked_mul(other) { Option::Some(r) => { return r; } Option::None => { return 65535u16; } } }
+}
+impl usize {
+    /// Returns `self + other`, saturating at the type's bounds.
+    pub fn saturating_add(self: usize, other: usize) -> usize { match self.checked_add(other) { Option::Some(r) => { return r; } Option::None => { return usize::MAX; } } }
+    /// Returns `self - other`, saturating at the type's bounds.
+    pub fn saturating_sub(self: usize, other: usize) -> usize { match self.checked_sub(other) { Option::Some(r) => { return r; } Option::None => { return 0usize; } } }
+    /// Returns `self * other`, saturating at the type's bounds.
+    pub fn saturating_mul(self: usize, other: usize) -> usize { match self.checked_mul(other) { Option::Some(r) => { return r; } Option::None => { return usize::MAX; } } }
 }

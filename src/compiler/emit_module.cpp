@@ -234,15 +234,10 @@ static void abi_nominal_heads(
         out(t.pkg_name(), t.struct_name(), indirect);
         args(t);
         break;
-    case K::DstRef:                                          // `&DstStruct` — fat ptr
-        out(t.pkg_name(), t.struct_name(), true);
-        for (auto& a : t.type_args()) abi_nominal_heads(TypeRef(a), out, depth + 1, true);
-        break;
     case K::Enum:
         out(t.pkg_name(), t.enum_name(), indirect);
         args(t);
         break;
-    case K::TraitObject:
     case K::TaggedPtr:
     case K::UnsizedDyn:
         out(t.pkg_name(), t.trait_name(), true);
@@ -251,7 +246,7 @@ static void abi_nominal_heads(
     case K::Ptr: case K::Ref: case K::MutRef:
         abi_nominal_heads(t.pointee(), out, depth + 1, true);
         break;
-    case K::Slice: case K::UnsizedSlice:
+    case K::UnsizedSlice:
         abi_nominal_heads(t.elem(), out, depth + 1, true);
         break;
     case K::Array:                                           // [T; N] — T is BY VALUE
@@ -871,7 +866,7 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
                                int opt_level = 0,
                                bool overflow_checks = true,
                                bool rtti = true,
-                               const std::string& target_cpu = "generic",
+                               const std::string& target_cpu = "native",
                                std::vector<std::optional<EmitProvenance>>*
                                    provenance_out = nullptr,
                                const std::string& units_path = "",
@@ -948,6 +943,7 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
     {
         MetaprogDispatchOpts mopts;
         mopts.binary_symbols = dep_symbols;  // skeleton-skip gate for dispatch sema
+        mopts.opt_level      = opt_level;    // ADR 0044 D7
         mopts.module_ids     = &module_ids;  // module system: parallel to asts; grows with it
         mopts.ast_unit_key   = &ast_unit_key; // UnitGraph §1.2: ditto, fifth array
         mopts.ast_home       = &ast_home;
@@ -1068,6 +1064,7 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
     SemaOptions sema_opts;
     sema_opts.implicit_prelude = implicit_prelude;
     sema_opts.binary_symbols = dep_symbols;  // skeleton-skip gate
+    sema_opts.opt_level      = opt_level;    // ADR 0044 D7
     sema_opts.ast_unit_key   = ast_unit_key; // UnitGraph §1.2 — stamped onto every lowered fn
     sema_opts.ast_home       = ast_home;
     sema_opts.module_name_to_id = module_name_to_id;  // §3/§B-coex: resolve `use … from`
@@ -2696,6 +2693,7 @@ bool emit_module(const ModuleManifest& manifest,
         SemaOptions copts;
         copts.implicit_prelude = manifest.effective_prelude();
         copts.binary_symbols = std::move(syms);
+        copts.opt_level      = opts.opt_level;  // ADR 0044 D7: the persisted LIR carries the producer's hints
         copts.module_name_to_id = module_name_to_id;
         copts.module_name_to_id.emplace(manifest.name, self_id);
         copts.module_prelude = module_prelude;

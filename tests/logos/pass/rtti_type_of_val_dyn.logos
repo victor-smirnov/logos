@@ -32,7 +32,7 @@ fn generic_uid<T: ?Sized>(v: &T) -> u128 { return type_of_val(v).uid(); }
 
 fn main() -> i32 {
     let d: WritStatic = @{ "0": <type:Sq>, "1": <type:Rect>, "2": <type:Dot> };
-    let v: WView2 = wview2_from_ptr(d.ptr);
+    let v: WView2 = unsafe { wview2_from_ptr(d.as_ptr()) };
     let keys: [&str; 3] = ["0", "1", "2"];
     let a: Sq = Sq { s: 3i64 };
     let b: Rect = Rect { w: 2i64, h: 5i64 };

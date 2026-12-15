@@ -71,7 +71,7 @@ fn render(v: WAny, out: &mut String) {
 #[metaprog_handler("tdf")]
 fn tdf_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let names: [&str; 4] = ["Hot", "Node", "Outer", "Wrap<u8>"];
     let mut txt: String = String::new();
     let mut i: usize = 0;
@@ -94,12 +94,12 @@ fn tdf_hook(target_offset: u32) -> () {
 pub struct Anchor { pub a: i64 }
 
 fn reflect_of<_T>() -> WritStatic { return reflect::<_T>(); }   // _T: type-level only
-fn root_of(w: WritStatic) -> WAny { return wview2_from_ptr(w.ptr).root(); }
+fn root_of(w: WritStatic) -> WAny { return unsafe { wview2_from_ptr(w.as_ptr()) }.root(); }
 
 fn main() -> i32 {
     // D2: compile time and run time render the same documents.
     let d: WritStatic = @{ "0": <type:Hot>, "1": <type:Node>, "2": <type:Outer>, "3": <type:Wrap<u8>> };
-    let v: WView2 = wview2_from_ptr(d.ptr);
+    let v: WView2 = unsafe { wview2_from_ptr(d.as_ptr()) };
     let keys: [&str; 4] = ["0", "1", "2", "3"];
     let mut rt: String = String::new();
     let mut i: usize = 0;

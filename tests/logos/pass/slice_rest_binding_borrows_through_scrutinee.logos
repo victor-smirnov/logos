@@ -1,0 +1,8 @@
+// A rest `rest @ ..` matched through `&[T]` / `&mut [T]` / `&[T; N]` binds a REFERENCE to the sub-slice
+// (rustc 1.98.1: "9 3"). Its control, slice_rest_binding_escapes_local_fail, keeps the loan it carries.
+package slice_rest_binding_borrows_through_scrutinee;
+use logos.std.fmt;
+fn f(s: &[i64]) -> &i64 { match s { [_x, rest @ ..] => { return &rest[0]; } _ => { return &s[0]; } } }
+fn g(s: &mut [i64]) { match s { [_x, rest @ ..] => { rest[0] = 9; } _ => { } } }
+fn h(a: &[i64; 3]) -> &i64 { match a { [_x, rest @ ..] => { return &rest[1]; } } }
+fn main() { let mut v: [i64; 3] = [1, 2, 3]; g(&mut v); println!("{} {}", *f(&v), *h(&v)); }

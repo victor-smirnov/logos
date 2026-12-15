@@ -52,9 +52,12 @@ use logos.lang.writ.array;       // WArray<WAny>
 use logos.lang.writ.wmap;        // WMap<WString, WAny>
 use logos.lang.writ.wstring;     // WString
 use logos.lang.writ.row;         // WRow — atoms()/count() for the W_ROW arm
+use logos.lang.writ.ordmap;      // WOrdMap — the W_ORDMAP arm
 use logos.lang.result;           // Result
 use logos.lang.str;                 // str
 use logos.lang.ptr;
+
+extern fn memcpy(dst: *mut u8, src: *const u8, n: i64) -> *mut u8;
 
 // Maximum structural nesting the recursive copy walker will descend. Past this
 // cap it stops and REFUSES rather than overflowing the native C stack on
@@ -311,6 +314,22 @@ unsafe fn copy_obj(dst: &Writ, p: *const u8, tc: u64, depth: i64, memo: *mut Cop
         return Result::Ok(WAny::from(&*nm));
     }
 
+    // An ordered map: entries copied in stored order, the SORTED_PG flag kept.
+    if tc == W_ORDMAP {
+        let m: &WOrdMap = &*(p as *const WOrdMap);
+        let nm: &mut WOrdMap = dst.ordmap(m.len(), m.sorted_pg());
+        if !memo_put(memo, p, nm as *const WOrdMap as *const u8) { return refuse_oom(); }
+        let mut i: i64 = 0i64;
+        while i < m.len() {
+            match compactify_d(dst, m.val_at(i), depth + 1i64, memo) {
+                Result::Ok(w)  => { nm.set(m.key_str(i), w); }
+                Result::Err(e) => { return Result::Err(e); }
+            }
+            i = i + 1i64;
+        }
+        return Result::Ok(WAny::from(&*nm));
+    }
+
     // A bitmap-indexed tiny map (a schema node, a `<type:T>` document): its
     // schema code is its class and is kept; keys are the u6 slots present.
     if tc == W_TINYMAP {
@@ -346,11 +365,7 @@ unsafe fn copy_obj(dst: &Writ, p: *const u8, tc: u64, depth: i64, memo: *mut Cop
             if buf.is_null() { return refuse_oom(); }
             let sf: i64 = (p as i64) + 16i64;
             let selems: i64 = sf + *(sf as *const i64);
-            let mut i: i64 = 0i64;
-            while i < bytes {
-                *(((buf as i64) + i) as *mut u8) = *((selems + i) as *const u8);
-                i = i + 1i64;
-            }
+            memcpy(buf, selems as *const u8, bytes);   // one copy (W2: the buffer is not zeroed first)
         }
         *(hdr as *mut u64) = n;
         *(((hdr as i64) + 8i64) as *mut u64) = n;

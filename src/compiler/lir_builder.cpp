@@ -77,9 +77,10 @@ lir_view::ExprRef LirBuilder::align_of(TypeRef elem_type, TypeRef ty) {
 
 lir_view::ExprRef LirBuilder::generic_ref(std::string name,
                                        std::vector<TypeRef> type_args,
-                                       TypeRef ty) {
+                                       TypeRef ty,
+                                       const lir::TraitItemRef* trait_item) {
     return direct(prog_, ty,
-        [&](auto& p, TypeRef t){ return lir_mirror_emit_generic_ref(p, t, name, type_args); });
+        [&](auto& p, TypeRef t){ return lir_mirror_emit_generic_ref(p, t, name, type_args, trait_item); });
 }
 
 lir_view::ExprRef LirBuilder::type_code_of(TypeRef elem_type, TypeRef ty) {

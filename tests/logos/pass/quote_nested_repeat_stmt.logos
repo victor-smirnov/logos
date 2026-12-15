@@ -10,14 +10,14 @@ use logos.lang.writ.anyval;
 use logos.lang.fabric;
 use logos.std.fmt;
 
-fn id(s: &str) -> Ident { return Ident{ptr:s.as_ptr(),len:s.len() as u64}; }
+fn id(s: &str) -> Ident { return Ident::new(s); }
 
 #[metaprog_handler("gen_stmt")]
 fn gen_stmt_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let item: WAny = view.node_at(target_offset);
-    if view.ast_node_name(item).len == (0 as u64) { return; }
+    if view.ast_node_name(item).len() == (0 as u64) { return; }
     let mut x: Vec<Vec<Ident>> = Vec::<Vec<Ident>>::new();
     let mut x0: Vec<Ident> = Vec::<Ident>::new();
     let mut x1: Vec<Ident> = Vec::<Ident>::new();

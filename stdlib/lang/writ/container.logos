@@ -44,7 +44,14 @@ pub struct Writ {
     // container rather than a separate zone object.
     /// The document root — the top-level `WAny` stored as its raw 8-byte word (0 = null/unset).
     pub root: UnsafeCell<i64>,
+    /// This container's identity, unique for the process: a `Slot` carries it, so a slot of a
+    /// dropped container is refused by a later one whose segments reuse the same memory.
+    pub id: i64,
 }
+
+// The next container identity. Taken atomically (containers are made on any thread); never reused.
+static mut WRIT_NEXT_ID: i64 = 1i64;
+extern fn logos_atomic_fetch_add64(ptr: *mut i64, val: i64) -> i64;
 
 // Create a container whose segments default to `seg_size` data bytes. SAFE: the
 // returned container is a sound owned root (RAII-freed on drop); the segment
@@ -53,7 +60,8 @@ pub struct Writ {
 ///
 /// Safe: the returned container is a sound owned root, RAII-freed on drop.
 pub fn writ_new(seg_size: i64) -> Writ {
-    return Writ { allocator: UnsafeCell::new(unsafe { allocator_new(seg_size) }), root: UnsafeCell::new(0i64) };
+    let id: i64 = unsafe { logos_atomic_fetch_add64(&raw mut WRIT_NEXT_ID, 1i64) };
+    return Writ { allocator: UnsafeCell::new(unsafe { allocator_new(seg_size) }), root: UnsafeCell::new(0i64), id: id };
 }
 
 impl Writ {
@@ -237,8 +245,9 @@ impl Writ {
 /// Opaque handle to a `T` placed in the container — a stable, never-moving location.
 ///
 /// Not directly dereferenceable; read it via `Writ::get`/`get_mut`, which tie the
-/// borrow to the container so views cannot outlive it.
-pub struct Slot<T> { p: *mut T }
+/// borrow to the container so views cannot outlive it. Carries its container's `id` (a
+/// generational key, as slotmap's): a slot of another or a dropped container is refused.
+pub struct Slot<T> { p: *mut T, writ: i64 }
 
 impl Writ {
     // Place `v` into a never-move segment; return an opaque handle. `&mut self`:
@@ -248,25 +257,25 @@ impl Writ {
         unsafe {
             let p: *mut T = allocator_alloc(self.allocator.get(), sizeof::<T>() as i64, align_of::<T>() as i64) as *mut T;
             logos.lang.ptr::write(p, v);
-            return Slot { p: p };
+            return Slot { p: p, writ: self.id };
         }
     }
 
     // Borrow the slot's value, tied to the container's lifetime: the returned
     // `&'a T` may not outlive `&'a self`. Many shared views may coexist.
     /// Borrows the slot's value; the `&'a T` is tied to `&'a self`, shared views may coexist.
-    /// PANICS when `s` belongs to another container (#437).
+    /// PANICS when `s` belongs to another container (#437), a dropped one included.
     pub fn get<'a, T>(self: &'a Writ, s: Slot<T>) -> &'a T {
-        if !self.owns(s.p as *const u8) { panic("Writ::get: the slot belongs to another container (#437)"); }
+        if s.writ != self.id { panic("Writ::get: the slot belongs to another container (#437)"); }
         unsafe { return &*(s.p as *const T); }
     }
 
     // Exclusive borrow: `&'a mut self` → `&'a mut T`. While it lives, no other
     // view (shared or mutable) of the container is allowed.
     /// Exclusively borrows the slot's value; excludes every other view of the container.
-    /// PANICS when `s` belongs to another container (#437).
+    /// PANICS when `s` belongs to another container (#437), a dropped one included.
     pub fn get_mut<'a, T>(self: &'a mut Writ, s: Slot<T>) -> &'a mut T {
-        if !self.owns(s.p as *const u8) { panic("Writ::get_mut: the slot belongs to another container (#437)"); }
+        if s.writ != self.id { panic("Writ::get_mut: the slot belongs to another container (#437)"); }
         unsafe { return &mut *(s.p); }
     }
 }

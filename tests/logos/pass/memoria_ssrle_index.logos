@@ -22,6 +22,8 @@
 //   60..69  32768-run corpora (the C++ suite scale), sampled parity
 //   70..79  OOM on an under-provisioned indexed-scale block: clean Err,
 //           sequence left valid-empty
+//   80..89  select_span_eq (a's (r+1)-th and (r+2)-th position, b counted
+//           before each) vs the materialized stream, every r, both regimes
 package test;
 
 use logos.mem.pkd.ssrle;
@@ -166,6 +168,39 @@ fn probe_positions(seq: &PkdSsrle, st: &mut u64, extra: i64) -> Vec<u64> {
     return pos;
 }
 
+// The naive span: positions of `a` and the `b` count before each, off the
+// materialized stream; every rank and one past the last.
+fn span_check(seq: &PkdSsrle, stream: &Vec<u64>, a: u64, b: u64) -> i32 {
+    let size: u64 = stream.length() as u64;
+    let mut pos: Vec<u64> = Vec::<u64>::new();
+    let mut bcnt: Vec<u64> = Vec::<u64>::new();
+    let mut nb: u64 = 0u64;
+    let mut p: u64 = 0u64;
+    while p < size {
+        let c: u64 = stream.get(p as usize);
+        if c == a { pos.push(p); bcnt.push(nb); }
+        if c == b { nb = nb + 1u64; }
+        p = p + 1u64;
+    }
+    let n: u64 = pos.length() as u64;
+    let mut r: u64 = 0u64;
+    while r <= n {
+        let sp: SsrleSpan = seq.select_span_eq(r, a, b);
+        if r == n {
+            if sp.found { return 80i32; }
+        } else {
+            if !sp.found || sp.pos0 != pos.get(r as usize) || sp.b0 != bcnt.get(r as usize) { return 81i32; }
+            if r + 1u64 < n {
+                if !sp.closed || sp.pos1 != pos.get((r + 1u64) as usize) || sp.b1 != bcnt.get((r + 1u64) as usize) { return 82i32; }
+            } else {
+                if sp.closed || sp.pos1 != size || sp.b1 != nb { return 83i32; }
+            }
+        }
+        r = r + 1u64;
+    }
+    return 0i32;
+}
+
 fn check_corpus_body(seq: &PkdSsrle, bps: u32, runs: &Vec<SsrleRun>, st: &mut u64, extra: i64) -> i32 {
     let size: u64 = ssrle_count_symbols(runs);
     let nunits: u64 = ssrle_compute_size(bps, runs, 0u64);
@@ -194,6 +229,16 @@ fn check_corpus_body(seq: &PkdSsrle, bps: u32, runs: &Vec<SsrleRun>, st: &mut u6
         return 14i32;
     }
     let syms: Vec<u64> = test_symbols(bps, st);
+    if size <= 200000u64 {
+        let stream: Vec<u64> = ssrle_materialize(bps, runs);
+        let mut si: usize = 0;
+        while si < syms.length() {
+            let a: u64 = syms.get(si);
+            let rc: i32 = span_check(seq, &stream, a, syms.get((si + 1) % syms.length()));
+            if rc != 0i32 { return rc; }
+            si = si + 1;
+        }
+    }
     if seq.has_index() {
         let mut si: usize = 0;
         while si < syms.length() {

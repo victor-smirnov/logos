@@ -1,0 +1,9 @@
+// `mk(&l, h)` binds `C = &'l i64` — a borrow of the local `l` — and the result `In<'a, &'l i64>` is
+// returned (rustc 1.98.1 E0515). Elision at the call filled the type ARGUMENT's empty region with `'a`
+// (the declared `-> In<'a, C>` has no elided slot), so sema refused it as `In<'a, &'a i64>` vs
+// `In<'a, &'b i64>`, misnaming the region; the elided slots are now filled on the declared result.
+package generic_type_arg_local_borrow_returned_fail;
+pub struct In<'a, C> { pub c: C, pub h: &'a i64 }
+fn mk<'a, C>(c: C, h: &'a i64) -> In<'a, C> { return In { c: c, h: h }; }
+fn n3<'a, 'b>(h: &'a i64, t: i64) -> In<'a, &'b i64> { let l: i64 = t; return mk(&l, h); }
+fn main() -> i32 { return 0; }

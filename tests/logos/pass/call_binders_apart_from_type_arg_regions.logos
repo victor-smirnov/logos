@@ -1,0 +1,20 @@
+// A callee's region binder spelled like a region the caller's type ARGUMENT carries: `B<'a>::take<T>` and
+// `bump<'a, T>` called from `impl<'a> W<'a>` with `T = V<'a>` (the caller's `'a`). The binders are renamed
+// apart in the declared signature before the type arguments go in (Rust's binders are scoped); before
+// the caller's `'a` was instantiated with the receiver's region: "method 'B__take' arg 1:
+// variance mismatch — expected &V, got &V<'a>", and the result of `same(b, V {..})` lost its `'a`.
+// The method chain, a free fn's argument, and a free fn's result. rustc 1.98.1: exit 54.
+package call_binders_apart_from_type_arg_regions;
+pub struct V<'a> { pub s: &'a str }
+pub struct B<'a> { pub n: &'a mut i32 }
+impl<'a> B<'a> {
+    pub fn take<T>(&mut self, v: &T) -> &mut B<'a> { *self.n = *self.n + 1; return self; }
+    pub fn keep<T>(&self, v: &'a T) -> &'a T { return v; }
+}
+pub fn bump<'a, T>(b: &mut B<'a>, v: &T) -> &'a str { *b.n = *b.n + 2; return "ok"; }
+pub fn same<'a, T>(b: &B<'a>, v: T) -> T { return v; }
+pub struct W<'a> { pub v: V<'a> }
+impl<'a> W<'a> {
+    pub fn go(&self, b: &mut B) -> i32 { b.take(&self.v).take(&self.v); let s = bump(b, &self.v); let v2: V<'a> = same(b, V { s: self.v.s }); return (s.len() + v2.s.len()) as i32; }
+}
+fn main() -> i32 { let mut k: i32 = 0; let mut r: i32 = 0; { let w = W { v: V { s: "xyz" } }; let mut b = B { n: &mut k }; r = w.go(&mut b); } return r * 10 + k; }

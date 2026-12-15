@@ -1,0 +1,42 @@
+// ADR 0055 R5c: `&mut dyn Tr` is MutRef of the object. Its `+ 'b` bound shortens through the `&mut`
+// (rustc's unsize coercion), `&mut w.h` over a `&mut dyn` / `&mut [T]` field is a loan of the field
+// (lowered as a move of it, `w.h` was "use of moved value"), `&dyn FnMut` / `&dyn Fn` calls, and
+// `&<literal>` unsized to `&dyn Tr`. rustc 1.98.1 --edition 2021 (std::mem::replace) prints the same.
+package dyn_mut_ref_bound_shortens_and_fat_field_reborrow;
+use logos.std.fmt; use logos.lang.mem;
+trait Tr { fn get(&self) -> i64; fn bump(&mut self); }
+struct S { n: i64 }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } fn bump(&mut self) { self.n = self.n + 1; } }
+fn shorten<'a>(x: &'a mut (dyn Tr + 'static)) -> &'a mut (dyn Tr + 'a) { return x; }
+fn shorten2<'a, 'b: 'a>(x: &'a mut (dyn Tr + 'b)) -> &'a mut (dyn Tr + 'a) { return x; }
+struct H<'a> { d: &'a mut (dyn Tr + 'a) }
+fn fwd<'a>(h: &mut H<'a>) { h.d.bump(); }
+struct W<'a> { s: &'a mut [i64] }
+fn main() {
+    let mut s = S { n: 1 };
+    let mut t = S { n: 10 };
+    shorten(&mut s).bump();
+    shorten2(&mut s).bump();
+    let mut h = H { d: &mut s };
+    fwd(&mut h);
+    let old = replace(&mut h.d, &mut t);
+    old.bump();
+    h.d.bump();
+    println!("{} {}", old.get(), h.d.get());
+    let mut a = [1i64, 2];
+    let mut b = [7i64, 8];
+    let mut w = W { s: &mut a };
+    let olds = replace(&mut w.s, &mut b);
+    olds[0] = 5;
+    w.s[0] = 9;
+    println!("{} {} {}", olds[0], w.s[0], w.s[1]);
+    let mut k = 0i64;
+    let mut f = move |x: i64| -> i64 { k = k + 1; return x + k; };
+    let r: &mut dyn FnMut(i64) -> i64 = &mut f;
+    r(1);
+    let g = |x: i64| -> i64 { return x * 2; };
+    let q: &dyn Fn(i64) -> i64 = &g;
+    println!("{} {}", r(1), q(4));
+    let m: &dyn Tr = &S { n: 3 };
+    println!("{}", m.get());
+}

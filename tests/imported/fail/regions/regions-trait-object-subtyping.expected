@@ -1,1 +1,1 @@
-lifetime may not live long enough: consider adding the bound `'a: 'b`
+return type mismatch: variance mismatch — expected &'b mut dyn Dummy, got &'a mut dyn Dummy

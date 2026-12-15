@@ -51,11 +51,13 @@ struct ChunkFree {
     void operator()(uint8_t* p) const noexcept { if (res && p) res->deallocate(p, size, CHUNK_ALIGN); }
 };
 
-// A contiguous block of memory owned by an Arena, or borrowed: then `keep` holds
-// what keeps the bytes alive (a file mapping), and the block is never written.
+// A contiguous block of memory owned by an Arena, or borrowed (`borrowed`): then the
+// block is never written, and `keep` holds what keeps the bytes alive (a file mapping).
+// Borrowed is its own fact: a keep may own the bytes with an empty or aliasing pointer.
 struct Chunk {
     std::unique_ptr<uint8_t[], ChunkFree> memory;
     std::shared_ptr<const void> keep;
+    bool borrowed = false;
     size_t capacity = 0;
     size_t used     = 0;
     // Bytes reserved in front of the data, outside the arena (a message header the
@@ -166,6 +168,25 @@ public:
         return allocate_raw_slow(size, alignment);
     }
 
+    // The same, the object's bytes NOT zeroed (W2, Memoria): only the alignment
+    // padding and the tag gap in front of it are. For a region the caller overwrites WHOLE
+    // before anything reads the arena (a copied element buffer, a string's bytes): the
+    // image stays a function of the value — every byte in [0, used) is written exactly once,
+    // and none holds stale memory — as long as the caller keeps that contract.
+    [[nodiscard]] logos::expected<void*>
+    allocate_uninit(size_t size, size_t alignment, TypeTag tag) noexcept {
+        if (void* p = try_bump(size, alignment, tag.byte_length(), false)) [[likely]] {
+            tag.write_before(static_cast<uint8_t*>(p));
+            return p;
+        }
+        return allocate_slow(size, alignment, tag, false);
+    }
+    [[nodiscard]] logos::expected<void*>
+    allocate_raw_uninit(size_t size, size_t alignment) noexcept {
+        if (void* p = try_bump(size, alignment, 0, false)) [[likely]] return p;
+        return allocate_raw_slow(size, alignment, false);
+    }
+
     // --- Seal (immutable sharing) ---
 
     // Seal the arena: forbid further allocations.  After sealing, the arena
@@ -227,6 +248,16 @@ public:
             if (b >= c.data() && b < c.data() + c.capacity) return true;
         return false;
     }
+    // True when `p` lies in a BORROWED chunk (over_bytes: `keep` holds bytes another owner
+    // keeps alive, a store block or a received buffer). Only the head can be one, and growth
+    // copies it away (GrowableSingleChunk) or appends past it (MultiChunk). Every in-place
+    // mutator asks this of its own object: one compare when nothing is borrowed.
+    bool is_borrowed(const void* p) const noexcept {
+        if (chunks_.empty()) return false;
+        const Chunk& h = chunks_.front();
+        auto* b = static_cast<const uint8_t*>(p);
+        return h.borrowed && b >= h.data() && b < h.data() + h.capacity;
+    }
     size_t total_used()  const noexcept;
     // Bytes the arena holds from its resource: every chunk's capacity and front
     // (Hermes memory_size()).
@@ -249,14 +280,14 @@ private:
     std::pmr::memory_resource*  res_ = default_memory_resource();
     std::pmr::vector<Chunk>     chunks_{res_};
 
-    [[nodiscard]] logos::expected<void*> allocate_slow(size_t size, size_t alignment, TypeTag tag) noexcept;
-    [[nodiscard]] logos::expected<void*> allocate_raw_slow(size_t size, size_t alignment) noexcept;
+    [[nodiscard]] logos::expected<void*> allocate_slow(size_t size, size_t alignment, TypeTag tag, bool zero = true) noexcept;
+    [[nodiscard]] logos::expected<void*> allocate_raw_slow(size_t size, size_t alignment, bool zero = true) noexcept;
 
     // The fast path of allocate / allocate_raw: `size` bytes at `alignment` with `tag_bytes`
     // before them, in the tail chunk, zeroed (the region from the old end: padding, the tag
-    // gap and the object). nullptr when it does not fit, or the request is one the slow path
-    // must see (sealed arena, alignment < 2, size 0, no chunk).
-    void* try_bump(size_t size, size_t alignment, size_t tag_bytes) noexcept {
+    // gap and, unless `zero` is false, the object). nullptr when it does not fit, or the
+    // request is one the slow path must see (sealed arena, alignment < 2, size 0, no chunk).
+    void* try_bump(size_t size, size_t alignment, size_t tag_bytes, bool zero = true) noexcept {
         if (chunks_.empty() || size == 0 || alignment < 2 || sealed_.load(std::memory_order_relaxed)) [[unlikely]]
             return nullptr;
         Chunk& c = chunks_.back();
@@ -264,7 +295,7 @@ private:
         const size_t aligned = (pos + tag_bytes + alignment - 1) & ~(alignment - 1);
         if (aligned + size > c.capacity) return nullptr;
         uint8_t* base = c.data();
-        std::memset(base + pos, 0, aligned + size - pos);
+        std::memset(base + pos, 0, (zero ? aligned + size : aligned) - pos);
         c.used = aligned + size;
         return base + aligned;
     }

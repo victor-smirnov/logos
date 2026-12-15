@@ -175,9 +175,10 @@ fn run_all() -> i32 {
     if m.borrow_mut().access(0u64) != 0u64 { return 14i32; }       // key 0 (empty run)
     if m.borrow_mut().access(1u64) != 0u64 { return 15i32; }       // key 2
     if m.borrow_mut().access(2u64) != 1u64 { return 16i32; }       // key 2's value
-    let loc = m.borrow_mut().select(0u64, 3u64);                   // the 4th key entry …
-    if !loc.found { return 17i32; }
-    if m.borrow_mut().access(loc.pos) != 0u64 { return 18i32; }    // … is a 0-symbol
+    // A location borrows the container it was found in (ADR 0066 R3): read it while the guard lives.
+    let (lfound, lpos) = { let g = m.borrow_mut(); let loc = g.select(0u64, 3u64); (loc.found(), loc.pos()) };   // the 4th key entry …
+    if !lfound { return 17i32; }
+    if m.borrow_mut().access(lpos) != 0u64 { return 18i32; }         // … is a 0-symbol
     // per-symbol totals: values = sum of run lengths 0+1+2+3 per 4 keys
     if m.borrow_mut().count(1u64) != (n / 4u64) * 6u64 { return 19i32; }
 

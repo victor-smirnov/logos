@@ -86,43 +86,15 @@ pub unsafe fn write<T>(dst: *mut T, src: T) {
 /// Copies `count` elements from `src` to `dst`; the regions may overlap.
 ///
 /// `memmove` semantics — the copy direction is chosen to handle overlap correctly.
-// Memmove-style copy (overlapping allowed). Currently routed through
-// the per-element `src[i] = …` loop; future revision will lean on the
-// `memmove` runtime intrinsic via `mem/mem::move_bytes` once Logos
-// supports a `count: usize` parameter on the slice copy primitives
-// without per-arch lowering.
 pub unsafe fn copy<T: Copy>(src: *const T, dst: *mut T, count: usize) {
-    unsafe {
-        // If source < destination, copy backwards to handle overlap.
-        let dp: usize = dst as usize;
-        let sp: usize = src as usize;
-        if dp > sp && dp < sp + count * sizeof::<T>() {
-            let mut i: usize = count;
-            while i > 0 {
-                i = i - 1;
-                dst[i] = src[i];
-            }
-        } else {
-            let mut i: usize = 0;
-            while i < count {
-                dst[i] = src[i];
-                i = i + 1;
-            }
-        }
-    }
+    unsafe { move_bytes(dst as *mut u8, src as *const u8, count * sizeof::<T>()); }
 }
 
 /// Copies `count` elements from `src` to `dst`; the regions must not overlap.
 ///
 /// Cheaper than `copy` — no overlap direction check. Overlapping regions are UB.
 pub unsafe fn copy_nonoverlapping<T: Copy>(src: *const T, dst: *mut T, count: usize) {
-    unsafe {
-        let mut i: usize = 0;
-        while i < count {
-            dst[i] = src[i];
-            i = i + 1;
-        }
-    }
+    unsafe { copy_bytes(dst as *mut u8, src as *const u8, count * sizeof::<T>()); }
 }
 
 /// Swaps the values at `x` and `y`.

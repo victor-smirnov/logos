@@ -18,12 +18,12 @@ struct Ctx {
 fn worker(arg: i64) {
     let ctx: *mut Ctx = arg as *mut Ctx;
     unsafe { ctx.counter = ctx.counter + 14; }
-    latch_count_down(unsafe { ctx.latch });
+    unsafe { latch_count_down(unsafe { ctx.latch }) };
 }
 
 fn waiter(arg: i64) {
     let ctx: *mut Ctx = arg as *mut Ctx;
-    latch_wait(unsafe { ctx.latch });
+    unsafe { latch_wait(unsafe { ctx.latch }) };
     unsafe { ctx.synced = 1; }
 }
 

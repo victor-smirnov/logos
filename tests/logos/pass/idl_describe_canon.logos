@@ -1,0 +1,52 @@
+// ADR 0064 I5: the description of an interface another unit declares (the
+// stdlib's `logos.lcm.canon.idl::OrderedMap`) at a Canon container's
+// configuration. Two defects this closes:
+//   - an imported interface was described with NO methods: its methods were
+//     read from the AST of the program's own files only; now from the archived
+//     trait (each method's parameter names and command kept with it);
+//   - `C::Key` at `CtrClass<CFG>` stayed an unreduced projection: the
+//     `impl CtrSpec` is the factory's, emitted after the round that described
+//     the export; the description now waits for the drain, as any use of an
+//     owed family does.
+// tests/logos/idl/idl_describe_canon.desc is the description, checked by hand:
+// four methods in declaration order, `u64` keys and `i64` values, the store's
+// refusal as `&str`; then `Probe`, its one method once, and its result schema `Hit` under key 2. The program prints the code `make` writes for each command
+// (logos_09_idl_describe compares them with the description's).
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.idl;
+use logos.lang.idl;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.mem.string;
+use logos.std.io;
+
+container Pairs { kind ordered_map; entry { key: u64, val: i64 } measure max(key); }
+
+type P = typeof(Pairs);
+
+export OrderedMap<P>;
+
+// A local interface in a program that takes several rounds (the drain above):
+// its method and its result schema are listed once.
+#[interface]
+pub trait Probe { fn hit(&self, k: u64) -> Hit; }
+
+// A schema the description lists (root key 2).
+pub schema Hit : code(0x0009000000000a01) { k: u64 = 0, v: i64 = 1 }
+export Probe;
+
+fn code(c: u64) { let mut o: String = String::new(); o.push_u64(c); println(o.as_str()); }
+
+fn main() -> i32 {
+    let h: Writ = writ_new(256i64);
+    code(h.make::<OrderedMap__find<P>>().m.schema_type_code());
+    code(h.make::<OrderedMap__upsert<P>>().m.schema_type_code());
+    code(h.make::<OrderedMap__remove<P>>().m.schema_type_code());
+    code(h.make::<OrderedMap__size<P>>().m.schema_type_code());
+    code(h.make::<Probe__hit>().m.schema_type_code());
+    return 0i32;
+}

@@ -137,13 +137,13 @@ fn test_to_digit() {
 
 #[test]
 fn test_len_utf8() {
-    assert_eq!('A'.len_utf8(),                  1i64);
-    assert_eq!('\u{7F}'.len_utf8(),   1i64);
-    assert_eq!('\u{80}'.len_utf8(),   2i64);
-    assert_eq!('\u{7FF}'.len_utf8(),   2i64);
-    assert_eq!('\u{800}'.len_utf8(),   3i64);
-    assert_eq!('\u{2007}'.len_utf8(),  3i64);
-    assert_eq!('\u{10000}'.len_utf8(), 4i64);
+    assert_eq!('A'.len_utf8(),                  1);
+    assert_eq!('\u{7F}'.len_utf8(),   1);
+    assert_eq!('\u{80}'.len_utf8(),   2);
+    assert_eq!('\u{7FF}'.len_utf8(),   2);
+    assert_eq!('\u{800}'.len_utf8(),   3);
+    assert_eq!('\u{2007}'.len_utf8(),  3);
+    assert_eq!('\u{10000}'.len_utf8(), 4);
 }
 
 #[test]

@@ -1,0 +1,25 @@
+// A match scrutinee is an expression without a struct literal, as Rust's: in
+// `match *n {}` and `match a + b {}` the trailing `n {}` / `b {}` is the operand and
+// the (empty) arm list, not a struct literal. Before, the scrutinee was a full
+// `expr`, so `match *n {}` was a syntax error (a struct literal ate the braces);
+// `match n {}` worked only through the bare-identifier arm. A parenthesised
+// struct literal still reads as one; a range scrutinee takes the full-`expr`
+// fallback. Exit 63 = 1 + 2 + 4 + 8 + 16 + 32.
+package match_scrutinee_no_struct_lit;
+enum Never {}
+struct S { a: i64 }
+fn absurd(n: &Never) -> i64 { match *n {} }
+fn main() -> i32 {
+    let a: i64 = 2i64;
+    let b: i64 = 3i64;
+    let r: &i64 = &b;
+    let mut n: i64 = 0i64;
+    match a + b { 5 => { n = n + 1i64; } _ => {} }
+    match *r { 3 => { n = n + 2i64; } _ => {} }
+    match -a { -2 => { n = n + 4i64; } _ => {} }
+    match (S { a: 7i64 }).a { 7 => { n = n + 8i64; } _ => {} }
+    match 1i64..3i64 { _ => { n = n + 16i64; } }
+    let res: Result<i64, Never> = Result::Ok(32i64);
+    match res { Result::Ok(v) => { n = n + v; } Result::Err(e) => { n = n + absurd(&e); } }
+    return n as i32;
+}

@@ -509,9 +509,7 @@ static TypeSets build_type_sets(const lir::LProgram& prog) {
     {
         auto has_any = [&](TypeRef t) -> bool {
             return t && (t.kind() == LogosType::Kind::Ref ||
-                         t.kind() == LogosType::Kind::MutRef ||
-                         t.kind() == LogosType::Kind::Slice || t.kind() == LogosType::Kind::DstRef ||
-                         t.kind() == LogosType::Kind::TraitObject) && !t.raw_fat();   // ADR 0028
+                         t.kind() == LogosType::Kind::MutRef);
         };
         std::function<bool(TypeRef)> type_is_ha = [&](TypeRef t) -> bool {
             if (has_any(t)) return true;
@@ -826,27 +824,14 @@ static bool is_materialized_temp_name(std::string_view n) {
 }
 
 static bool is_ref_kind(TypeRef t) {
-    // logos-core 2.1 (default trait-object lifetime rule): `&dyn Trait`
-    // resolves to Kind::TraitObject (a fat pair {data, vtable}, not
-    // Ref<TraitObject>). The DATA half is a borrowed pointer, so it
-    // has the same dangling-on-return risk as `&T`. Treat it as a
-    // ref-kind here so check_return_value catches `fn bad() -> &dyn T
-    // { return &local; }` — the elided lifetime defaults to the
-    // outer-scope (caller) but the local doesn't outlive the fn.
-    // Borrowing-form only — owning Box<dyn T> doesn't qualify.
     // Fat borrowed forms carry the same provenance duties as `&T`:
-    // `&[T]`/`&mut [T]` (Kind::Slice — Logos has no owning slice value; the
-    // owning forms are Box<[T]>/DstRef-owning) and a borrowed custom-DST
-    // reference (non-owning DstRef). Without these, a method returning a
+    // `&[T]`/`&mut [T]` (Ref / MutRef of `[T]`, ADR 0055 D1) and a borrowed
+    // custom-DST reference. Without these, a method returning a
     // slice VIEW of its receiver (`fn offs(&self) -> &[u32]`) did not extend
     // the receiver's borrow — resize-after-view compiled and dangled.
-    // A RAW fat pointer (`*const [T]`, `*mut dyn T`, `*const Dst`) shares the
-    // representation and is not a reference (ADR 0028).
-    if (t && t.raw_fat()) return false;
+    // A RAW fat pointer (`*const [T]`, `*mut dyn T`, `*const Dst`) is `Ptr`, no reference (ADR 0055 D1).
     return t && (t.kind() == LogosType::Kind::Ref ||
-                 t.kind() == LogosType::Kind::MutRef ||
-                 t.kind() == LogosType::Kind::Slice || t.kind() == LogosType::Kind::DstRef ||
-                 t.kind() == LogosType::Kind::TraitObject);
+                 t.kind() == LogosType::Kind::MutRef);
 }
 
 // The `&`/`&mut`/borrowed-dyn subset of is_ref_kind — WITHOUT the fat value
@@ -857,8 +842,7 @@ static bool is_ref_kind(TypeRef t) {
 // the WAny to local `name` falsely rejected the return).
 static bool is_plain_ref_kind(TypeRef t) {
     return t && (t.kind() == LogosType::Kind::Ref ||
-                 t.kind() == LogosType::Kind::MutRef ||
-                 t.kind() == LogosType::Kind::TraitObject);
+                 t.kind() == LogosType::Kind::MutRef) && !slice_pointee_of(t);
 }
 
 static bool is_mut_ref(TypeRef t) {
@@ -1023,8 +1007,7 @@ static BorrowPlace extract_borrow_place(lir_view::ExprRef inner,
                 }
                 bool through = is_ref_kind(ok) ||
                     (ok && (ok.kind() == LogosType::Kind::Struct ||
-                            ok.kind() == LogosType::Kind::ZonedStruct ||
-                            ok.kind() == LogosType::Kind::DstRef));
+                            ok.kind() == LogosType::Kind::ZonedStruct));
                 if (through) {
                     // S5-D4: only a genuine REFERENCE deref hands the §B6
                     // channel a pointee whose life is the operand's own
@@ -1211,8 +1194,9 @@ static bool bc_is_borrow_carrying_type(const TypeSets& ts_, TypeRef t) {
             if (bc_is_borrow_carrying_type(ts_, TypeRef(e))) return true;
         return false;
     }
-    if (k == LogosType::Kind::Array || k == LogosType::Kind::Slice)
+    if (k == LogosType::Kind::Array || k == LogosType::Kind::UnsizedSlice)
         return bc_is_borrow_carrying_type(ts_, t.elem());
+    if (TypeRef sp = slice_ref_pointee_of(t)) return bc_is_borrow_carrying_type(ts_, sp.elem());   // `&[B]` carries B's
     return false;
 }
 
@@ -1228,8 +1212,9 @@ static bool bc_loan_carrying_type(const TypeSets& ts_, TypeRef t) {
             if (bc_loan_carrying_type(ts_, TypeRef(e))) return true;
         return false;
     }
-    if (k == LogosType::Kind::Array || k == LogosType::Kind::Slice)
+    if (k == LogosType::Kind::Array || k == LogosType::Kind::UnsizedSlice)
         return bc_loan_carrying_type(ts_, t.elem());
+    if (TypeRef sp = slice_ref_pointee_of(t)) return bc_loan_carrying_type(ts_, sp.elem());   // `&[B]` carries B's
     return false;
 }
 
@@ -1248,8 +1233,9 @@ static bool bc_holds_mut_ref_type(const TypeSets& ts_, TypeRef t) {
             if (bc_holds_mut_ref_type(ts_, TypeRef(e))) return true;
         return false;
     }
-    if (k == LogosType::Kind::Array || k == LogosType::Kind::Slice)
+    if (k == LogosType::Kind::Array || k == LogosType::Kind::UnsizedSlice)
         return bc_holds_mut_ref_type(ts_, t.elem());
+    if (TypeRef sp = slice_ref_pointee_of(t)) return bc_holds_mut_ref_type(ts_, sp.elem());   // `&[B]` carries B's
     return false;
 }
 
@@ -1288,7 +1274,7 @@ static bool bc_holds_any_ref_type(const TypeSets& ts_, TypeRef t) {
             if (bc_holds_any_ref_type(ts_, TypeRef(e))) return true;
         return false;
     }
-    if (k == LogosType::Kind::Array || k == LogosType::Kind::Slice)
+    if (k == LogosType::Kind::Array || k == LogosType::Kind::UnsizedSlice)
         return bc_holds_any_ref_type(ts_, t.elem());
     return false;
 }

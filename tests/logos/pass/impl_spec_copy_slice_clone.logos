@@ -1,0 +1,41 @@
+// ADR 0061 in stdlib: a `Copy` element is cloned as bytes. `Vec::clone`, `<[T]>::to_vec`,
+// `Vec::extend_from_slice` and `<[T]>::clone_from_slice` specialize their `T: Clone` impls at
+// `T: Copy` (Rust's ConvertVec / SpecExtend / CloneFromSpec), through a direct call and a generic
+// `T: Clone` caller alike. Rust's contract for `Copy` (`y.clone()` is `*y`) lets them skip a Copy
+// type's own `clone`; rustc 1.98 calls it (it specializes on a trivial-Clone marker), so `P` below
+// prints 2 where rustc prints 1002 (DIVERGENCES A20). A non-Copy `Q` is cloned element by element.
+// Last line: clause 2 is relative to the less specific impl: `impl<T: Copy> Tr<T> for [T]` repeats
+// `T` only where `impl<T: Clone> Tr<T> for [T]` does, so it specializes it.
+package impl_spec_copy_slice_clone;
+use logos.std.fmt;
+
+struct P { x: u32 }
+impl Clone for P { fn clone(&self) -> P { return P { x: self.x + 1000u32 }; } }
+struct Q { x: u32 }
+impl Clone for Q { fn clone(&self) -> Q { return Q { x: self.x + 1000u32 }; } }
+impl Drop for Q { fn drop(&mut self) {} }
+
+trait Tr<T> { fn which(&self) -> u32; }
+impl<T: Clone> Tr<T> for [T] { default fn which(&self) -> u32 { return 1u32; } }
+impl<T: Copy> Tr<T> for [T] { fn which(&self) -> u32 { return 2u32; } }
+
+fn dup<T: Clone>(s: &[T]) -> Vec<T> { return s.to_vec(); }
+
+fn main() {
+    let mut ps: Vec<P> = Vec::<P>::new(); ps.push(P { x: 1u32 }); ps.push(P { x: 2u32 });
+    let mut qs: Vec<Q> = Vec::<Q>::new(); qs.push(Q { x: 1u32 }); qs.push(Q { x: 2u32 });
+    let a: Vec<P> = ps.clone(); let b: Vec<P> = ps.as_slice().to_vec(); let c: Vec<P> = dup(ps.as_slice());
+    let mut d: Vec<P> = Vec::<P>::new(); d.extend_from_slice(ps.as_slice());
+    let mut e: Vec<P> = Vec::<P>::new(); e.push(P { x: 0u32 }); e.push(P { x: 0u32 });
+    e.as_mut_slice().clone_from_slice(ps.as_slice());
+    println!("{} {} {} {} {}", a[1].x, b[1].x, c[1].x, d[1].x, e[1].x);
+    let a: Vec<Q> = qs.clone(); let b: Vec<Q> = qs.as_slice().to_vec(); let c: Vec<Q> = dup(qs.as_slice());
+    let mut d: Vec<Q> = Vec::<Q>::new(); d.extend_from_slice(qs.as_slice());
+    let mut e: Vec<Q> = Vec::<Q>::new(); e.push(Q { x: 0u32 }); e.push(Q { x: 0u32 });
+    e.as_mut_slice().clone_from_slice(qs.as_slice());
+    println!("{} {} {} {} {}", a[1].x, b[1].x, c[1].x, d[1].x, e[1].x);
+    let mut u: Vec<u64> = Vec::<u64>::new(); u.push(5u64); u.push(6u64); u.push(7u64);
+    let mut w: Vec<u64> = Vec::<u64>::new(); w.push(1u64); w.extend_from_slice(u.as_slice());
+    let mut s: Vec<String> = Vec::<String>::new(); s.push(String::from("x"));
+    println!("{} {} {} {} {}", w.len(), w[3], u.clone()[2], ps.as_slice().which(), s.as_slice().which());
+}

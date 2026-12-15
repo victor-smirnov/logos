@@ -80,7 +80,7 @@ inline constexpr Key IS_NEGATIVE{"IS_NEGATIVE", 43};  // negative impl marker (i
 inline constexpr Key HRTB_BINDERS{"HRTB_BINDERS", 41};  // `for<'a, 'b>` binder list on a TRAIT_BOUND (reuses IMPL_TYPE_PARAMS slot — trait bounds never carry impl-type-params). Value is a sub-node with ITEMS=[LIFETIME_PARAM...].
 inline constexpr Key RELAXED{"RELAXED", 39};  // `?Trait` relaxed-bound marker on TRAIT_BOUND (Phase 1: only `?Sized` valid). Reuses IS_CONST slot — trait_bound never carries IS_CONST.
 inline constexpr Key PATH{"PATH", 22};  // sub-node carrying ITEMS=[str,...] for N-deep chain field write (reuses FIELDS slot — chain stmts never carry struct field defs)
-inline constexpr Key NAME_VAR{"NAME_VAR", 38};  // antiquot var name for `#ident` placeholder inside quote_*! body (reuses WHERE slot — STRUCT/ENUM/FN never have a where_clause AND a NAME_VAR simultaneously: NAME_VAR exists only inside quote_*! bodies, where where_clause is parsed separately)
+inline constexpr Key NAME_VAR{"NAME_VAR", 26};  // antiquot var name for `#ident` placeholder inside quote_*! body. Shares INCLUSIVE's slot (FOR / PAT_RANGE / RANGE_EXPR, none an antiquote's node): a reader asks carrier::INCLUSIVE(code) (has_name_var); peg_gen refuses two keys of one slot on one code. (It shared WHERE's 38, and a quoted `fn g<A>(..) where A: Clone` read its where clause as a name antiquote.)
 inline constexpr Key IS_OPTIONAL{"IS_OPTIONAL", 25};  // `use #pkg?;` optional-import marker inside quote_*! body: if the substituted package ident is EMPTY at splice time the whole use is DROPPED (else resolved normally). Reuses IS_MUT slot — a USE never carries IS_MUT.
 inline constexpr Key META{"META", 16};  // meta @{...} block on struct/datatype/trait declarations (slot 16; reuses PATH_PARTS slot, mutually exclusive node types)
 inline constexpr Key REL_KW{"REL_KW", 20};  // ADR 0016: contextual lead IDENT of a rel_def inside a mapping item (sema validates text == "rel"; reuses RECEIVER slot — REL_DEF never has a receiver)
@@ -252,6 +252,7 @@ inline constexpr Code METACALL{"METACALL", 198};  // metacall <call_expr>; VALUE
 inline constexpr Code TEMPLATE_DECL{"TEMPLATE_DECL", 199};  // `template <decl>` — declaration-as-data; VALUE = wrapped item AST
 inline constexpr Code ARR_LEN{"ARR_LEN", 279};  // array length, ONE node shape for every position and every form
 inline constexpr Code SCHEMA_LIT{"SCHEMA_LIT", 280};  // ADR 0065 W4: `@S{ f: e, … }` — a document of schema S, checked against S as a struct literal is (E0063 missing, E0560 unknown); TYPE = S (absent for the nested `@{ f: e }` that takes its schema from the field it is written to); ITEMS = FIELD_INITs. The value is the view `S<'tmp>` of a new document whose Writ is a temporary of the enclosing statement, extended in a `let` initializer (as `S { m: &Writ::new() }` in Rust); a nested literal is built in its parent's document.
+inline constexpr Code IDL_EXPORT{"IDL_EXPORT", 281};  // ADR 0064 I3: `export I<A, ..>;` — an instantiation of an `#[interface]` trait the program's description document carries (D5). REL_KW = contextual lead ident (must be "export"; a keyword would break the identifier); TYPE = the interface with its arguments, written as a type path.
 inline constexpr Code QUOTE_ITEM{"QUOTE_ITEM", 200};  // quote_item! { item* } — typed AST literal; ITEMS = array of item nodes
 inline constexpr Code QUOTE_EXPR{"QUOTE_EXPR", 201};  // quote_expr! { expr } — typed AST literal; VALUE = expr node (root carries schema_type_code)
 inline constexpr Code REPEAT_GROUP{"REPEAT_GROUP", 202};  // #(body)sep* inside quote_*! body; VALUE=body expr, OP=sep code (0=none, 1=comma, 2=&&)
@@ -332,6 +333,48 @@ inline constexpr Code DEEM_DEF{"DEEM_DEF", 264};  // ADR 0016: `pub? deem q<V: B
 inline constexpr Code CONTAINER_DEF_DONE{"CONTAINER_DEF_DONE", 267};  // ADR 0020 wave-0: a CONSUMED container item. Same convention as MAPPING_DEF_DONE — only CODE flips (driver); NAME/TYPE_PARAMS/TYPE/FIELDS survive so a consumer compiling against the ARCHIVE re-registers the declaration (cross-module Canon reasoning).
 inline constexpr Code CONTAINER_OP{"CONTAINER_OP", 269};  // BTFL 8b: one entry of a container `ops { … }` block. NAME = verb ident (`seek`, `insert`, `scan`, …; the CLOSED vocabulary is validated by Canon, not the grammar); VALUE = optional arg head ident (`max` in `seek(max(key))`, `count` in `select(count)`, `val` in `scan(val)`); OP_ARG (FIELD slot) = optional inner ident of a parenthesized measure ref (`key` in `max(key)`).
 
+// A slot two keys share: the node codes whose grammar actions write each.
+namespace carrier {
+    inline constexpr bool TYPE(int32_t code) noexcept { switch (code) { case 12: case 21: case 50: case 51: case 64: case 69: case 71: case 72: case 80: case 81: case 86: case 90: case 98: case 106: case 107: case 111: case 119: case 120: case 133: case 148: case 151: case 152: case 153: case 171: case 173: case 176: case 177: case 189: case 190: case 204: case 207: case 208: case 211: case 217: case 222: case 236: case 254: case 255: case 257: case 266: case 272: case 280: case 281: return true; default: return false; } }
+    inline constexpr bool RET_TYPE(int32_t code) noexcept { switch (code) { case 10: case 11: case 89: case 97: case 109: case 116: case 118: case 125: case 144: case 173: case 177: case 190: case 235: case 270: return true; default: return false; } }
+    inline constexpr bool VALUE(int32_t code) noexcept { switch (code) { case 11: case 21: case 22: case 23: case 24: case 33: case 34: case 35: case 52: case 57: case 58: case 59: case 60: case 61: case 62: case 66: case 69: case 71: case 81: case 82: case 87: case 88: case 98: case 109: case 114: case 115: case 122: case 126: case 127: case 133: case 135: case 138: case 141: case 144: case 150: case 152: case 153: case 157: case 158: case 159: case 165: case 166: case 167: case 168: case 170: case 172: case 175: case 178: case 179: case 180: case 181: case 183: case 184: case 185: case 188: case 191: case 192: case 193: case 198: case 199: case 201: case 202: case 209: case 212: case 215: case 216: case 217: case 220: case 223: case 224: case 228: case 231: case 233: case 234: case 237: case 238: case 239: case 240: case 242: case 243: case 244: case 245: case 249: case 251: case 252: case 254: case 257: case 263: case 268: case 269: case 270: case 274: case 279: return true; default: return false; } }
+    inline constexpr bool THEN(int32_t code) noexcept { switch (code) { case 23: case 250: return true; default: return false; } }
+    inline constexpr bool ELSE(int32_t code) noexcept { switch (code) { case 23: case 250: return true; default: return false; } }
+    inline constexpr bool LHS(int32_t code) noexcept { switch (code) { case 31: case 70: case 83: case 112: case 156: case 229: return true; default: return false; } }
+    inline constexpr bool RHS(int32_t code) noexcept { switch (code) { case 31: case 70: case 112: case 156: case 229: return true; default: return false; } }
+    inline constexpr bool USES(int32_t code) noexcept { switch (code) { case 1: case 200: return true; default: return false; } }
+    inline constexpr bool QUAL_PARTS(int32_t code) noexcept { switch (code) { case 30: case 40: case 53: case 84: case 86: case 89: case 91: case 98: case 105: case 107: case 116: case 118: case 154: case 272: case 279: return true; default: return false; } }
+    inline constexpr bool RECEIVER(int32_t code) noexcept { switch (code) { case 30: case 54: case 56: case 62: case 91: case 98: case 102: case 121: case 126: case 230: case 244: return true; default: return false; } }
+    inline constexpr bool ABI(int32_t code) noexcept { switch (code) { case 10: case 235: return true; default: return false; } }
+    inline constexpr bool FIELD(int32_t code) noexcept { switch (code) { case 54: case 84: case 86: case 98: case 102: case 104: case 105: case 121: case 270: return true; default: return false; } }
+    inline constexpr bool FIELDS(int32_t code) noexcept { switch (code) { case 50: case 148: case 243: case 253: case 256: case 258: case 259: case 266: case 268: return true; default: return false; } }
+    inline constexpr bool IS_MUT(int32_t code) noexcept { switch (code) { case 12: case 21: case 70: case 85: case 118: case 157: case 158: case 159: case 160: case 254: return true; default: return false; } }
+    inline constexpr bool INCLUSIVE(int32_t code) noexcept { switch (code) { case 70: case 112: case 156: return true; default: return false; } }
+    inline constexpr bool IS_VARARG(int32_t code) noexcept { switch (code) { case 11: return true; default: return false; } }
+    inline constexpr bool IMPL_TYPE_PARAMS(int32_t code) noexcept { switch (code) { case 98: case 107: return true; default: return false; } }
+    inline constexpr bool INDEX(int32_t code) noexcept { switch (code) { case 268: case 270: return true; default: return false; } }
+    inline constexpr bool IS_MOVE(int32_t code) noexcept { switch (code) { case 109: return true; default: return false; } }
+    inline constexpr bool IS_REF(int32_t code) noexcept { switch (code) { case 12: case 21: case 85: case 118: case 157: case 159: case 160: return true; default: return false; } }
+    inline constexpr bool SUPERS(int32_t code) noexcept { switch (code) { case 106: case 116: return true; default: return false; } }
+    inline constexpr bool LO_NEG(int32_t code) noexcept { switch (code) { case 33: case 81: case 156: case 170: case 184: case 215: return true; default: return false; } }
+    inline constexpr bool HI_NEG(int32_t code) noexcept { switch (code) { case 156: return true; default: return false; } }
+    inline constexpr bool KEY(int32_t code) noexcept { switch (code) { case 170: case 179: case 181: case 188: return true; default: return false; } }
+    inline constexpr bool RAW_PTR(int32_t code) noexcept { switch (code) { case 111: return true; default: return false; } }
+    inline constexpr bool CODE_EXPR(int32_t code) noexcept { switch (code) { case 256: case 258: return true; default: return false; } }
+    inline constexpr bool IMPLIED_SELF(int32_t code) noexcept { switch (code) { case 12: return true; default: return false; } }
+    inline constexpr bool IS_NEGATIVE(int32_t code) noexcept { switch (code) { case 107: return true; default: return false; } }
+    inline constexpr bool HRTB_BINDERS(int32_t code) noexcept { switch (code) { case 89: case 90: case 118: case 144: return true; default: return false; } }
+    inline constexpr bool RELAXED(int32_t code) noexcept { switch (code) { case 89: return true; default: return false; } }
+    inline constexpr bool NAME_VAR(int32_t code) noexcept { switch (code) { case 3: case 10: case 12: case 21: case 30: case 32: case 35: case 40: case 50: case 51: case 52: case 53: case 54: case 56: case 57: case 71: case 72: case 80: case 84: case 85: case 86: case 90: case 92: case 98: case 104: case 105: case 106: case 107: case 133: case 154: case 159: case 262: case 263: case 264: case 270: case 278: return true; default: return false; } }
+    inline constexpr bool IS_OPTIONAL(int32_t code) noexcept { switch (code) { case 3: return true; default: return false; } }
+    inline constexpr bool REL_KW(int32_t code) noexcept { switch (code) { case 11: case 260: case 262: case 263: case 264: case 266: case 268: case 270: case 274: case 281: return true; default: return false; } }
+    inline constexpr bool OP_ARG(int32_t code) noexcept { switch (code) { case 269: return true; default: return false; } }
+    inline constexpr bool RAW_TEXT(int32_t code) noexcept { switch (code) { case 225: case 226: case 260: case 264: return true; default: return false; } }
+    inline constexpr bool TYPE_NAME(int32_t code) noexcept { switch (code) { case 241: case 263: case 270: return true; default: return false; } }
+    inline constexpr bool VARIANTS(int32_t code) noexcept { switch (code) { case 241: return true; default: return false; } }
+    inline constexpr bool VIS(int32_t code) noexcept { switch (code) { case 3: case 10: case 11: case 50: case 51: case 71: case 72: case 80: case 97: case 106: case 148: case 153: case 208: case 253: case 254: case 256: case 258: case 259: case 264: case 266: return true; default: return false; } }
+} // namespace carrier
+
 namespace mod {
     inline constexpr Key PATH_PARTS{"PATH_PARTS", 16};  // array of sub-nodes (one per component after NAME)
     inline constexpr Key FROM_MODULE{"FROM_MODULE", 5};  // reuses BODY — USE/MODULE never carry a body
@@ -342,5 +385,14 @@ namespace mod {
 namespace variant {
     inline constexpr Key IS_STRUCT_SHAPE{"IS_STRUCT_SHAPE", 47};  // P4-pm-01: struct-shape variant marker
 } // namespace variant
+
+namespace attr {
+    inline constexpr Key ATTRS{"ATTRS", 9};
+    inline constexpr Key TOOL_PATH{"TOOL_PATH", 21};
+} // namespace attr
+
+namespace spec {
+    inline constexpr Key SPEC_DEFAULT{"SPEC_DEFAULT", 9};
+} // namespace spec
 
 } // namespace logos::compiler::ast

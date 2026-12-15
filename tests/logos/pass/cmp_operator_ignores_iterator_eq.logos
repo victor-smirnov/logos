@@ -1,0 +1,19 @@
+// `==` / `!=` over a type that is both an Iterator and PartialEq is `PartialEq::eq`, never `Iterator::eq` (which compares
+// two iterables): the comparison arms look an operand type's `eq` up by name, and Iterator now declares one. An enum and a
+// struct, each implementing both; `Iterator::eq` is still reachable as a method. rustc 1.98.1 --edition 2021 prints
+// `false true true true`, exit 2. Found closing squeue row iter_trait_surface_gaps_refused.
+package cmp_operator_ignores_iterator_eq;
+use logos.std.fmt;
+use logos.lang.iter;
+enum Cd { Go(i64), Stop }
+impl Iterator for Cd { type Item = i64; fn next(&mut self) -> Option<i64> { match self { Cd::Go(n) => { if *n == 0 { *self = Cd::Stop; return None; } *n -= 1; return Some(*n); } Cd::Stop => { return None; } } } }
+impl PartialEq for Cd { fn eq(&self, o: &Cd) -> bool { match (self, o) { (Cd::Go(a), Cd::Go(b)) => *a == *b, (Cd::Stop, Cd::Stop) => true, _ => false } } }
+struct Up { n: i64, k: i64 }
+impl Iterator for Up { type Item = i64; fn next(&mut self) -> Option<i64> { if self.n >= self.k { return None; } self.n += 1; return Some(self.n); } }
+impl PartialEq for Up { fn eq(&self, o: &Up) -> bool { return self.k == o.k; } }
+fn main() -> i32 {
+    let a = Cd::Go(3); let b = Cd::Go(5);
+    let c = Up { n: 0, k: 2 }; let d = Up { n: 1, k: 2 };
+    println!("{} {} {} {}", a == b, a != b, c == d, Cd::Go(3).eq(Cd::Go(3).skip(0)));
+    return 2;
+}

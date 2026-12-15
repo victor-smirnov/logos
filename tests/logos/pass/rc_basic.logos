@@ -31,7 +31,7 @@ fn main() -> i32 {
         // ── drop one handle ──────────────────────────────────────────────────
         pr3.drop_rc();
         if (*pr1).strong_count() != 2 { return 9; }
-        if !pr3.is_null() { return 10; }
+        if !pr3.inner_is_null() { return 10; }
 
         // ── drop second ──────────────────────────────────────────────────────
         pr2.drop_rc();
@@ -39,7 +39,7 @@ fn main() -> i32 {
 
         // ── last drop frees ───────────────────────────────────────────────────
         pr1.drop_rc();
-        if !pr1.is_null() { return 12; }
+        if !pr1.inner_is_null() { return 12; }
 
         // ── Rc<i64> — larger inner type ───────────────────────────────────────
         let mut q1: Rc<i64> = rc_new::<i64>(9999 as i64);

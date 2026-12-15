@@ -20,7 +20,7 @@ use logos.std.compiler.metaprog;  // TYPE_KIND_ZONED_STRUCT
 fn main() -> i32 { unsafe {
     // reflect::<T>() returns WritStatic
     let info: WritStatic = reflect::<MyPoint>();
-    let v: WView2 = wview2_from_ptr(info.ptr);
+    let v: WView2 = wview2_from_ptr(info.as_ptr());
 
     // Read root and verify it's a valid pointer (non-null map).
     let root: WAny = v.root();

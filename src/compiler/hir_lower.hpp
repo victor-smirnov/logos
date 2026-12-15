@@ -129,6 +129,9 @@ public:
     // Q1 row 3, values: the item a bare value name denotes in the body's scope,
     // as `<kind>:<path>` (kind: fn, const, static, ctor, variant), or "".
     void set_value_resolver(std::function<std::string(std::string_view)> f) { val_res_ = std::move(f); }
+    // The dotted `pkg` is a package that holds the type `name` (and no type of its parent is spelt
+    // `pkg`'s last segment): `pkg::S(..)` is the struct's pattern, not the variant `S` of an enum.
+    void set_qual_type_probe(std::function<bool(std::string_view, std::string_view)> f) { qual_type_ = std::move(f); }
     // A name bound OUTSIDE the body being lowered (a parameter; the caller's
     // locals around a fragment).
     void set_local_probe(std::function<bool(std::string_view)> f) { local_ = std::move(f); }
@@ -221,6 +224,7 @@ private:
     std::function<std::string(std::string_view)> lang_path_;
     std::function<std::string(std::string_view)> type_res_;
     std::function<std::string(std::string_view)> val_res_;
+    std::function<bool(std::string_view, std::string_view)> qual_type_;
     std::function<void(writ::TinyMapView, bool)> block_scope_;
     std::function<bool(std::string_view)>        local_;
     std::function<std::optional<std::string>(std::string_view)> const_bound_;

@@ -15,6 +15,13 @@
 
 #include <stdint.h>
 
+// logos_prefetch_read(p): the compiler lowers the call to llvm.prefetch (read,
+// keep in all levels) inline; this body backs any path that calls the symbol.
+void logos_prefetch_read(const void* p)
+{
+    __builtin_prefetch(p, 0, 3);
+}
+
 uint64_t logos_pdep_u64_soft(uint64_t x, uint64_t mask)
 {
     uint64_t res = 0;

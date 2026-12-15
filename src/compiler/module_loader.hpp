@@ -200,6 +200,11 @@ resolve_library(const std::string& name, const std::vector<std::string>& dirs);
 bool parsed_global_allocator();
 // The `#[global_allocator] static <name>` at <line> was expanded at parse (its shims exist).
 bool global_allocator_expanded(std::string_view name, uint32_t line);
+// A module-level `#[global_allocator] static <name>` (no cfg) an EXPANSION produced, at <line> of its
+// doc: records it as expanded and returns the four shims, for the expansion to emit beside it — empty
+// when an unguarded set already exists (two live allocators: sema refuses), nullopt (not recorded:
+// sema refuses the expansion's static) when only guarded sets exist.
+std::optional<std::string> global_allocator_expansion_shims(std::string_view name, uint32_t line);
 // ...and one in the crate graph: rustc's text when the loaded archives and the sources define two.
 std::string global_allocator_conflict();
 // ADR 0050 D4: the group an archive's `.pkgi` stamps ("" if none).

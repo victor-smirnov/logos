@@ -10,8 +10,8 @@ use logos.mem.bt.node;   // CowProfile — the node profile
 use logos.mem.bt.memstore;
 
 fn main() -> i32 {
-    let mut snap: MemorySnapshot = MemorySnapshot::with_id(1u64);
-    let t: Btfl<2, CowProfile> = btfl_create::<2, CowProfile>(&mut snap, 4096u32, 416u32);
+    let snap: MemorySnapshot = MemorySnapshot::with_id(1u64);
+    let t: Btfl<2, CowProfile> = btfl_create::<2, CowProfile>(&snap, 4096u32, 416u32);
     btfl_drop::<2, CowProfile>(&snap, &t);
     return 0i32;
 }

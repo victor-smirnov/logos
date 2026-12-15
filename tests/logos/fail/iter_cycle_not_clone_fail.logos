@@ -1,0 +1,8 @@
+// `Iterator::cycle` is `where Self: Sized + Clone`: a non-Clone iterator has no `cycle` (the default is gated per impl).
+// rustc 1.98.1 --edition 2021: error[E0277]: the trait bound `Cnt: Clone` is not satisfied.
+package iter_cycle_not_clone_fail;
+use logos.std.fmt;
+use logos.lang.iter;
+struct Cnt { n: i64 }
+impl Iterator for Cnt { type Item = i64; fn next(&mut self) -> Option<i64> { if self.n == 0 { Option::None } else { self.n -= 1; Option::Some(self.n) } } }
+fn main() -> i32 { let s: i64 = Cnt { n: 3 }.cycle().take(5).sum(); println!("{}", s); return 0; }

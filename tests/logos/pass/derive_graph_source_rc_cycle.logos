@@ -1,0 +1,64 @@
+// derive_graph_source_rc_cycle — ADR 0016 M4, Rc cycles: a native object graph
+// with a CYCLE, built through `Rc<RefCell<_>>` (a -> b -> c -> a). A node behind
+// a RefCell is walked under its `borrow()` guard; the expand-once set ends the
+// cycle (the edge back to `a` is a row, `a` is not expanded again). The rows
+// borrow nothing of a node (`name` is `&'static str`, copied out; `v` by
+// value), so they outlive the guards: a query's `&str` answer is held while a
+// node is mutated through `borrow_mut()`, which would panic on a live guard.
+//
+// THE CONTROL: without the expand-once set the walk never ends (the cycle).
+package test;
+use logos.std.compiler.metaprog;
+use logos.std.wql.wql;
+use logos.std.wql.writ_graph;
+use logos.lang.writ.container;
+use logos.mem.collections.vec;
+use logos.lang.rc;
+use logos.lang.cell;
+use logos.lang.option;
+use logos.lang.str;
+use logos.mem.deem;
+
+#[derive_graph_source]
+pub struct Node { pub v: i64, pub name: &'static str, pub next: Option<Rc<RefCell<Node>>> }
+
+#[derive_graph_source]
+pub struct Root { pub head: Rc<RefCell<Node>>, pub all: Vec<Rc<RefCell<Node>>> }
+
+pub deem all_ints(g: &Root) { from g ** x {i64} select x.vi }
+pub deem third(g: &Root) { from g .head .next .next .name x select x.vs }
+
+fn main() -> i32 {
+    let a: Rc<RefCell<Node>> = Rc::new(RefCell::new(Node { v: 1i64, name: "a", next: Option::None }));
+    let b: Rc<RefCell<Node>> = Rc::new(RefCell::new(Node { v: 2i64, name: "b", next: Option::None }));
+    let c: Rc<RefCell<Node>> = Rc::new(RefCell::new(Node { v: 3i64, name: "c", next: Option::None }));
+    a.borrow_mut().next = Option::Some(b.clone());
+    b.borrow_mut().next = Option::Some(c.clone());
+    c.borrow_mut().next = Option::Some(a.clone());
+    let mut r: Root = Root { head: a.clone(), all: Vec::new() };
+    r.all.push(a.clone()); r.all.push(b.clone()); r.all.push(c.clone());
+
+    let rows: Vec<WritEdgeRow> = __gs_edges_Root(&r);
+    // root 1 · head: a + v + name, b + v + name, c + v + name, a again (not
+    // expanded) = 10 · all: arr 1 + three node rows, none expanded = 4 → 15
+    if rows.len() != 15 { return 1i32; }
+
+    let ints: Vec<i64> = match all_ints(&r) { Result::Ok(v) => { v } Result::Err(_e) => { return 3i32; } };
+    let mut sum: i64 = 0i64;
+    let mut i: usize = 0;
+    while i < ints.len() { sum = sum + ints.get(i); i = i + 1; }
+    if ints.len() != 3 || sum != 6i64 { return 2i32; }
+
+    let nm: Vec<&str> = match third(&r) { Result::Ok(v) => { v } Result::Err(_e) => { return 3i32; } };
+    // the answer is held across a mutation: no guard outlived the walk
+    b.borrow_mut().v = 20i64;
+    if nm.len() != 1 || nm.get(0) != "c" { return 4i32; }
+    let ints2: Vec<i64> = match all_ints(&r) { Result::Ok(v) => { v } Result::Err(_e) => { return 3i32; } };
+    let mut sum2: i64 = 0i64;
+    i = 0;
+    while i < ints2.len() { sum2 = sum2 + ints2.get(i); i = i + 1; }
+    if sum2 != 24i64 { return 5i32; }
+
+    c.borrow_mut().next = Option::None;   // break the cycle: the nodes drop
+    return 0i32;
+}

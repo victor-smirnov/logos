@@ -1,0 +1,11 @@
+// `&[T; N] as &[T]` (the unsize, rustc), `&[T] as *const [T]` (rustc), and Logos's `&str as *const u8`
+// (spec coerce.cast.u8-slice-to-u8-ptr: the data half). `&str as f64` / `as &[u8]` stay E0606
+// (mlir_gen_unsupported_cast_fail, str_ref_as_byte_slice_cast_fail).
+package slice_ref_casts;
+use logos.std.fmt;
+fn main() {
+    let a: [i64; 2] = [1, 2]; let s: &[i64] = &a as &[i64]; let t: &str = "Az";
+    let p: *const u8 = t as *const u8; let q: *const [i64] = s as *const [i64];
+    let qr: &[i64] = unsafe { &*q };
+    unsafe { println!("{} {}", *p, qr.len()); }
+}

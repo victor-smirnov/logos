@@ -45,7 +45,7 @@ fn main() -> i32 { unsafe {
 
     // Lines — yields successive str slices split on \n.
     let multi = "first\nsecond\nthird";
-    let mut ls = str_lines(multi);
+    let mut ls = multi.lines();
     match ls.next() {
         Option::Some(l) => { if !str_eq(l, "first") { return 20; } }
         Option::None    => { return 21; }
@@ -65,7 +65,7 @@ fn main() -> i32 { unsafe {
 
     // CRLF handling.
     let crlf = "a\r\nb";
-    let mut ls2 = str_lines(crlf);
+    let mut ls2 = crlf.lines();
     match ls2.next() {
         Option::Some(l) => { if !str_eq(l, "a") { return 30; } }
         Option::None    => { return 31; }

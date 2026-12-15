@@ -1,0 +1,16 @@
+// A `Slot<String>` of a container dropped at `mk`'s end, resolved through a NEW container whose segments reuse the
+// freed memory: the address check of #437 (`owns`) passed, and `b.get(sl)` read a `u64` slot as a `String` (exit 99,
+// the third u64's value as the length) — a type confusion in safe code. A `Slot` now carries its container's
+// process-unique id (a generational key, as slotmap's), and `get` refuses another container's, a dropped one's
+// included: the program panics. Squeue row view_structs_without_borrow_lifetime_rest_admits.
+package writ_slot_of_dropped_container_refused;
+use logos.lang.writ.container;
+use logos.mem.string;
+fn mk() -> Slot<String> { let mut a: Writ = writ_new(256i64); let mut s: String = String::new(); s.push_str("hello"); return a.put(s); }
+fn main() -> i32 {
+    let sl: Slot<String> = mk();
+    let mut b: Writ = writ_new(256i64);
+    let _x: Slot<u64> = b.put(0x4141414141414141u64); let _y: Slot<u64> = b.put(99u64); let _z: Slot<u64> = b.put(7u64);
+    let s: &String = b.get(sl);
+    return s.len() as i32;
+}

@@ -152,7 +152,7 @@ fn field_needs_quoting(src: *const u8, len: usize) -> bool {
 
 /// Appends the `len` bytes at `src` to `out` as one CSV field.
 /// Quotes the field and doubles embedded quotes when it contains `,`, `"`, CR, or LF.
-pub fn write_field(src: *const u8, len: usize, out: &mut String) {
+pub unsafe fn write_field(src: *const u8, len: usize, out: &mut String) {
     unsafe {
         if !field_needs_quoting(src, len) {
             out.push_bytes(src, len);

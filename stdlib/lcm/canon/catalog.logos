@@ -9,8 +9,16 @@
 // queries over it — which stored containers this build reads, and which it
 // does not (what a store upgrade has to migrate):
 //
-//   { stored:  [ { id, kind, format } … ],   // container_ids, top level only
-//     formats: [ { name, format } … ] }      // the families the caller names
+//   { stored:   [ { id, kind, format } … ],  // container_ids, top level only
+//     formats:  [ { name, format } … ],      // the families the caller names
+//     expected: [ { id, name, format } … ] } // store_catalog_expecting only
+//
+// The store does not know a container's declared name, and cannot: a family
+// is keyed by its format (`CtrClass<NameCfg>`; twins are one family), so the
+// name lives in the build only. The application, which chose every ctr_id,
+// does know it — so the §4.4 check of a build's expectations against a store
+// takes them from the build: (id, name, format) per container it opens, and
+// `catalog_moved` / `catalog_missing` answer what has to migrate or be made.
 package logos.lcm.canon.catalog;
 
 use logos.lang.str;
@@ -36,15 +44,22 @@ fn stored_kind(ms: &MemorySnapshot, id: u64) -> String {
     let k: WAny = vw.map_get(vw.root(), K_KIND);
     if k.is_null() { return out; }
     let sv: SView2 = vw.get_str_view(k);
-    out.push_str(unsafe { str_from_raw(sv.ptr, sv.len as usize) });
+    out.push_str(unsafe { str_from_raw(sv.as_ptr(), sv.len() as usize) });
     return out;
 }
 
 /// The fact document of `ms`'s top-level containers and of the formats a
 /// build reads (`(name, CtrFamily::format_hash())` per family).
 pub fn store_catalog(ms: &MemorySnapshot, families: &Vec<(&str, u64)>) -> Writ {
+    return store_catalog_expecting(ms, families, &Vec::<(u64, &str, u64)>::new());
+}
+
+/// `store_catalog` with the build's expectations: `(ctr_id, name,
+/// CtrFamily::format_hash())` per container the build opens at that id.
+pub fn store_catalog_expecting(ms: &MemorySnapshot, families: &Vec<(&str, u64)>,
+                               expected: &Vec<(u64, &str, u64)>) -> Writ {
     let doc: Writ = writ_new(65536i64);
-    let root: &mut WMap<WString, WAny> = doc.map(2i64);
+    let root: &mut WMap<WString, WAny> = doc.map(3i64);
     let ids: Vec<u64> = ms.container_ids();
     let st: &mut WArray<WAny> = doc.array(ids.len() as i64 + 1i64);
     let mut i: usize = 0;
@@ -70,6 +85,18 @@ pub fn store_catalog(ms: &MemorySnapshot, families: &Vec<(&str, u64)>) -> Writ {
         j = j + 1;
     }
     root.set(SEC_FORMATS, &*fm);
+    let ex: &mut WArray<WAny> = doc.array(expected.len() as i64 + 1i64);
+    let mut k: usize = 0;
+    while k < expected.len() {
+        let e: (u64, &str, u64) = expected.get(k);
+        let r: &mut WMap<WString, WAny> = doc.map(3i64);
+        r.set(K_ID, e.0 as i64);
+        r.set(K_NAME, e.1);
+        r.set(K_FORMAT, e.2 as i64);
+        ex.push(WAny::from(&*r));
+        k = k + 1;
+    }
+    root.set(SEC_EXPECTED, &*ex);
     doc.set_root(WAny::from(&*root));
     return doc;
 }
@@ -88,6 +115,11 @@ mapping CanonCatalog(g: &Writ) {
         where n.sec == SEC_FORMATS && n.k == K_NAME && f.k == K_FORMAT
         select (n.vs, f.vi);
     }
+    pub rel expected(id: i64, name: str, format: i64) {
+        from att i join att n on n.row == i.row join att f on f.row == i.row
+        where i.sec == SEC_EXPECTED && i.k == K_ID && n.k == K_NAME && f.k == K_FORMAT
+        select (i.vi, n.vs, f.vi);
+    }
 }
 
 /// Every stored container this build reads, with the family that reads it.
@@ -101,4 +133,19 @@ pub deem catalog_reads(w: CanonCatalog) {
 pub deem catalog_unread(w: CanonCatalog) {
     from stored s anti join known k on k.format == s.format
     select (s.id, s.kind)
+}
+
+/// Every container the build expects that the store holds in another format:
+/// what a store upgrade has to migrate, by the build's name for it.
+pub deem catalog_moved(w: CanonCatalog) {
+    from expected e join stored s on s.id == e.id
+    where s.format != e.format
+    select (e.id, e.name)
+}
+
+/// Every container the build expects that the store does not hold: what
+/// opening this store under this build has to create.
+pub deem catalog_missing(w: CanonCatalog) {
+    from expected e anti join stored s on s.id == e.id
+    select (e.id, e.name)
 }

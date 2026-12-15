@@ -15,7 +15,7 @@ fn main() -> i32 { unsafe {
     // Compile-time: metacall JITs build_cfg, freezes the Rc<Writ> into a
     // WritStatic rodata blob.
     let cfg_meta: WritStatic = metacall build_cfg();
-    let vm: WView2 = wview2_from_ptr(cfg_meta.ptr);
+    let vm: WView2 = wview2_from_ptr(cfg_meta.as_ptr());
     let mroot: WAny = vm.root();
     if mroot.is_null() { return 1; }
     let mk: WAny = vm.map_get(mroot, "k");
@@ -26,7 +26,7 @@ fn main() -> i32 { unsafe {
     let h: &Writ = cfg_rt.deref();
     let rroot: WAny = h.root();
     if rroot.is_null() { return 3; }
-    let v0: WView2 = WView2 { base: 0 as *const u8 };
+    let v0: WView2 = unsafe { wview2_from_ptr(0 as *const u8) };
     let rk: WAny = v0.map_get(rroot, "k");
     if !rk.is_int() { return 4; }
 

@@ -236,7 +236,7 @@ fn run(label: &str, seed: u64, n0: u64, ops: u64, leaf: u32) -> i32 {
     }
     let mut bad: u64 = verify(&snap, &t, &par);
     let mut checks: u64 = 0u64;
-    let mut top: u32 = t.level;
+    let mut top: u32 = t.level();
     let mut ins: u64 = 0u64;
     let mut rem: u64 = 0u64;
     let mut op: u64 = 0u64;
@@ -257,7 +257,7 @@ fn run(label: &str, seed: u64, n0: u64, ops: u64, leaf: u32) -> i32 {
             rem = rem + 1u64;
         }
         if louds_check::<CowProfile>(&snap, &t) { checks = checks + 1u64; }
-        if t.level > top { top = t.level; }
+        if t.level() > top { top = t.level(); }
         op = op + 1u64;
         if op % 250u64 == 0u64 || op == ops { bad = bad + verify(&snap, &t, &par); }
     }

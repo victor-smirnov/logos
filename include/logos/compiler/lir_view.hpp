@@ -701,6 +701,10 @@ struct FnTraitBoundView {
     std::vector<std::string_view> hrtb_binders() const noexcept {
         return detail::read_string_array(self, lir_schema::fn_tbound_keys::TB_HRTB_BINDERS.code);
     }
+    // `Tr<'x, ..>`'s lifetime arguments, as written.
+    std::vector<std::string_view> lifetime_args() const noexcept {
+        return detail::read_string_array(self, lir_schema::fn_tbound_keys::TB_LIFETIME_ARGS.code);
+    }
     // The bound's always-qualified trait identity; falls back to the spelling.
     std::string_view identity_trait() const noexcept {
         auto it = detail::read_string(self, lir_schema::fn_tbound_keys::TB_IDENTITY.code);
@@ -717,6 +721,10 @@ struct FnTraitBoundView {
     // `Fn*(..) -> R`: R as written; null when absent or `()`.
     TypeRef fn_ret(const TypePoolImpl* pool) const noexcept {
         return self.decl_type(lir_schema::fn_tbound_keys::TB_FN_RET.code, pool);
+    }
+    // `Fn*(A, B) -> R`: A, B as written.
+    std::vector<TypeRef> fn_params(const TypePoolImpl* pool) const noexcept {
+        return detail::read_type_array(self, lir_schema::fn_tbound_keys::TB_FN_PARAMS.code, pool);
     }
     // Derived (not stored): trait is one of Fn / FnMut / FnOnce.
     bool is_fn_family() const noexcept {
@@ -1143,6 +1151,10 @@ struct SchemaFieldView {
     bool retired() const noexcept {
         return detail::read_i64(self, lir_schema::schema_field_keys::SF_DECLARED.code) == 2;
     }
+    // A `#[default]`'s value, encoded (`i:1`, `f:<bits>`, `b:0`, `s:text`); empty when none.
+    std::string_view default_enc() const noexcept {
+        return detail::read_string(self, lir_schema::schema_field_keys::SF_DEFAULT.code);
+    }
 };
 
 // LStructDef decl view (Code::Struct map; struct_keys).
@@ -1442,6 +1454,9 @@ struct AssocEntryView {
     }
     std::vector<std::string_view> params() const noexcept {
         return detail::read_string_array(self, lir_schema::assoc_entry_keys::AE_PARAMS.code);
+    }
+    std::vector<std::string_view> lt_params() const noexcept {
+        return detail::read_string_array(self, lir_schema::assoc_entry_keys::AE_LT_PARAMS.code);
     }
 };
 
@@ -2610,6 +2625,25 @@ struct EGenericRefView {
     std::string_view name() const noexcept {
         return detail::read_string(self, ek::CALLEE.code);
     }
+    // `T::m` as a fn value: the trait item a bound type parameter names (empty
+    // trait when the node names a generic fn).
+    std::string_view trait_item_trait() const noexcept  { return detail::read_string(self, ek::TRAIT_ITEM_TRAIT.code); }
+    std::string_view trait_item_method() const noexcept { return detail::read_string(self, ek::TRAIT_ITEM_METHOD.code); }
+    TypeRef trait_item_self(const TypePoolImpl* pool) const noexcept {
+        return self.sub_type(ek::TRAIT_ITEM_SELF.code, pool);
+    }
+    std::vector<TypeRef> trait_item_args(const TypePoolImpl* pool) const noexcept {
+        std::vector<TypeRef> out;
+        auto av = self.mirror()->get(ek::TRAIT_ITEM_ARGS.code);
+        if (av.is_null()) return out;
+        auto* arr = av.as_ptr<const writ::ObjectArray>();
+        for (uint64_t i = 0; i < arr->size(); ++i) {
+            auto el = arr->get(i);
+            if (el.is_null()) { out.emplace_back(); continue; }
+            out.push_back(detail::make_child_typeref(self, el, pool));
+        }
+        return out;
+    }
     std::vector<TypeRef> type_args(const TypePoolImpl* pool) const noexcept {
         std::vector<TypeRef> out;
         auto av = self.mirror()->get(ek::TYPE_ARGS.code);
@@ -3531,9 +3565,8 @@ inline uint8_t closure_capture_field_repr(uint8_t mode, TypeRef t, bool binding_
     if (mode == 2) return 0;
     const bool ref_like = k == K::Ref || k == K::MutRef || k == K::Ptr;
     if (mode == 1) return (ref_like && !binding_stored) ? 0 : 2;
-    // A shared `&dyn Tr` is Copy, and a reference to a custom DST is held as a reference is: its copy, as
-    // `&T` (rustc captures the place behind it, `*q`).
-    return (ref_like || k == K::Slice || t.trait_object_copy() || (k == K::DstRef && !t.raw_fat())) ? 0 : 1;
+    // A shared `&dyn Tr` is Copy.
+    return (ref_like || t.trait_object_copy()) ? 0 : 1;
 }
 
 // ADR 0053 R8b: a capture path spells a deref as the step `*`. A field or tuple read of a
@@ -3624,6 +3657,49 @@ struct ObjectMapRef {
     // F is called as f(std::string_view key, writ::AnyVal val).
     template <class F> void for_each(F&& f) const { if (valid()) map()->for_each(std::forward<F>(f)); }
 };
+
+// Whether a type mentions the type variable `name`.
+inline bool type_mentions_var(TypeRef t, std::string_view name, int d = 0) {
+    if (!t || d > 32) return false;
+    using K = LogosType::Kind;
+    switch (t.kind()) {
+        case K::TypeVar: return std::string_view(t.type_var_name()) == name;
+        case K::Ref: case K::MutRef: case K::Ptr: return type_mentions_var(t.pointee(), name, d + 1);
+        case K::Array: case K::UnsizedSlice: return type_mentions_var(t.elem(), name, d + 1);
+        case K::Tuple:
+            for (auto e : t.tuple_elems()) if (type_mentions_var(e, name, d + 1)) return true;
+            return false;
+        case K::FnPtr: case K::FnItem: case K::Closure:
+            for (auto q : t.closure_params()) if (type_mentions_var(q, name, d + 1)) return true;
+            return type_mentions_var(t.closure_ret(), name, d + 1);
+        default:
+            for (auto a : t.type_args()) if (type_mentions_var(a, name, d + 1)) return true;
+            return false;
+    }
+}
+
+// Whether a bound of `f` relates its type parameter `tp` to something else: any
+// trait bound on `tp` (a bound's lifetime arguments are not in the L-IR, so
+// `T: Tr<'w>` cannot be told from `T: Default`), or a bound on any parameter
+// whose arguments, associated equalities or `Fn*` result mention `tp`
+// (`U: Into<T>`). `T: ?Sized` alone relates nothing. Read on a template; an
+// instance loses its type parameters, and mono carries the answer as a `!T`
+// entry of FN_BOUND_RETS (a parameter no bound relates).
+inline bool bounds_relate_type_param(FunctionView f, std::string_view tp, const TypePoolImpl* pool) {
+    bool rel = false;
+    auto look = [&](FnTParamView p) {
+        p.each_bound([&](FnTraitBoundView b) {
+            if (p.name() == tp) rel = true;
+            for (auto a : b.type_args(pool)) if (type_mentions_var(a, tp)) rel = true;
+            for (auto& [n, ty] : b.assoc_eqs(pool)) if (type_mentions_var(ty, tp)) rel = true;
+            if (TypeRef r = b.is_fn_family() ? b.fn_ret(pool) : TypeRef{}; r && type_mentions_var(r, tp)) rel = true;
+        });
+    };
+    f.each_type_param(look);
+    for (auto p : f.impl_type_params()) look(p);
+    for (auto p : f.where_param_bounds()) look(p);
+    return rel;
+}
 
 } // namespace logos::compiler::lir_view
 

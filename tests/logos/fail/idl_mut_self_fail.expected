@@ -1,0 +1,1 @@
+interface 'Counter': method 'bump' takes `&self`, not `&mut Self`: an object is shared by every holder of a reference to it

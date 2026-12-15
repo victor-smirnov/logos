@@ -679,6 +679,11 @@ pub fn wql_lower(s: &str) -> String {
 // ::to_string`, `logos_fmt_f64_g` — shortest round-trippable form, Rust-Display
 // convention). Runtime helper the generated render code calls (qualified) and
 // the dynamic renderer calls directly.
+/// A circuit's rebuilt row reads a `str` field off the owned `String` its row tuple keeps.
+/// `step` rebuilds a row of the query's type (`S { nm: &'static str }`) over that tuple
+/// for the length of one evaluation, and no region names that: the view's is free.
+pub fn wql_row_str<'a>(s: &String) -> &'a str { return unsafe { str_from_raw(s.as_ptr(), s.len()) }; }
+
 pub fn wql_f64_to_str(x: f64) -> String {
     return x.to_string();
 }

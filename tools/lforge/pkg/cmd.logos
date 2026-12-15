@@ -656,7 +656,7 @@ fn strip_dot_logos(s: &str) -> String {
             k = k + 1;
         }
         if ok {
-            out.push_bytes(s.as_ptr(), off);
+            unsafe { out.push_bytes(s.as_ptr(), off) };
             stripped = true;
         }
     }

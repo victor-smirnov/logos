@@ -1,0 +1,16 @@
+// ADR 0066 R6 / D5: `btfl_create` -> Btfl<'s, N, P> and `symseq_create` -> SymSeq<'s, P> borrow the snapshot
+// they were created in; a handle returned past it is refused (rustc E0515 shape).
+package memoria_btfl_symseq_handle_outlives_snapshot_fail;
+use logos.mem.bt.memstore;
+use logos.mem.bt.node;
+use logos.mem.bt.btfl;
+use logos.mem.bt.symseq;
+fn mk_btfl() -> Btfl<'static, 2, CowProfile> {
+    let snap: MemorySnapshot = MemorySnapshot::with_id(1u64);
+    return btfl_create::<2, CowProfile>(&snap, 4096u32, 4096u32);
+}
+fn mk_seq() -> SymSeq<'static, CowProfile> {
+    let snap: MemorySnapshot = MemorySnapshot::with_id(2u64);
+    return symseq_create::<CowProfile>(&snap, 4096u32, 4096u32, 4u32);
+}
+fn main() -> i32 { let t: Btfl<2, CowProfile> = mk_btfl(); let q: SymSeq<CowProfile> = mk_seq(); return 0; }

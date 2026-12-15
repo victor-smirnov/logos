@@ -1,0 +1,31 @@
+// A generic call's type argument the arguments and expectation leave open is an
+// inference variable a later use fixes, as rustc's: an annotated binding, a call
+// argument, a tuple pattern, a partial (`wrap(3i64)` fixes A, the use fixes B),
+// a push inside a generic body, a `String` from Default. rustc twin: prints
+// `0 1 0 false 3 0 2 0`, exit 6.
+package lgi;
+use logos.std.fmt;
+use logos.lang.default;
+use logos.mem.collections.vec;
+use logos.mem.string;
+fn mk<T>() -> Vec<T> { return Vec::new(); }
+fn dflt<T: Default>() -> T { return T::default(); }
+fn pair<A: Default, B: Default>() -> (A, B) { return (A::default(), B::default()); }
+fn wrap<A, B: Default>(a: A) -> (A, B) { return (a, B::default()); }
+fn takes(x: i64) -> i64 { return x + 1; }
+fn g<T: Clone>(t: T) -> Vec<T> { let mut o = mk(); o.push(t.clone()); o.push(t); return o; }
+fn main() -> i32 {
+    let o = mk();
+    let n: Vec<i64> = o;
+    let x = dflt();
+    let y = takes(x);
+    let p = pair();
+    let (a, b): (i64, bool) = p;
+    let w = wrap(3i64);
+    let q: (i64, u8) = w;
+    let v = g(5u8);
+    let s = dflt();
+    let t: String = s;
+    println!("{} {} {} {} {} {} {} {}", n.len(), y, a, b, q.0, q.1, v.len(), t.len());
+    return (y + q.0) as i32 + v.len() as i32;
+}

@@ -26,7 +26,7 @@ use logos.lang.str;
 
 
 // ADR 0060 D4: a spec literal's document.
-fn sd(d: WritStatic) -> WAny { return wview2_from_ptr(d.ptr).root(); }
+fn sd(d: WritStatic) -> WAny { return unsafe { wview2_from_ptr(d.as_ptr()) }.root(); }
 
 fn fact_ctr(doc: &Writ, arr: &mut WArray<WAny>, name: &str, kind: &str) {
     let m: &mut WMap<WString, WAny> = doc.map(8i64);
@@ -46,7 +46,7 @@ fn fact_type(doc: &Writ, ty: &str, prm: bool) -> WAny {
         return WAny::from(&*mk);
     }
     let d: WritStatic = @{ "i64": <type:i64>, "u64": <type:u64>, "str": <type:str>, "Blob": <type:logos.mem.string.String> };
-    let v: WView2 = wview2_from_ptr(d.ptr);
+    let v: WView2 = unsafe { wview2_from_ptr(d.as_ptr()) };
     return clone(doc, v.map_get(v.root(), ty));
 }
 

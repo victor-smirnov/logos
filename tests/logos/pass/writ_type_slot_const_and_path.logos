@@ -13,7 +13,7 @@ use logos.lang.str;
 pub const C1: WritStatic = @{ "kind": "ordered_map", "key": <type:(str, i64)>, "q": <type:logos.lang.cmp.Ordering> };
 
 fn check(d: WritStatic, base: i32) -> i32 {
-    let v: WView2 = wview2_from_ptr(d.ptr);
+    let v: WView2 = unsafe { wview2_from_ptr(d.as_ptr()) };
     let k: TypeDoc = TypeDoc::of(v.map_get(v.root(), "key"));
     let q: TypeDoc = TypeDoc::of(v.map_get(v.root(), "q"));
     if !str_eq(k.name(), "(str, i64)") { return base + 1i32; }

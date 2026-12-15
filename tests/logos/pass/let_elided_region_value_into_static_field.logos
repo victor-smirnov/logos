@@ -1,0 +1,13 @@
+// A `let` whose annotation names no region (`let v0: V = mk();`) has inference variables for regions, which rustc
+// solves to what a later write needs: `self.v = v0` into `v: V<'static>` is accepted. Sema pinned v0's regions to
+// the initializer's and refused "variance mismatch — expected V<'static>, got V<'_>" (Canon's generated vector
+// LeafWalk::advance hit it once NodeView took a lifetime). Twin: fail/let_elided_region_short_value_into_static_field_refused.
+package let_elided_region_value_into_static_field;
+use logos.lang.marker;
+struct V<'a> { p: u64, _a: PhantomData<&'a u8> }
+impl Copy for V<'_> {}
+impl<'a> Clone for V<'a> { fn clone(&self) -> V<'a> { return V { p: self.p, _a: PhantomData }; } }
+fn mk<'a>(p: u64) -> V<'a> { return V { p: p, _a: PhantomData }; }
+struct W { v: V<'static> }
+impl W { fn adv(self: &mut W) { let v0: V = mk(9u64); self.v = v0; } }
+fn main() -> i32 { let mut w: W = W { v: mk(1u64) }; w.adv(); return w.v.p as i32; }

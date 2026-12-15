@@ -13,6 +13,8 @@ use logos.lang.clone;               // #112: Clone-bounded duplication (interspe
 use logos.lang.panic;               // step_by(0) panics (Rust)
 use logos.lang.mem;                 // #112: mem::replace — move OUT of a field we still own
 use logos.lang.marker;              // PhantomData (ResultShunt)
+use logos.lang.default;              // Default for the iterators (Rust's are)
+use logos.lang.try_trait;           // Try — try_fold / try_for_each / try_rfold over any short-circuit
 
 // ── FromIterator trait ───────────────────────────────────────────────────────
 //
@@ -107,6 +109,8 @@ impl<A, B> IntoPair<A, B> for (A, B) {
 // resolve correctly when S = i32 / i64.
 
 /// Folds an iterator of `A` into `Self` by addition; the dispatch target of `Iterator::sum`.
+// The primitive Sum / Product impls go through `fold`, as Rust's: an adapter's internal
+// iteration (its `fold`) builds no `Option` per item.
 pub trait Sum<A> {
     /// Sums all items of `iter`; an empty iterator yields the additive identity.
     fn sum<I: Iterator<Item = A>>(iter: I) -> Self;
@@ -114,27 +118,13 @@ pub trait Sum<A> {
 
 impl Sum<i32> for i32 {
     fn sum<I: Iterator<Item = i32>>(iter: I) -> i32 {
-        let mut it: I = iter;
-        let mut acc: i32 = 0i32;
-        loop {
-            match it.next() {
-                Option::None    => { return acc; }
-                Option::Some(v) => { acc = acc + v; }
-            }
-        }
+        return iter.fold(0i32, |a: i32, v: i32| -> i32 { return a + v; });
     }
 }
 
 impl Sum<i64> for i64 {
     fn sum<I: Iterator<Item = i64>>(iter: I) -> i64 {
-        let mut it: I = iter;
-        let mut acc: i64 = 0 as i64;
-        loop {
-            match it.next() {
-                Option::None    => { return acc; }
-                Option::Some(v) => { acc = acc + v; }
-            }
-        }
+        return iter.fold(0 as i64, |a: i64, v: i64| -> i64 { return a + v; });
     }
 }
 
@@ -146,131 +136,61 @@ pub trait Product<A> {
 
 impl Product<i32> for i32 {
     fn product<I: Iterator<Item = i32>>(iter: I) -> i32 {
-        let mut it: I = iter;
-        let mut acc: i32 = 1i32;
-        loop {
-            match it.next() {
-                Option::None    => { return acc; }
-                Option::Some(v) => { acc = acc * v; }
-            }
-        }
+        return iter.fold(1i32, |a: i32, v: i32| -> i32 { return a * v; });
     }
 }
 
 impl Product<i64> for i64 {
     fn product<I: Iterator<Item = i64>>(iter: I) -> i64 {
-        let mut it: I = iter;
-        let mut acc: i64 = 1 as i64;
-        loop {
-            match it.next() {
-                Option::None    => { return acc; }
-                Option::Some(v) => { acc = acc * v; }
-            }
-        }
+        return iter.fold(1 as i64, |a: i64, v: i64| -> i64 { return a * v; });
     }
 }
 
 impl Sum<&i32> for i32 {
     fn sum<I: Iterator<Item = &i32>>(iter: I) -> i32 {
-        let mut it: I = iter;
-        let mut acc: i32 = 0i32;
-        loop {
-            match it.next() {
-                Option::None    => { return acc; }
-                Option::Some(v) => { acc = acc + *v; }
-            }
-        }
+        return iter.fold(0i32, |a: i32, v: &i32| -> i32 { return a + *v; });
     }
 }
 
 impl Sum<&i64> for i64 {
     fn sum<I: Iterator<Item = &i64>>(iter: I) -> i64 {
-        let mut it: I = iter;
-        let mut acc: i64 = 0 as i64;
-        loop {
-            match it.next() {
-                Option::None    => { return acc; }
-                Option::Some(v) => { acc = acc + *v; }
-            }
-        }
+        return iter.fold(0 as i64, |a: i64, v: &i64| -> i64 { return a + *v; });
     }
 }
 
 impl Product<&i32> for i32 {
     fn product<I: Iterator<Item = &i32>>(iter: I) -> i32 {
-        let mut it: I = iter;
-        let mut acc: i32 = 1i32;
-        loop {
-            match it.next() {
-                Option::None    => { return acc; }
-                Option::Some(v) => { acc = acc * *v; }
-            }
-        }
+        return iter.fold(1i32, |a: i32, v: &i32| -> i32 { return a * *v; });
     }
 }
 
 impl Product<&i64> for i64 {
     fn product<I: Iterator<Item = &i64>>(iter: I) -> i64 {
-        let mut it: I = iter;
-        let mut acc: i64 = 1 as i64;
-        loop {
-            match it.next() {
-                Option::None    => { return acc; }
-                Option::Some(v) => { acc = acc * *v; }
-            }
-        }
+        return iter.fold(1 as i64, |a: i64, v: &i64| -> i64 { return a * *v; });
     }
 }
 
 impl Sum<usize> for usize {
     fn sum<I: Iterator<Item = usize>>(iter: I) -> usize {
-        let mut it: I = iter;
-        let mut acc: usize = 0;
-        loop {
-            match it.next() {
-                Option::None    => { return acc; }
-                Option::Some(v) => { acc = acc + v; }
-            }
-        }
+        return iter.fold(0, |a: usize, v: usize| -> usize { return a + v; });
     }
 }
 
 impl Sum<&usize> for usize {
     fn sum<I: Iterator<Item = &usize>>(iter: I) -> usize {
-        let mut it: I = iter;
-        let mut acc: usize = 0;
-        loop {
-            match it.next() {
-                Option::None    => { return acc; }
-                Option::Some(v) => { acc = acc + *v; }
-            }
-        }
+        return iter.fold(0, |a: usize, v: &usize| -> usize { return a + *v; });
     }
 }
 
 impl Product<usize> for usize {
     fn product<I: Iterator<Item = usize>>(iter: I) -> usize {
-        let mut it: I = iter;
-        let mut acc: usize = 1;
-        loop {
-            match it.next() {
-                Option::None    => { return acc; }
-                Option::Some(v) => { acc = acc * v; }
-            }
-        }
+        return iter.fold(1, |a: usize, v: usize| -> usize { return a * v; });
     }
 }
 
 impl Product<&usize> for usize {
     fn product<I: Iterator<Item = &usize>>(iter: I) -> usize {
-        let mut it: I = iter;
-        let mut acc: usize = 1;
-        loop {
-            match it.next() {
-                Option::None    => { return acc; }
-                Option::Some(v) => { acc = acc * *v; }
-            }
-        }
+        return iter.fold(1, |a: usize, v: &usize| -> usize { return a * *v; });
     }
 }
 
@@ -364,6 +284,17 @@ impl<T: Product<U>, U> Product<Option<U>> for Option<T> {
 
 // ── Core trait ───────────────────────────────────────────────────────────────
 
+/// Converts a value into an iterator over its items; `for x in expr` desugars through this.
+#[lang = "into_iterator"]
+pub trait IntoIterator {
+    /// The type of the elements being iterated over.
+    type Item;
+    /// The iterator `into_iter` returns.
+    type IntoIter: Iterator<Item = Self::Item>;
+    /// Consumes `self`, returning an iterator over its items.
+    fn into_iter(self: Self) -> Self::IntoIter;
+}
+
 /// Yields a sequence of `Item` values one at a time; the core protocol of `std.iter`.
 #[lang = "iterator"]
 pub trait Iterator {
@@ -412,13 +343,23 @@ pub trait Iterator {
         return EnumIter::<Self, Self::Item> { inner: self, idx: 0, _t: PhantomData {} };
     }
 
+    /// Creates an adapter that yields `None` forever after the first `None` (Rust's `Fuse`).
+    fn fuse(self: Self) -> FuseIter<Self, Self::Item> where Self: Sized {
+        return FuseIter::<Self, Self::Item> { inner: self, done: false, _t: PhantomData {} };
+    }
+
+    /// Creates an adapter repeating `self` endlessly, by clones of the original (Rust's `Cycle`).
+    fn cycle(self: Self) -> CycleIter<Self, Self::Item> where Self: Sized + Clone {
+        return cycle_of::<Self, Self::Item>(self);
+    }
+
     /// Creates an adapter yielding all of `self`, then all of `other`.
-    fn chain<ChainOther>(self: Self, other: ChainOther) -> ChainIter<Self, ChainOther, Self::Item> where Self: Sized {
-        return ChainIter { first: self, second: other, first_done: false, _t: PhantomData {} };
+    fn chain<ChainOther: IntoIterator<Item = Self::Item>>(self: Self, other: ChainOther) -> ChainIter<Self, ChainOther::IntoIter, Self::Item> where Self: Sized {
+        return ChainIter { first: self, second: other.into_iter(), first_done: false, _t: PhantomData {} };
     }
     /// Creates an adapter yielding `(a, b)` tuples until either input is exhausted.
-    fn zip<ZipOther: Iterator<Item = ZipOtherItem>, ZipOtherItem>(self: Self, other: ZipOther) -> ZipIter<Self, ZipOther, Self::Item, ZipOtherItem> where Self: Sized {
-        return ZipIter { left: self, right: other, _t: PhantomData {} };
+    fn zip<ZipOther: IntoIterator>(self: Self, other: ZipOther) -> ZipIter<Self, ZipOther::IntoIter, Self::Item, ZipOther::Item> where Self: Sized {
+        return ZipIter { left: self, right: other.into_iter(), _t: PhantomData {} };
     }
 
     // §8.5: `.max()` / `.min()` — terminals for `Self::Item: Ord`. The where-
@@ -468,23 +409,11 @@ pub trait Iterator {
         return S::product(self);
     }
 
-    // SL-sl-05: min/max terminals — caller supplies an i32 comparator
-    // (negative = a < b, zero = equal, positive = a > b) so the trait
-    // body doesn't need the Ordering enum (which would force every
-    // implementor's pkg to import std.lang.ord transitively).
-    /// Returns the comparator-minimal item, or `None` if empty; the first of equals wins.
-    /// `cmp` contract: negative = less, zero = equal, positive = greater.
-    /// `cmp` BORROWS both sides (Rust: `FnMut(&Self::Item, &Self::Item) -> Ordering`); each item has
-    /// exactly one owner, so the loser is destroyed exactly once and the winner survives.
-    ///
-    /// The winner is chosen through `iter_pick_by`, NOT by `if cond { best = v; }` — a
-    /// CONDITIONAL move out of a match binding leaks on the not-moved path (measured: three
-    /// items in, two destructor calls out). Handing both candidates to a function that
-    /// returns one makes every path an unconditional move; the loser dies as a parameter.
-    /// `iter_pick_by` below carries the full argument, including why it is called at
-    /// `Option<Self::Item>` and why the comparison uses `match &best` rather than `as_ref()`.
-    fn min_by(self: Self, cmp: fn(&Self::Item, &Self::Item) -> i32) -> Option<Self::Item> where Self: Sized {
+    /// Returns the minimum by `compare`, or `None` if empty; the first of equals wins (Rust's
+    /// `Iterator::min_by`).
+    fn min_by<MinByFn: FnMut(&Self::Item, &Self::Item) -> Ordering>(self: Self, compare: MinByFn) -> Option<Self::Item> where Self: Sized {
         let mut it: Self = self;
+        let mut g: MinByFn = compare;
         let mut best: Option<Self::Item> = Option::None;
         loop {
             match it.next() {
@@ -493,7 +422,7 @@ pub trait Iterator {
                     let mut take_v: bool = true;
                     match &best {
                         Option::None       => { take_v = true; }
-                        Option::Some(bref) => { take_v = cmp(&v, bref) < 0i32; }
+                        Option::Some(bref) => { take_v = match g(&v, bref) { Ordering::Less => true, _ => false }; }
                     }
                     best = iter_pick_by::<Option<Self::Item>>(best, Option::Some(v), take_v);
                 }
@@ -501,12 +430,11 @@ pub trait Iterator {
         }
     }
 
-    /// Returns the comparator-maximal item, or `None` if empty; the last of equals wins (Rust).
-    /// `cmp` contract: negative = less, zero = equal, positive = greater.
-    /// `cmp` BORROWS both sides; see `min_by` for the ownership argument and for why the
-    /// winner goes through `iter_pick_by` instead of a conditional assignment.
-    fn max_by(self: Self, cmp: fn(&Self::Item, &Self::Item) -> i32) -> Option<Self::Item> where Self: Sized {
+    /// Returns the maximum by `compare`, or `None` if empty; the last of equals wins (Rust's
+    /// `Iterator::max_by`).
+    fn max_by<MaxByFn: FnMut(&Self::Item, &Self::Item) -> Ordering>(self: Self, compare: MaxByFn) -> Option<Self::Item> where Self: Sized {
         let mut it: Self = self;
+        let mut g: MaxByFn = compare;
         let mut best: Option<Self::Item> = Option::None;
         loop {
             match it.next() {
@@ -515,7 +443,7 @@ pub trait Iterator {
                     let mut take_v: bool = true;
                     match &best {
                         Option::None       => { take_v = true; }
-                        Option::Some(bref) => { take_v = cmp(&v, bref) >= 0i32; }
+                        Option::Some(bref) => { take_v = match g(&v, bref) { Ordering::Less => false, _ => true }; }
                     }
                     best = iter_pick_by::<Option<Self::Item>>(best, Option::Some(v), take_v);
                 }
@@ -559,7 +487,7 @@ pub trait Iterator {
 
     /// Creates an adapter mapping each item to an iterator with `f` and yielding the
     /// elements of those iterators in order (Rust's `Iterator::flat_map`).
-    fn flat_map<FmIter: Iterator<Item = FmOut>, FmOut, FmFn: FnMut(Self::Item) -> FmIter>(self: Self, f: FmFn)
+    fn flat_map<FmIter: IntoIterator<Item = FmOut>, FmOut, FmFn: FnMut(Self::Item) -> FmIter>(self: Self, f: FmFn)
         -> FlatMapIter<Self, Self::Item, FmFn, FmIter, FmOut> where Self: Sized {
         return FlatMapIter { outer: self, f: f, cur: Option::None, _t: PhantomData {} };
     }
@@ -583,35 +511,20 @@ pub trait Iterator {
         }
     }
 
-    // Terminal: short-circuiting fold. The reducer returns
-    // ControlFlow<BV, Acc> per step — `Continue(new_acc)` keeps going,
-    // `Break(bv)` halts and surfaces `bv` immediately. Mirrors Rust's
-    // `Iterator::try_fold` minus the Try-trait indirection — Rust
-    // signatures it as `try_fold<B, R: Try<...>, F: FnMut(B, Self::Item)->R>`
-    // and routes `?`-style values through R; Logos doesn't yet have a
-    // Try-trait surface (?'s lowering is compiler-builtin), so we take
-    // ControlFlow directly. Same shape Rust uses internally before
-    // generalising to Try.
-    //
-    // Type-param naming follows `fold` — `Acc`/`BV`/`TryFoldFn` to
-    // avoid impl-tparam shadowing on iterator adapters.
-    /// Short-circuiting fold: `Continue(acc)` proceeds, `Break(bv)` returns immediately.
-    /// Exhaustion yields `Continue(final_acc)`. Takes `ControlFlow` directly (no `Try` trait yet).
-    fn try_fold<Acc, BV, TryFoldFn: FnMut(Acc, Self::Item) -> ControlFlow<BV, Acc>>(
-        self: Self, init: Acc, f: TryFoldFn) -> ControlFlow<BV, Acc> where Self: Sized {
-        let mut it: Self = self;
+    /// Folds while `f` continues: `f` returns any `Try` (an Option, a Result, a ControlFlow);
+    /// the first short-circuit is returned at once, and exhaustion gives `from_output(acc)`
+    /// (Rust's `Iterator::try_fold`, which takes the iterator by `&mut`).
+    fn try_fold<Acc, TryR: Try<Output = Acc>, TryFoldFn: FnMut(Acc, Self::Item) -> TryR>(
+        self: &mut Self, init: Acc, f: TryFoldFn) -> TryR where Self: Sized {
         let mut acc: Acc = init;
         let mut g: TryFoldFn = f;
         loop {
-            match it.next() {
-                Option::None    => { return ControlFlow::<BV, Acc>::Continue(acc); }
+            match self.next() {
+                Option::None    => { return TryR::from_output(acc); }
                 Option::Some(v) => {
-                    let r: ControlFlow<BV, Acc> = g(acc, v);
-                    match r {
-                        ControlFlow::Continue(new_acc) => { acc = new_acc; }
-                        ControlFlow::Break(bv)         => {
-                            return ControlFlow::<BV, Acc>::Break(bv);
-                        }
+                    match g(acc, v).branch() {
+                        ControlFlow::Continue(a) => { acc = a; }
+                        ControlFlow::Break(r)    => { return TryR::from_residual(r); }
                     }
                 }
             }
@@ -796,50 +709,27 @@ pub trait Iterator {
     // Terminal: count items.
     /// Consumes the iterator, returning the number of items yielded.
     fn count(self: Self) -> usize where Self: Sized {
-        let mut it: Self = self;
-        let mut n: usize = 0;
-        loop {
-            match it.next() {
-                Option::None    => { return n; }
-                Option::Some(_) => { n = n + 1; }
-            }
-        }
-        return n;
+        return self.fold(0usize, |n: usize, _x: Self::Item| -> usize { return n + 1; });   // as Rust's
     }
 
     // Terminal: visit each item. Tparam `EachFn` avoids clashing with
     // a struct-level `F` on Iterator implementors.
     /// Consumes the iterator, calling `f` on each item.
     fn for_each<EachFn: FnMut(Self::Item) -> ()>(self: Self, f: EachFn) where Self: Sized {
-        let mut it: Self = self;
         let mut g: EachFn = f;
-        loop {
-            match it.next() {
-                Option::None    => { return; }
-                Option::Some(v) => { g(v); }
-            }
-        }
+        self.fold((), move |_u: (), v: Self::Item| -> () { g(v); });   // as Rust's
     }
 
-    // Terminal: short-circuiting for_each. Visitor returns
-    // ControlFlow<BV, ()> — `Continue(())` keeps iterating, `Break(bv)`
-    // halts and returns the BV. Mirrors Rust's `try_for_each` minus
-    // the Try-trait indirection (see try_fold rationale above).
-    /// Short-circuiting `for_each`: `Break(bv)` stops and is returned, else `Continue(())`.
-    fn try_for_each<BV, TryEachFn: FnMut(Self::Item) -> ControlFlow<BV, ()>>(
-        self: Self, f: TryEachFn) -> ControlFlow<BV, ()> where Self: Sized {
-        let mut it: Self = self;
+    /// Calls `f` on each item until it short-circuits (Rust's `Iterator::try_for_each`).
+    fn try_for_each<TfeR: Try<Output = ()>, TryEachFn: FnMut(Self::Item) -> TfeR>(self: &mut Self, f: TryEachFn) -> TfeR where Self: Sized {
         let mut g: TryEachFn = f;
         loop {
-            match it.next() {
-                Option::None    => { return ControlFlow::<BV, ()>::Continue(()); }
+            match self.next() {
+                Option::None    => { return TfeR::from_output(()); }
                 Option::Some(v) => {
-                    let r: ControlFlow<BV, ()> = g(v);
-                    match r {
+                    match g(v).branch() {
                         ControlFlow::Continue(_) => { }
-                        ControlFlow::Break(bv)   => {
-                            return ControlFlow::<BV, ()>::Break(bv);
-                        }
+                        ControlFlow::Break(r)    => { return TfeR::from_residual(r); }
                     }
                 }
             }
@@ -945,6 +835,93 @@ pub trait Iterator {
         return Flatten { outer: self, cur: Option::None };
     }
 
+    /// The bounds on the remaining length: `(lower, Some(upper))`, or `None` for no upper
+    /// bound. The default `(0, None)` claims nothing (Rust's `Iterator::size_hint`).
+    fn size_hint(self: &Self) -> (usize, Option<usize>) { return (0, Option::None); }
+
+    /// Creates an adapter that maps each item with `f` and yields the `Some` results (Rust's
+    /// `Iterator::filter_map`).
+    fn filter_map<FmB, FilterMapFn: FnMut(Self::Item) -> Option<FmB>>(self: Self, f: FilterMapFn)
+        -> FilterMapIter<Self, Self::Item, FmB, FilterMapFn> where Self: Sized {
+        return FilterMapIter { inner: self, f: f, _t: PhantomData {} };
+    }
+
+    /// Creates an adapter that maps each item with `f` while it gives `Some`, and stops at the
+    /// first `None` (Rust's `Iterator::map_while`).
+    fn map_while<MwB, MapWhileFn: FnMut(Self::Item) -> Option<MwB>>(self: Self, f: MapWhileFn)
+        -> MapWhileIter<Self, Self::Item, MwB, MapWhileFn> where Self: Sized {
+        return MapWhileIter { inner: self, f: f, _t: PhantomData {} };
+    }
+
+    /// Creates an adapter threading `state` through `f`, which sees it by `&mut` and ends the
+    /// iteration by returning `None` (Rust's `Iterator::scan`).
+    fn scan<ScSt, ScB, ScanFn: FnMut(&mut ScSt, Self::Item) -> Option<ScB>>(self: Self, initial_state: ScSt, f: ScanFn)
+        -> ScanIter<Self, Self::Item, ScSt, ScB, ScanFn> where Self: Sized {
+        return ScanIter { inner: self, state: initial_state, f: f, _t: PhantomData {} };
+    }
+
+    /// Compares the items lexicographically with another iterable's (Rust's `Iterator::cmp`).
+    fn cmp<CmpOther: IntoIterator<Item = Self::Item>>(self: Self, other: CmpOther) -> Ordering where Self: Sized, Self::Item: Ord {
+        return iter_cmp::<Self, CmpOther::IntoIter, Self::Item>(self, other.into_iter());
+    }
+    /// Compares lexicographically by `PartialOrd`: `None` at the first incomparable pair.
+    fn partial_cmp<PcOther: IntoIterator<Item = Self::Item>>(self: Self, other: PcOther) -> Option<Ordering> where Self: Sized, Self::Item: PartialOrd {
+        return iter_partial_cmp::<Self, PcOther::IntoIter, Self::Item>(self, other.into_iter());
+    }
+    /// Whether the two sequences are equal, item by item and in length (Rust's `Iterator::eq`).
+    fn eq<EqOther: IntoIterator>(self: Self, other: EqOther) -> bool where Self: Sized, Self::Item: PartialEq<EqOther::Item> {
+        return iter_eq_with::<Self, EqOther::IntoIter, Self::Item, EqOther::Item>(self, other.into_iter());
+    }
+    /// Whether the two sequences differ (Rust's `Iterator::ne`).
+    fn ne<NeOther: IntoIterator>(self: Self, other: NeOther) -> bool where Self: Sized, Self::Item: PartialEq<NeOther::Item> {
+        return !self.eq(other);
+    }
+    /// Lexicographically less (Rust's `Iterator::lt`, by `partial_cmp`).
+    fn lt<LtOther: IntoIterator<Item = Self::Item>>(self: Self, other: LtOther) -> bool where Self: Sized, Self::Item: PartialOrd {
+        return match iter_partial_cmp::<Self, LtOther::IntoIter, Self::Item>(self, other.into_iter()) { Option::Some(Ordering::Less) => true, _ => false };
+    }
+    /// Lexicographically less or equal (Rust's `Iterator::le`).
+    fn le<LeOther: IntoIterator<Item = Self::Item>>(self: Self, other: LeOther) -> bool where Self: Sized, Self::Item: PartialOrd {
+        return match iter_partial_cmp::<Self, LeOther::IntoIter, Self::Item>(self, other.into_iter()) { Option::Some(Ordering::Less) => true, Option::Some(Ordering::Equal) => true, _ => false };
+    }
+    /// Lexicographically greater (Rust's `Iterator::gt`).
+    fn gt<GtOther: IntoIterator<Item = Self::Item>>(self: Self, other: GtOther) -> bool where Self: Sized, Self::Item: PartialOrd {
+        return match iter_partial_cmp::<Self, GtOther::IntoIter, Self::Item>(self, other.into_iter()) { Option::Some(Ordering::Greater) => true, _ => false };
+    }
+    /// Lexicographically greater or equal (Rust's `Iterator::ge`).
+    fn ge<GeOther: IntoIterator<Item = Self::Item>>(self: Self, other: GeOther) -> bool where Self: Sized, Self::Item: PartialOrd {
+        return match iter_partial_cmp::<Self, GeOther::IntoIter, Self::Item>(self, other.into_iter()) { Option::Some(Ordering::Greater) => true, Option::Some(Ordering::Equal) => true, _ => false };
+    }
+
+    /// Whether the items are in non-decreasing order (Rust's `Iterator::is_sorted`).
+    fn is_sorted(self: Self) -> bool where Self: Sized, Self::Item: PartialOrd {
+        return iter_is_sorted::<Self, Self::Item>(self);
+    }
+    /// Whether `compare(a, b)` holds of every adjacent pair (Rust's `Iterator::is_sorted_by`).
+    fn is_sorted_by<IsbFn: FnMut(&Self::Item, &Self::Item) -> bool>(self: Self, compare: IsbFn) -> bool where Self: Sized {
+        let mut it: Self = self;
+        let mut g: IsbFn = compare;
+        let mut prev: Self::Item = match it.next() { Option::Some(v) => v, Option::None => { return true; } };
+        loop {
+            match it.next() {
+                Option::None    => { return true; }
+                Option::Some(v) => { if !g(&prev, &v) { return false; } prev = v; }
+            }
+        }
+    }
+    /// Whether the keys `f` gives are in non-decreasing order (Rust's `Iterator::is_sorted_by_key`).
+    fn is_sorted_by_key<IskK: PartialOrd, IskFn: FnMut(Self::Item) -> IskK>(self: Self, f: IskFn) -> bool where Self: Sized {
+        let mut it: Self = self;
+        let mut g: IskFn = f;
+        let mut prev: IskK = match it.next() { Option::Some(v) => g(v), Option::None => { return true; } };
+        loop {
+            match it.next() {
+                Option::None    => { return true; }
+                Option::Some(v) => { let k: IskK = g(v); if !(prev <= k) { return false; } prev = k; }
+            }
+        }
+    }
+
 }
 
 // ── IntoIterator ─────────────────────────────────────────────────────────────
@@ -957,16 +934,6 @@ pub trait Iterator {
 // `for x in expr` desugars to `let mut __it = expr.into_iter(); loop { ... }`
 // when `expr` has no direct `next()` method.
 
-/// Converts a value into an iterator over its items; `for x in expr` desugars through this.
-#[lang = "into_iterator"]
-pub trait IntoIterator {
-    /// The type of the elements being iterated over.
-    type Item;
-    /// The iterator `into_iter` returns.
-    type IntoIter: Iterator<Item = Self::Item>;
-    /// Consumes `self`, returning an iterator over its items.
-    fn into_iter(self: Self) -> Self::IntoIter;
-}
 
 // Every iterator is `IntoIterator` as itself (Rust's blanket): `for x in it`
 // desugars through `IntoIterator::into_iter` whatever the head is.
@@ -997,6 +964,58 @@ impl<'a, I: Iterator + ?Sized> Iterator for &'a mut I {
 pub trait DoubleEndedIterator: Iterator {
     /// Removes and returns the next item from the back, or `None` once the ends have met.
     fn next_back(self: &mut Self) -> Option<Self::Item>;
+
+    /// Folds from the back (Rust's `DoubleEndedIterator::rfold`).
+    fn rfold<RfAcc, RfoldFn: FnMut(RfAcc, Self::Item) -> RfAcc>(self: Self, init: RfAcc, f: RfoldFn) -> RfAcc where Self: Sized {
+        let mut it: Self = self;
+        let mut g: RfoldFn = f;
+        let mut acc: RfAcc = init;
+        loop {
+            match it.next_back() {
+                Option::None    => { return acc; }
+                Option::Some(v) => { acc = g(acc, v); }
+            }
+        }
+    }
+    /// `try_fold` from the back (Rust's `DoubleEndedIterator::try_rfold`).
+    fn try_rfold<TrAcc, TrR: Try<Output = TrAcc>, TryRfoldFn: FnMut(TrAcc, Self::Item) -> TrR>(
+        self: &mut Self, init: TrAcc, f: TryRfoldFn) -> TrR where Self: Sized {
+        let mut acc: TrAcc = init;
+        let mut g: TryRfoldFn = f;
+        loop {
+            match self.next_back() {
+                Option::None    => { return TrR::from_output(acc); }
+                Option::Some(v) => {
+                    match g(acc, v).branch() {
+                        ControlFlow::Continue(a) => { acc = a; }
+                        ControlFlow::Break(r)    => { return TrR::from_residual(r); }
+                    }
+                }
+            }
+        }
+    }
+    /// The first item from the back that `pred` accepts (Rust's `DoubleEndedIterator::rfind`).
+    fn rfind<RfindFn: FnMut(&Self::Item) -> bool>(self: &mut Self, pred: RfindFn) -> Option<Self::Item> where Self: Sized {
+        let mut g: RfindFn = pred;
+        loop {
+            match self.next_back() {
+                Option::None    => { return Option::None; }
+                Option::Some(v) => { if g(&v) { return Option::Some(v); } }
+            }
+        }
+    }
+    /// The index, counted from the front, of the last item `pred` accepts, searching from the
+    /// back (Rust's `Iterator::rposition`, which needs an exact size).
+    fn rposition<RposFn: FnMut(Self::Item) -> bool>(self: &mut Self, pred: RposFn) -> Option<usize> where Self: Sized + ExactSizeIterator {
+        let mut g: RposFn = pred;
+        let mut i: usize = self.len();
+        loop {
+            match self.next_back() {
+                Option::None    => { return Option::None; }
+                Option::Some(v) => { i = i - 1; if g(v) { return Option::Some(i); } }
+            }
+        }
+    }
 
     // `.rev()` — flip front and back into a RevIter. Trait-default
     // body so every DEI implementor gets it for free.
@@ -1105,6 +1124,64 @@ pub fn iter_cmp<I: Iterator<Item = T>, J: Iterator<Item = T>, T: Ord>(a: I, b: J
 }
 
 /// Returns `true` iff `a` is lexicographically less than `b`.
+/// Lexicographic `partial_cmp` of two iterators: `None` at the first incomparable pair.
+pub fn iter_partial_cmp<I: Iterator<Item = T>, J: Iterator<Item = T>, T: PartialOrd>(a: I, b: J) -> Option<Ordering> {
+    let mut ai: I = a;
+    let mut bi: J = b;
+    loop {
+        match ai.next() {
+            Option::None => {
+                match bi.next() { Option::None => { return Option::Some(Ordering::Equal); } Option::Some(_) => { return Option::Some(Ordering::Less); } }
+            }
+            Option::Some(x) => {
+                match bi.next() {
+                    Option::None    => { return Option::Some(Ordering::Greater); }
+                    Option::Some(y) => {
+                        match x.partial_cmp(&y) {
+                            Option::Some(Ordering::Equal) => { }
+                            other                         => { return other; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Rust's `std::iter::zip`: the two iterables in lockstep.
+/// Item-by-item equality of two iterators of possibly different item types (`T: PartialEq<U>`).
+pub fn iter_eq_with<I: Iterator<Item = T>, J: Iterator<Item = U>, T: PartialEq<U>, U>(a: I, b: J) -> bool {
+    let mut ai: I = a;
+    let mut bi: J = b;
+    loop {
+        match ai.next() {
+            Option::None => { return bi.next().is_none(); }
+            Option::Some(x) => {
+                match bi.next() {
+                    Option::None    => { return false; }
+                    Option::Some(y) => { if !x.eq(&y) { return false; } }
+                }
+            }
+        }
+    }
+}
+
+/// Whether the items are in non-decreasing order (`Iterator::is_sorted`).
+pub fn iter_is_sorted<I: Iterator<Item = T>, T: PartialOrd>(it: I) -> bool {
+    let mut i: I = it;
+    let mut prev: T = match i.next() { Option::Some(v) => v, Option::None => { return true; } };
+    loop {
+        match i.next() {
+            Option::None    => { return true; }
+            Option::Some(v) => { if !(prev <= v) { return false; } prev = v; }
+        }
+    }
+}
+
+pub fn zip<A: IntoIterator, B: IntoIterator>(a: A, b: B) -> ZipIter<A::IntoIter, B::IntoIter, A::Item, B::Item> {
+    return ZipIter { left: a.into_iter(), right: b.into_iter(), _t: PhantomData {} };
+}
+
 pub fn iter_lt<I: Iterator<Item = T>, J: Iterator<Item = T>, T: Ord>(a: I, b: J) -> bool {
     match iter_cmp::<I, J, T>(a, b) {
         Ordering::Less => { return true; }
@@ -1311,6 +1388,7 @@ pub struct RevIter<I, T> {
 
 impl<I: DoubleEndedIterator<Item = T>, T> Iterator for RevIter<I, T> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) { return self.inner.size_hint(); }
     fn next(self: &mut RevIter<I, T>) -> Option<T> {
         return self.inner.next_back();
     }
@@ -1349,11 +1427,16 @@ pub struct CopiedIter<I, T> {
 // free-fn form keeps the pointee as an explicit parameter.
 impl<I: Iterator<Item = &T>, T: Copy> Iterator for CopiedIter<I, T> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) { return self.inner.size_hint(); }
     fn next(self: &mut CopiedIter<I, T>) -> Option<T> {
         match self.inner.next() {
             Option::Some(r) => { return Option::Some(*r); }
             Option::None    => { return Option::None; }
         }
+    }
+    fn fold<Acc, FoldFn: FnMut(Acc, T) -> Acc>(self: Self, init: Acc, f: FoldFn) -> Acc where Self: Sized {
+        let mut g: FoldFn = f;
+        return self.inner.fold(init, move |acc: Acc, r: &T| -> Acc { return g(acc, *r); });
     }
 }
 
@@ -1393,11 +1476,20 @@ pub struct MapIter<I, T, R, F> {
 
 impl<I: Iterator<Item = T>, T, R, F: FnMut(T) -> R> Iterator for MapIter<I, T, R, F> {
     type Item = R;
+    fn size_hint(&self) -> (usize, Option<usize>) { return self.inner.size_hint(); }
     fn next(self: &mut MapIter<I, T, R, F>) -> Option<R> {
         match self.inner.next() {
             Option::Some(v) => { return Option::Some((self.f)(v)); }
             Option::None    => { return Option::None; }
         }
+    }
+    // Internal iteration, as Rust's `Map::fold`: the source folds with the mapper composed in,
+    // so no `Option` is built per item.
+    fn fold<Acc, FoldFn: FnMut(Acc, R) -> Acc>(self: Self, init: Acc, f: FoldFn) -> Acc where Self: Sized {
+        let MapIter { inner, f: m, _t } = self;
+        let mut m: F = m;
+        let mut g: FoldFn = f;
+        return inner.fold(init, move |acc: Acc, x: T| -> Acc { return g(acc, m(x)); });
     }
 }
 
@@ -1429,6 +1521,7 @@ pub struct FilterIter<I, T, P> {
 
 impl<I: Iterator<Item = T>, T, P: FnMut(&T) -> bool> Iterator for FilterIter<I, T, P> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) { return (0, self.inner.size_hint().1); }
     fn next(self: &mut FilterIter<I, T, P>) -> Option<T> {
         unsafe {
             loop {
@@ -1440,6 +1533,13 @@ impl<I: Iterator<Item = T>, T, P: FnMut(&T) -> bool> Iterator for FilterIter<I, 
                 }
             }
         }
+    }
+    // Internal iteration, as Rust's `Filter::fold`.
+    fn fold<Acc, FoldFn: FnMut(Acc, T) -> Acc>(self: Self, init: Acc, f: FoldFn) -> Acc where Self: Sized {
+        let FilterIter { inner, pred, _t } = self;
+        let mut p: P = pred;
+        let mut g: FoldFn = f;
+        return inner.fold(init, move |acc: Acc, x: T| -> Acc { if p(&x) { return g(acc, x); } return acc; });
     }
 }
 
@@ -1455,24 +1555,23 @@ pub fn iter_filter<I: Iterator<Item = T>, T, P: FnMut(&T) -> bool>(iter: I, pred
 // while the closure returns Some; first None ends iteration.
 
 /// Stateful map adapter: `f` mutates `state` per item and yields its `Option<B>` result.
-pub struct ScanIter<I, T, St, B> {
+pub struct ScanIter<I, T, St, B, F> {
     /// Source iterator.
     pub inner: I,
     /// Mutable state threaded through `f`.
     pub state: St,
-    /// Step function; its `None` results surface directly.
-    pub f:     fn(&mut St, T) -> Option<B>,
+    /// Step function (a closure or a fn pointer); its `None` results surface directly.
+    pub f:     F,
+    /// Mentions the item types no other field reaches (E0392).
+    pub _t:    PhantomData<(T, B)>,
 }
 
-impl<I: Iterator<Item = T>, T, St, B> Iterator for ScanIter<I, T, St, B> {
+impl<I: Iterator<Item = T>, T, St, B, F: FnMut(&mut St, T) -> Option<B>> Iterator for ScanIter<I, T, St, B, F> {
     type Item = B;
-    fn next(self: &mut ScanIter<I, T, St, B>) -> Option<B> {
+    fn next(self: &mut ScanIter<I, T, St, B, F>) -> Option<B> {
         match self.inner.next() {
             Option::None    => { return Option::None; }
-            Option::Some(v) => {
-                let f = self.f;
-                return f(&mut self.state, v);
-            }
+            Option::Some(v) => { return (self.f)(&mut self.state, v); }
         }
     }
 }
@@ -1480,8 +1579,8 @@ impl<I: Iterator<Item = T>, T, St, B> Iterator for ScanIter<I, T, St, B> {
 /// Creates a `ScanIter` with initial `state`, applying `f` to each item.
 pub fn iter_scan<I: Iterator<Item = T>, T, St, B>(
     iter: I, state: St, f: fn(&mut St, T) -> Option<B>,
-) -> ScanIter<I, T, St, B> {
-    return ScanIter { inner: iter, state: state, f: f };
+) -> ScanIter<I, T, St, B, fn(&mut St, T) -> Option<B>> {
+    return ScanIter { inner: iter, state: state, f: f, _t: PhantomData {} };
 }
 
 // ── FuseIter<I, T> — pin the iterator to None once it's exhausted ────────────
@@ -1496,12 +1595,13 @@ pub struct FuseIter<I, T> {
     pub inner: I,
     /// Set at the first `None` from the source.
     pub done:  bool,
-    /// Phantom anchor for `T`; value unused.
-    pub _t:    T,
+    /// Mentions the parameter no other field reaches (E0392; its variance).
+    pub _t:    PhantomData<T>,
 }
 
 impl<I: Iterator<Item = T>, T> Iterator for FuseIter<I, T> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) { if self.done { return (0, Option::Some(0)); } return self.inner.size_hint(); }
     fn next(self: &mut FuseIter<I, T>) -> Option<T> {
         if self.done { return Option::None; }
         match self.inner.next() {
@@ -1511,6 +1611,10 @@ impl<I: Iterator<Item = T>, T> Iterator for FuseIter<I, T> {
             }
             Option::Some(v) => { return Option::Some(v); }
         }
+    }
+    fn fold<Acc, FoldFn: FnMut(Acc, T) -> Acc>(self: Self, init: Acc, f: FoldFn) -> Acc where Self: Sized {
+        if self.done { return init; }
+        return self.inner.fold(init, f);
     }
 }
 
@@ -1532,7 +1636,7 @@ impl<I: DoubleEndedIterator<Item = T>, T> DoubleEndedIterator for FuseIter<I, T>
 
 /// Creates a `FuseIter` over `iter`; `zero` fills the phantom field and is never yielded.
 pub unsafe fn iter_fuse<I: Iterator<Item = T>, T>(iter: I, zero: T) -> FuseIter<I, T> {
-    return FuseIter { inner: iter, done: false, _t: zero };
+    return FuseIter { inner: iter, done: false, _t: PhantomData {} };
 }
 
 // ── FilterMapIter<I, T, B> — lazy filter+map combo ──────────────────────────
@@ -1542,22 +1646,49 @@ pub unsafe fn iter_fuse<I: Iterator<Item = T>, T>(iter: I, zero: T) -> FuseIter<
 // `Some(b)` yield b.
 
 /// Combined filter+map adapter: yields `b` where `f` returns `Some(b)`, skips `None` results.
-pub struct FilterMapIter<I, T, B> {
+pub struct FilterMapIter<I, T, B, F> {
     /// Source iterator.
     pub inner: I,
-    /// Mapper; items it maps to `None` are skipped.
-    pub f:     fn(T) -> Option<B>,
+    /// Mapper (a closure or a fn pointer); items it maps to `None` are skipped.
+    pub f:     F,
+    /// Mentions the item types no other field reaches (E0392).
+    pub _t:    PhantomData<(T, B)>,
 }
 
-impl<I: Iterator<Item = T>, T, B> Iterator for FilterMapIter<I, T, B> {
+impl<I: Iterator<Item = T>, T, B, F: FnMut(T) -> Option<B>> Iterator for FilterMapIter<I, T, B, F> {
     type Item = B;
-    fn next(self: &mut FilterMapIter<I, T, B>) -> Option<B> {
+    fn size_hint(&self) -> (usize, Option<usize>) { return (0, self.inner.size_hint().1); }
+    fn next(self: &mut FilterMapIter<I, T, B, F>) -> Option<B> {
         loop {
             match self.inner.next() {
                 Option::None    => { return Option::None; }
                 Option::Some(v) => {
-                    let f = self.f;
-                    let r: Option<B> = f(v);
+                    let r: Option<B> = (self.f)(v);
+                    match r {
+                        Option::Some(_) => { return r; }
+                        Option::None    => { }
+                    }
+                }
+            }
+        }
+    }
+    fn fold<Acc, FoldFn: FnMut(Acc, B) -> Acc>(self: Self, init: Acc, f: FoldFn) -> Acc where Self: Sized {
+        let FilterMapIter { inner, f: m, _t } = self;
+        let mut m: F = m;
+        let mut g: FoldFn = f;
+        return inner.fold(init, move |acc: Acc, x: T| -> Acc {
+            match m(x) { Option::Some(y) => { return g(acc, y); } Option::None => { return acc; } }
+        });
+    }
+}
+
+impl<I: DoubleEndedIterator<Item = T>, T, B, F: FnMut(T) -> Option<B>> DoubleEndedIterator for FilterMapIter<I, T, B, F> {
+    fn next_back(self: &mut FilterMapIter<I, T, B, F>) -> Option<B> {
+        loop {
+            match self.inner.next_back() {
+                Option::None    => { return Option::None; }
+                Option::Some(v) => {
+                    let r: Option<B> = (self.f)(v);
                     match r {
                         Option::Some(_) => { return r; }
                         Option::None    => { }
@@ -1568,29 +1699,36 @@ impl<I: Iterator<Item = T>, T, B> Iterator for FilterMapIter<I, T, B> {
     }
 }
 
-impl<I: DoubleEndedIterator<Item = T>, T, B> DoubleEndedIterator for FilterMapIter<I, T, B> {
-    fn next_back(self: &mut FilterMapIter<I, T, B>) -> Option<B> {
-        loop {
-            match self.inner.next_back() {
-                Option::None    => { return Option::None; }
-                Option::Some(v) => {
-                    let f = self.f;
-                    let r: Option<B> = f(v);
-                    match r {
-                        Option::Some(_) => { return r; }
-                        Option::None    => { }
-                    }
-                }
-            }
+/// Rust's `MapWhile`: maps while `f` gives `Some`, and ends at the first `None`.
+pub struct MapWhileIter<I, T, B, F> {
+    /// Source iterator.
+    pub inner: I,
+    /// Mapper; its first `None` ends the iteration.
+    pub f:     F,
+    /// Mentions the item types no other field reaches (E0392).
+    pub _t:    PhantomData<(T, B)>,
+}
+
+impl<I: Iterator<Item = T>, T, B, F: FnMut(T) -> Option<B>> Iterator for MapWhileIter<I, T, B, F> {
+    type Item = B;
+    fn next(self: &mut MapWhileIter<I, T, B, F>) -> Option<B> {
+        match self.inner.next() {
+            Option::None    => { return Option::None; }
+            Option::Some(v) => { return (self.f)(v); }
         }
     }
+    fn size_hint(self: &MapWhileIter<I, T, B, F>) -> (usize, Option<usize>) { return (0, self.inner.size_hint().1); }
+}
+
+impl<I: Clone, T, B, F: Clone> Clone for MapWhileIter<I, T, B, F> {
+    fn clone(&self) -> MapWhileIter<I, T, B, F> { return MapWhileIter { inner: self.inner.clone(), f: self.f.clone(), _t: PhantomData {} }; }
 }
 
 /// Creates a `FilterMapIter` applying `f` and skipping items mapped to `None`.
 pub fn iter_filter_map<I: Iterator<Item = T>, T, B>(
     iter: I, f: fn(T) -> Option<B>,
-) -> FilterMapIter<I, T, B> {
-    return FilterMapIter { inner: iter, f: f };
+) -> FilterMapIter<I, T, B, fn(T) -> Option<B>> {
+    return FilterMapIter { inner: iter, f: f, _t: PhantomData {} };
 }
 
 // DEI: walk back through the source, returning the first item from
@@ -1627,6 +1765,13 @@ pub struct TakeIter<I, T> {
 
 impl<I: Iterator<Item = T>, T> Iterator for TakeIter<I, T> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        if self.remaining == 0 { return (0, Option::Some(0)); }
+        let (lo, hi): (usize, Option<usize>) = self.inner.size_hint();
+        let l: usize = if lo < self.remaining { lo } else { self.remaining };
+        let h: usize = match hi { Option::Some(x) => { if x < self.remaining { x } else { self.remaining } } Option::None => self.remaining };
+        return (l, Option::Some(h));
+    }
     fn next(self: &mut TakeIter<I, T>) -> Option<T> {
         if self.remaining <= 0 { return Option::None; }
         self.remaining = self.remaining - 1;
@@ -1683,6 +1828,11 @@ pub struct SkipIter<I, T> {
 
 impl<I: Iterator<Item = T>, T> Iterator for SkipIter<I, T> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let (lo, hi): (usize, Option<usize>) = self.inner.size_hint();
+        let h: Option<usize> = match hi { Option::Some(x) => Option::Some(x.saturating_sub(self.remaining)), Option::None => Option::None };
+        return (lo.saturating_sub(self.remaining), h);
+    }
     fn next(self: &mut SkipIter<I, T>) -> Option<T> {
         while self.remaining > 0 {
             self.remaining = self.remaining - 1;
@@ -1744,6 +1894,7 @@ pub struct TakeWhileIter<I, T, P> {
 
 impl<I: Iterator<Item = T>, T, P: FnMut(&T) -> bool> Iterator for TakeWhileIter<I, T, P> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) { if self.done { return (0, Option::Some(0)); } return (0, self.inner.size_hint().1); }
     fn next(self: &mut TakeWhileIter<I, T, P>) -> Option<T> {
         if self.done { return Option::None; }
         unsafe {
@@ -1780,6 +1931,7 @@ pub struct SkipWhileIter<I, T, P> {
 
 impl<I: Iterator<Item = T>, T, P: FnMut(&T) -> bool> Iterator for SkipWhileIter<I, T, P> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) { if self.primed { return self.inner.size_hint(); } return (0, self.inner.size_hint().1); }
     fn next(self: &mut SkipWhileIter<I, T, P>) -> Option<T> {
         unsafe {
             if !self.primed {
@@ -1821,6 +1973,14 @@ pub struct StepByIter<I, T> {
 
 impl<I: Iterator<Item = T>, T> Iterator for StepByIter<I, T> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let (lo, hi): (usize, Option<usize>) = self.inner.size_hint();
+        let st: usize = self.step;
+        let first: bool = self.first;
+        let f = |n: usize| -> usize { if first { if n == 0 { 0 } else { 1 + (n - 1) / st } } else { n / st } };
+        let h: Option<usize> = match hi { Option::Some(x) => Option::Some(f(x)), Option::None => Option::None };
+        return (f(lo), h);
+    }
     fn next(self: &mut StepByIter<I, T>) -> Option<T> {
         if self.first {
             self.first = false;
@@ -1857,6 +2017,7 @@ pub struct InspectIter<I, T, F> {
 
 impl<I: Iterator<Item = T>, T, F: FnMut(&T) -> ()> Iterator for InspectIter<I, T, F> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) { return self.inner.size_hint(); }
     fn next(self: &mut InspectIter<I, T, F>) -> Option<T> {
         unsafe {
             match self.inner.next() {
@@ -1867,6 +2028,12 @@ impl<I: Iterator<Item = T>, T, F: FnMut(&T) -> ()> Iterator for InspectIter<I, T
                 }
             }
         }
+    }
+    fn fold<Acc, FoldFn: FnMut(Acc, T) -> Acc>(self: Self, init: Acc, f: FoldFn) -> Acc where Self: Sized {
+        let InspectIter { inner, visit, _t } = self;
+        let mut v: F = visit;
+        let mut g: FoldFn = f;
+        return inner.fold(init, move |acc: Acc, x: T| -> Acc { v(&x); return g(acc, x); });
     }
 }
 
@@ -1910,6 +2077,12 @@ pub struct PeekableIter<I, T> {
 
 impl<I: Iterator<Item = T>, T> Iterator for PeekableIter<I, T> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let k: usize = if self.peeked.is_some() { 1 } else { 0 };
+        let (lo, hi): (usize, Option<usize>) = self.inner.size_hint();
+        let h: Option<usize> = match hi { Option::Some(x) => x.checked_add(k), Option::None => Option::None };
+        return (lo.saturating_add(k), h);
+    }
     fn next(self: &mut PeekableIter<I, T>) -> Option<T> {
         unsafe {
             // #112: TAKE the cached value — move it out and leave `None` behind.
@@ -2286,21 +2459,28 @@ pub fn iter_map_windows<I: Iterator<Item = T>, T: Copy, R, F: FnMut([T; N]) -> R
 // inner iterator being drained (`None` before the first outer pull).
 
 /// Map-then-flatten adapter: `f` maps each outer item to an iterator whose elements are yielded.
-pub struct FlatMapIter<I, T, F, II, U> {
+pub struct FlatMapIter<I, T, F, II: IntoIterator, U> {
     /// Outer source iterator.
     pub outer:   I,
     /// Mapper producing an inner iterator per outer item.
     pub f:       F,
     /// Currently-draining inner iterator; `None` before the first outer pull.
-    pub cur:     Option<II>,
+    pub cur:     Option<II::IntoIter>,
     /// Mentions the parameters no other field reaches (E0392; their variance).
     pub _t: PhantomData<(T, U)>,
 }
 
-impl<I: Iterator<Item = T>, T, F: FnMut(T) -> II, II: Iterator<Item = U>, U>
+impl<I: Iterator<Item = T>, T, F: FnMut(T) -> II, II: IntoIterator<Item = U>, U>
     Iterator for FlatMapIter<I, T, F, II, U>
 {
     type Item = U;
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let (flo, fhi): (usize, Option<usize>) = match &self.cur { Option::Some(c) => c.size_hint(), Option::None => (0, Option::Some(0)) };
+        match self.outer.size_hint() {
+            (0, Option::Some(0)) => { return (flo, fhi); }
+            _                    => { return (flo, Option::None); }
+        }
+    }
     fn next(self: &mut FlatMapIter<I, T, F, II, U>) -> Option<U> {
         loop {
             match &mut self.cur {
@@ -2314,7 +2494,7 @@ impl<I: Iterator<Item = T>, T, F: FnMut(T) -> II, II: Iterator<Item = U>, U>
             }
             match self.outer.next() {
                 Option::None    => { return Option::None; }
-                Option::Some(t) => { self.cur = Option::Some((self.f)(t)); }
+                Option::Some(t) => { self.cur = Option::Some((self.f)(t).into_iter()); }
             }
         }
     }
@@ -2344,11 +2524,16 @@ pub struct Copied<I, R> {
 
 impl<'a, I: Iterator<Item = &'a T>, T: Copy> Iterator for Copied<I, &'a T> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) { return self.inner.size_hint(); }
     fn next(self: &mut Copied<I, &'a T>) -> Option<T> {
         match self.inner.next() {
             Option::Some(r) => { return Option::Some(*r); }
             Option::None    => { return Option::None; }
         }
+    }
+    fn fold<Acc, FoldFn: FnMut(Acc, T) -> Acc>(self: Self, init: Acc, f: FoldFn) -> Acc where Self: Sized {
+        let mut g: FoldFn = f;
+        return self.inner.fold(init, move |acc: Acc, r: &'a T| -> Acc { return g(acc, *r); });
     }
 }
 
@@ -2375,11 +2560,16 @@ pub struct Cloned<I, R> {
 
 impl<'a, I: Iterator<Item = &'a T>, T: Clone> Iterator for Cloned<I, &'a T> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) { return self.inner.size_hint(); }
     fn next(self: &mut Cloned<I, &'a T>) -> Option<T> {
         match self.inner.next() {
             Option::Some(r) => { return Option::Some(r.clone()); }
             Option::None    => { return Option::None; }
         }
+    }
+    fn fold<Acc, FoldFn: FnMut(Acc, T) -> Acc>(self: Self, init: Acc, f: FoldFn) -> Acc where Self: Sized {
+        let mut g: FoldFn = f;
+        return self.inner.fold(init, move |acc: Acc, r: &'a T| -> Acc { return g(acc, r.clone()); });
     }
 }
 
@@ -2414,22 +2604,24 @@ impl<'a, I: ExactSizeIterator<Item = &'a T>, T: Clone> ExactSizeIterator for Clo
 // returns the wrapper. Functionally equivalent.
 
 /// Borrowing wrapper forwarding `next` to `*p`, so the original iterator keeps its position.
-pub struct ByRefIter<I, T> {
+/// It holds the `&'a mut I` it was made from: it cannot outlive the iterator (Rust's `by_ref` is that borrow).
+pub struct ByRefIter<'a, I, T> {
     /// Raw pointer to the borrowed source iterator.
-    pub p:  *mut I,
+    pub(crate) p:  *mut I,
     /// Phantom anchor for `T`; value unused.
-    pub _t: T,
+    pub(crate) _t: T,
+    /// The exclusive borrow of the source.
+    pub(crate) _b: PhantomData<&'a mut I>,
 }
 
 /// Creates a `ByRefIter` borrowing `it`; chained adapters then don't consume the original.
-/// Raw-pointer backed — the wrapper must not outlive `it`.
-pub fn iter_by_ref<I: Iterator<Item = T>, T: Default>(it: &mut I) -> ByRefIter<I, T> {
-    return ByRefIter::<I, T> { p: it as *mut I, _t: T::default() };
+pub fn iter_by_ref<'a, I: Iterator<Item = T>, T: Default>(it: &'a mut I) -> ByRefIter<'a, I, T> {
+    return ByRefIter::<'a, I, T> { p: it as *mut I, _t: T::default(), _b: PhantomData {} };
 }
 
-impl<I: Iterator<Item = T>, T> Iterator for ByRefIter<I, T> {
+impl<'a, I: Iterator<Item = T>, T> Iterator for ByRefIter<'a, I, T> {
     type Item = T;
-    fn next(self: &mut ByRefIter<I, T>) -> Option<T> {
+    fn next(self: &mut ByRefIter<'a, I, T>) -> Option<T> {
         unsafe { return (*self.p).next(); }
     }
 }
@@ -2454,6 +2646,7 @@ pub struct OnceIter<T> {
 
 impl<T> Iterator for OnceIter<T> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) { let n: usize = if self.consumed { 0 } else { 1 }; return (n, Option::Some(n)); }
     fn next(self: &mut OnceIter<T>) -> Option<T> {
         unsafe {
             if self.consumed { return Option::None; }
@@ -2475,6 +2668,11 @@ impl<T> DoubleEndedIterator for OnceIter<T> {
     }
 }
 
+/// Creates an iterator yielding `val` exactly once (Rust's `iter::once`).
+pub fn once<T>(val: T) -> OnceIter<T> {
+    return OnceIter { consumed: false, val: Option::Some(val) };
+}
+
 /// Creates an iterator yielding `val` exactly once.
 pub fn iter_once<T>(val: T) -> OnceIter<T> {
     return OnceIter { consumed: false, val: Option::Some(val) };
@@ -2494,6 +2692,7 @@ pub struct OptionIter<T> {
 
 impl<T> Iterator for OptionIter<T> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) { let n: usize = if self.state.is_some() { 1 } else { 0 }; return (n, Option::Some(n)); }
     fn next(self: &mut OptionIter<T>) -> Option<T> {
         return self.state.take();
     }
@@ -2513,6 +2712,30 @@ impl<T> IntoIterator for Option<T> {
     }
 }
 
+// `Option::iter` / `iter_mut` (Rust's `option::Iter` / `IterMut`): the struct is logos.lang.option's,
+// which cannot see this trait; the impls live here.
+// `Option::iter` (Rust's `option::Iter`): the struct is logos.lang.option's, which cannot see this trait.
+impl<'a, T> Iterator for OptionRefIter<'a, T> {
+    type Item = &'a T;
+    fn next(self: &mut OptionRefIter<'a, T>) -> Option<&'a T> {
+        if self.done { return Option::None; }
+        self.done = true;
+        let o: &'a Option<T> = self.opt;
+        return o.as_ref();
+    }
+}
+
+impl<'a, T> DoubleEndedIterator for OptionRefIter<'a, T> {
+    fn next_back(self: &mut OptionRefIter<'a, T>) -> Option<&'a T> {
+        if self.done { return Option::None; }
+        self.done = true;
+        let o: &'a Option<T> = self.opt;
+        return o.as_ref();
+    }
+}
+
+impl<'a, T> FusedIterator for OptionRefIter<'a, T> {}
+
 /// Flattening adapter (Rust's `Flatten`): drains each item's iterator in turn.
 pub struct Flatten<I, X: IntoIterator> {
     /// Outer source iterator.
@@ -2523,6 +2746,13 @@ pub struct Flatten<I, X: IntoIterator> {
 
 impl<I: Iterator<Item = X>, X: IntoIterator> Iterator for Flatten<I, X> {
     type Item = X::Item;
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let (flo, fhi): (usize, Option<usize>) = match &self.cur { Option::Some(c) => c.size_hint(), Option::None => (0, Option::Some(0)) };
+        match self.outer.size_hint() {
+            (0, Option::Some(0)) => { return (flo, fhi); }
+            _                    => { return (flo, Option::None); }
+        }
+    }
     fn next(self: &mut Flatten<I, X>) -> Option<X::Item> {
         loop {
             match &mut self.cur {
@@ -2575,6 +2805,7 @@ pub struct ResultIter<T> {
 
 impl<T> Iterator for ResultIter<T> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) { let n: usize = if self.state.is_some() { 1 } else { 0 }; return (n, Option::Some(n)); }
     fn next(self: &mut ResultIter<T>) -> Option<T> {
         return self.state.take();
     }
@@ -2593,10 +2824,11 @@ impl<T, E> IntoIterator for Result<T, E> {
 
 
 /// Always-empty source: every `next` returns `None`.
-pub struct EmptyIter<T> { pub _t: T }
+pub struct EmptyIter<T> { pub _t: PhantomData<T> }
 
 impl<T> Iterator for EmptyIter<T> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) { return (0, Option::Some(0)); }
     fn next(self: &mut EmptyIter<T>) -> Option<T> { return Option::None; }
 }
 
@@ -2606,9 +2838,14 @@ impl<T> DoubleEndedIterator for EmptyIter<T> {
 
 impl<T> FusedIterator for EmptyIter<T> {}
 
-/// Creates an iterator yielding nothing; `zero` fills the phantom field.
+/// Creates an iterator yielding nothing (Rust's `iter::empty`).
+pub fn empty<T>() -> EmptyIter<T> {
+    return EmptyIter { _t: PhantomData {} };
+}
+
+/// `empty::<T>()`, typed by a value of `T` the call drops.
 pub fn iter_empty<T>(zero: T) -> EmptyIter<T> {
-    return EmptyIter { _t: zero };
+    return EmptyIter { _t: PhantomData {} };
 }
 
 /// Infinite source yielding a copy of `val` on every `next`.
@@ -2619,9 +2856,15 @@ pub struct RepeatIter<T> { pub val: T }
 // after two pulls of one value). Rust's `core::iter::repeat` carries `T: Clone` too.
 impl<T: Clone> Iterator for RepeatIter<T> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) { return (usize::MAX, Option::None); }
     fn next(self: &mut RepeatIter<T>) -> Option<T> {
         return Option::Some(self.val.clone());
     }
+}
+
+/// Creates an infinite iterator yielding clones of `val` (Rust's `iter::repeat`).
+pub fn repeat<T: Clone>(val: T) -> RepeatIter<T> {
+    return RepeatIter { val: val };
 }
 
 /// Creates an infinite iterator repeating `val`.
@@ -2643,12 +2886,19 @@ pub struct CycleIter<I, T> {
     pub orig: I,
     /// Currently-draining copy.
     pub active: I,
-    /// Phantom anchor for `T`; value unused.
-    pub _t: T,
+    /// Mentions the parameter no other field reaches (E0392; its variance).
+    pub _t: PhantomData<T>,
 }
 
 impl<I: Iterator<Item = T> + Clone, T> Iterator for CycleIter<I, T> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match self.orig.size_hint() {
+            (0, Option::Some(0)) => { return (0, Option::Some(0)); }
+            (0, _)               => { return (0, Option::None); }
+            _                    => { return (usize::MAX, Option::None); }
+        }
+    }
     fn next(self: &mut CycleIter<I, T>) -> Option<T> {
         match self.active.next() {
             Option::Some(v) => { return Option::Some(v); }
@@ -2660,10 +2910,16 @@ impl<I: Iterator<Item = T> + Clone, T> Iterator for CycleIter<I, T> {
     }
 }
 
+/// `Iterator::cycle`'s body: a `CycleIter` over `iter` and a clone of it.
+pub fn cycle_of<I: Iterator<Item = T> + Clone, T>(iter: I) -> CycleIter<I, T> {
+    let copy: I = iter.clone();
+    return CycleIter { orig: iter, active: copy, _t: PhantomData {} };
+}
+
 /// Creates a `CycleIter` repeating `iter` endlessly; `zero` fills the phantom field.
 pub unsafe fn iter_cycle<I: Iterator<Item = T> + Clone, T>(iter: I, zero: T) -> CycleIter<I, T> {
     let copy: I = iter.clone();
-    return CycleIter { orig: iter, active: copy, _t: zero };
+    return CycleIter { orig: iter, active: copy, _t: PhantomData {} };
 }
 
 // ── EnumIter<I, T> — pair each item with its index ───────────────────────────
@@ -2680,6 +2936,7 @@ pub struct EnumIter<I, T> {
 
 impl<I: Iterator<Item = T>, T> Iterator for EnumIter<I, T> {
     type Item = (usize, T);
+    fn size_hint(&self) -> (usize, Option<usize>) { return self.inner.size_hint(); }
     fn next(self: &mut EnumIter<I, T>) -> Option<(usize, T)> {
         match self.inner.next() {
             Option::None => { return Option::None; }
@@ -2689,6 +2946,11 @@ impl<I: Iterator<Item = T>, T> Iterator for EnumIter<I, T> {
                 return Option::Some((i, v));
             }
         }
+    }
+    fn fold<Acc, FoldFn: FnMut(Acc, (usize, T)) -> Acc>(self: Self, init: Acc, f: FoldFn) -> Acc where Self: Sized {
+        let mut i: usize = self.idx;
+        let mut g: FoldFn = f;
+        return self.inner.fold(init, move |acc: Acc, x: T| -> Acc { let a = g(acc, (i, x)); i = i + 1; return a; });
     }
 }
 
@@ -2735,6 +2997,13 @@ pub struct ChainIter<A, B, T> {
 
 impl<A: Iterator<Item = T>, B: Iterator<Item = T>, T> Iterator for ChainIter<A, B, T> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let (blo, bhi): (usize, Option<usize>) = self.second.size_hint();
+        if self.first_done { return (blo, bhi); }
+        let (alo, ahi): (usize, Option<usize>) = self.first.size_hint();
+        let h: Option<usize> = match ahi { Option::Some(x) => { match bhi { Option::Some(y) => x.checked_add(y), Option::None => Option::None } } Option::None => Option::None };
+        return (alo.saturating_add(blo), h);
+    }
     fn next(self: &mut ChainIter<A, B, T>) -> Option<T> {
         if !self.first_done {
             match self.first.next() {
@@ -2743,6 +3012,13 @@ impl<A: Iterator<Item = T>, B: Iterator<Item = T>, T> Iterator for ChainIter<A, 
             }
         }
         return self.second.next();
+    }
+    fn fold<Acc, FoldFn: FnMut(Acc, T) -> Acc>(self: Self, init: Acc, f: FoldFn) -> Acc where Self: Sized {
+        let ChainIter { first, second, first_done, _t } = self;
+        let mut g: FoldFn = f;
+        let mut acc: Acc = init;
+        if !first_done { acc = first.fold(acc, |a: Acc, x: T| -> Acc { return g(a, x); }); }
+        return second.fold(acc, g);
     }
 }
 
@@ -2790,6 +3066,16 @@ pub struct ZipIter<A, B, T, U> {
 
 impl<A: Iterator<Item = T>, B: Iterator<Item = U>, T, U> Iterator for ZipIter<A, B, T, U> {
     type Item = (T, U);
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let (alo, ahi): (usize, Option<usize>) = self.left.size_hint();
+        let (blo, bhi): (usize, Option<usize>) = self.right.size_hint();
+        let lo: usize = if alo < blo { alo } else { blo };
+        let h: Option<usize> = match ahi {
+            Option::Some(x) => { match bhi { Option::Some(y) => Option::Some(if x < y { x } else { y }), Option::None => Option::Some(x) } }
+            Option::None => bhi,
+        };
+        return (lo, h);
+    }
     fn next(self: &mut ZipIter<A, B, T, U>) -> Option<(T, U)> {
         match self.left.next() {
             Option::None => { return Option::None; }
@@ -2897,6 +3183,7 @@ impl<'a, T> Clone for SliceIter<'a, T> {
 // storage, so there is no owning `into_iter` — the only form is by-ref.
 impl<'a, T> Iterator for SliceIter<'a, T> {
     type Item = &'a T;
+    fn size_hint(&self) -> (usize, Option<usize>) { let n: usize = self.len(); return (n, Option::Some(n)); }
     fn next(self: &mut SliceIter<'a, T>) -> Option<&'a T> {
         unsafe {
             if self.idx >= self.back_idx { return Option::None; }
@@ -2906,6 +3193,20 @@ impl<'a, T> Iterator for SliceIter<'a, T> {
             self.idx = self.idx + 1;
             return Option::Some(r);
         }
+    }
+    // Internal iteration, as Rust's slice `Iter::fold`: a counted loop, no `Option` per item.
+    fn fold<Acc, FoldFn: FnMut(Acc, &'a T) -> Acc>(self: Self, init: Acc, f: FoldFn) -> Acc where Self: Sized {
+        let mut acc: Acc = init;
+        let mut g: FoldFn = f;
+        let mut i: usize = self.idx;
+        while i < self.back_idx {
+            unsafe {
+                let q: *const T = &self.data[i] as *const T;
+                acc = g(acc, &*q);
+            }
+            i = i + 1;
+        }
+        return acc;
     }
 }
 
@@ -3265,22 +3566,26 @@ pub unsafe fn iter_sum_i64<I: Iterator<Item = i64>>(iter: I) -> i64 {
 // it returns Option<T> (None ends the iteration).
 
 /// Closure-driven source: each `next` returns `f()`.
-pub struct FromFnIter<T> {
-    /// Generator invoked once per `next`.
-    pub f: fn() -> Option<T>,
+pub struct FromFnIter<T, F> {
+    /// Generator invoked once per `next` (a closure or a fn pointer).
+    pub f: F,
+    /// Mentions the item type no other field reaches (E0392).
+    pub _t: PhantomData<T>,
 }
 
-impl<T> Iterator for FromFnIter<T> {
+impl<T, F: FnMut() -> Option<T>> Iterator for FromFnIter<T, F> {
     type Item = T;
-    fn next(self: &mut FromFnIter<T>) -> Option<T> {
-        let f = self.f;
-        return f();
-    }
+    fn next(self: &mut FromFnIter<T, F>) -> Option<T> { return (self.f)(); }
 }
 
 /// Creates an iterator that calls `f` on every `next`; `f` returning `None` ends iteration.
-pub fn iter_from_fn<T>(f: fn() -> Option<T>) -> FromFnIter<T> {
-    return FromFnIter { f: f };
+pub fn iter_from_fn<T>(f: fn() -> Option<T>) -> FromFnIter<T, fn() -> Option<T>> {
+    return FromFnIter { f: f, _t: PhantomData {} };
+}
+
+/// An iterator whose each `next` is `f()` (Rust's `std::iter::from_fn`).
+pub fn from_fn<T, F: FnMut() -> Option<T>>(f: F) -> FromFnIter<T, F> {
+    return FromFnIter { f: f, _t: PhantomData {} };
 }
 
 // ── Successors<T, F> — start at first, repeatedly apply succ ──────
@@ -3301,6 +3606,7 @@ pub struct SuccessorsIter<T, F> {
 
 impl<T: Copy, F: FnMut(T) -> Option<T>> Iterator for SuccessorsIter<T, F> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) { if self.next_val.is_some() { return (1, Option::None); } return (0, Option::Some(0)); }
     fn next(self: &mut SuccessorsIter<T, F>) -> Option<T> {
         match self.next_val {
             Option::None    => { return Option::None; }
@@ -3317,6 +3623,33 @@ pub fn iter_successors<T: Copy, F: FnMut(T) -> Option<T>>(
     first: Option<T>, succ: F
 ) -> SuccessorsIter<T, F> {
     return SuccessorsIter { next_val: first, succ: succ };
+}
+
+/// Rust's `std::iter::Successors`: yields `first`, then each successor `succ(&prev)` until one is
+/// `None`. (SuccessorsIter is the Logos form over `T: Copy` with a by-value successor.)
+pub struct Successors<T, F> {
+    /// The value the next `next` yields; `None` once exhausted.
+    pub next_val: Option<T>,
+    /// The successor function, given the value just yielded.
+    pub succ: F,
+}
+
+impl<T, F: FnMut(&T) -> Option<T>> Iterator for Successors<T, F> {
+    type Item = T;
+    fn next(self: &mut Successors<T, F>) -> Option<T> {
+        let cur: T = match self.next_val.take() { Option::Some(v) => v, Option::None => { return Option::None; } };
+        self.next_val = (self.succ)(&cur);
+        return Option::Some(cur);
+    }
+    fn size_hint(self: &Successors<T, F>) -> (usize, Option<usize>) {
+        if self.next_val.is_some() { return (1, Option::None); }
+        return (0, Option::Some(0));
+    }
+}
+
+/// Rust's `std::iter::successors`.
+pub fn successors<T, F: FnMut(&T) -> Option<T>>(first: Option<T>, succ: F) -> Successors<T, F> {
+    return Successors { next_val: first, succ: succ };
 }
 
 // ── RepeatN<T> — yield same value n times ──────────────────────────
@@ -3343,6 +3676,7 @@ pub struct RepeatNIter<T> {
 // it as a grounded survivor.
 impl<T: Copy> Iterator for RepeatNIter<T> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) { return (self.count, Option::Some(self.count)); }
     fn next(self: &mut RepeatNIter<T>) -> Option<T> {
         if self.count <= 0 { return Option::None; }
         self.count = self.count - 1;
@@ -3353,6 +3687,11 @@ impl<T: Copy> Iterator for RepeatNIter<T> {
             return Option::Some(v_copy);
         }
     }
+}
+
+/// Creates an iterator yielding `value` exactly `count` times (Rust's `iter::repeat_n`; here `T: Copy`).
+pub fn repeat_n<T: Copy>(value: T, count: usize) -> RepeatNIter<T> {
+    return RepeatNIter { value: value, count: count };
 }
 
 /// Creates an iterator yielding `value` exactly `count` times; `count <= 0` yields nothing.
@@ -3375,26 +3714,31 @@ pub fn iter_repeat_n<T: Copy>(value: T, count: usize) -> RepeatNIter<T> {
 
 /// Single-shot generator source: `f` fires exactly once, on the first `next`.
 pub struct OnceWithIter<T, F> {
-    /// Generator invoked on the first `next`.
-    pub f:     F,
-    /// Set after the single yield.
-    pub fired: bool,
-    /// Phantom anchor for `T`; value unused.
-    pub _t:    T,
+    /// The generator, taken on the first `next` (Rust's `OnceWith::make`).
+    pub f:  Option<F>,
+    /// Mentions the item type no other field reaches (E0392).
+    pub _t: PhantomData<T>,
 }
 
-impl<T, F: FnMut() -> T> Iterator for OnceWithIter<T, F> {
+impl<T, F: FnOnce() -> T> Iterator for OnceWithIter<T, F> {
     type Item = T;
     fn next(self: &mut OnceWithIter<T, F>) -> Option<T> {
-        if self.fired { return Option::None; }
-        self.fired = true;
-        return Option::Some((self.f)());
+        match self.f.take() { Option::Some(g) => { return Option::Some(g()); } Option::None => { return Option::None; } }
+    }
+    fn size_hint(self: &OnceWithIter<T, F>) -> (usize, Option<usize>) {
+        let n: usize = if self.f.is_some() { 1 } else { 0 };
+        return (n, Option::Some(n));
     }
 }
 
-/// Creates an iterator firing `f` once on the first `next`; `zero` fills the phantom field.
-pub fn iter_once_with<T, F: FnMut() -> T>(f: F, zero: T) -> OnceWithIter<T, F> {
-    return OnceWithIter { f: f, fired: false, _t: zero };
+/// Creates an iterator firing `f` once on the first `next`; `zero` is not used (the Logos form).
+pub fn iter_once_with<T, F: FnOnce() -> T>(f: F, zero: T) -> OnceWithIter<T, F> {
+    return OnceWithIter { f: Option::Some(f), _t: PhantomData {} };
+}
+
+/// Rust's `std::iter::once_with`: one item, made by `f` when it is first asked for.
+pub fn once_with<T, F: FnOnce() -> T>(f: F) -> OnceWithIter<T, F> {
+    return OnceWithIter { f: Option::Some(f), _t: PhantomData {} };
 }
 
 // ── RepeatWithIter<T, F> — infinite-fire-on-demand iterator ─────────
@@ -3406,8 +3750,8 @@ pub fn iter_once_with<T, F: FnMut() -> T>(f: F, zero: T) -> OnceWithIter<T, F> {
 pub struct RepeatWithIter<T, F> {
     /// Generator invoked once per `next`.
     pub f:  F,
-    /// Phantom anchor for `T`; value unused.
-    pub _t: T,
+    /// Mentions the item type no other field reaches (E0392).
+    pub _t: PhantomData<T>,
 }
 
 impl<T, F: FnMut() -> T> Iterator for RepeatWithIter<T, F> {
@@ -3415,9 +3759,173 @@ impl<T, F: FnMut() -> T> Iterator for RepeatWithIter<T, F> {
     fn next(self: &mut RepeatWithIter<T, F>) -> Option<T> {
         return Option::Some((self.f)());
     }
+    fn size_hint(self: &RepeatWithIter<T, F>) -> (usize, Option<usize>) { return (usize::MAX, Option::None); }
 }
 
-/// Creates an infinite iterator calling `f` on every `next`; `zero` fills the phantom field.
+/// Creates an infinite iterator calling `f` on every `next`; `zero` is not used (the Logos form).
 pub fn iter_repeat_with<T, F: FnMut() -> T>(f: F, zero: T) -> RepeatWithIter<T, F> {
-    return RepeatWithIter { f: f, _t: zero };
+    return RepeatWithIter { f: f, _t: PhantomData {} };
+}
+
+/// Rust's `std::iter::repeat_with`: endless, each item made by `f`.
+pub fn repeat_with<T, F: FnMut() -> T>(f: F) -> RepeatWithIter<T, F> {
+    return RepeatWithIter { f: f, _t: PhantomData {} };
+}
+
+// ── Default: an empty iterator (Rust's std iterators are Default) ──────────────
+impl<'a, T> Default for SliceIter<'a, T> {
+    fn default() -> SliceIter<'a, T> { return SliceIter { data: logos.lang.ptr::null::<T>(), len: 0, idx: 0, back_idx: 0, _t: PhantomData {} }; }
+}
+impl<T> Default for EmptyIter<T> {
+    fn default() -> EmptyIter<T> { return EmptyIter { _t: PhantomData {} }; }
+}
+impl<T: Default> Default for RepeatNIter<T> {
+    fn default() -> RepeatNIter<T> { return RepeatNIter { count: 0, value: T::default() }; }
+}
+impl<I: Default, T> Default for RevIter<I, T> {
+    fn default() -> RevIter<I, T> { return RevIter { inner: I::default(), _t_marker: PhantomData {} }; }
+}
+impl<I: Default, T> Default for CopiedIter<I, T> {
+    fn default() -> CopiedIter<I, T> { return CopiedIter { inner: I::default(), _t_marker: PhantomData {} }; }
+}
+impl<I: Default, R> Default for Copied<I, R> {
+    fn default() -> Copied<I, R> { return Copied { inner: I::default(), _t: PhantomData {} }; }
+}
+impl<I: Default, R> Default for Cloned<I, R> {
+    fn default() -> Cloned<I, R> { return Cloned { inner: I::default(), _t: PhantomData {} }; }
+}
+impl<I: Default, T> Default for EnumIter<I, T> {
+    fn default() -> EnumIter<I, T> { return EnumIter { inner: I::default(), idx: 0, _t: PhantomData {} }; }
+}
+impl<A: Default, B: Default, T> Default for ChainIter<A, B, T> {
+    fn default() -> ChainIter<A, B, T> { return ChainIter { first: A::default(), second: B::default(), first_done: false, _t: PhantomData {} }; }
+}
+impl<I: Default, T> Default for FuseIter<I, T> {
+    fn default() -> FuseIter<I, T> { return FuseIter { inner: I::default(), done: false, _t: PhantomData {} }; }
+}
+impl<I: Default, X: IntoIterator> Default for Flatten<I, X> {
+    fn default() -> Flatten<I, X> { return Flatten { outer: I::default(), cur: Option::None }; }
+}
+
+// ── Clone: an adapter clones as Rust's derive does, at a Clone inner iterator and closure (and a Clone item where
+// it holds one); the item-type parameters ride a PhantomData and need nothing. ─────────────────────────────────
+impl<I: Clone, T> Clone for RevIter<I, T> {
+    fn clone(&self) -> RevIter<I, T> { return RevIter { inner: self.inner.clone(), _t_marker: PhantomData {} }; }
+}
+impl<I: Clone, T> Clone for CopiedIter<I, T> {
+    fn clone(&self) -> CopiedIter<I, T> { return CopiedIter { inner: self.inner.clone(), _t_marker: PhantomData {} }; }
+}
+impl<I: Clone, T, R, F: Clone> Clone for MapIter<I, T, R, F> {
+    fn clone(&self) -> MapIter<I, T, R, F> { return MapIter { inner: self.inner.clone(), f: self.f.clone(), _t: PhantomData {} }; }
+}
+impl<I: Clone, T, P: Clone> Clone for FilterIter<I, T, P> {
+    fn clone(&self) -> FilterIter<I, T, P> { return FilterIter { inner: self.inner.clone(), pred: self.pred.clone(), _t: PhantomData {} }; }
+}
+impl<I: Clone, T, St: Clone, B, F: Clone> Clone for ScanIter<I, T, St, B, F> {
+    fn clone(&self) -> ScanIter<I, T, St, B, F> {
+        return ScanIter { inner: self.inner.clone(), state: self.state.clone(), f: self.f.clone(), _t: PhantomData {} };
+    }
+}
+impl<I: Clone, T> Clone for FuseIter<I, T> {
+    fn clone(&self) -> FuseIter<I, T> { return FuseIter { inner: self.inner.clone(), done: self.done, _t: PhantomData {} }; }
+}
+impl<I: Clone, T, B, F: Clone> Clone for FilterMapIter<I, T, B, F> {
+    fn clone(&self) -> FilterMapIter<I, T, B, F> { return FilterMapIter { inner: self.inner.clone(), f: self.f.clone(), _t: PhantomData {} }; }
+}
+impl<I: Clone, T> Clone for TakeIter<I, T> {
+    fn clone(&self) -> TakeIter<I, T> { return TakeIter { inner: self.inner.clone(), remaining: self.remaining, _t: PhantomData {} }; }
+}
+impl<I: Clone, T> Clone for SkipIter<I, T> {
+    fn clone(&self) -> SkipIter<I, T> { return SkipIter { inner: self.inner.clone(), remaining: self.remaining, _t: PhantomData {} }; }
+}
+impl<I: Clone, T, P: Clone> Clone for TakeWhileIter<I, T, P> {
+    fn clone(&self) -> TakeWhileIter<I, T, P> {
+        return TakeWhileIter { inner: self.inner.clone(), pred: self.pred.clone(), done: self.done, _t: PhantomData {} };
+    }
+}
+impl<I: Clone, T, P: Clone> Clone for SkipWhileIter<I, T, P> {
+    fn clone(&self) -> SkipWhileIter<I, T, P> {
+        return SkipWhileIter { inner: self.inner.clone(), pred: self.pred.clone(), primed: self.primed, _t: PhantomData {} };
+    }
+}
+impl<I: Clone, T> Clone for StepByIter<I, T> {
+    fn clone(&self) -> StepByIter<I, T> { return StepByIter { inner: self.inner.clone(), step: self.step, first: self.first, _t: PhantomData {} }; }
+}
+impl<I: Clone, T, F: Clone> Clone for InspectIter<I, T, F> {
+    fn clone(&self) -> InspectIter<I, T, F> { return InspectIter { inner: self.inner.clone(), visit: self.visit.clone(), _t: PhantomData {} }; }
+}
+impl<I: Clone, T: Clone> Clone for PeekableIter<I, T> {
+    fn clone(&self) -> PeekableIter<I, T> { return PeekableIter { inner: self.inner.clone(), peeked: self.peeked.clone() }; }
+}
+impl<I: Clone, T: Clone> Clone for IntersperseIter<I, T> {
+    fn clone(&self) -> IntersperseIter<I, T> {
+        return IntersperseIter { inner: self.inner.clone(), sep: self.sep.clone(), has_peeked: self.has_peeked,
+                                 peeked_val: self.peeked_val.clone(), emit_sep: self.emit_sep };
+    }
+}
+impl<O: Clone, I: Clone, T> Clone for FlattenIter<O, I, T> {
+    fn clone(&self) -> FlattenIter<O, I, T> {
+        return FlattenIter { outer: self.outer.clone(), has_cur: self.has_cur, cur: self.cur.clone(), _t: PhantomData {} };
+    }
+}
+impl<I: Clone, T, F: Clone, II: IntoIterator, U> Clone for FlatMapIter<I, T, F, II, U> where II::IntoIter: Clone {
+    fn clone(&self) -> FlatMapIter<I, T, F, II, U> {
+        return FlatMapIter { outer: self.outer.clone(), f: self.f.clone(), cur: self.cur.clone(), _t: PhantomData {} };
+    }
+}
+impl<I: Clone, R> Clone for Copied<I, R> {
+    fn clone(&self) -> Copied<I, R> { return Copied { inner: self.inner.clone(), _t: PhantomData {} }; }
+}
+impl<I: Clone, R> Clone for Cloned<I, R> {
+    fn clone(&self) -> Cloned<I, R> { return Cloned { inner: self.inner.clone(), _t: PhantomData {} }; }
+}
+impl<T: Clone> Clone for OnceIter<T> {
+    fn clone(&self) -> OnceIter<T> { return OnceIter { consumed: self.consumed, val: self.val.clone() }; }
+}
+impl<T: Clone> Clone for OptionIter<T> {
+    fn clone(&self) -> OptionIter<T> { return OptionIter { state: self.state.clone() }; }
+}
+impl<T: Clone> Clone for ResultIter<T> {
+    fn clone(&self) -> ResultIter<T> { return ResultIter { state: self.state.clone() }; }
+}
+impl<I: Clone, X: IntoIterator> Clone for Flatten<I, X> where X::IntoIter: Clone {
+    fn clone(&self) -> Flatten<I, X> { return Flatten { outer: self.outer.clone(), cur: self.cur.clone() }; }
+}
+impl<T> Clone for EmptyIter<T> {
+    fn clone(&self) -> EmptyIter<T> { return EmptyIter { _t: PhantomData {} }; }
+}
+impl<T: Clone> Clone for RepeatIter<T> {
+    fn clone(&self) -> RepeatIter<T> { return RepeatIter { val: self.val.clone() }; }
+}
+impl<T: Clone> Clone for RepeatNIter<T> {
+    fn clone(&self) -> RepeatNIter<T> { return RepeatNIter { count: self.count, value: self.value.clone() }; }
+}
+impl<I: Clone, T> Clone for CycleIter<I, T> {
+    fn clone(&self) -> CycleIter<I, T> { return CycleIter { orig: self.orig.clone(), active: self.active.clone(), _t: PhantomData {} }; }
+}
+impl<I: Clone, T> Clone for EnumIter<I, T> {
+    fn clone(&self) -> EnumIter<I, T> { return EnumIter { inner: self.inner.clone(), idx: self.idx, _t: PhantomData {} }; }
+}
+impl<A: Clone, B: Clone, T> Clone for ChainIter<A, B, T> {
+    fn clone(&self) -> ChainIter<A, B, T> {
+        return ChainIter { first: self.first.clone(), second: self.second.clone(), first_done: self.first_done, _t: PhantomData {} };
+    }
+}
+impl<A: Clone, B: Clone, T, U> Clone for ZipIter<A, B, T, U> {
+    fn clone(&self) -> ZipIter<A, B, T, U> { return ZipIter { left: self.left.clone(), right: self.right.clone(), _t: PhantomData {} }; }
+}
+impl<T, F: Clone> Clone for FromFnIter<T, F> {
+    fn clone(&self) -> FromFnIter<T, F> { return FromFnIter { f: self.f.clone(), _t: PhantomData {} }; }
+}
+impl<T: Clone, F: Clone> Clone for Successors<T, F> {
+    fn clone(&self) -> Successors<T, F> { return Successors { next_val: self.next_val.clone(), succ: self.succ.clone() }; }
+}
+impl<T, F: Clone> Clone for OnceWithIter<T, F> {
+    fn clone(&self) -> OnceWithIter<T, F> { return OnceWithIter { f: self.f.clone(), _t: PhantomData {} }; }
+}
+impl<T, F: Clone> Clone for RepeatWithIter<T, F> {
+    fn clone(&self) -> RepeatWithIter<T, F> { return RepeatWithIter { f: self.f.clone(), _t: PhantomData {} }; }
+}
+impl<T: Clone, F: Clone> Clone for SuccessorsIter<T, F> {
+    fn clone(&self) -> SuccessorsIter<T, F> { return SuccessorsIter { next_val: self.next_val.clone(), succ: self.succ.clone() }; }
 }

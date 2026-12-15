@@ -1,4 +1,4 @@
-// Pattern-driven Splitter smoke — str/u8/u32 patterns.
+// Pattern-driven split — a `&str`, a `char` and a char-predicate pattern.
 package split_pat;
 
 use logos.lang.str;
@@ -6,10 +6,11 @@ use logos.lang.iter;
 use logos.lang.option;
 
 fn fail(c: i32) -> i32 { return c; }
+fn is_bar(c: char) -> bool { return c == '|'; }
 
 fn main() -> i32 {
     // str pattern — "a,b,c" / "," → ["a", "b", "c"]
-    let mut it1: SplitPat<&str> = str_split_pat::<&str>("a,b,c", ",");
+    let mut it1 = "a,b,c".split(",");
     let a: Option<&str> = it1.next();
     if !a.is_some() { return fail(1); }
     if a.unwrap() != "a" { return fail(2); }
@@ -22,8 +23,8 @@ fn main() -> i32 {
     let d: Option<&str> = it1.next();
     if d.is_some() { return fail(7); }
 
-    // u8 byte pattern
-    let mut it2: SplitPat<u8> = str_split_pat::<u8>("x.y.z", 46u8);
+    // char pattern
+    let mut it2 = "x.y.z".split('.');
     let p1: Option<&str> = it2.next();
     if !p1.is_some() { return fail(10); }
     if p1.unwrap() != "x" { return fail(11); }
@@ -36,8 +37,8 @@ fn main() -> i32 {
     let p4: Option<&str> = it2.next();
     if p4.is_some() { return fail(16); }
 
-    // u32 codepoint pattern — split on ASCII letter
-    let mut it3: SplitPat<u32> = str_split_pat::<u32>("foo|bar", 124u32);   // '|'
+    // char-predicate pattern
+    let mut it3 = "foo|bar".split(is_bar);
     let q1: Option<&str> = it3.next();
     if !q1.is_some() { return fail(20); }
     if q1.unwrap() != "foo" { return fail(21); }

@@ -75,6 +75,7 @@ struct MetaprogDispatchOpts {
     // skips body emission for fns whose pre-baked impl is in those .a
     // files. Empty disables the skip (legacy behaviour).
     SharedStrSet binary_symbols;
+    int opt_level = 0;   // SemaOptions::opt_level: the discovery pass fills the M5 bundle the final pass reuses
     // Source files whose functions the final pass does not borrow-check (an
     // emit-module's ast_only files): the round checks them.
     std::unordered_set<std::string> round_only_files;

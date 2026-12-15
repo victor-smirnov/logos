@@ -1,0 +1,19 @@
+// `let (p, q);` (and nested, `mut`, annotated `let (a, (b, mut c)): (T, (U, V));`, `_`): a tuple
+// pattern without an initializer declares each binding for a later assignment — it was a syntax
+// error. A conditionally initialised Drop binding drops once. rustc 1.98.1 --edition 2024 output.
+package let_tuple_pattern_deferred_init;
+use logos.std.fmt;
+pub struct D(i64);
+impl Drop for D { fn drop(&mut self) { println!("drop {}", self.0); } }
+fn main() -> i32 {
+    let (p, q);
+    (p, q) = (1i64, 2i64);
+    let (a, (b, mut c)): (i64, (u8, i64));
+    a = 3; b = 4; c = 5; c += 1;
+    let (x, y);
+    if p > 0 { x = D(10); y = D(11); } else { x = D(12); y = D(13); }
+    let (_, z): (i64, D);
+    z = D(20);
+    println!("{} {} {} {} {} {} {} {}", p, q, a, b, c, x.0, y.0, z.0);
+    return 0;
+}

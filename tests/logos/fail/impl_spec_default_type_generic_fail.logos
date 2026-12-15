@@ -1,0 +1,7 @@
+// ADR 0061 D4: in generic code a `default type` is opaque — `impl Tr for u8` makes it `bool`.
+package impl_spec_default_type_generic_fail;
+trait Tr { type Out; fn get(&self) -> Self::Out; }
+impl<T> Tr for T { default type Out = i32; default fn get(&self) -> Self::Out { panic!("x") } }
+impl Tr for u8 { type Out = bool; fn get(&self) -> bool { true } }
+fn g<T>(t: T) -> i32 { t.get() }
+fn main() -> i32 { return 0; }

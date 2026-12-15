@@ -137,7 +137,7 @@ int main(int argc, char** argv) {
     std::set<std::pair<std::string, std::string>> seen;     // observed (id, column)
     std::string line;
     bool in_stdout = false;
-    int values = 0, refusals = 0, typedocs = 0, prettys = 0, edges = 0, schemaevos = 0;
+    int values = 0, refusals = 0, parses = 0, typedocs = 0, prettys = 0, edges = 0, schemaevos = 0;
     std::map<std::string, std::string> mut_logos;      // R7f: `<id> <word> <way>` -> `<path>\t<what>`
     long mut_total_logos = -1;
     std::optional<WritCtr> ring_doc;                   // the first EDGE value's image, for `equal ring`
@@ -269,6 +269,27 @@ int main(int argc, char** argv) {
                             pos.c_str(), msg.c_str());
             }
             ++refusals;
+            continue;
+        }
+        if (f.size() == 5 && f[1] == "PARSE") {            // a text by its bytes (hex): parsed to the same value or refused alike
+            std::vector<uint8_t> src;
+            if (!from_hex(f[2], src)) { std::fprintf(stderr, "malformed corpus line: %s\n", line.c_str()); return 2; }
+            TextParseError e;
+            auto d = text_parse(std::string_view(reinterpret_cast<const char*>(src.data()), src.size()), &e);
+            const std::string pos = d.has_value() ? "-" : std::to_string(e.pos);
+            std::string res;
+            if (d.has_value()) {
+                auto t = try_stringify(*d);
+                res = t.has_value() ? *t : "no text: " + t.error();
+            } else {
+                res = e.msg;
+            }
+            if (pos != f[3] || res != f[4]) {
+                seen.insert({f[0], "parse"});
+                std::printf("  %-22s parse   logos: %s %s  c++: %s %s\n", f[0].c_str(), f[3].c_str(), f[4].c_str(),
+                            pos.c_str(), res.c_str());
+            }
+            ++parses;
             continue;
         }
         if (f.size() != 9) { std::fprintf(stderr, "malformed corpus line: %s\n", line.c_str()); return 2; }
@@ -462,7 +483,7 @@ int main(int argc, char** argv) {
         if (!listed.count({id, col})) { std::printf("NEW RED   %s %s\n", id.c_str(), col.c_str()); ++bad; }
     for (const auto& [id, col] : listed)
         if (!seen.count({id, col})) { std::printf("NOW GREEN %s %s (drop the row)\n", id.c_str(), col.c_str()); ++bad; }
-    std::printf("writ_xparity_text: %d values, %d refusals, %d type documents, %d schema verdicts, %d pretty texts, %d edge values, %ld corrupted images (%ld refused), %zu known differences, %d unexpected\n",
-                values, refusals, typedocs, schemaevos, prettys, edges, mut_total, mut_faults, listed.size(), bad);
+    std::printf("writ_xparity_text: %d values, %d refusals, %d parsed texts, %d type documents, %d schema verdicts, %d pretty texts, %d edge values, %ld corrupted images (%ld refused), %zu known differences, %d unexpected\n",
+                values, refusals, parses, typedocs, schemaevos, prettys, edges, mut_total, mut_faults, listed.size(), bad);
     return bad ? 1 : 0;
 }

@@ -145,6 +145,16 @@ pub trait Snapshot {
     fn leaf_pin(self: &Self, leaf: *const u8) { }
     /// Releases a `leaf_pin` — the batch's Drop/advance.
     fn leaf_unpin(self: &Self, leaf: *const u8) { }
+
+    // Appended last: a slot added here leaves every earlier slot where it was.
+    /// Removes container `ctr_id` from this snapshot (Memoria's `drop_ctr`):
+    /// NotFound for an id it does not hold, InUse while a handle holds it,
+    /// ReadOnly / RollbackOnly where it takes no writes. A model that cannot
+    /// remove refuses loudly.
+    fn remove_container(self: &Self, ctr_id: u64) -> Result<(), CtrError> {
+        assert(false, "Snapshot::remove_container: this snapshot model does not remove containers");
+        return Result::Err(CtrError::NotFound);
+    }
 }
 
 /// One container's root, as `root_of` reports it to a generated handle. The
@@ -167,7 +177,8 @@ pub trait NodeStore: Snapshot {
     fn write_entry(self: &Self, ctr_id: u64) -> Result<(), StoreError>;
     fn root_of(self: &Self, ctr_id: u64) -> DirEntry;
     fn root_of_mut(self: &Self, ctr_id: u64) -> DirEntry;
-    fn set_root(self: &Self, ctr_id: u64, root: *mut u8, level: u32);
+    /// SAFETY: `root` is a formatted node block of this store at height `level`.
+    unsafe fn set_root(self: &Self, ctr_id: u64, root: *mut u8, level: u32);
     // A container handle's hold on `ctr_id`, from create / open to its Drop:
     // the model refuses to remove a held container.
     fn ctr_hold(self: &Self, ctr_id: u64, excl: bool) -> u32;
@@ -318,7 +329,8 @@ pub trait Multimap: Ctr {
 /// (a view over the block's bytes).
 pub trait BtLeaf<K, VIn, VOut> {
     /// Reinterpret an existing block as `Self` (no allocation).
-    fn adopt(mem: *mut u8) -> Self;
+    /// SAFETY: `mem` is a formatted node block of this shape, live while `Self` is used.
+    unsafe fn adopt(mem: *mut u8) -> Self;
     /// Allocate + format a fresh empty leaf shaped LIKE `self` (same geometry,
     /// same column descriptors), stamped with snapshot id `snp` — the split
     /// sibling. SELF-relative on purpose: a multistream leaf's shape is not
@@ -379,7 +391,8 @@ pub trait BtLeaf<K, VIn, VOut> {
 /// cross the boundary by reference (`&[u64; N]` / out-param), never by value —
 /// the `[T; N]`-across-fn-boundary codegen gap is an open arc.
 pub trait BtBranch<K, const N: u32> {
-    fn adopt(mem: *mut u8) -> Self;
+    /// SAFETY: `mem` is a formatted node block of this shape, live while `Self` is used.
+    unsafe fn adopt(mem: *mut u8) -> Self;
     /// A fresh empty branch shaped LIKE `self` (the split sibling) — see
     /// BtLeaf::new_sibling for why this is self-relative.
     fn new_sibling<S: BlockStore>(self: &Self, s: &S, snp: u64) -> Self;

@@ -20,14 +20,14 @@ use logos.mem.collections.vec;
 use logos.mem.string;
 use logos.std.io;
 
-struct Item { label: &'static str, k: WritKey }
-impl Copy for Item {}
+struct Item<'a> { label: &'static str, k: WritKey<'a> }
+impl Copy for Item<'_> {}
 
-fn item(label: &'static str, p: *const u8, len: u64, tag: u64) -> Item {
+unsafe fn item<'a>(label: &'static str, p: *const u8, len: u64, tag: u64) -> Item<'a> {
     return Item { label: label, k: WritKey { v: DView::from_parts(p, len, tag, 0u64) } };
 }
 
-fn sgn(a: &WritKey, b: &WritKey) -> i32 { return writ_order(&a.v, &b.v); }
+fn sgn(a: &WritKey<'_>, b: &WritKey<'_>) -> i32 { return writ_order(&a.v, &b.v); }
 
 fn main() -> i32 {
     if sizeof::<WDecimal>() != 16 { return 90i32; }
@@ -94,49 +94,49 @@ fn main() -> i32 {
 
     let mut xs: Vec<Item> = Vec::<Item>::new();
     // deliberately not in order
-    xs.push(item("str \"b\"", sb.as_ptr(), 1u64, W_STRING));
-    xs.push(item("f64 NaN(a)", &nan1 as *const u64 as *const u8, 8u64, W_F64));
-    xs.push(item("u64 1", &u64one as *const u64 as *const u8, 8u64, W_U64));
-    xs.push(item("dec 1.25", d125 as *const WDecimal as *const u8, dsz, W_DECIMAL));
-    xs.push(item("f64 -0.0", &fmz as *const f64 as *const u8, 8u64, W_F64));
-    xs.push(item("true", &bt as *const u8, 1u64, WA_BOOL as u64));
-    xs.push(item("i64 min", &i64min as *const i64 as *const u8, 8u64, W_I64));
-    xs.push(item("f64 1.5", &f15 as *const f64 as *const u8, 8u64, W_F64));
-    xs.push(item("dec 0.5", d05 as *const WDecimal as *const u8, dsz, W_DECIMAL));
-    xs.push(item("null", 0 as *const u8, 0u64, 0u64));
-    xs.push(item("str \"\"", s0.as_ptr(), 0u64, W_STRING));
-    xs.push(item("f64 +inf", &fpinf as *const f64 as *const u8, 8u64, W_F64));
-    xs.push(item("i8 -3", &i8m3 as *const u8, 1u64, WT_I8 as u64));
-    xs.push(item("f32 1.0", &g10 as *const f32 as *const u8, 4u64, W_F32));
-    xs.push(item("dec -1.50", dm150 as *const WDecimal as *const u8, dsz, W_DECIMAL));
-    xs.push(item("i64 0", &i64z as *const i64 as *const u8, 8u64, W_I64));
-    xs.push(item("u64 2^63+5", &u64big as *const u64 as *const u8, 8u64, W_U64));
-    xs.push(item("f64 -inf", &fninf as *const f64 as *const u8, 8u64, W_F64));
-    xs.push(item("str \"ab\"", sab.as_ptr(), 2u64, W_STRING));
-    xs.push(item("f64 1.0", &f10 as *const f64 as *const u8, 8u64, W_F64));
-    xs.push(item("false", &bf as *const u8, 1u64, WA_BOOL as u64));
-    xs.push(item("dec 0", d0 as *const WDecimal as *const u8, dsz, W_DECIMAL));
-    xs.push(item("i64 -1", &i64m1 as *const i64 as *const u8, 8u64, W_I64));
-    xs.push(item("f64 0.5", &f05 as *const f64 as *const u8, 8u64, W_F64));
-    xs.push(item("u8 200", &u8_200 as *const u8, 1u64, WT_U8 as u64));
-    xs.push(item("f64 -1.5", &fm15 as *const f64 as *const u8, 8u64, W_F64));
-    xs.push(item("dec 1.0", d10 as *const WDecimal as *const u8, dsz, W_DECIMAL));
-    xs.push(item("f64 NaN(b)", &nan2 as *const u64 as *const u8, 8u64, W_F64));
-    xs.push(item("i64 1", &i64one as *const i64 as *const u8, 8u64, W_I64));
-    xs.push(item("f64 0.0", &fz as *const f64 as *const u8, 8u64, W_F64));
-    xs.push(item("str \"a\"", sa.as_ptr(), 1u64, W_STRING));
-    xs.push(item("[[1]]", &*a_nest as *const WArray<WAny> as *const u8, 0u64, W_ARRAY));
-    xs.push(item("[1, \"a\"]", &*a_1_s as *const WArray<WAny> as *const u8, 0u64, W_ARRAY));
-    xs.push(item("[]", &*a_empty as *const WArray<WAny> as *const u8, 0u64, W_ARRAY));
-    xs.push(item("[2^60]", &*a_big as *const WArray<WAny> as *const u8, 0u64, W_ARRAY));
-    xs.push(item("[1.0]", &*a_f1 as *const WArray<WAny> as *const u8, 0u64, W_ARRAY));
-    xs.push(item("[u8 1]", &*a_u8_1 as *const WArray<WAny> as *const u8, 0u64, W_ARRAY));
-    xs.push(item("[null]", &*a_null as *const WArray<WAny> as *const u8, 0u64, W_ARRAY));
-    xs.push(item("[\"a\"]", &*a_s as *const WArray<WAny> as *const u8, 0u64, W_ARRAY));
-    xs.push(item("[1, 2]", &*a_1_2 as *const WArray<WAny> as *const u8, 0u64, W_ARRAY));
-    xs.push(item("[true]", &*a_true as *const WArray<WAny> as *const u8, 0u64, W_ARRAY));
-    xs.push(item("[2]", &*a_2 as *const WArray<WAny> as *const u8, 0u64, W_ARRAY));
-    xs.push(item("[1]", &*a_1 as *const WArray<WAny> as *const u8, 0u64, W_ARRAY));
+    xs.push(unsafe { item("str \"b\"", sb.as_ptr(), 1u64, W_STRING) });
+    xs.push(unsafe { item("f64 NaN(a)", &nan1 as *const u64 as *const u8, 8u64, W_F64) });
+    xs.push(unsafe { item("u64 1", &u64one as *const u64 as *const u8, 8u64, W_U64) });
+    xs.push(unsafe { item("dec 1.25", d125 as *const WDecimal as *const u8, dsz, W_DECIMAL) });
+    xs.push(unsafe { item("f64 -0.0", &fmz as *const f64 as *const u8, 8u64, W_F64) });
+    xs.push(unsafe { item("true", &bt as *const u8, 1u64, WA_BOOL as u64) });
+    xs.push(unsafe { item("i64 min", &i64min as *const i64 as *const u8, 8u64, W_I64) });
+    xs.push(unsafe { item("f64 1.5", &f15 as *const f64 as *const u8, 8u64, W_F64) });
+    xs.push(unsafe { item("dec 0.5", d05 as *const WDecimal as *const u8, dsz, W_DECIMAL) });
+    xs.push(unsafe { item("null", 0 as *const u8, 0u64, 0u64) });
+    xs.push(unsafe { item("str \"\"", s0.as_ptr(), 0u64, W_STRING) });
+    xs.push(unsafe { item("f64 +inf", &fpinf as *const f64 as *const u8, 8u64, W_F64) });
+    xs.push(unsafe { item("i8 -3", &i8m3 as *const u8, 1u64, WT_I8 as u64) });
+    xs.push(unsafe { item("f32 1.0", &g10 as *const f32 as *const u8, 4u64, W_F32) });
+    xs.push(unsafe { item("dec -1.50", dm150 as *const WDecimal as *const u8, dsz, W_DECIMAL) });
+    xs.push(unsafe { item("i64 0", &i64z as *const i64 as *const u8, 8u64, W_I64) });
+    xs.push(unsafe { item("u64 2^63+5", &u64big as *const u64 as *const u8, 8u64, W_U64) });
+    xs.push(unsafe { item("f64 -inf", &fninf as *const f64 as *const u8, 8u64, W_F64) });
+    xs.push(unsafe { item("str \"ab\"", sab.as_ptr(), 2u64, W_STRING) });
+    xs.push(unsafe { item("f64 1.0", &f10 as *const f64 as *const u8, 8u64, W_F64) });
+    xs.push(unsafe { item("false", &bf as *const u8, 1u64, WA_BOOL as u64) });
+    xs.push(unsafe { item("dec 0", d0 as *const WDecimal as *const u8, dsz, W_DECIMAL) });
+    xs.push(unsafe { item("i64 -1", &i64m1 as *const i64 as *const u8, 8u64, W_I64) });
+    xs.push(unsafe { item("f64 0.5", &f05 as *const f64 as *const u8, 8u64, W_F64) });
+    xs.push(unsafe { item("u8 200", &u8_200 as *const u8, 1u64, WT_U8 as u64) });
+    xs.push(unsafe { item("f64 -1.5", &fm15 as *const f64 as *const u8, 8u64, W_F64) });
+    xs.push(unsafe { item("dec 1.0", d10 as *const WDecimal as *const u8, dsz, W_DECIMAL) });
+    xs.push(unsafe { item("f64 NaN(b)", &nan2 as *const u64 as *const u8, 8u64, W_F64) });
+    xs.push(unsafe { item("i64 1", &i64one as *const i64 as *const u8, 8u64, W_I64) });
+    xs.push(unsafe { item("f64 0.0", &fz as *const f64 as *const u8, 8u64, W_F64) });
+    xs.push(unsafe { item("str \"a\"", sa.as_ptr(), 1u64, W_STRING) });
+    xs.push(unsafe { item("[[1]]", &*a_nest as *const WArray<WAny> as *const u8, 0u64, W_ARRAY) });
+    xs.push(unsafe { item("[1, \"a\"]", &*a_1_s as *const WArray<WAny> as *const u8, 0u64, W_ARRAY) });
+    xs.push(unsafe { item("[]", &*a_empty as *const WArray<WAny> as *const u8, 0u64, W_ARRAY) });
+    xs.push(unsafe { item("[2^60]", &*a_big as *const WArray<WAny> as *const u8, 0u64, W_ARRAY) });
+    xs.push(unsafe { item("[1.0]", &*a_f1 as *const WArray<WAny> as *const u8, 0u64, W_ARRAY) });
+    xs.push(unsafe { item("[u8 1]", &*a_u8_1 as *const WArray<WAny> as *const u8, 0u64, W_ARRAY) });
+    xs.push(unsafe { item("[null]", &*a_null as *const WArray<WAny> as *const u8, 0u64, W_ARRAY) });
+    xs.push(unsafe { item("[\"a\"]", &*a_s as *const WArray<WAny> as *const u8, 0u64, W_ARRAY) });
+    xs.push(unsafe { item("[1, 2]", &*a_1_2 as *const WArray<WAny> as *const u8, 0u64, W_ARRAY) });
+    xs.push(unsafe { item("[true]", &*a_true as *const WArray<WAny> as *const u8, 0u64, W_ARRAY) });
+    xs.push(unsafe { item("[2]", &*a_2 as *const WArray<WAny> as *const u8, 0u64, W_ARRAY) });
+    xs.push(unsafe { item("[1]", &*a_1 as *const WArray<WAny> as *const u8, 0u64, W_ARRAY) });
 
     let n: usize = xs.len();
     let mut i: usize = 0;

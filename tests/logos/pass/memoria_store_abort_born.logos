@@ -50,7 +50,7 @@ fn digest(s: &Rc<dyn Snapshot>) -> u64 {
 fn root_provisional(s: &Rc<dyn Snapshot>, id: u64) -> bool {
     let ms: &MemorySnapshot = memory_snapshot_of(&**s);
     let e: DirEntry = ms.root_of(id);
-    return ms.is_provisional(ms.id_of(block_from_addr(e.root)));
+    return ms.is_provisional(ms.id_of(unsafe { block_from_addr(e.root) }));
 }
 
 fn born(s: &Rc<dyn Snapshot>) -> u64 { return memory_snapshot_of(&**s).born_count(); }

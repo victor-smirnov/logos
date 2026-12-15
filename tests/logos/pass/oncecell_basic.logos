@@ -8,15 +8,15 @@ use logos.lang.result;
 fn make_42() -> i32 { return 42; }
 
 fn main() -> i32 { unsafe {
-    let c = once_cell_new::<i32>();
-    if c.is_set() { return 1; }
+    let mut c = OnceCell::<i32>::new();
+    if c.get().is_some() { return 1; }
 
     // first set succeeds
     match c.set(7) {
         Result::Ok(_)  => {}
         Result::Err(_) => { return 2; }
     }
-    if !c.is_set() { return 3; }
+    if !c.get().is_some() { return 3; }
 
     // second set returns Err with the input
     match c.set(99) {
@@ -24,10 +24,11 @@ fn main() -> i32 { unsafe {
         Result::Err(v) => { if v != 99 { return 5; } }
     }
 
-    // get_ptr returns pointer to wrapped value
-    let p = c.get_ptr();
-    if p == (0 as *const i32) { return 6; }
-    if *p != 7 { return 7; }
+    // get_mut reaches the value through `&mut self`
+    match c.get_mut() {
+        Option::Some(m) => { if *m != 7 { return 7; } }
+        Option::None    => { return 6; }
+    }
 
     // get returns Some(&value) when set
     match c.get() {
@@ -36,7 +37,7 @@ fn main() -> i32 { unsafe {
     }
 
     // get on empty returns None
-    let c_empty = once_cell_new::<i32>();
+    let c_empty = OnceCell::<i32>::new();
     match c_empty.get() {
         Option::Some(_) => { return 13; }
         Option::None    => {}
@@ -47,10 +48,10 @@ fn main() -> i32 { unsafe {
     if *r != 7 { return 8; }
 
     // get_or_init on empty calls init
-    let c2 = once_cell_new::<i32>();
+    let c2 = OnceCell::<i32>::new();
     let r2 = c2.get_or_init(make_42);
     if *r2 != 42 { return 9; }
-    if !c2.is_set() { return 10; }
+    if !c2.get().is_some() { return 10; }
 
     return 42;
 } }

@@ -1,0 +1,23 @@
+// A written `{ .. }` as a block's tail is its value (`{ { 8 } }` was `()`, and `{ { D(8) } }` never
+// dropped); a block-like expression statement ended by `;` (`{ D(5) };`, `unsafe { D(6) };`,
+// `if c { D(7) } else { D(8) };`) discards and drops a value of any type, as `match .. {};` did
+// (it was E0308). rustc 1.98.1 --edition 2024 output.
+package nested_block_tail_and_blocklike_stmt_value;
+use logos.std.fmt;
+pub struct D(i64);
+impl Drop for D { fn drop(&mut self) { println!("drop {}", self.0); } }
+fn f() -> i64 { { 8 } }
+fn g(c: bool) -> D { { if c { D(1) } else { D(2) } } }
+fn main() -> i32 {
+    let a = f();
+    let b = g(false);
+    let h = |x: i64| -> i64 { { { x * 2 } } };
+    let m = match a { 8 => { { D(3) } }, _ => D(4) };
+    { D(5) };
+    unsafe { D(6) };
+    if a > 0 { D(7) } else { D(8) };
+    match a { _ => D(9) };
+    let n = { let _l = D(10); { D(11).0 } };
+    println!("{} {} {} {} {}", a, b.0, h(4), m.0, n);
+    return 0;
+}

@@ -1,0 +1,7 @@
+package blanket_by_value_self_ref_receiver_move_e0507;
+use logos.std.fmt;
+// `&String: Default` fails, so the by-value `self` is `*r`: a move out of a
+// borrow (rustc 1.98: E0507 "cannot move out of `*r` which is behind a shared reference").
+trait Z { fn z(self) -> usize; }
+impl<T: Default> Z for T { fn z(self) -> usize { return 1; } }
+fn main() { let s = String::from("ab"); let r = &s; println!("{}", r.z()); }

@@ -1,0 +1,1 @@
+`view::<In>()` binds a view over a schema document: a `WAny`, a `&WMap<Wu6, WAny>` or a `Writ` (its root), not `i64`

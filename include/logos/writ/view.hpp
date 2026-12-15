@@ -15,6 +15,7 @@
 #include <logos/writ/object_array.hpp>
 #include <logos/writ/tiny_object_map.hpp>
 #include <logos/writ/object_map.hpp>
+#include <logos/writ/ordered_map.hpp>
 #include <logos/core/expected.hpp>
 #include <logos/writ/compound_types.hpp>
 #include <logos/writ/type_codes.hpp>
@@ -109,6 +110,12 @@ public:
 
 protected:
     Arena& arena() const noexcept { return holder_->arena(); }
+    // A void mutator over an object in a BORROWED chunk (WritCtr::over_bytes / from_buffer)
+    // is a programmer error: the bytes are another owner's (a store block, a received buffer).
+    void writable_(const void* p, const char* what) const noexcept {
+        LOGOS_ASSERT(!holder_ || !arena().is_borrowed(p), "WRIT-RO-001",
+                     "{}: the object lies in a borrowed (read-only) chunk", what);
+    }
 
     MemHolder* holder_ = nullptr;
     Obj*       obj_    = nullptr;
@@ -158,7 +165,8 @@ public:
     bool empty() const noexcept { return size() == 0; }
     AnyVal get(uint64_t i) const noexcept { return obj_ ? obj_->get(i) : AnyVal{}; }
     [[nodiscard]] logos::expected<void> push_back(AnyVal v) noexcept { return obj_->push_back(v, arena()); }
-    void set(uint64_t i, AnyVal v) noexcept { if (obj_) obj_->set(i, v); }
+    void set(uint64_t i, AnyVal v) noexcept { if (obj_) { writable_(obj_, "ArrayView::set"); obj_->set(i, v); } }
+    void pop_back() noexcept { if (obj_) { writable_(obj_, "ArrayView::pop_back"); obj_->pop_back(); } }
     // A string made in this array's document, appended (Hermes `push_back_t<Varchar>`).
     [[nodiscard]] logos::expected<void> push_str(std::string_view v) noexcept { LOGOS_TRY(auto a, make_str_in(arena(), v)); return push_back(a); }
 };
@@ -171,10 +179,16 @@ public:
     AnyVal get(uint8_t key) const noexcept { return obj_ ? obj_->get(key) : AnyVal{}; }
     [[nodiscard]] logos::expected<void> put(uint8_t key, AnyVal v) noexcept { return obj_->put(key, v, arena()); }
     uint64_t schema_type_code() const noexcept { return obj_ ? obj_->schema_type_code() : 0; }
-    void set_schema_type_code(uint64_t c) noexcept { if (obj_) obj_->set_schema_type_code(c); }
+    void set_schema_type_code(uint64_t c) noexcept {
+        if (obj_) { writable_(obj_, "TinyMapView::set_schema_type_code"); obj_->set_schema_type_code(c); }
+    }
     uint64_t bitmap() const noexcept { return obj_ ? obj_->bitmap() : 0; }
     uint64_t capacity() const noexcept { return obj_ ? obj_->capacity() : 0; }
-    bool remove(uint8_t key) noexcept { return obj_ ? obj_->remove(key) : false; }
+    bool remove(uint8_t key) noexcept {
+        if (!obj_) return false;
+        writable_(obj_, "TinyMapView::remove");
+        return obj_->remove(key);
+    }
 
     // Typed puts (Hermes `put(code, value)` / `put_t<DT>`, ADR 0062 R7b): the value is
     // made in this map's document by the make_* rules. A `NamedCode<uint8_t>` key
@@ -207,6 +221,23 @@ public:
     void for_each(F&& fn) const { if (obj_) obj_->for_each(fn); }
 };
 
+// An ordered map (OrderedMap): stored order is the meaning.
+class OrdMapView : public View<OrderedMap> {
+public:
+    using View::View;
+    uint64_t size() const noexcept { return obj_ ? obj_->size() : 0; }
+    bool sorted_pg() const noexcept { return obj_ && obj_->sorted_pg(); }
+    bool has(std::string_view key) const noexcept { return obj_ && obj_->has(key); }
+    AnyVal get(std::string_view key) const noexcept { return obj_ ? obj_->get(key) : AnyVal{}; }
+    std::string_view key_at(uint64_t i) const noexcept { return obj_->key_at(i); }
+    AnyVal val_at(uint64_t i) const noexcept { return obj_->val_at(i); }
+    [[nodiscard]] logos::expected<void> put(std::string_view key, AnyVal v) noexcept { return obj_->put(key, v, arena()); }
+    [[nodiscard]] logos::expected<bool> remove(std::string_view key) noexcept { return obj_->remove(key, arena()); }
+    // Every entry as fn(std::string_view key, AnyVal value), in stored order.
+    template <typename F>
+    void for_each(F&& fn) const { if (obj_) obj_->for_each(fn); }
+};
+
 // std::string / string_view on the LEFT vs a StringView on the right (the legacy
 // readers compare both ways).
 inline bool operator==(std::string_view a, const StringView& b) noexcept { return a == b.view(); }
@@ -233,6 +264,9 @@ inline ArrayView as_array(AnyVal av, MemHolder* h) noexcept {
 }
 inline TinyMapView as_tinymap(AnyVal av, MemHolder* h) noexcept {
     return is_ref_of(av, tc::TINYMAP) ? TinyMapView(reinterpret_cast<TinyObjectMap*>(const_cast<uint8_t*>(av.resolve())), h) : TinyMapView{};
+}
+inline OrdMapView as_ordmap(AnyVal av, MemHolder* h) noexcept {
+    return is_ref_of(av, tc::ORDMAP) ? OrdMapView(reinterpret_cast<OrderedMap*>(const_cast<uint8_t*>(av.resolve())), h) : OrdMapView{};
 }
 inline MapView as_map(AnyVal av, MemHolder* h) noexcept {
     return is_ref_of(av, tc::MAP) ? MapView(reinterpret_cast<ObjectMap*>(const_cast<uint8_t*>(av.resolve())), h) : MapView{};
@@ -275,17 +309,20 @@ public:
     bool is_array()  const noexcept { return is_ref_of(av_, tc::ARRAY); }
     bool is_map()    const noexcept { return is_ref_of(av_, tc::MAP); }
     bool is_tiny_map() const noexcept { return is_ref_of(av_, tc::TINYMAP); }
+    bool is_ordmap() const noexcept { return is_ref_of(av_, tc::ORDMAP); }
     bool is_typed_value() const noexcept { return is_ref_of(av_, tc::TYPEDVALUE); }
 
     TinyMapView as_tiny_map() const noexcept { return as_tinymap(av_, holder_); }
     ArrayView   as_array()    const noexcept { return logos::writ::as_array(av_, holder_); }
     StringView  as_string()   const noexcept { return logos::writ::as_string(av_, holder_); }
     MapView     as_map()      const noexcept { return logos::writ::as_map(av_, holder_); }
+    OrdMapView  as_ordmap()   const noexcept { return logos::writ::as_ordmap(av_, holder_); }
 
     std::optional<TinyMapView> try_tiny_map() const noexcept { if (!is_tiny_map()) return std::nullopt; return as_tiny_map(); }
     std::optional<ArrayView>   try_array()    const noexcept { if (!is_array()) return std::nullopt; return as_array(); }
     std::optional<StringView>  try_string()   const noexcept { if (!is_string()) return std::nullopt; return as_string(); }
     std::optional<MapView>     try_map()      const noexcept { if (!is_map()) return std::nullopt; return as_map(); }
+    std::optional<OrdMapView>  try_ordmap()   const noexcept { if (!is_ordmap()) return std::nullopt; return as_ordmap(); }
     std::optional<TypedValueView> try_typed_value() const noexcept;
 
     std::optional<bool> as_bool() const noexcept { if (!is_bool()) return std::nullopt; return av_.as_bool(); }
@@ -320,6 +357,12 @@ public:
 
     // A string-keyed map's value, a tiny map's value, an array's element.
     MaybeObject get(std::string_view key) const noexcept {
+        if (is_ordmap()) {
+            auto* o = reinterpret_cast<const OrderedMap*>(av_.resolve());
+            const uint64_t i = o->find(key);
+            if (i >= o->size()) return std::nullopt;
+            return Object(o->val_at(i), holder_);
+        }
         if (!is_map()) return std::nullopt;
         auto* m = reinterpret_cast<const ObjectMap*>(av_.resolve());
         if (!m->has(key)) return std::nullopt;
@@ -346,6 +389,7 @@ public:
         if (is_array()) return reinterpret_cast<const ObjectArray*>(av_.resolve())->size();
         if (is_map()) return reinterpret_cast<const ObjectMap*>(av_.resolve())->size();
         if (is_tiny_map()) return reinterpret_cast<const TinyObjectMap*>(av_.resolve())->size();
+        if (is_ordmap()) return reinterpret_cast<const OrderedMap*>(av_.resolve())->size();
         return 0;
     }
 

@@ -1,0 +1,1 @@
+interface 'Names': method 'first' declares lifetime parameter `'a`: a command document carries no borrows

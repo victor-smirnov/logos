@@ -38,7 +38,7 @@ fn field_type(view: &OView, item: WAny, i: u64) -> TypeH {
 #[metaprog_handler("keys")]
 fn keys_hook(t: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let item: WAny = view.node_at(t);
     let tk: TypeH = field_type(&view, item, 0u64);
     let to: TypeH = field_type(&view, item, 1u64);
@@ -64,7 +64,7 @@ fn keys_hook(t: u32) -> () {
 #[metaprog_handler("wrap_get")]
 fn wrap_hook(t: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let tv: TypeH = field_type(&view, view.node_at(t), 0u64);
     let blob: QuoteItemBlob = quote_item! {
         impl<T> Wrap<T> { pub fn get(self) -> #tv { return self.v; } }

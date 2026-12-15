@@ -11,7 +11,7 @@ extern fn malloc(size: i64) -> *mut u8;
 #[self_describing]
 struct Buf { count: i64, data: [i32] }      // i32 tail (non-u8: exercises elem stride + align)
 impl SelfDescribing for Buf {
-    fn dst_len(self: *const Buf) -> i64 { return unsafe { (*self).count }; }
+    unsafe fn dst_len(self: *const Buf) -> i64 { return unsafe { (*self).count }; }
 }
 
 fn main() -> i32 {

@@ -1,0 +1,12 @@
+graph           object 1
+build           6 people, 8 friendships: 15 steps, 1 round trip
+calls           alice.friend(0).friend(1).friend(0).name() = erin: 5 round trips
+pipeline        alice.friend(0).friend(1).friend(0).name() = erin: 1 round trip
+calls           6 hops from alice, age = 23: 8 round trips
+pipeline        6 hops from alice, age = 23: 1 round trip
+failing step    no_object; the graph keeps gina: 7 people
+not the last    bad_pipeline, 0 round trips
+round trips     18
+    server: listening on 127.0.0.1:PORT
+    server: session 1 open
+    server: session 1 closed holding 8 object(s); all released

@@ -1,4 +1,5 @@
 package iterator_default_methods_drop_item_region;
+use logos.lang.cmp;
 // An Iterator whose Item has a Drop impl and holds a `&mut`: the default
 // `last` / `max_by` / `min_by` return their accumulator. Each item's
 // destructor writes through its borrow; rustc 1.98.1 prints "3 99 99 99".
@@ -11,7 +12,7 @@ impl<'a> Iterator for Iter<'a> {
     type Item = Cr<'a>;
     fn next(self: &mut Iter<'a>) -> Option<Cr<'a>> { return self.c.take(); }
 }
-fn cmp_k(a: &Cr, b: &Cr) -> i32 { return (a.k - b.k) as i32; }
+fn cmp_k(a: &Cr, b: &Cr) -> Ordering { return a.k.cmp(&b.k); }
 fn main() {
     let mut c1: Child = Child { n: 1i64 };
     let mut c2: Child = Child { n: 1i64 };

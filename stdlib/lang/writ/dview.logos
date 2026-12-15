@@ -24,6 +24,7 @@ use logos.lang.option;
 use logos.lang.str;                // str_from_raw (String materialization)
 use logos.lang.fabric;             // Datatype / Container / ContainerOrd / PrimVec / Storage
 use logos.lang.writ.anyval;      // W_U64 / W_I64 / WA_BOOL / W_STRING type codes
+use logos.lang.marker;             // PhantomData — DView<'a> carries the borrow of what it views
 use logos.lang.num.float;          // f64_data_key / f32_data_key — a float compares as data (ADR 0048 R23b)
 
 // ── tag layout: (space, code) ────────────────────────────────────────────────
@@ -73,13 +74,13 @@ pub trait Datum {
     fn datum_meta(&self) -> u64 { return 0u64; }
     /// Borrows `self` as its storage-form `DView`.
     /// Default views a sized POD's in-memory bytes; types whose storage form differs override.
-    fn as_datum(&self) -> DView {
+    fn as_datum(&self) -> DView<'_> {
         let phantom: *const Self = 0 as *const Self;
-        return DView::from_parts(
+        return unsafe { DView::from_parts(
             self as *const Self as *const u8,
             sizeof::<Self>() as u64,
-            unsafe { phantom.datum_tag() },
-            self.datum_meta());
+            phantom.datum_tag(),
+            self.datum_meta()) };
     }
     // READ (inverse of as_datum): materialize Self from a storage DView. The
     // DEFAULT reads a sized POD by value (the storage bytes ARE Self); types
@@ -91,7 +92,7 @@ pub trait Datum {
     /// UNALIGNED read: a view may point into packed storage (a VLE column of a
     /// persistent node), where a typed `*ptr` load would assume an alignment
     /// the bytes do not have.
-    fn from_datum(self: *const Self, d: DView) -> Self {
+    fn from_datum(self: *const Self, d: DView<'_>) -> Self {
         return unsafe { read_unaligned::<Self>(d.obj_ptr() as *const Self) };
     }
 }
@@ -102,40 +103,42 @@ impl Datum for bool { fn datum_tag(self: *const bool) -> u64 { return WA_BOOL as
 // ── DView — the borrowed, type-erased view ──────────────────────────────────
 // `tag` and `len` are u64 — the native Writ widths (type codes are u64).
 /// Non-owning, type-erased view: borrowed object bytes plus a `(space, code)` tag and metadata.
+/// `'a` is the borrow of what it views (the value, the `str`, the container's store).
 /// Does not extend lifetimes; to own a runtime-typed value use the Writ container (`WAny`).
-pub struct DView {
+pub struct DView<'a> {
     obj:  *const u8,     // → object bytes (borrowed; not owned)
     len:  u64,           // object byte length
     tag:  u64,           // Writ type tag
     meta: u64,           // packed per-value metadata (e.g. Decimal {P,S}); 0 if none
+    _b:   PhantomData<&'a [u8]>,
 }
 
 // A view is a small Copy handle (pointer + 3 words) — passed by value as a key
 // query and threaded through the tree.
-impl Copy for DView {}
+impl Copy for DView<'_> {}
 
-impl DView {
+impl<'a> DView<'a> {
     /// Type-erases a concrete value into a non-owning view (borrows `v`) by asking the type to
     /// present its storage form. `T` is inferred (`DView::from(&v)`).
-    pub static fn from<T: Datum>(v: &T) -> DView {
+    pub static fn from<T: Datum>(v: &'a T) -> DView<'a> {
         return v.as_datum();
     }
 
     /// Creates a view from explicit parts (for in-container views: a stored object + tag).
-    pub static fn from_parts(obj: *const u8, len: u64, tag: u64, meta: u64) -> DView {
-        return DView { obj: obj, len: len, tag: tag, meta: meta };
+    /// Unsafe: `obj` must point at `len` readable bytes of a value of `tag` for `'a`.
+    pub static unsafe fn from_parts(obj: *const u8, len: u64, tag: u64, meta: u64) -> DView<'a> {
+        return DView { obj: obj, len: len, tag: tag, meta: meta, _b: PhantomData };
     }
 
     /// Type-erases a string into a `W_STRING` view over its UTF-8 bytes (borrows `s`).
     /// Dedicated because `str` is unsized (a `{ptr,len}` fat value) and can't ride the generic
     /// `from<T>`; the byte block IS the Writ String content, so it stays in the Writ space.
-    pub static fn from_str(s: &str) -> DView {
-        return DView { obj: s.as_ptr(), len: s.len() as u64, tag: W_STRING, meta: 0u64 };
+    pub static fn from_str(s: &'a str) -> DView<'a> {
+        return DView { obj: s.as_ptr(), len: s.len() as u64, tag: W_STRING, meta: 0u64, _b: PhantomData };
     }
 
-    /// Materializes a `str` over the view's bytes; borrows the same bytes the view does
-    /// (valid for the view's lifetime). No tag check.
-    pub fn as_str(&self) -> &str {
+    /// Materializes a `str` over the view's bytes; borrows what the view borrows. No tag check.
+    pub fn as_str(&self) -> &'a str {
         return unsafe { str_from_raw(self.obj, self.len as usize) };
     }
 
@@ -169,7 +172,7 @@ impl DView {
     // runtime-dispatched (over self.tag, via the shared layer):
     /// Compares two views' object bytes via the shared tag-keyed layer (`htag_cmp`).
     /// Dispatches on `self.tag`; both views must carry the same tag.
-    pub fn compare(&self, other: &DView) -> Ordering {
+    pub fn compare(&self, other: &DView<'_>) -> Ordering {
         return unsafe { htag_cmp(self.tag, self.meta, self.obj, self.len, other.obj, other.len) };
     }
 }
@@ -290,7 +293,7 @@ pub struct DViewStore {
 // homogeneous container. `storage_push`/`insert_at` are the TRUSTED path: they
 // declare-on-first and store, no per-element check (callers on a hot path who
 // know the type is consistent pay nothing).
-unsafe fn dvs_declare(s: *mut DViewStore, v: DView) {
+unsafe fn dvs_declare(s: *mut DViewStore, v: DView<'_>) {
     if (*s).offsets.len == 1u64 {
         (*s).tag = v.tag;
         (*s).meta = v.meta;
@@ -302,14 +305,16 @@ unsafe fn dvs_declare(s: *mut DViewStore, v: DView) {
 // to reject a heterogeneous element with a recoverable error instead of
 // silently mis-storing — compare/materialize key off the buffer's single tag,
 // so a mismatched element would corrupt them.
-unsafe fn dvs_accepts(s: *const DViewStore, v: DView) -> bool {
+unsafe fn dvs_accepts(s: *const DViewStore, v: DView<'_>) -> bool {
     return (*s).offsets.len == 1u64 || (v.tag == (*s).tag && v.meta == (*s).meta);
 }
 
 impl Storage for DViewStore {
-    type Elem = DView;
-    fn storage_len(s: *const DViewStore) -> u64 { unsafe { return (*s).offsets.len - 1u64; } }
-    fn storage_get(s: *const DViewStore, idx: u64) -> DView {
+    // The raw-pointer Storage surface names no borrow (its callers hold the store):
+    // a view it answers is unbounded, as a raw pointer's pointee is.
+    type Elem = DView<'static>;
+    unsafe fn storage_len(s: *const DViewStore) -> u64 { unsafe { return (*s).offsets.len - 1u64; } }
+    unsafe fn storage_get(s: *const DViewStore, idx: u64) -> DView<'static> {
         unsafe {
             let o0: u64 = (*s).offsets.get(idx);
             let o1: u64 = (*s).offsets.get(idx + 1u64);
@@ -320,7 +325,7 @@ impl Storage for DViewStore {
 }
 
 impl OwningStorage for DViewStore {
-    fn storage_drop(s: *mut DViewStore) { unsafe { (*s).data.clear(); (*s).offsets.clear(); } }
+    unsafe fn storage_drop(s: *mut DViewStore) { unsafe { (*s).data.clear(); (*s).offsets.clear(); } }
 }
 
 impl DynamicStorage for DViewStore {
@@ -333,7 +338,7 @@ impl DynamicStorage for DViewStore {
         return st;
     }
 
-    fn storage_push(s: *mut DViewStore, v: DView) {
+    unsafe fn storage_push(s: *mut DViewStore, v: DView<'static>) {
         unsafe {
             dvs_declare(s, v);
             let stored: u64 = align_up(v.len, htag_align((*s).tag, (*s).meta));
@@ -344,19 +349,19 @@ impl DynamicStorage for DViewStore {
         }
     }
 
-    fn storage_clear(s: *mut DViewStore) {
+    unsafe fn storage_clear(s: *mut DViewStore) {
         unsafe {
             (*s).data.clear(); (*s).offsets.clear(); (*s).offsets.push(0u64);
             (*s).tag = 0u64; (*s).meta = 0u64;
         }
     }
 
-    fn storage_set(s: *mut DViewStore, idx: u64, v: DView) {
+    unsafe fn storage_set(s: *mut DViewStore, idx: u64, v: DView<'static>) {
         DViewStore::storage_remove_at(s, idx);
         DViewStore::storage_insert_at(s, idx, v);
     }
 
-    fn storage_insert_at(s: *mut DViewStore, idx: u64, v: DView) {
+    unsafe fn storage_insert_at(s: *mut DViewStore, idx: u64, v: DView<'static>) {
         unsafe {
             dvs_declare(s, v);
             let stored: u64 = align_up(v.len, htag_align((*s).tag, (*s).meta));
@@ -371,7 +376,7 @@ impl DynamicStorage for DViewStore {
         }
     }
 
-    fn storage_remove_at(s: *mut DViewStore, idx: u64) {
+    unsafe fn storage_remove_at(s: *mut DViewStore, idx: u64) {
         unsafe {
             let start: u64 = (*s).offsets.get(idx);
             let sz: u64 = (*s).offsets.get(idx + 1u64) - start;
@@ -384,28 +389,36 @@ impl DynamicStorage for DViewStore {
     }
 }
 
-// ── Buffer<DView> — DView as a Container element ─────────────────────────────
-impl Datatype for DView {
-    type View<S: Storage> = DView;
+// The same view with its borrow erased — for the raw Storage surface, which
+// copies the bytes before it returns (store_push / store_set / store_insert_at).
+fn dv_unbound(v: DView<'_>) -> DView<'static> {
+    return DView { obj: v.obj, len: v.len, tag: v.tag, meta: v.meta, _b: PhantomData };
 }
 
-impl Container for DView {
-    type Store       = DViewStore;
-    type ViewInStore = DView;
+// ── Buffer<DView> — DView as a Container element ─────────────────────────────
+impl<'x> Datatype for DView<'x> {
+    type View<S: Storage> = DView<'x>;
+}
+
+// The element marker is `DView<'_>` (any lifetime); an element pushed is COPIED
+// into the store's arena, and one read back borrows the store (`DView<'s>`).
+impl<'x> Container for DView<'x> {
+    type Store           = DViewStore;
+    type ViewInStore<'s> = DView<'s>;
     fn new_store() -> DViewStore { return DViewStore::storage_new(); }
-    fn drop_store(s: *mut DViewStore) { DViewStore::storage_drop(s); }
-    fn store_len(s: *const DViewStore) -> u64 { return DViewStore::storage_len(s); }
-    fn store_push(s: *mut DViewStore, v: DView) { DViewStore::storage_push(s, v); }
-    fn store_get(s: *const DViewStore, idx: u64) -> DView { return DViewStore::storage_get(s, idx); }
-    fn store_set(s: *mut DViewStore, idx: u64, v: DView) { DViewStore::storage_set(s, idx, v); }
-    fn store_insert_at(s: *mut DViewStore, idx: u64, v: DView) { DViewStore::storage_insert_at(s, idx, v); }
-    fn store_remove_at(s: *mut DViewStore, idx: u64) { DViewStore::storage_remove_at(s, idx); }
-    fn store_accepts(s: *const DViewStore, v: DView) -> bool { return unsafe { dvs_accepts(s, v) }; }
+    fn drop_store(s: &mut DViewStore) { unsafe { DViewStore::storage_drop(s as *mut DViewStore) }; }
+    fn store_len(s: &DViewStore) -> u64 { return unsafe { DViewStore::storage_len(s as *const DViewStore) }; }
+    fn store_push(s: &mut DViewStore, v: DView<'_>) { unsafe { DViewStore::storage_push(s as *mut DViewStore, dv_unbound(v)) }; }
+    fn store_get<'s>(s: &'s DViewStore, idx: u64) -> DView<'s> { return unsafe { DViewStore::storage_get(s as *const DViewStore, idx) }; }
+    fn store_set(s: &mut DViewStore, idx: u64, v: DView<'_>) { unsafe { DViewStore::storage_set(s as *mut DViewStore, idx, dv_unbound(v)) }; }
+    fn store_insert_at(s: &mut DViewStore, idx: u64, v: DView<'_>) { unsafe { DViewStore::storage_insert_at(s as *mut DViewStore, idx, dv_unbound(v)) }; }
+    fn store_remove_at(s: &mut DViewStore, idx: u64) { unsafe { DViewStore::storage_remove_at(s as *mut DViewStore, idx) }; }
+    fn store_accepts(s: &DViewStore, v: DView<'_>) -> bool { return unsafe { dvs_accepts(s as *const DViewStore, v) }; }
 }
 
 // Ordered: two stored/queried views compared via the shared tag-keyed layer.
-impl ContainerOrd for DView {
-    unsafe fn cmp_views(self: *const DView, a: DView, b: DView) -> Ordering {
-        return htag_cmp(a.tag, a.meta, a.obj, a.len, b.obj, b.len);
+impl<'x> ContainerOrd for DView<'x> {
+    fn cmp_views<'a, 'b>(a: DView<'a>, b: DView<'b>) -> Ordering {
+        return unsafe { htag_cmp(a.tag, a.meta, a.obj, a.len, b.obj, b.len) };
     }
 }

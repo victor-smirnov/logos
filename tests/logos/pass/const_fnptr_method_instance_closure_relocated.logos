@@ -1,0 +1,28 @@
+// A computed const (A2) holds fn pointers to closures cloned into method instances: a generic impl's
+// method (`W::<u8>::f`, `W::<u32>::f`: one literal, two instances), a generic method of a generic impl,
+// a generic enum's method, a trait impl's method for a generic type. Mono names an instance's k-th
+// closure `__closure_<k>__in_<instance>` on every path that clones an instance (a method one included,
+// which kept a literal's id, minted anew in each round of the compiler, so the program had no symbol
+// the run's pointer named).
+// rustc 1.98.1 --edition 2021 (`const fn`; the trait method's at run time): prints `513`, exit 1.
+package const_fnptr_method_instance_closure_relocated;
+use logos.std.fmt; use logos.lang.mem;
+pub struct W<T> { v: T }
+impl<T> W<T> {
+    fn f() -> fn(i64) -> i64 { return |x: i64| -> i64 { return x + size_of::<T>() as i64; }; }
+    fn g<U>() -> fn(i64) -> i64 { return |x: i64| -> i64 { return x * size_of::<T>() as i64 + size_of::<U>() as i64; }; }
+}
+pub enum E<T> { A(T), B }
+impl<T> E<T> { fn h() -> fn() -> i64 { return || -> i64 { return 100 * size_of::<T>() as i64; }; } }
+pub trait Mk { fn mk() -> fn(i64) -> i64; }
+impl<T> Mk for W<T> { fn mk() -> fn(i64) -> i64 { return |x: i64| -> i64 { return x - size_of::<T>() as i64; }; } }
+const A: fn(i64) -> i64 = W::<u8>::f();
+const B: fn(i64) -> i64 = W::<u32>::f();
+const C: fn(i64) -> i64 = W::<u16>::g::<u64>();
+const D: fn() -> i64 = E::<u32>::h();
+const M: fn(i64) -> i64 = <W<u64> as Mk>::mk();
+fn main() -> i32 {
+    let n = A(1) + B(1) + C(3) + D() + M(100);
+    println!("{}", n);
+    return (n % 256) as i32;
+}

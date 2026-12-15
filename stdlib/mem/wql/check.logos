@@ -191,7 +191,7 @@ fn ns_clause<'d>(sc: &mut NameScope<'d>, cl: &CClause<'d>) {
 // Every `on` of the chain, in step order: a positive step's conditions follow
 // its atom, a negated step's live inside it; each reads the vars bound at or
 // before its step (`own` = that step).
-fn ns_ons_ok(sc: &mut NameScope, cl: &CClause, prm: &MacroParams) -> bool {
+fn ns_ons_ok<'d>(sc: &mut NameScope<'d>, cl: &CClause<'d>, prm: &MacroParams) -> bool {
     let bs: &[CLit] = cl.body.as_slice();
     let mut steps: usize = 0;
     let mut i: usize = 0;
@@ -234,7 +234,7 @@ fn ns_ons_ok(sc: &mut NameScope, cl: &CClause, prm: &MacroParams) -> bool {
 
 // The `where` conditions (`label` names the clause in a diagnostic: `find`'s
 // predicate reads as `where`).
-fn ns_wheres_ok(sc: &mut NameScope, cl: &CClause, prm: &MacroParams, label: &str) -> bool {
+fn ns_wheres_ok<'d>(sc: &mut NameScope<'d>, cl: &CClause<'d>, prm: &MacroParams, label: &str) -> bool {
     let bs: &[CLit] = cl.body.as_slice();
     let mut i: usize = 0;
     while i < cl.body.len() {

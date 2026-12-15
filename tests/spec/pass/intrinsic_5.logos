@@ -99,7 +99,7 @@ fn main() -> i64 { unsafe {
 
     // @rule intrinsic.reflect.typeinfo-rodata
     let info: WritStatic = reflect::<ReflPoint>();
-    let view: WView2 = wview2_from_ptr(info.ptr);
+    let view: WView2 = wview2_from_ptr(info.as_ptr());
     let root: WAny = view.root();
     if root.is_null() { return 30; }                   // resolves to non-null rodata addr
 

@@ -121,6 +121,19 @@ inline std::tuple<std::string, std::string, std::string>& last_meet_refusal() {
     return r;
 }
 
+// A CALL-INSTANTIATED REGION: a callee's early-bound region (`'x` of `fn apply<'x, F: Fn() -> &'x i64>`) as a closure
+// checked against that bound sees it. The call instantiates it with a region the caller does not name, so the type
+// comparators relate nothing to it (an elided slot's answer); the borrow checker ties the closure's result to the
+// callee's `'x` at the call. A distinct name all the same, so a tie the bound writes (`Fn(&'x i64) -> &'x i64`) stays
+// one. `'%cN` is lt_is_minted.
+inline bool lt_is_call_inst(std::string_view lt) {
+    return lt.size() > 2 && lt[0] == '\'' && lt[1] == '%' && lt[2] == 'c';
+}
+inline std::string mint_call_inst() {
+    static unsigned n = 0;
+    return "'%c" + std::to_string(++n);
+}
+
 // A FN VALUE'S OWN BINDER, carried by its type: a fn-pointer type's `for<'r>`, or a fn item's lifetime parameter in a
 // fn pointer minted from the item. `'%hN` is lt_is_minted; the registry keeps the written name. PROBES.md 2026-09-14k.
 inline std::unordered_map<std::string, std::string>& fnptr_binder_names() {
@@ -212,6 +225,7 @@ inline bool outlives(
             return false;
         }
     }
+    if (lt_is_call_inst(L) || lt_is_call_inst(S)) return true;   // instantiated by the call: no constraint here
     // PROBES ltelidesup / ltelidesub / ltelideboth — AN ELIDED REGION HAS NO
     // NAME, so `outlives()` treats it as compatible with everything. That, not
     // region inference, is what admits the lifereg.A elision rows: naming the

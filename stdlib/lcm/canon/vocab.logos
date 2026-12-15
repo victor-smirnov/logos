@@ -23,6 +23,7 @@ pub const SEC_OPS:        &str = "ops";       // BTFL 8b: one row per ops entry 
 pub const SEC_PROPS:      &str = "props";     // ADR 0048 R4: one HIR property row {ctr, prop, stream, arg}
 pub const SEC_STORED:     &str = "stored";    // ADR 0020 §7: one row per stored container {id, kind, format}
 pub const SEC_FORMATS:    &str = "formats";   // ADR 0020 §7: one row per format this build reads {name, format}
+pub const SEC_EXPECTED:   &str = "expected";  // ADR 0020 §7/§4.4: one row per container this build expects at an id {id, name, format}
 
 // ── ADR 0048 R4: HIR words (the `prop` of a props row) ──────────────────────
 pub const K_PROP:            &str = "prop";
@@ -117,6 +118,7 @@ pub const CAP_RANK: &str = "can_rank";
 pub const CAP_SEEK: &str = "can_seek";
 pub const CAP_SAMPLE: &str = "can_sample";  // ADR 0020 §4.1: `measure sum(w)` over a non-key column — draw by cumulative weight
 pub const CAP_DELTA: &str = "delta_source"; // ADR 0020 §4: read as the change since a version, never scanned
+pub const ROLE_LOG: &str = "log";        // ADR 0020 §5 C3: a queue's log part (needs z_store)
 pub const CAP_Z_STORE: &str = "z_store";   // ADR 0020 §5 C1: a persistent Z-set — an ordered_map of exactly (str, i64)
 
 // ── Column materialization modes + scan projections ──────────────────────

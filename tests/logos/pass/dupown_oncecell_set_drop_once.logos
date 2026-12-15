@@ -1,3 +1,6 @@
+// (squeue cell_types_not_debug_refused): OnceCell is Rust's `UnsafeCell<Option<T>>` and LazyCell
+// Rust's `Uninit(F) | Init(T) | Poisoned` — an unset cell holds NO seed, so the seed's `DROP n=0` lines and
+// their k counts are gone; every value still dies exactly once. The history below describes the seeded design.
 // `OnceCell::set` destroys the SEEDED `T::default()` it overwrites — exactly
 // once, and the rejected second value exactly once.
 //
@@ -26,17 +29,17 @@ impl Default for Inner {
 }
 fn mk(n: i64) -> Inner { let mut v: Vec<i64> = Vec::<i64>::new(); v.push(n); return Inner { n: n, v: v }; }
 
-// 5 values constructed below (2 seeds + 3 set arguments); 5 destructor lines pinned.
+// 3 values constructed below (the set arguments); 3 destructor lines pinned.
 fn main() -> i32 {
-    println!("-- A set once, cell dies SET. k=2");
+    println!("-- A set once, cell dies SET. k=1");
     {
-        let c: OnceCell<Inner> = once_cell_new::<Inner>();
+        let c: OnceCell<Inner> = OnceCell::<Inner>::new();
         let _r = c.set(mk(1i64));
         println!("set ok, cell alive");
     }
-    println!("-- B second set is REJECTED and hands the value back. k=3");
+    println!("-- B second set is REJECTED and hands the value back. k=2");
     {
-        let c: OnceCell<Inner> = once_cell_new::<Inner>();
+        let c: OnceCell<Inner> = OnceCell::<Inner>::new();
         match c.set(mk(3i64)) {
             Result::Ok(_)  => { println!("first ok"); }
             Result::Err(_) => { println!("UNEXPECTED first err"); }

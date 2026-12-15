@@ -79,7 +79,7 @@ target_link_libraries(peg_gen_cpp_pooled PRIVATE logos_writ logos_core)
 # test/value/*.peg; ip4_ast.peg is the AST-mode twin for `--bench`.
 set(VALUE_DIR ${CMAKE_CURRENT_BINARY_DIR}/value)
 set(VALUE_SRCS)
-foreach(vg ip4_value calc_value ip4_ast lex_value)
+foreach(vg ip4_value calc_value ip4_ast lex_value lex_ast_dfa)
     set(_peg ${CMAKE_CURRENT_SOURCE_DIR}/test/value/${vg}.peg)
     add_custom_command(
         OUTPUT  ${VALUE_DIR}/${vg}_parser.hpp ${VALUE_DIR}/${vg}_parser.cpp

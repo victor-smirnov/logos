@@ -17,10 +17,9 @@ fn main() -> i32 { unsafe {
                          1u8, 2u8, 3u8, 4u8];
     let raw: *const u8 = &buf as *const [u8] as *const u8;
     let f_ref: &Foo = dst_from_raw_parts::<Foo>(raw, 4 as i64);
-    // Can we put a DstRef into a Box's *mut T slot?
-    // Hmm — &Foo is DstRef but the Box.ptr is *mut Foo which also canonicalizes
-    // to DstRef. Let's see if this round-trips.
-    let mb: MyBox<Foo> = box_new(f_ref as *mut Foo);
+    // A fat `&Foo` into a box's `*mut Foo` slot: both are the {data, len} pair (ADR 0055 D1). `&T as *mut T`
+    // is E0606 in Rust; the cast goes through `*const Foo`.
+    let mb: MyBox<Foo> = box_new(f_ref as *const Foo as *mut Foo);
     let mb_ref: &MyBox<Foo> = &mb;
     return (read_through_box(mb_ref) - 42 as i64) as i32;
 } }

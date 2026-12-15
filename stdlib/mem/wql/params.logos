@@ -382,7 +382,7 @@ pub struct MacroParams<'d> {
     // locate itself. A position is useless if it is only available where it was
     // produced; the walker's context is what every check already has in hand.
     // Null for surfaces that have no query root (trama!/catalog).
-    pub src_root:    WAny,
+    pub src_root:    WAny<'d>,
     // ── the Soufflé oracle (LOGOS_DEEM_ORACLE builds only) ───────────────
     // The statements the facade runs after `_run` to dump the query's inputs
     // and its answer for `/usr/bin/souffle` (`dl_export::dl_export` builds them

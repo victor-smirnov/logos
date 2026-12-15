@@ -3,6 +3,7 @@
 // refills). File had no Read impl and a private fd. Stdout from rustc 1.98.1 (the same
 // program with std::fs::File and BufReader::with_capacity).
 package file_read_write_stream_lines;
+use logos.lang.slice;         // slice_from_raw[_mut] — (ptr, len) into the IO slice
 use logos.std.fmt;
 use logos.std.io.fs;
 use logos.std.io.buffered;
@@ -10,12 +11,12 @@ use logos.lcm.io.write;
 use logos.mem.string;
 fn main() {
     let path = "/tmp/logos_file_stream_lines.txt\0";
-    let mut w = create(path.as_ptr()).unwrap();
+    let mut w = unsafe { create(path.as_ptr()) }.unwrap();
     let text = "line1\nline2\nline3\n";
-    let _ = w.write(text.as_ptr(), text.len() as i64);
-    let _ = w.write("tail".as_ptr(), 4);
+    let _ = w.write(unsafe { slice_from_raw::<u8>((text.as_ptr()) as *const u8, (text.len() as i64) as usize) });
+    let _ = w.write(unsafe { slice_from_raw::<u8>(("tail".as_ptr()) as *const u8, (4) as usize) });
     let _ = w.close();
-    let f = open(path.as_ptr()).unwrap();
+    let f = unsafe { open(path.as_ptr()) }.unwrap();
     let mut r = buf_reader_wrap(f, 4);
     let mut n = 0;
     loop {

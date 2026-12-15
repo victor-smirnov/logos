@@ -28,6 +28,7 @@ use logos.mem.bt.resolution;      // StoreError — ZStore::z_set's refusal (ADR
 use logos.lang.result;            // create / open answer Result<_, CtrError>
 use logos.lang.ops;               // Deref — CtrRead lends &H (ADR 0042 E4)
 use logos.mem.collections.vec;    // ZStore::z_entries
+use logos.std.wql.dml;            // DmlError — ctas's refusal (ADR 0020 §4.3 CREATE FROM SELECT)
 // The factory-generated VECTOR family delegates into the btvec positional
 // prototype, and a metaprog-emitted `use` cannot itself LOAD a module — the
 // same hub rule as logos.mem.bt.map's node/btss edges. Every create_ctr
@@ -37,6 +38,9 @@ use logos.mem.bt.btvec;
 // Same hub rule for the batch machinery (BtssBuf / btss_batch_insert) the
 // generated map families delegate into.
 use logos.mem.bt.pack;
+// ADR 0064 I5: the container interface every fixed-width ordered_map family
+// implements (emit_ordered_map_interface) — the same hub rule.
+use logos.lcm.canon.idl;
 
 /// A persistent Z-set (ADR 0039 M9): rows as order-preserving bytes, each with
 /// a nonzero weight. Canon implements it for every `entry { key: str, val: i64 }`
@@ -178,6 +182,29 @@ pub trait CtrLeafFamily: CtrFamily {
 /// collide (no unit does today; the deem pair retires with the memoria port).
 pub fn create_ctr<C: CtrFamily>(snap: &Rc<dyn Snapshot>, ctr_id: u64) -> Result<C::Handle, CtrError> {
     return C::create(snap, ctr_id);
+}
+
+/// CREATE FROM SELECT (ADR 0020 §4.3, §4.4): makes container `ctr_id` of
+/// family `C` in `snap` and fills it by `fill` — a statement over the new
+/// handle, typically a `deem` with `insert into` — as one step. On a refusal
+/// the container is removed again, so the snapshot holds it exactly when it
+/// holds the rows; the refusal then answers Retry. An id `snap` already holds
+/// is refused (`Create(Exists)`), never appended to.
+pub fn ctas<C: CtrFamily, F: FnOnce(&mut C::Handle) -> Result<u64, DmlError>>(snap: &Rc<dyn Snapshot>, ctr_id: u64, fill: F) -> Result<C::Handle, DmlError> {
+    let mut h: C::Handle = match C::create(snap, ctr_id) {
+        Result::Ok(h) => h,
+        Result::Err(e) => { return Result::Err(dml_refused(DmlErrorKind::Create(e))); }
+    };
+    match fill(&mut h) {
+        Result::Ok(_n) => { return Result::Ok(h); }
+        Result::Err(e) => {
+            drop(h);   // its hold: remove_container refuses a held container
+            return match snap.remove_container(ctr_id) {
+                Result::Ok(_u) => Result::Err(dml_refused(e.kind)),
+                Result::Err(_r) => Result::Err(e),
+            };
+        }
+    }
 }
 
 /// Open an existing container `ctr_id` in `snap` through its family handle:

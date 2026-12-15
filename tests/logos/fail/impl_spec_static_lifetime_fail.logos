@@ -1,0 +1,7 @@
+// ADR 0061 D3 clause 1: a specializing impl may not name `'static` (selection is region-blind,
+// the borrow checker may have proved the general impl at a shorter region).
+package impl_spec_static_lifetime_fail;
+trait Tr { fn n(&self) -> i32; }
+impl<T> Tr for T { default fn n(&self) -> i32 { 1 } }
+impl Tr for &'static str { fn n(&self) -> i32 { 2 } }
+fn main() -> i32 { return 0; }

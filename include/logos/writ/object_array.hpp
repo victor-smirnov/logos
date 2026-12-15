@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstring>
 #include <new>
 
 #include <logos/writ/arena.hpp>
@@ -42,6 +43,7 @@ public:
     }
 
     [[nodiscard]] logos::expected<void> push_back(AnyVal value, Arena& arena) noexcept {
+        if (arena.is_borrowed(this)) [[unlikely]] return std::unexpected(logos::err(ErrCode::read_only));   // a borrowed chunk is never written
         if (size_ >= capacity_) {
             LOGOS_TRY_VOID(grow(arena, capacity_ == 0 ? 4 : capacity_ * 2));
         }
@@ -52,6 +54,28 @@ public:
 
     void set(uint64_t index, AnyVal value) noexcept {
         if (index < size_) elements()[index] = value;
+    }
+
+    // ── Bulk fill (W1, Memoria) ──────────────────────────────────────
+    // Capacity at least `cap` (one allocation, exactly `cap` when it grows); the size stays.
+    [[nodiscard]] logos::expected<void> reserve(uint64_t cap, Arena& arena) noexcept {
+        if (arena.is_borrowed(this)) [[unlikely]] return std::unexpected(logos::err(ErrCode::read_only));   // a borrowed chunk is never written
+        if (cap > capacity_) { LOGOS_TRY_VOID(grow(arena, cap)); }
+        return {};
+    }
+
+    // Appends `n` values from `src` (one growth at most), each Ref re-anchored to its slot.
+    // `src` may be anywhere a resolved AnyVal can be (another array, a std::vector).
+    [[nodiscard]] logos::expected<void> append(const AnyVal* src, uint64_t n, Arena& arena) noexcept {
+        if (arena.is_borrowed(this)) [[unlikely]] return std::unexpected(logos::err(ErrCode::read_only));   // a borrowed chunk is never written
+        if (n > capacity_ - size_) {
+            const uint64_t want = size_ + n;
+            LOGOS_TRY_VOID(grow(arena, want > capacity_ * 2 ? want : capacity_ * 2));
+        }
+        AnyVal* e = elements();
+        for (uint64_t i = 0; i < n; ++i) e[size_ + i] = src[i];   // assignment re-anchors
+        size_ += n;
+        return {};
     }
 
     void pop_back() noexcept {
@@ -78,14 +102,16 @@ private:
 
     logos::expected<void> grow(Arena& arena, uint64_t new_cap) noexcept {
         // The header never moves (MultiChunk); only `data_` is re-pointed.
-        LOGOS_TRY(auto* mem, arena.allocate_raw(new_cap * sizeof(AnyVal), alignof(AnyVal)));
+        // Each slot written once (W2): the live ones by a re-anchoring copy (NOT memcpy:
+        // each Ref re-lowers to its new slot), the spare ones null (the zero word).
+        LOGOS_TRY(auto* mem, arena.allocate_raw_uninit(new_cap * sizeof(AnyVal), alignof(AnyVal)));
         auto* new_elems = static_cast<AnyVal*>(mem);
-        for (uint64_t i = 0; i < new_cap; ++i) new (&new_elems[i]) AnyVal();
-        // Re-anchoring copy (NOT memcpy): each Ref re-lowers to its new slot.
+        uint64_t live = 0;
         if (size_ > 0 && data_.is_not_null()) {
             AnyVal* old = elements();
-            for (uint64_t i = 0; i < size_; ++i) new_elems[i] = old[i];
+            for (; live < size_; ++live) new (&new_elems[live]) AnyVal(old[live]);
         }
+        if (new_cap > live) std::memset(static_cast<void*>(new_elems + live), 0, (new_cap - live) * sizeof(AnyVal));
         data_ = new_elems;           // RelativePtr::operator=(T*) lowers self-relative
         capacity_ = new_cap;
         return {};

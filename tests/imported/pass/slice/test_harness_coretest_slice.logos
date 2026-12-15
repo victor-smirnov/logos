@@ -172,19 +172,19 @@ fn test_split_at() {
     let arr: [i32; 6] = [1i32, 2i32, 3i32, 4i32, 5i32, 6i32];
     let s: &[i32] = &arr;
     let pair = slice_split_at::<i32>(s, 3);
-    assert!(pair.left_len == 3);
-    assert!(pair.right_len == 3);
+    assert!(pair.left_len() == 3);
+    assert!(pair.right_len() == 3);
     unsafe {
-        let left  = slice_from_raw::<i32>(pair.left_ptr, pair.left_len);
-        let right = slice_from_raw::<i32>(pair.right_ptr, pair.right_len);
+        let left  = slice_from_raw::<i32>(pair.left_ptr(), pair.left_len());
+        let right = slice_from_raw::<i32>(pair.right_ptr(), pair.right_len());
         assert!(iter_sum_i32(iter_copied::<SliceIter<i32>, i32>(iter_over_slice::<i32>(left))) == 6i32);   // 1+2+3
         assert!(iter_sum_i32(iter_copied::<SliceIter<i32>, i32>(iter_over_slice::<i32>(right))) == 15i32);  // 4+5+6
     }
 
     // Clamp: mid past the end yields the whole slice on the left.
     let pair2 = slice_split_at::<i32>(s, 100);
-    assert!(pair2.left_len == 6);
-    assert!(pair2.right_len == 0);
+    assert!(pair2.left_len() == 6);
+    assert!(pair2.right_len() == 0);
 }
 
 // Insertion sort over a *mut T, len pair (Logos's [T]::sort stand-in).

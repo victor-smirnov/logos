@@ -98,7 +98,7 @@ fn kind_of(ms: &MemorySnapshot, ctr_id: u64) -> String {
     let k: WAny = vw.map_get(vw.root(), "kind");
     if k.is_null() { return out; }
     let sv: SView2 = vw.get_str_view(k);
-    out.push_str(unsafe { str_from_raw(sv.ptr, sv.len as usize) });
+    out.push_str(unsafe { str_from_raw(sv.as_ptr(), sv.len() as usize) });
     return out;
 }
 

@@ -42,9 +42,12 @@ public:
     lir_view::EnumView enum_decl(std::string_view path);
     // `t` has no static size: a pointer to it carries metadata (ADR 0055 pointee_meta).
     bool is_unsized(lir::LProgram& prog, TypeRef t);
-    // The pointee of a slice or custom-DST reference: `&[T]` gives `[T]` (the obligation env's
-    // unsized_of), `&str` gives `str`, `&S` gives the struct `S` at the reference's arguments.
-    TypeRef fat_pointee(lir::LProgram& prog, TypeRef ref);
+    // The generic instance named `symbol`: its template's symbol and type arguments; null when
+    // `symbol` is no instance this mono made from a free fn's or a spec's template.
+    const std::pair<std::string, std::vector<TypeRef>>* fn_instance_origin(std::string_view symbol) const;
+    // The instance a closure symbol was cloned into (mono suffixes a closure's id per instance); null
+    // when `symbol` is no such closure.
+    const std::string* closure_instance_owner(std::string_view symbol) const;
 private:
     std::unique_ptr<Mono> m_;
 };

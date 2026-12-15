@@ -28,6 +28,7 @@
 
 package logos.mem.bt.zhist;
 
+use logos.lang.marker;            // PhantomData — handles borrow their snapshot
 use logos.lang.panic;
 use logos.lang.option;
 use logos.mem.collections.vec;
@@ -37,11 +38,13 @@ use logos.mem.bt.symseq;
 use logos.mem.bt.louds;
 use logos.mem.bt.btvec;
 
-pub struct ZHist<P: NodeProfile> {
-    pub tree: SymSeq<P>,
-    pub labels: Btvec<P>,
+pub struct ZHist<'s, P: NodeProfile> {
+    pub tree: SymSeq<'s, P>,
+    pub labels: Btvec<'s, P>,
     pub d: u32,
     pub n: u64,
+    /// The snapshot whose blocks `root` lies in (ADR 0066 R6 / D5).
+    _s: PhantomData<&'s u8>,
 }
 
 /// The bounds and the point estimate of a box's row count.
@@ -114,8 +117,8 @@ fn zh_quad(rows: &Vec<u64>, d: u64, r: u64, h: u64) -> u64 {
 /// Build from `rows`, `d` (1..4) columns per row, splitting a cell while it
 /// holds more than `t` rows. Nodes are made in BFS order, so the bits go to
 /// the sequence in one append.
-pub fn zhist_build<P: StoreProfile>(snap: &P::Store, leaf_bytes: u32, branch_bytes: u32,
-                                    d: u32, t: u64, rows: &Vec<u64>) -> ZHist<P> {
+pub fn zhist_build<'s, P: StoreProfile>(snap: &'s P::Store, leaf_bytes: u32, branch_bytes: u32,
+                                    d: u32, t: u64, rows: &Vec<u64>) -> ZHist<'s, P> {
     if d < 1u32 || d > 4u32 { panic("zhist: 1 to 4 columns"); }
     let dd: u64 = d as u64;
     let n: u64 = (rows.len() as u64) / dd;
@@ -123,7 +126,7 @@ pub fn zhist_build<P: StoreProfile>(snap: &P::Store, leaf_bytes: u32, branch_byt
     let ord: Vec<u64> = zh_sort(rows, dd, n);
     let mut tree: SymSeq<P> = louds_create::<P>(snap, leaf_bytes, branch_bytes);
     let mut labels: Btvec<P> = btvec_create::<P>(snap, leaf_bytes, branch_bytes);
-    if n == 0u64 { return ZHist { tree: tree, labels: labels, d: d, n: 0u64 }; }
+    if n == 0u64 { return ZHist { tree: tree, labels: labels, d: d, n: 0u64, _s: PhantomData }; }
     let mut qs: Vec<u64> = Vec::<u64>::new();
     let mut qe: Vec<u64> = Vec::<u64>::new();
     let mut qh: Vec<u64> = Vec::<u64>::new();
@@ -153,17 +156,17 @@ pub fn zhist_build<P: StoreProfile>(snap: &P::Store, leaf_bytes: u32, branch_byt
         i = i + 1usize;
     }
     symseq_append::<P>(snap, &mut tree, &bits);
-    return ZHist { tree: tree, labels: labels, d: d, n: n };
+    return ZHist { tree: tree, labels: labels, d: d, n: n, _s: PhantomData };
 }
 
 /// The statistic stored at these roots, as a container keeps it in two parts
 /// (ADR 0048 R11.2): the LOUDS bits and the labels; N is the root's count.
-pub fn zhist_at<P: StoreProfile>(snap: &P::Store, troot: *mut u8, tlevel: u32, lroot: *mut u8, llevel: u32,
-                                 leaf_bytes: u32, branch_bytes: u32, d: u32) -> ZHist<P> {
+pub unsafe fn zhist_at<'s, P: StoreProfile>(snap: &'s P::Store, troot: *mut u8, tlevel: u32, lroot: *mut u8, llevel: u32,
+                                 leaf_bytes: u32, branch_bytes: u32, d: u32) -> ZHist<'s, P> {
     let tree: SymSeq<P> = symseq_at::<P>(troot, tlevel, leaf_bytes, branch_bytes, 2u32);
     let labels: Btvec<P> = btvec_at::<P>(lroot, llevel, leaf_bytes, branch_bytes);
     let n: u64 = if btvec_size::<P>(&labels) == 0u64 { 0u64 } else { btvec_get::<P>(snap, &labels, 0u64) & ZH_CNT_MASK() };
-    return ZHist { tree: tree, labels: labels, d: d, n: n };
+    return ZHist { tree: tree, labels: labels, d: d, n: n, _s: PhantomData };
 }
 
 pub fn zhist_drop<P: StoreProfile>(snap: &P::Store, z: &ZHist<P>) {

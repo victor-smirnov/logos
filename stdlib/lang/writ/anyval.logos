@@ -24,6 +24,7 @@ package logos.lang.writ.anyval;
 
 use logos.lang.ptr;
 use logos.lang.clone;    // Copy
+use logos.lang.marker;   // PhantomData — WAnyMut<'a> carries its container's `&'a mut`
 use logos.lang.fabric;   // Primitive → blanket Datatype/Container (Buffer<WAny>)
 
 // WAny — the heterogeneous Writ slot, a niche-packed `#[zoned]` enum (F3).
@@ -35,6 +36,11 @@ use logos.lang.fabric;   // Primitive → blanket Datatype/Container (Buffer<WAn
 /// Heterogeneous Writ value slot: one 8-byte word holding either an inline tagged
 /// primitive (`Pod`) or a type-erased pointer to a tagged zone object (`Ref`).
 /// `null` = `Ref(0)`. Non-owning (`Copy`) — the Writ arena owns Ref pointees.
+///
+/// `#[borrow_carrying]`: a value holds the loan of the document it was read from,
+/// as one hidden region. `WAny<'w>` names that region (ADR 0065 W1b), so a
+/// signature can pass it on: `fn as_p<'w>(a: WAny<'w>) -> P<'w>`. A bare `WAny`
+/// leaves it unnamed (the borrow checker infers it from the body).
 #[borrow_carrying]
 #[zoned]
 pub enum WAny {
@@ -182,6 +188,8 @@ pub const W_TINYMAP: u64 = 98u64;   // bitmap-indexed tiny map (legacy TinyObjec
 pub const W_ROW:     u64 = 97u64;   // bitmap-indexed fixed-schema row (ADR 0027)
 /// Ref type code: fixed-precision signed decimal.
 pub const W_DECIMAL: u64 = 102u64;  // fixed-precision signed decimal
+/// Ref type code: ordered string-keyed map (`WOrdMap`; stored order is the value).
+pub const W_ORDMAP:  u64 = 103u64;  // ordered map (BSON / jsonb object)
 /// Ref type code: query-parameter capture slot (`?name` / `@`-literal).
 pub const W_PARAMETER:  u64 = 127u64;   // query-parameter capture slot (?name / @-literal)
 /// Ref type code: SDN datatype instantiation `@Type(params?)=init`.
@@ -342,17 +350,17 @@ impl WAny {
         return t == W_F32 || t == W_F64;          // boxed f32 / f64
     }
     /// Returns the integer value: inline Pod → sign-extended i56, boxed Ref → the
-    /// 64-bit pointee, null → 0 (ADR 0011 absent-key default).
+    /// 64-bit pointee, null or a non-integer → 0 (ADR 0011 absent-key default).
     pub fn as_i64(self: WAny) -> i64 {
         if self.is_pod() { return self.as_i56(); }
-        if self.is_null() { return 0i64; }   // null/absent WAny decodes to zero (ADR 0011 absent-key default)
+        if !self.is_int() { return 0i64; }   // null/absent, or another kind of object (ADR 0065 V2)
         return unsafe { *(self.resolve() as *const i64) };
     }
     /// Returns the unsigned value: inline Pod → `as_i56() as u64`, boxed Ref → the
-    /// 64-bit pointee, null → 0.
+    /// 64-bit pointee, null or a non-integer → 0.
     pub fn as_u64(self: WAny) -> u64 {
         if self.is_pod() { return self.as_i56() as u64; }
-        if self.is_null() { return 0u64; }
+        if !self.is_int() { return 0u64; }
         return unsafe { *(self.resolve() as *const u64) };
     }
     // Floats are ALWAYS boxed (W_F32/W_F64 Ref) — never an inline Pod. The guard is
@@ -413,37 +421,40 @@ impl WAny {
 /// Mutable dual of `WAny`: a fat handle pairing an at-rest element slot with its Writ
 /// zone, able to read a Pod, descend/grow a Ref, and replace the element in place.
 /// Produced by container `get_mut`; the parent's zone cascades into the child.
-pub struct WAnyMut {
+/// Borrows the container mutably for `'a` (Rust's `&'a mut` element of an `index_mut`).
+pub struct WAnyMut<'a> {
     /// At-rest element slot (never-move arena); `*slot` materialises, `*slot = v` lowers.
-    pub slot: *zoned mut WAny,   // the at-rest element slot (never-move arena)
+    pub(crate) slot: *zoned mut WAny,   // the at-rest element slot (never-move arena)
     /// The Writ zone (allocator) the slot lives in, erased to `*mut u8` (cast at use).
-    pub zone: *mut u8,           // its Writ zone (allocator), erased to *mut u8 (cast at use)
+    pub(crate) zone: *mut u8,           // its Writ zone (allocator), erased to *mut u8 (cast at use)
+    /// The container's `&'a mut` borrow the slot lives under.
+    pub(crate) _b: PhantomData<&'a mut WAny>,
 }
 
-impl WAnyMut {
+impl WAnyMut<'_> {
     /// Reads the element value (materialises the at-rest slot to an absolute `WAny`).
-    pub fn get(self: &WAnyMut) -> WAny { return unsafe { *self.slot }; }
+    pub fn get(&self) -> WAny { return unsafe { *self.slot }; }
     /// Replaces the element in place (lowers the new value into the slot).
-    pub fn set(self: &WAnyMut, v: WAny) { unsafe { *self.slot = v; } }
+    pub fn set(&self, v: WAny) { unsafe { *self.slot = v; } }
 
     // All predicates/reads delegate to the materialised value — so a Pod cursor
     // reads its inline value and a Ref cursor reports the pointee's tag.
     /// Returns the materialised element's unified type code (see `WAny::type_code`).
-    pub fn type_code(self: &WAnyMut) -> u64  { return self.get().type_code(); }
+    pub fn type_code(&self) -> u64  { return self.get().type_code(); }
     /// Returns `true` iff the element is an inline Pod.
-    pub fn is_pod(self: &WAnyMut)    -> bool { return self.get().is_pod(); }
+    pub fn is_pod(&self)    -> bool { return self.get().is_pod(); }
     /// Returns `true` iff the element is a non-null Ref.
-    pub fn is_ref(self: &WAnyMut)    -> bool { return self.get().is_ref(); }
+    pub fn is_ref(&self)    -> bool { return self.get().is_ref(); }
     /// Returns `true` iff the element is a `W_STRING` object.
-    pub fn is_string(self: &WAnyMut) -> bool { return self.type_code() == W_STRING; }
+    pub fn is_string(&self) -> bool { return self.type_code() == W_STRING; }
     /// Returns `true` iff the element is a `W_ARRAY` object.
-    pub fn is_array(self: &WAnyMut)  -> bool { return self.type_code() == W_ARRAY; }
+    pub fn is_array(&self)  -> bool { return self.type_code() == W_ARRAY; }
     /// Returns `true` iff the element is a `W_MAP` object.
-    pub fn is_map(self: &WAnyMut)    -> bool { return self.type_code() == W_MAP; }
+    pub fn is_map(&self)    -> bool { return self.type_code() == W_MAP; }
     /// Returns the element's inline Pod value, sign-extended from 56 bits.
-    pub fn as_i56(self: &WAnyMut)    -> i64  { return self.get().as_i56(); }
+    pub fn as_i56(&self)    -> i64  { return self.get().as_i56(); }
     /// Returns the materialised element value at this cursor.
-    pub fn as_any(self: &WAnyMut) -> WAny { return self.get(); }
+    pub fn as_any(&self) -> WAny { return self.get(); }
 }
 
 // ── at-rest ↔ value: COMPILER-OWNED, no bridge functions ───────────────────────

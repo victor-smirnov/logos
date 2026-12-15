@@ -81,7 +81,7 @@ impl Token {
     }
 }
 
-pub struct DtMemoCell { pub res: *const u8, pub endpos: i64, pub endline: i64 }
+pub struct DtMemoCell { pub(crate) res: *const u8, pub endpos: i64, pub endline: i64 }
 
 pub struct DtTokCell { pub tk: i32, pub tstart: i64, pub tlen: i64, pub tline: i64, pub endpos: i64, pub endline: i64 }
 impl Copy for DtTokCell {}

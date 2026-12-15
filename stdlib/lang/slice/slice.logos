@@ -15,6 +15,7 @@ use logos.lang.panic;
 use logos.lang.cmp;
 use logos.lang.marker;
 use logos.lang.clone;
+use logos.lang.default;              // Default for the iterators (Rust's are)
 
 // ── split_at ──────────────────────────────────────────────────────────────
 //
@@ -28,14 +29,25 @@ use logos.lang.clone;
 /// Raw `(ptr, len)` halves of a slice split, as produced by `slice_split_at`.
 pub struct SplitPair<T> {
     /// Pointer to the first element of the left half.
-    pub left_ptr:  *const T,
+    pub(crate) left_ptr:  *const T,
     /// Element count of the left half.
-    pub left_len:  usize,
+    pub(crate) left_len:  usize,
     /// Pointer to the first element of the right half.
-    pub right_ptr: *const T,
+    pub(crate) right_ptr: *const T,
     /// Element count of the right half.
-    pub right_len: usize,
+    pub(crate) right_len: usize,
 }
+impl<T> SplitPair<T> {
+    /// Reads `right_ptr` (the field is not writable outside its module).
+    pub fn right_ptr(&self) -> *const T { return self.right_ptr; }
+    /// Reads `left_len` (the field is not writable outside its module).
+    pub fn left_len(&self) -> usize { return self.left_len; }
+    /// Reads `left_ptr` (the field is not writable outside its module).
+    pub fn left_ptr(&self) -> *const T { return self.left_ptr; }
+    /// Reads `right_len` (the field is not writable outside its module).
+    pub fn right_len(&self) -> usize { return self.right_len; }
+}
+
 
 /// Splits `s` at `mid`, returning raw `(ptr, len)` pairs for both halves.
 /// `mid` is clamped to `s.len()` (no panic, unlike Rust). Rebuild typed `&[T]` halves
@@ -161,13 +173,13 @@ pub unsafe fn slice_from_raw_mut<'a, T>(ptr: *mut T, len: usize) -> &'a mut [T] 
 // `'a` is the slice's lifetime: chunks borrow the slice, not the iterator.
 pub struct Chunks<'a, T> {
     /// Base pointer of the underlying slice.
-    pub data: *const T,
+    pub(crate) data: *const T,
     /// Total element count of the underlying slice.
-    pub len:  usize,
+    pub(crate) len:  usize,
     /// Current element offset; advances by the yielded chunk's length.
-    pub pos:  usize,
+    pub(crate) pos:  usize,
     /// Chunk size in elements.
-    pub step: usize,
+    pub(crate) step: usize,
     /// Mentions the parameters no other field reaches (E0392; their variance).
     _t: PhantomData<&'a T>,
 }
@@ -189,6 +201,18 @@ pub fn slice_chunks<'a, T: 'a>(s: &'a [T], size: usize) -> Chunks<'a, T> {
 // Rust's `slice::Chunks` / `Windows` are shared borrows of the elements: Send and Sync at `T: Sync`.
 unsafe impl<'a, T: Sync> Send for Chunks<'a, T> {}
 unsafe impl<'a, T: Sync> Sync for Chunks<'a, T> {}
+impl<'a, T> Chunks<'a, T> {
+    /// The part of the slice not yet yielded (Debug shows it).
+    pub fn rest(&self) -> &'a [T] { return unsafe { slice_from_raw::<T>(self.data.add(self.pos), self.len - self.pos) }; }
+    /// The chunk size.
+    pub fn chunk_size(&self) -> usize { return self.step; }
+}
+impl<'a, T> Windows<'a, T> {
+    /// The part of the slice not yet passed (Debug shows it).
+    pub fn rest(&self) -> &'a [T] { return unsafe { slice_from_raw::<T>(self.data.add(self.pos), self.len - self.pos) }; }
+    /// The window size.
+    pub fn window_size(&self) -> usize { return self.size; }
+}
 impl<'a, T> Clone for Chunks<'a, T> {
     fn clone(&self) -> Chunks<'a, T> {
         return Chunks { data: self.data, len: self.len, pos: self.pos, step: self.step, _t: PhantomData {} };
@@ -220,13 +244,13 @@ impl<'a, T: 'a> Iterator for Chunks<'a, T> {
 // `'a` is the slice's lifetime: windows borrow the slice, not the iterator.
 pub struct Windows<'a, T> {
     /// Base pointer of the underlying slice.
-    pub data: *const T,
+    pub(crate) data: *const T,
     /// Total element count of the underlying slice.
-    pub len:  usize,
+    pub(crate) len:  usize,
     /// Current window start offset; advances by 1 per step.
-    pub pos:  usize,
+    pub(crate) pos:  usize,
     /// Window size in elements.
-    pub size: usize,
+    pub(crate) size: usize,
     /// Mentions the parameters no other field reaches (E0392; their variance).
     _t: PhantomData<&'a T>,
 }
@@ -385,6 +409,7 @@ impl<'a, T> SliceIterMut<'a, T> {
 
 impl<'a, T> Iterator for SliceIterMut<'a, T> {
     type Item = &'a mut T;
+    fn size_hint(&self) -> (usize, Option<usize>) { let n: usize = self.len(); return (n, Option::Some(n)); }
     fn next(self: &mut SliceIterMut<'a, T>) -> Option<&'a mut T> {
         if self.idx >= self.back_idx { return Option::None; }
         unsafe {
@@ -678,7 +703,7 @@ impl<T: Clone> SliceCloneMethods<T> for [T] {
             }
         }
     }
-    fn clone_from_slice(&mut self, src: &[T]) {
+    default fn clone_from_slice(&mut self, src: &[T]) {
         let n: usize = self.len();
         if n != src.len() { panic("slice::clone_from_slice: source and destination lengths differ"); }
         unsafe {
@@ -690,6 +715,15 @@ impl<T: Clone> SliceCloneMethods<T> for [T] {
                 i = i + 1;
             }
         }
+    }
+}
+
+// Rust's `CloneFromSpec`: a `Copy` element's clone is its bytes, so the slice is one copy (ADR 0061).
+impl<T: Copy> SliceCloneMethods<T> for [T] {
+    fn clone_from_slice(&mut self, src: &[T]) {
+        let n: usize = self.len();
+        if n != src.len() { panic("slice::clone_from_slice: source and destination lengths differ"); }
+        unsafe { logos.lang.mem::copy_bytes(self.as_ptr() as *mut u8, src.as_ptr() as *const u8, n * sizeof::<T>()); }
     }
 }
 
@@ -723,4 +757,9 @@ impl<'a, T, const N: usize> IntoIterator for &'a mut [T; N] {
     type Item = &'a mut T;
     type IntoIter = SliceIterMut<'a, T>;
     fn into_iter(self: &'a mut [T; N]) -> SliceIterMut<'a, T> { let s: &'a mut [T] = self; return s.iter_mut(); }
+}
+
+// ── Default: an empty iterator (Rust's std iterators are Default) ──────────────
+impl<'a, T> Default for SliceIterMut<'a, T> {
+    fn default() -> SliceIterMut<'a, T> { return SliceIterMut { data: logos.lang.ptr::null_mut::<T>(), idx: 0, back_idx: 0, _inv: PhantomData {} }; }
 }

@@ -39,7 +39,7 @@ fn fail(n: i64) -> i32 {
 }
 
 // ADR 0060 D4: a spec literal's document.
-fn sd(d: WritStatic) -> WAny { return wview2_from_ptr(d.ptr).root(); }
+fn sd(d: WritStatic) -> WAny { return unsafe { wview2_from_ptr(d.as_ptr()) }.root(); }
 
 fn mir_text(spec: WAny) -> String {
     let facts: Writ = container_facts("Pair", spec);

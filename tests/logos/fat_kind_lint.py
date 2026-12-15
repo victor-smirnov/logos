@@ -85,7 +85,31 @@ PINS = {
 # try_dst_unsize_coerce_ deleted; coerce_unsized_any_ reads every pre-D1 pointer form by fat_pointee_any_).
 # R4b step 3 (the enum payload's three unsize arms one unsize_payload_to_hint_): fat_kind 799 -> 798.
 # (an inherited default's Self is the header type for every unnamed target, not a kind list): fat_kind 798 -> 797.
-    "owning": 95, "fat_kind": 797, "fat_ctor": 83, "fat_bits": 152, "box_pred": 5, "str_split": 77, "dst_pred": 0, "per_class": 18,
+# (A2 relocation, squeue const_value_relocation_refused): fat_kind 797 -> 798, fat_bits 152 -> 153:
+# SemaChecker::frozen_ptr_words_ (sema.cpp), the `&[T]` / `&str` word of a frozen const value — its arm (a shared,
+# non-raw slice reference is relocated; `&str` by str_element_, an owning one refused by needs_drop). R5 folds it
+# into the reference arm (one pointer, the pointee's Len metadata).
+# fat_kind 798 -> 799 (a computed const's `&dyn Tr` relocates): frozen_ptr_words_'s `K::TraitObject` arm
+# (sema.cpp); its owning / mutable / raw question is the one handle query (handle_kind). R5 deletes it with the kinds.
+# fat_bits 153 -> 152 (mono subst_type of a slice keeps the rest of the type: c9fd0c901 rebuilds it from
+# the type, not by re-asking its raw / fat bits; b240101b5's reborrow asks is_fat_mutref once).
+# ADR 0055 R5a (Kind::DstRef retired: a custom-DST pointer is Ref/MutRef/Ptr of its struct):
+# owning 95 -> 77, fat_kind 799 -> 665, fat_ctor 83 -> 67, fat_bits 152 -> 111.
+# ADR 0055 R5b step 1 (`*const [T]` / `*mut [T]` / `*const str` are Ptr of `[T]` / `str`: no raw
+# Slice is made, its readers and the dead owning-slice ones deleted): owning 77 -> 75, fat_bits 111 -> 107.
+# ADR 0055 R5b step 2 (`&[T]` / `&mut [T]` are Ref / MutRef of `[T]`, Kind::Slice retired; `&str` and
+# the byte-element question asked by one is_str_ref / is_byte_elem): owning 75 -> 33, fat_kind 665 -> 478,
+# fat_ctor 67 -> 59, fat_bits 107 -> 68, str_split 77 -> 68.
+# ADR 0055 R5b step 3 (`str` is its own pointee Kind::Str, not `[Str]`; "a pointee whose metadata
+# is a length" asked by one is_len_pointee, the `str`-is-not-`[T]` guards deleted): fat_kind 478 -> 437,
+# fat_ctor 59 -> 43, str_split 68 -> 62.
+# ADR 0055 R5c step 1 (`*const dyn Tr` / `*mut dyn Tr` are Ptr of `dyn Tr`: RAW_FAT_BIT and raw_fat()
+# deleted, the raw TraitObject readers with them): fat_kind 437 -> 428, fat_ctor 43 -> 41, fat_bits 68 -> 10.
+# ADR 0055 R5c step 2 (`&dyn Tr` / `&mut dyn Tr` are Ref / MutRef of `dyn Tr`: Kind::TraitObject
+# retired, OwningKind's borrow readers and DYN_MUT_BORROW_BIT with it): owning 33 -> 7, fat_kind 428 -> 250,
+# fat_ctor 41 -> 28, fat_bits 10 -> 3, box_pred 5 -> 4, per_class 18 -> 13.
+# (ADR 0061 R1: obligation.cpp asks `!Sized` at a closed type by one unsized_type): fat_kind 250 -> 249.
+    "owning": 7, "fat_kind": 249, "fat_ctor": 28, "fat_bits": 3, "box_pred": 4, "str_split": 62, "dst_pred": 0, "per_class": 13,
 }
 BASES = ("src/compiler", "include/logos/compiler")
 EXTS = (".cpp", ".hpp", ".inc", ".h")

@@ -1,0 +1,9 @@
+// A tuple struct's pattern `W(x)` against a scrutinee of another type was admitted (the struct pattern
+// `S { a }` was refused): rustc E0308. Neighbours, all refused now: a scalar (`let W(x) = 4i64`), a
+// reference to another struct (`match &V(1) { W(x) => .. }`), the package path `logos.lang.cmp::Reverse(x)`.
+package tuple_struct_pattern_scrutinee_mismatch;
+struct W(i64);
+struct V(i64);
+fn main() {
+    let W(x) = V(3i64);
+}

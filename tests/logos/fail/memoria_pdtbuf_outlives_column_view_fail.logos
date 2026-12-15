@@ -1,0 +1,21 @@
+// ADR 0066 R4: `ColRef<'b>` borrows its NodeView and `as_buf()` answers `PdtBuf<'b>`. A buffer returned past the
+// node view (and so past its snapshot) read a freed block (valgrind: 4 invalid reads). Refused now.
+package memoria_pdtbuf_outlives_column_view_fail;
+use logos.mem.bt.memstore;
+use logos.mem.bt.blockptr;
+use logos.mem.bt.view;
+use logos.mem.pkd.pdtbuf;
+use logos.mem.sync;
+fn mk(snap: &MemorySnapshot) -> PdtBuf<'_> {
+    let b: MemBlockPtr = snap.alloc_block(4096u32, 2u32);
+    let mut nv: NodeView = node_view(b);
+    nv.fmt_slot(0u32, false, true);
+    nv.put_cell(0u32, 0u32, 7u64);
+    return nv.col(0u32).as_buf();
+}
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let snap: MemorySnapshot = store_fork(&mut st);
+    let b: PdtBuf = mk(&snap);
+    return b.size() as i32;
+}

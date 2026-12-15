@@ -1,0 +1,16 @@
+// Rust's iterator surface: `empty::<T>()`, `once`, `repeat_n`, `Iterator::fuse` / `cycle`, `Option::iter`. Was squeue iter_std_surface_missing_refused.
+// rustc 1.98.1 --edition 2021: prints `5 4 4`, exit 3.
+package iter_std_surface;
+use logos.std.fmt;
+use logos.lang.iter;
+use logos.mem.collections.vec;
+fn main() -> i32 {
+    let e = empty::<i64>();
+    let o = once(1i64);
+    let r = repeat_n(2i64, 2);
+    let s: i64 = e.chain(o).chain(r).fuse().sum();
+    let c: i64 = vec![1i64, 2].into_iter().cycle().take(3).sum();
+    let p: i64 = Option::Some(4i64).iter().sum();
+    println!("{} {} {}", s, c, p);
+    return 3;
+}

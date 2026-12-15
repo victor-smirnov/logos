@@ -430,7 +430,7 @@ Meta pointee_meta(TypeRef t, TailOf&& tail_of) {
     using K = LogosType::Kind;
     for (int depth = 0; t && depth < 32; ++depth, t = tail_of(t)) {
         const K k = t.kind();
-        if (k == K::UnsizedSlice) return Meta::Len;
+        if (k == K::UnsizedSlice || k == K::Str) return Meta::Len;
         if (k == K::UnsizedDyn) return Meta::VTable;
         if (k != K::Struct && k != K::ZonedStruct) return Meta::Thin;
     }
@@ -440,15 +440,16 @@ Meta pointee_meta(TypeRef t, TailOf&& tail_of) {
 // ADR 0052 D8: the word of a fat pointer that is never null by the handle's
 // form, as rustc's niche: the data half (0) of `&`/`&mut`/Box/Rc/Arc of `dyn`,
 // `[T]`, `str` or a custom DST; the vtable half (8) of a raw `*const/*mut dyn`
-// and of a raw pointer to a custom DST whose tail is `dyn` (`dyn_tail`: the
-// engine's registry answers it). -1: none (a raw slice or raw slice-tail DST
-// pointer may be null in both halves).
-inline int nonnull_fat_word(TypeRef t, bool dyn_tail) noexcept {
+// and of a raw pointer to a custom DST whose tail is `dyn`. `dst`: the metadata
+// of a pointer to a custom DST (ADR 0055 D1: `Ref`/`MutRef`/`Ptr` of the struct;
+// Thin for any other pointer, the engine's registry answers it). -1: none (a raw
+// slice or raw slice-tail DST pointer may be null in both halves).
+inline int nonnull_fat_word(TypeRef t, Meta dst) noexcept {
     using K = LogosType::Kind;
     const K k = t ? t.kind() : K::Void;
-    if (k != K::TraitObject && k != K::Slice && k != K::DstRef) return -1;
-    if (!t.raw_fat()) return 0;
-    return k == K::TraitObject || (k == K::DstRef && dyn_tail) ? 8 : -1;
+    if (dst != Meta::Thin && (k == K::Ref || k == K::MutRef)) return 0;
+    if (dst != Meta::Thin && k == K::Ptr) return dst == Meta::VTable ? 8 : -1;
+    return -1;
 }
 // A `#[non_null]` struct's first word is a pointer that is never null: thin (8), fat (16, `Rc<dyn Tr>`), and
 // followed by an allocator (`Box<[T], &A>`, 24; ADR 0056 D4: rustc's niche is the data pointer at any size).
@@ -459,18 +460,19 @@ constexpr bool nonnull_wrapper_size(uint64_t size) noexcept {
 // Build an `ArmDesc` for the payload types every engine can classify without
 // consulting a struct registry. `nonnull_wrapper` is the one question that
 // needs one (`#[non_null]` + `nonnull_wrapper_size` → Box/Rc/Arc/Weak); the
-// caller answers it, the law decides what it means; so is `dyn_tail` (a
-// `DstRef`'s tail is `dyn`, so its meta is a vtable).
+// caller answers it, the law decides what it means; so is `dst` (the metadata
+// of a pointer to a custom DST, nonnull_fat_word).
 inline ArmDesc arm_desc_of_kind(TypeRef t, uint64_t pointee_align,
-                                bool nonnull_wrapper, bool dyn_tail) noexcept {
+                                bool nonnull_wrapper, Meta dst) noexcept {
     using K = LogosType::Kind;
     const K k = t.kind();
     ArmDesc a;
-    if (int w = nonnull_fat_word(t, dyn_tail); w >= 0) {
+    if (int w = nonnull_fat_word(t, dst); w >= 0) {
         a.kind = ArmKind::NonNullWrapper;
         a.null_off = uint32_t(w);
         return a;
     }
+    if (dst != Meta::Thin) return a;   // a raw pointer to a slice-tail DST: no niche, not a thin RawPtr
     if (k == K::Ref || k == K::MutRef || k == K::FnPtr) {   // never null: `Option<fn()>` is 8 (Rust)
         a.kind = ArmKind::Ref;
         a.pointee_align = k == K::FnPtr ? 1 : pointee_align;
@@ -496,13 +498,13 @@ inline ArmDesc arm_desc_of_kind(TypeRef t, uint64_t pointee_align,
 //   e.members(t, std::vector<TypeRef>&, Shape&) -> bool   a struct's field types, substituted, and its
 //                                              `agg_shape` (false: no such struct)
 //   e.non_null(t) -> bool                      a `#[non_null]` struct
-//   e.dyn_tail(t) -> bool                      `t` names a struct whose tail is `dyn` (read for a raw DST pointer)
+//   e.dst_meta(t) -> Meta                      a pointer to a custom DST: its metadata (Thin otherwise)
 template <class E>
 int nonnull_word(TypeRef t, E& e, int depth = 0) {
     using K = LogosType::Kind;
     if (!t || depth > 32) return -1;
     const K k = t.kind();
-    if (int w = nonnull_fat_word(t, e.dyn_tail(t)); w >= 0) return w;
+    if (int w = nonnull_fat_word(t, e.dst_meta(t)); w >= 0) return w;
     if (k == K::Ref || k == K::MutRef || k == K::FnPtr) return 0;
     auto product = [&](auto&& elems) {
         Agg a;

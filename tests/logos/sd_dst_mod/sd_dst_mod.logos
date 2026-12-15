@@ -19,7 +19,7 @@ pub struct SdArr<T: Copy> {
 }
 
 impl<T: Copy> SelfDescribing for SdArr<T> {
-    fn dst_len(self: *const SdArr<T>) -> i64 {
+    unsafe fn dst_len(self: *const SdArr<T>) -> i64 {
         return unsafe { (*self).count as i64 };
     }
 }
@@ -59,17 +59,17 @@ pub unsafe fn sd_mod_probe() -> u64 {
 // runaway instantiation depth (SdArr<[[u8]]>, <[[[u8]]]>, …), module-mode only.
 
 #[self_describing]
-pub struct SdVle<T: Copy> { count: u32, pad: u32, tail: [T] }
+pub struct SdVle<T: Copy> { pub count: u32, pub pad: u32, tail: [T] }
 
 impl<T: Copy> SelfDescribing for SdVle<T> {
-    fn dst_len(self: *const SdVle<T>) -> i64 { return unsafe { (*self).count as i64 }; }
+    unsafe fn dst_len(self: *const SdVle<T>) -> i64 { return unsafe { (*self).count as i64 }; }
 }
 
 #[self_describing]
-pub struct SdVle<[E]> { hdr: u32, cnt: u32, buf: [u8] }
+pub struct SdVle<[E]> { pub hdr: u32, pub cnt: u32, buf: [u8] }
 
 impl<E> SelfDescribing for SdVle<[E]> {
-    fn dst_len(self: *const SdVle<[E]>) -> i64 { return unsafe { (*self).hdr as i64 }; }
+    unsafe fn dst_len(self: *const SdVle<[E]>) -> i64 { return unsafe { (*self).hdr as i64 }; }
 }
 
 impl<T: Copy> SdVle<T> {

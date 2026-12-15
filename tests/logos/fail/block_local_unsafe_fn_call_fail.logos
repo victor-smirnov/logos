@@ -1,0 +1,6 @@
+// A block-local `unsafe fn` called outside `unsafe` (rustc E0133), as a module one.
+package block_local_unsafe_fn_call_fail;
+fn main() -> i32 {
+    unsafe fn u() -> i32 { return 1; }
+    return u();
+}

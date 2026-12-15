@@ -31,7 +31,7 @@ use logos.lang.alloc;
 pub struct Hdr { n: i64, tail: [u8] }
 
 impl SelfDescribing for Hdr {
-    fn dst_len(self: *const Hdr) -> i64 { return unsafe { (*self).n }; }
+    unsafe fn dst_len(self: *const Hdr) -> i64 { return unsafe { (*self).n }; }
 }
 
 impl Hdr {

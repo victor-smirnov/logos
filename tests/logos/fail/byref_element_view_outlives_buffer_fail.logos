@@ -1,0 +1,14 @@
+// The `ByRef<DT>` path of fabric's `Container`: an element reads back as `&'s DT` borrowing the buffer
+// (it was a `*const DT` into the store, and `push` read a caller's `*const DT` from safe code). Returning it
+// past the buffer is refused. Companion of buffer_element_view_outlives_buffer_fail. rustc 1.98.1: E0515.
+package byref_element_view_outlives_buffer_fail;
+use logos.lang.fabric;
+#[datatype] pub struct Vec3 { pub x: i64, pub y: i64, pub z: i64 }
+impl PodRef for Vec3 {}
+fn mk<'x>() -> &'x Vec3 {
+    let mut b: Buffer<ByRef<Vec3>> = Buffer::<ByRef<Vec3>>::new();
+    let a: Vec3 = Vec3 { x: 1i64, y: 2i64, z: 3i64 };
+    b.push(&a);
+    return b.get(0u64);
+}
+fn main() -> i32 { return mk().x as i32; }

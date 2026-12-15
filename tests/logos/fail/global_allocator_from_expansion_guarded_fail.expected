@@ -1,0 +1,1 @@
+`#[global_allocator]` on a static produced by an expansion is not supported yet

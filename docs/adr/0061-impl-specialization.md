@@ -1,6 +1,6 @@
 # ADR 0061. Impl specialization: a more specific impl overrides `default` items
 
-Status: PROPOSED (main). Direction set by User: Rust compatibility is not a goal here («совместимость с Rust не является целью. Для нормальной поддержки специализации обобщенных типов мы можем изменить семантику языка»); impls first, specialization of type definitions later («да, сначала impl»).
+Status: ACCEPTED (User: «возьмись за нее»); R0 DONE; R1, R3 DONE (532f08c3f, 44ae45783); R2 DONE (b9ba3367a, 4e88665df); R4 DONE (3391c21f6, 67a343dac); R5 CLOSED by an amendment of D2 (below): the `fallback` rule is kept; R6 DONE. Proposed (main). Direction set by User: Rust compatibility is not a goal here («совместимость с Rust не является целью. Для нормальной поддержки специализации обобщенных типов мы можем изменить семантику языка»); impls first, specialization of type definitions later («да, сначала impl»).
 
 ## Problem
 
@@ -35,7 +35,7 @@ D2. **Specialization order and the relaxed overlap rule.** Impl B *specializes* 
 
 Two impls of one trait that overlap (today's test in `check_impl_overlap_`) are accepted iff one specializes the other; otherwise E0119 as now. The overlapping impls of one trait over any type form a CHAIN (RFC 1210): if A, B, C all apply to some type, they are totally ordered. Two overlapping impls neither of which specializes the other stay refused, with a note naming the intersection an impl would have to cover (U1).
 
-The `fallback` facts of `impl … for str` become ordinary specializing impls ordered by D2 (R5): the private rule is deleted.
+The `fallback` facts of `impl … for str` are NOT specialization and stay a rule of their own (amended, R5). `impl Tr for str` is two facts: Rust's, about the unsized `str`, and Logos's, about the `&str` value (Logos's bare `str` names it). The second answers only when no other impl does: it is the LEAST preferred answer, the opposite of D2. Ordered by D2 it would be the most specific (`&str` is an instance of `&T`) and would take `&str: Tr` from `impl<T: Tr + ?Sized> Tr for &T`, which is where rustc takes it: `impl_spec_str_ref_blanket` (rustc's output) changes in four of nine values when the rule is folded into D2. The `fallback` facts are skipped by the overlap check, so they never enter a chain.
 
 D3. **Selection is region-blind, so a specializing impl may not depend on regions.** Logos already treats type identity as region-blind (the RTTI uid, as `TypeId`; mono instances). Selection among overlapping impls is defined on region-erased types, and the language guarantees that this is the same answer the borrow checker reasoned with: a specializing impl B ≺ A is accepted only if B is *region-blind* relative to A:
 1. B's head names no lifetime other than distinct generic lifetime parameters (no `'static`, no lifetime written twice);
@@ -60,7 +60,7 @@ D6. **Out of scope.** Specialization of type definitions (different fields or la
 | R2 | D3 region-blind check, clauses 1–4, region-blind trait computed over the impl table. | fail: one fixture per clause (`&'static str`, `(T, T)`, `T: 'static`, bound on a region-dependent trait); pass: `T: Copy` specialization over `T: Clone` |
 | R3 | D5 selection: `obl::select` returns the chain minimum; item lookup walks up; mono emits the specialized body; vtables of `dyn Tr` take the specialized items. | run fixtures where right and wrong differ in output: direct call, generic call, `dyn` call, `default fn` calling an overridden sibling |
 | R4 | D4 `default type` opacity in generic code; normalization once no more specific impl can apply. | fail: a generic body that relies on a `default type`'s value; pass: the same at a concrete type |
-| R5 | Fold `fallback` (`impl … for str`) into D2; delete `ImplFact::fallback` and its selection rule. | the existing `str`/`[u8]` corpus unchanged; `fallback` grep empty |
+| R5 | ~~Fold `fallback` (`impl … for str`) into D2; delete `ImplFact::fallback` and its selection rule.~~ CLOSED by the D2 amendment: the rule orders the opposite way (the `&str` fact answers last), so folding it changes `&str` selection against rustc. | pass `impl_spec_str_ref_blanket` (rustc 1.98's output): `&str` through `impl<T: Tr + ?Sized> Tr for &T`, the `str` body only at `str` |
 | R6 | Spec: `traits-generics.md` (`trait.resolve.overlap-refused` rewritten, new `trait.spec.*` rules), DIVERGENCES entry, ADR record. | spec lints green |
 
 Each row is gated by tier; R1–R4 each carry an ADMIT twin for every refusal.

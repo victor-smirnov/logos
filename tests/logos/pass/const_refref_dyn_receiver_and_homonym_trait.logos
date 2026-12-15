@@ -1,0 +1,23 @@
+// A method called on a const of type `&&dyn Tr` (a literal const and one computed at compile time, A2):
+// the receiver is the const's value, a pointer to the {data, vtable} pair. dyn_storage_ptr loaded it once
+// more, as it does a local's slot (found by name), and read the data pointer as the pair: a segfault.
+// And a computed const's `&dyn Debug` over the program's own trait `Debug`: the rebuilt vtable names the
+// trait by its package, not the bare name, which resolved to the library's `Debug` (another vtable).
+// rustc 1.98.1 --edition 2021 (`const fn`): prints `52 10`, exit 62.
+package const_refref_dyn_receiver_and_homonym_trait;
+use logos.std.fmt;
+pub trait Tr { fn v(&self) -> i64; }
+impl Tr for i64 { fn v(&self) -> i64 { return *self + 1; } }
+pub trait Debug { fn w(&self) -> i64; }
+impl Debug for i64 { fn w(&self) -> i64 { return *self * 2; } }
+fn mk() -> &'static &'static dyn Tr { return &(&41i64 as &dyn Tr); }
+fn md() -> &'static dyn Debug { return &5i64; }
+const L: &&dyn Tr = &(&9i64 as &dyn Tr);
+const C: &&dyn Tr = mk();
+const H: &dyn Debug = md();
+fn main() -> i32 {
+    let a = L.v() + C.v();
+    let b = H.w();
+    println!("{} {}", a, b);
+    return (a + b) as i32;
+}

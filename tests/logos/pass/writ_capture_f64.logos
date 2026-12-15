@@ -8,7 +8,7 @@ use logos.lang.writ.static_view;
 use logos.lang.rc;
 
 fn main() -> i32 { unsafe {
-    let v0: WView2 = WView2 { base: 0 as *const u8 };
+    let v0: WView2 = unsafe { wview2_from_ptr(0 as *const u8) };
 
     // Capture an f64 into a map.
     let price: f64 = 3.14;

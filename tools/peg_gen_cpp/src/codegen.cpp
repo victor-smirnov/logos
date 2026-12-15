@@ -191,6 +191,7 @@ struct GrammarInfo {
     bool quiet = false;  // %meta quiet: "true"
     size_t arena_initial = 4096;   // %meta arena_initial: the parser document's first chunk (bytes)
     bool value_mode = false;       // %meta mode: "value" — typed C++ values, no Writ AST
+    bool dfa_lexer  = false;       // %meta lexer: "dfa" (or value mode): one DFA over every token
     std::string header_code;       // %header { … } (value mode)
     std::string state_type;        // %meta state: "T" (value mode): the ctor takes a T&, the actions see `state`
 
@@ -342,6 +343,7 @@ private:
         g.output        = read_str(meta.get(uint8_t(ast::OUTPUT)),    h);
         g.quiet         = read_str(meta.get(uint8_t(ast::QUIET)),     h) == "true";
         g.value_mode    = read_str(meta.get(uint8_t(ast::MODE)),      h) == "value";
+        g.dfa_lexer     = g.value_mode || read_str(meta.get(uint8_t(ast::LEXER)), h) == "dfa";
         g.state_type    = read_str(meta.get(uint8_t(ast::STATE)),     h);
         if (std::string ai = read_str(meta.get(uint8_t(ast::ARENA_INITIAL)), h); !ai.empty()) {
             // `4096`, `64K`, `64M`: bytes, KiB, MiB.
@@ -693,6 +695,32 @@ public:
         w.line("// ── Node type discriminants (the CODE field's value) ──────────────────────");
         for (const auto& n : g_.nodes) emit_decl("Code", n);
 
+        // Keys sharing a slot: which codes carry each (key_carriers), so a
+        // reader tells the key a node holds by its code.
+        {
+            auto car = key_carriers(g_);
+            std::vector<const NameDecl*> shared;
+            for (const auto& f : g_.fields) {
+                if (!f.group.empty() || car[f.name].empty()) continue;
+                for (const auto& o : g_.fields)
+                    if (&o != &f && o.group.empty() && o.code == f.code) { shared.push_back(&f); break; }
+            }
+            if (!shared.empty()) {
+                w.line();
+                w.line("// A slot two keys share: the node codes whose grammar actions write each.");
+                w.line("namespace carrier {");
+                w.indent();
+                for (const NameDecl* f : shared) {
+                    std::string cases;
+                    for (int32_t c : car[f->name]) cases += std::format("case {}: ", c);
+                    w.fmt("inline constexpr bool {}(int32_t code) noexcept {{ switch (code) {{ {}return true; default: return false; }} }}",
+                          f->name, cases);
+                }
+                w.dedent();
+                w.line("} // namespace carrier");
+            }
+        }
+
         // Grouped keys, in first-seen group order.
         std::vector<std::string> groups;
         for (const auto& f : g_.fields)
@@ -753,6 +781,64 @@ public:
             "peg_gen: %s: %%prec has no code generator (no operator node is built); "
             "write precedence as a cascade of fold rules (`$0`)\n", path.c_str());
         std::exit(1);
+    }
+
+    // %fields lets two keys share a slot (MAX_KEYS 52 are all taken), on the
+    // condition that they never meet on one node: which one a node holds is
+    // then told by its CODE. Here, per ungrouped key, the codes whose actions
+    // write it by name (`CODE: X, KEY: ..`). A spread map, a CODE-less map and a
+    // key written at run time are not seen.
+    static std::map<std::string, std::set<int32_t>> key_carriers(const GrammarInfo& g) {
+        std::map<std::string, int32_t> node_code;
+        for (const auto& n : g.nodes) node_code[n.name] = n.code;
+        std::map<std::string, std::set<int32_t>> out;
+        std::function<void(const Rule&, const std::vector<Item::Alt>&)> walk_alts;
+        std::function<void(const Rule&, const Item&)> walk_item = [&](const Rule& r, const Item& it) {
+            walk_alts(r, it.sub_alts);
+            for (const auto& sub : it.sub_items) walk_item(r, sub);
+        };
+        walk_alts = [&](const Rule& r, const std::vector<Item::Alt>& alts) {
+            for (const auto& a : alts) {
+                for (const auto& it : a.seq) walk_item(r, it);
+                if (!a.action) continue;
+                int32_t code = -1;
+                for (const auto& f : a.action->fields)
+                    if (f.name == "CODE" && f.expr.kind == int32_t(ast::STR_LIT))
+                        if (auto c = node_code.find(f.expr.value); c != node_code.end()) code = c->second;
+                if (code < 0) continue;
+                for (const auto& f : a.action->fields) {
+                    if (f.name == "CODE" || f.name.rfind("...", 0) == 0) continue;
+                    bool grouped = !r.group.empty() && std::any_of(g.fields.begin(), g.fields.end(),
+                        [&](const NameDecl& d) { return d.group == r.group && d.name == f.name; });
+                    if (!grouped) out[f.name].insert(code);
+                }
+            }
+        };
+        for (const auto& r : g.rules) walk_alts(r, r.alts);
+        return out;
+    }
+
+    // Two keys of one slot written on one node code: the node would hold one
+    // value under two meanings (NAME_VAR, an antiquote's name, once shared
+    // WHERE's slot, and a quoted fn's where clause read as an antiquote).
+    static void validate_shared_slots(const GrammarInfo& g, const std::string& path) {
+        auto car = key_carriers(g);
+        std::map<std::string, std::string> code_name;
+        for (const auto& n : g.nodes) code_name[std::to_string(n.code)] = n.name;
+        bool bad = false;
+        for (size_t i = 0; i < g.fields.size(); ++i)
+            for (size_t j = i + 1; j < g.fields.size(); ++j) {
+                const auto& a = g.fields[i]; const auto& b = g.fields[j];
+                if (!a.group.empty() || !b.group.empty() || a.code != b.code) continue;
+                for (int32_t c : car[a.name])
+                    if (car[b.name].count(c)) {
+                        std::fprintf(stderr, "peg_gen: %s: %s and %s share slot %d and meet on %s\n",
+                                     path.c_str(), a.name.c_str(), b.name.c_str(), a.code,
+                                     code_name[std::to_string(c)].c_str());
+                        bad = true;
+                    }
+            }
+        if (bad) std::exit(1);
     }
 
     // A %memo name that is no rule of the grammar memoizes nothing: refused.
@@ -1125,10 +1211,12 @@ private:
         return false;
     }
 
-    // Value mode's lexer: every token of the grammar in one DFA over byte classes
+    // The DFA lexer: every token of the grammar in one DFA over byte classes
     // (lexer_dfa.hpp). Regexes mean what they say; the longest match wins, a literal
-    // beats a regex at equal length. No token cache: re-scanning after a backtrack is
-    // cheaper than keeping one cell per input byte.
+    // beats a regex at equal length, then the earlier declaration. Value mode has no
+    // token cache (re-scanning after a backtrack is cheaper than keeping one cell per
+    // input byte): its lex_one IS the scan. The AST mode (`%meta lexer: "dfa"`) keeps
+    // its cache in lex_one and gets only lex_one_raw from here.
     void emit_dfa_lexer(CodeWriter& w) {
         std::vector<DfaToken> toks;
         int value = 2;   // Eof = 0, Invalid = 1
@@ -1143,7 +1231,10 @@ private:
         }
         Dfa dfa;
         std::string err;
-        if (!build_dfa(toks, dfa, err)) value_error("%tokens: " + err);
+        if (!build_dfa(toks, dfa, err)) {
+            if (g_.value_mode) value_error("%tokens: " + err);
+            refuse("%tokens (lexer: \"dfa\"): " + err);
+        }
         const size_t C = size_t(dfa.classes);
         auto table = [&](const char* type, const char* name, size_t n, auto at) {
             w.fmt("static constexpr {} {}[{}] = {{", type, name, n);
@@ -1164,8 +1255,10 @@ private:
         table("uint8_t", "kLexFlags", dfa.states(), [&](size_t i) { return int(dfa.stop[i]) | int(dfa.newline[i]) << 1; });
         w.line("} // namespace");
         w.line();
-        w.fmt("{0}::Token {0}::lex_one() {{ return lex_one_raw(); }}", parser_class_);
-        w.line();
+        if (g_.value_mode) {
+            w.fmt("{0}::Token {0}::lex_one() {{ return lex_one_raw(); }}", parser_class_);
+            w.line();
+        }
         w.fmt("{0}::Token {0}::lex_one_raw() {{", parser_class_);
         w.indent();
         w.line("const char* d = source_.data();");
@@ -2225,6 +2318,11 @@ private:
         w.line();
 
         // lex_one_raw — the actual scanner.
+        if (g_.dfa_lexer) {
+            if (is_template()) refuse("%meta lexer: \"dfa\" does not drive a template grammar's two-mode lexer");
+            emit_dfa_lexer(w);
+            return;
+        }
         w.fmt("{0}::Token {0}::lex_one_raw() {{", parser_class_);
         w.indent();
         if (is_template()) {
@@ -4218,9 +4316,18 @@ private:
         return -1;
     }
 
+    // A map with no CODE of its own AUGMENTS the one node it spreads
+    // (`annotation+ param_bare => { ...$2, ATTRS: $1 }`): that node's CODE is
+    // copied too, so the result is that node with the outer keys added.
+    static bool augments(const Action& action) {
+        return std::none_of(action.fields.begin(), action.fields.end(),
+                            [](const ActionField& f) { return f.name == "CODE"; });
+    }
+
     int check_spreads(const Action& action, const std::vector<Item>& seq) {
-        // By KEY CODE, not name: %fields shares slots (NAME_VAR reuses WHERE's
-        // 38), and two names on one code would overwrite each other.
+        const bool aug = augments(action);
+        // By KEY CODE, not name: %fields shares slots (NAME_VAR reuses INCLUSIVE's
+        // 26), and two names on one code would overwrite each other.
         std::map<int32_t, std::string> taken;
         for (const auto& f : action.fields)
             if (!is_spread(f)) taken[field_code(cur_rule_group_, f.name)] = f.name;
@@ -4242,7 +4349,7 @@ private:
                 if (!a.action)
                     schema_error(std::format("rule '{}': `{}` spreads '{}', whose alternative has no map action", cur_rule_name_, f.name, r->name));
                 for (const auto& sf : a.action->fields) {
-                    if (is_spread(sf) || sf.name == "CODE")
+                    if (is_spread(sf) || (sf.name == "CODE" && !aug))
                         schema_error(std::format("rule '{}': `{}` spreads '{}', which sets `{}`", cur_rule_name_, f.name, r->name, sf.name));
                     keys[field_code(r->group, sf.name)] = sf.name;
                 }
@@ -4302,7 +4409,9 @@ private:
                 w.fmt("if ({}.is_pointer()) {{", cap);
                 w.fmt("    const auto* sp_ = reinterpret_cast<const logos::writ::TinyObjectMap*>({}.resolve());", cap);
                 w.fmt("    for (uint8_t k_ = 0; k_ < logos::writ::TinyObjectMap::MAX_KEYS; ++k_) {{");
-                std::string skip = std::format("k_ == {}::CODE.code || k_ == {}::SRC_LINE.code", ast_ns_, ast_ns_);
+                std::string skip = augments(action)
+                    ? std::format("k_ == {}::SRC_LINE.code", ast_ns_)
+                    : std::format("k_ == {}::CODE.code || k_ == {}::SRC_LINE.code", ast_ns_, ast_ns_);
                 for (const char* auto_f : {"SRC_SPAN", "RAW_LINE", "RAW_OFF"})
                     if (std::any_of(g_.fields.begin(), g_.fields.end(),
                                     [&](const auto& f) { return f.group.empty() && f.name == auto_f; }))
@@ -4688,9 +4797,10 @@ void codegen(const std::vector<ResolvedModule>& modules, const CodegenOptions& o
         // Validate BEFORE emitting: report every structural mistake at once.
         // (Emission is atomic anyway — see CodeGen::AtomicFile — so a later
         // bail cannot leave a truncated artifact behind.)
-        if (!g.value_mode) CodeGen::validate_skips(g, mod.path);   // value mode compiles every pattern
+        if (!g.dfa_lexer) CodeGen::validate_skips(g, mod.path);   // the DFA lexer (value mode, `lexer: "dfa"`) compiles every pattern
         CodeGen::validate_prec(g, mod.path);
         CodeGen::validate_memo(g, mod.path);
+        CodeGen::validate_shared_slots(g, mod.path);
         if (g.schema_mode()) CodeGen::validate_schema(g, mod.path);
 
         std::println("peg_gen: generating {}.hpp / .cpp  ({})",

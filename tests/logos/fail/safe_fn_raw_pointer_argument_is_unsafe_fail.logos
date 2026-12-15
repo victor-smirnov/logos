@@ -1,0 +1,7 @@
+// `String::push_bytes(&mut self, s: *const u8, n: usize)` reads through a pointer it cannot validate; called with
+// `16 as *const u8` from safe code it read address 16 (SIGSEGV). Every stdlib `pub fn` whose soundness rests on a
+// raw-pointer argument is now an `unsafe fn` (241 of them), as Rust's are, and the call needs an `unsafe`
+// block. Closed squeue row safe_fn_derefs_raw_pointer_argument_admits (tier 1). rustc 1.98.1: E0133.
+package safe_fn_raw_pointer_argument_is_unsafe_fail;
+use logos.mem.string;
+fn main() -> i32 { let mut s: String = String::new(); s.push_bytes(16 as *const u8, 8usize); return s.len() as i32; }

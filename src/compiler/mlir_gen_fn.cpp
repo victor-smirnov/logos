@@ -58,7 +58,7 @@ std::optional<std::pair<mlir::Value, mlir::Value>> MLIRGenImpl::size_align_of_va
             builder_.create<mlir::arith::SubIOp>(loc_, c(0), a));
     };
     const K k = !t ? K::UnsizedDyn : depth < 32 ? t.kind() : K::Void;
-    if (k == K::TraitObject || k == K::UnsizedDyn) {
+    if (k == K::UnsizedDyn) {
         auto vt = builder_.create<mlir::LLVM::IntToPtrOp>(loc_, ptr_type(), meta);
         auto slot = [&](int32_t s) -> mlir::Value {
             llvm::SmallVector<mlir::LLVM::GEPArg> si{s};
@@ -67,8 +67,8 @@ std::optional<std::pair<mlir::Value, mlir::Value>> MLIRGenImpl::size_align_of_va
         };
         return std::pair{slot(1), slot(2)};
     }
-    if (k == K::Slice || k == K::UnsizedSlice) {
-        Layout el = t.elem() ? layout_of(TypeRef(t.elem())) : Layout{1, 1};
+    if (is_len_pointee(t)) {
+        Layout el = seq_elem_of(t) ? layout_of(seq_elem_of(t)) : Layout{1, 1};
         return std::pair<mlir::Value, mlir::Value>{builder_.create<mlir::arith::MulIOp>(loc_, meta, c(int64_t(el.size))),
                                                    c(int64_t(el.align))};
     }
@@ -396,7 +396,7 @@ mlir::FunctionType MLIRGenImpl::make_fn_type(lir_view::FunctionView fn) {
 //
 // Soundness gates (see project_rustc_parity_type_attrs / the audit roadmap):
 //   • Kind ∈ {Ref, MutRef} AND ref_repr_of == ThinPtr. This self-excludes raw
-//     *T / fn-ptr (wrong Kind) and every FAT repr (FatSlice/FatDyn/
+//     *T / fn-ptr (wrong Kind) and every FAT repr (FatCustomDst/FatDyn/
 //     FatZoneMut) whose ptr arg points at a 16B {data,meta} pair, not the
 //     pointee — so dereferenceable/align/noalias would be wrong there.
 //   • extern fns skipped: C-ABI boundary, we don't own the callee's aliasing.
@@ -708,7 +708,7 @@ void MLIRGenImpl::bind_param(const std::string& pname, TypeRef ptype, mlir::Valu
                              uint32_t slot) {
     scope_[pname] = arg;
     shadow_register_slot(slot, pname);
-    // Pointer-family params (`*mut`/`*const`/`&`/`&mut`): their SSA arg IS a
+    // Pointer-family params (`*mut`/`*const`/`&`/`&mut`/`fn`): their SSA arg IS a
     // pointer VALUE, so `&p` is the address of the param's own slot — record
     // them so EAddrOf spills (scalars are caught there by an SSA-type check;
     // aggregate by-value params arrive AS a pointer = the object address and
@@ -716,10 +716,13 @@ void MLIRGenImpl::bind_param(const std::string& pname, TypeRef ptype, mlir::Valu
     // by logos kind only (no MLIR-arg query — safe for zero-size/`!` params
     // that are elided from the signature). Ref/MutRef additionally rebind
     // for `&&mut T` write-through.
-    if (ptype) {
+    // A FAT pointer (`&[T]`, `&str`, a custom-DST pointer) arrives as the address of its
+    // {data, meta} pair, an aggregate: `&p` is that address, as a by-value struct's.
+    if (ptype && !fat_dst_(ptype)) {
         auto pk = ptype.kind();
+        // A fn pointer's arg is the code address: `&f` is its slot's, never the code's.
         if (pk == LogosType::Kind::Ptr || pk == LogosType::Kind::Ref ||
-            pk == LogosType::Kind::MutRef)
+            pk == LogosType::Kind::MutRef || pk == LogosType::Kind::FnPtr)
             ptr_family_param_.insert(pname);
         if (pk == LogosType::Kind::Ref || pk == LogosType::Kind::MutRef)
             ref_param_names_.insert(pname);
@@ -733,7 +736,7 @@ void MLIRGenImpl::bind_param(const std::string& pname, TypeRef ptype, mlir::Valu
     };
     if (ptype) {
         TypeRef pv{ptype};
-        if (is_ptr_kind(pv.kind()) && pv.pointee()) {
+        if (is_ptr_kind(pv.kind()) && pv.pointee() && !slice_pointee_of(pv)) {
             // For ptr-to-struct, the subscript stride must be
             // sizeof(struct), not sizeof(ptr) — `logos_to_mlir(Struct)`
             // collapses to ptr_type, so look up the struct's full LLVM
@@ -757,14 +760,14 @@ void MLIRGenImpl::bind_param(const std::string& pname, TypeRef ptype, mlir::Valu
             }
             if (!et) et = logos_to_mlir(pe);
             if (et) var_subscript_[pname] = et;
-        } else if (pv.kind() == LogosType::Kind::Slice && pv.elem()) {
-            // G162-2: a `&[T]` / `&mut [T]` slice param arrives as a
+        } else if (TypeRef pse = slice_pointee_of(pv) ? seq_elem_of(pv) : TypeRef{}) {
+            // G162-2: a `&[T]` / `&mut [T]` / `*const [T]` slice param arrives as a
             // pointer to the fat `{ptr, len}` descriptor. Indexed
             // read/write must deref field 0 to the data pointer first
             // (gen_index_write / EIndexRead consult var_slice_), then
             // stride by the element's SLOT type (a struct, tuple or enum
             // inline; a fat `&str`/`&[T]`/`&dyn` element its 16-byte pair).
-            if (auto et = place_slot_type(pv.elem())) var_slice_[pname] = et;
+            if (auto et = place_slot_type(pse)) var_slice_[pname] = et;
         } else if (pv.kind() == LogosType::Kind::Array && pv.elem()) {
             // Array params arrive as `ptr` (per make_fn_type). Without an
             // explicit subscript entry, gen_index_read's
@@ -802,13 +805,12 @@ void MLIRGenImpl::bind_param(const std::string& pname, TypeRef ptype, mlir::Valu
     if (ptype) {
         TypeRef pv{ptype};
         TypeRef trait_t;
-        if (pv.kind() == LogosType::Kind::TraitObject)
-            trait_t = pv;
+        if (TypeRef o = dyn_pointee_of(pv))
+            trait_t = o;
         else if ((pv.kind() == LogosType::Kind::Ref ||
                   pv.kind() == LogosType::Kind::MutRef ||
-                  pv.kind() == LogosType::Kind::Ptr) && pv.pointee() &&
-                 TypeRef(pv.pointee()).kind() == LogosType::Kind::TraitObject)
-            trait_t = pv.pointee();
+                  pv.kind() == LogosType::Kind::Ptr) && pv.pointee() && dyn_pointee_of(pv.pointee()))
+            trait_t = dyn_pointee_of(pv.pointee());
         if (trait_t) {
             var_dyn_trait_[pname] = std::string(TypeRef(trait_t).trait_name());
             // A `*const/*mut dyn Trait` PARAM holds the raw trait-object fat
@@ -826,7 +828,7 @@ void MLIRGenImpl::bind_param(const std::string& pname, TypeRef ptype, mlir::Valu
         if (pv.kind() == LogosType::Kind::Struct ||
             pv.kind() == LogosType::Kind::ZonedStruct)
             sname = mlir_struct_key(ptype);
-        else if (is_ptr_kind(pv.kind()) && pv.pointee() &&
+        else if (is_ptr_kind(pv.kind()) && pv.pointee() && !fat_dst_(pv) &&
                  (pv.pointee().kind() == LogosType::Kind::Struct ||
                   pv.pointee().kind() == LogosType::Kind::ZonedStruct))
             sname = mlir_struct_key(pv.pointee());

@@ -1,0 +1,246 @@
+// Logos Writ stdlib — writ.ordmap
+//
+// WOrdMap — string keys → WAny values whose STORED ORDER is the meaning (a BSON
+// document's field order; a PostgreSQL jsonb object's canonical order). The Logos
+// side of the C++ OrderedMap (include/logos/writ/ordered_map.hpp), byte-identical:
+//
+//     { count : i64, cap : i64, data : self-relative *mut WMapEntry, flags : u64 }   (32 bytes)
+//
+// Entries [0, count) in stored order, no holes; each a WMapEntry {key, val} with an
+// interned WString key. Tag W_ORDMAP (103).
+//
+// SORTED_PG (flags bit 0): keys strictly increasing by (byte length, then bytes) —
+// jsonb's order. Lookup is a binary search then, a linear scan otherwise. The flag
+// survives set and remove (a new key goes to its sorted position).
+//
+// Laws: iteration order is stored order; set of an existing key replaces the value
+// in place; remove keeps the others' order; an absent key is not a present null
+// (contains / find).
+
+package logos.lang.writ.ordmap;
+
+use logos.lang.writ.container;   // Writ, alloc_tagged, writ_alloc_n, make_int
+use logos.lang.writ.allocator;   // WritZone, allocator_alloc
+use logos.lang.writ.anyval;      // WAny, W_ORDMAP
+use logos.lang.writ.wstring;     // WString, wstring_in_alloc
+use logos.lang.writ.wmap;        // WMapEntry
+use logos.lang.str;              // str_eq, str_cmp
+use logos.lang.ptr;              // byte_add
+use logos.lang.panic;            // panic — as_ordmap over another kind
+
+/// The `flags` bit: keys in jsonb's order (byte length, then bytes).
+pub const ORDMAP_SORTED_PG: u64 = 1u64;
+
+/// Implements the ordered string-keyed map: stored order is the value.
+/// A fat `&mut` carries the zone (growth and key interning).
+#[zone_mut]
+#[pinned]
+#[zoned]
+pub struct WOrdMap {
+    /// Number of entries.
+    pub(crate) count: i64,
+    /// Number of entry slots allocated.
+    pub(crate) cap:   i64,
+    /// Entry buffer; stored self-relative (`#[zoned]`), absolute on read.
+    pub(crate) data:  *mut WMapEntry,
+    /// `ORDMAP_SORTED_PG` or 0.
+    pub(crate) flags: u64,
+}
+
+unsafe fn od_key(ep: *mut WMapEntry) -> *zoned mut WAny { return ep as *zoned mut WAny; }
+unsafe fn od_val(ep: *mut WMapEntry) -> *zoned mut WAny { return (ep as *mut u8).byte_add(8) as *zoned mut WAny; }
+unsafe fn od_ent(m: *const WOrdMap, i: i64) -> *mut WMapEntry { return (m.data as *mut WMapEntry).add(i as usize); }
+unsafe fn od_key_str<'a>(m: *const WOrdMap, i: i64) -> &'a str {
+    let k: WAny = *(od_key(od_ent(m, i)));
+    return (&*(k.resolve() as *const WString)).as_str();
+}
+
+/// jsonb's key order: the shorter key first, then bytewise.
+pub fn pg_less(a: &str, b: &str) -> bool {
+    if a.len() != b.len() { return a.len() < b.len(); }
+    return str_cmp(a, b) < 0i32;
+}
+
+unsafe fn od_new(h: *mut Writ, cap: i64, flags: u64) -> *mut WOrdMap {
+    let hdr: *mut WOrdMap = alloc_tagged(h.allocator.get(), sizeof::<WOrdMap>() as i64, W_ORDMAP) as *mut WOrdMap;
+    let c: i64 = if cap < 1i64 { 1i64 } else { cap };
+    let buf: *mut WMapEntry = writ_alloc_n::<WMapEntry>(h, c);
+    let total: usize = (c as usize) * sizeof::<WMapEntry>();
+    let mut i: usize = 0;
+    while i < total { *((buf as *mut u8).byte_add(i)) = 0u8; i = i + 1; }
+    hdr.count = 0i64;
+    hdr.cap   = c;
+    hdr.data  = buf;
+    hdr.flags = flags & ORDMAP_SORTED_PG;
+    return hdr;
+}
+
+// Doubles the buffer, re-anchoring every entry (each slot write lowers afresh).
+unsafe fn od_grow(m: *mut WOrdMap, alloc: *mut WritZone) {
+    let ncap: i64 = m.cap * 2i64;
+    let nbuf: *mut WMapEntry =
+        allocator_alloc(alloc, ncap * (sizeof::<WMapEntry>() as i64), align_of::<WMapEntry>() as i64) as *mut WMapEntry;
+    let total: usize = (ncap as usize) * sizeof::<WMapEntry>();
+    let mut b: usize = 0;
+    while b < total { *((nbuf as *mut u8).byte_add(b)) = 0u8; b = b + 1; }
+    let mut i: i64 = 0i64;
+    while i < m.count {
+        let o: *mut WMapEntry = od_ent(m as *const WOrdMap, i);
+        let n: *mut WMapEntry = nbuf.add(i as usize);
+        *(od_key(n)) = *(od_key(o));
+        *(od_val(n)) = *(od_val(o));
+        i = i + 1i64;
+    }
+    m.data = nbuf;
+    m.cap  = ncap;
+}
+
+// The position of `key`, or `count` when absent.
+unsafe fn od_find(m: *const WOrdMap, key: &str) -> i64 {
+    let n: i64 = m.count;
+    if (m.flags & ORDMAP_SORTED_PG) != 0u64 {
+        let mut lo: i64 = 0i64;
+        let mut hi: i64 = n;
+        while lo < hi {
+            let mid: i64 = lo + (hi - lo) / 2i64;
+            let k: &str = od_key_str(m, mid);
+            if str_eq(k, key) { return mid; }
+            if pg_less(k, key) { lo = mid + 1i64; } else { hi = mid; }
+        }
+        return n;
+    }
+    let mut i: i64 = 0i64;
+    while i < n { if str_eq(od_key_str(m, i), key) { return i; } i = i + 1i64; }
+    return n;
+}
+
+// Insert or update: an existing key is replaced in place; a new key is appended, or
+// inserted at its sorted position under SORTED_PG.
+unsafe fn od_set(m: *mut WOrdMap, alloc: *mut WritZone, key: &str, val: WAny) {
+    let mut pos: i64 = m.count;
+    if (m.flags & ORDMAP_SORTED_PG) != 0u64 {
+        let mut lo: i64 = 0i64;
+        let mut hi: i64 = m.count;
+        while lo < hi {
+            let mid: i64 = lo + (hi - lo) / 2i64;
+            let k: &str = od_key_str(m as *const WOrdMap, mid);
+            if str_eq(k, key) { *(od_val(od_ent(m as *const WOrdMap, mid))) = val; return; }
+            if pg_less(k, key) { lo = mid + 1i64; } else { hi = mid; }
+        }
+        pos = lo;
+    } else {
+        let i: i64 = od_find(m as *const WOrdMap, key);
+        if i < m.count { *(od_val(od_ent(m as *const WOrdMap, i))) = val; return; }
+    }
+    if m.count == m.cap { od_grow(m, alloc); }
+    let ks: *mut WString = wstring_in_alloc(alloc, key);
+    let mut j: i64 = m.count;
+    while j > pos {
+        let d: *mut WMapEntry = od_ent(m as *const WOrdMap, j);
+        let s: *mut WMapEntry = od_ent(m as *const WOrdMap, j - 1i64);
+        *(od_key(d)) = *(od_key(s));
+        *(od_val(d)) = *(od_val(s));
+        j = j - 1i64;
+    }
+    let e: *mut WMapEntry = od_ent(m as *const WOrdMap, pos);
+    *(od_key(e)) = WAny::ref_to(ks as *const u8);
+    *(od_val(e)) = val;
+    m.count = m.count + 1i64;
+}
+
+unsafe fn od_remove(m: *mut WOrdMap, key: &str) -> bool {
+    let pos: i64 = od_find(m as *const WOrdMap, key);
+    if pos >= m.count { return false; }
+    let mut j: i64 = pos;
+    while j + 1i64 < m.count {
+        let d: *mut WMapEntry = od_ent(m as *const WOrdMap, j);
+        let s: *mut WMapEntry = od_ent(m as *const WOrdMap, j + 1i64);
+        *(od_key(d)) = *(od_key(s));
+        *(od_val(d)) = *(od_val(s));
+        j = j + 1i64;
+    }
+    let last: *mut WMapEntry = od_ent(m as *const WOrdMap, m.count - 1i64);
+    *(last as *mut i64) = 0i64;
+    *((last as *mut u8).byte_add(8) as *mut i64) = 0i64;
+    m.count = m.count - 1i64;
+    return true;
+}
+
+impl Writ {
+    /// Creates an empty ordered map with room for `cap` entries; `sorted_pg` keeps the
+    /// keys in jsonb's order (each new key at its place).
+    pub fn ordmap<'a>(self: &'a Writ, cap: i64, sorted_pg: bool) -> &'a mut WOrdMap {
+        unsafe {
+            let fl: u64 = if sorted_pg { ORDMAP_SORTED_PG } else { 0u64 };
+            return zone_mut_ref::<WOrdMap>(od_new(self as *const Writ as *mut Writ, cap, fl), self.allocator.get() as *mut u8);
+        }
+    }
+}
+
+impl WOrdMap {
+    /// Inserts or updates `key → val`: an existing key keeps its position; a new key is
+    /// appended, or goes to its sorted position under SORTED_PG.
+    pub fn set(self: &mut WOrdMap, key: &str, val: WAny) {
+        unsafe { let z: *mut WritZone = zone_of(self) as *mut WritZone; od_set(self as *mut WOrdMap, z, key, val); }
+    }
+    /// Inserts or updates `key` with an integer value (inline i56 Pod, boxed when wider).
+    pub fn set(self: &mut WOrdMap, key: &str, v: i64) { unsafe { let z: *mut WritZone = zone_of(self) as *mut WritZone; self.set(key, make_int(z, v)); } }
+    /// Inserts or updates `key` with a `str` value, interned into this map's arena.
+    pub fn set(self: &mut WOrdMap, key: &str, v: &str) {
+        unsafe {
+            let z: *mut WritZone = zone_of(self) as *mut WritZone;
+            let hs: *mut WString = wstring_in_alloc(z, v);
+            self.set(key, WAny::ref_to(hs as *const u8));
+        }
+    }
+    /// Sets SORTED_PG when the stored keys are already in jsonb's order; `false` (and no
+    /// flag) otherwise. The order itself is never changed.
+    pub fn adopt_sorted_pg(self: &mut WOrdMap) -> bool {
+        let mut i: i64 = 1i64;
+        while i < self.count {
+            if !pg_less(self.key_str(i - 1i64), self.key_str(i)) { return false; }
+            i = i + 1i64;
+        }
+        self.flags = self.flags | ORDMAP_SORTED_PG;
+        return true;
+    }
+    /// Removes `key`, keeping the others' order; `true` when it was present.
+    pub fn remove(self: &mut WOrdMap, key: &str) -> bool { return unsafe { od_remove(self as *mut WOrdMap, key) }; }
+    /// The entry position of `key`, or `len()` when absent.
+    pub fn find(self: &WOrdMap, key: &str) -> i64 { return unsafe { od_find(self as *const WOrdMap, key) }; }
+    /// Returns `true` if `key` is present (a present null included).
+    pub fn contains(self: &WOrdMap, key: &str) -> bool { return self.find(key) < self.count; }
+    /// Returns the value at `key`, or a null `WAny` when absent (ask `contains`).
+    pub fn get(self: &WOrdMap, key: &str) -> WAny {
+        let i: i64 = self.find(key);
+        if i >= self.count { return WAny::null(); }
+        return unsafe { *(od_val(od_ent(self as *const WOrdMap, i))) };
+    }
+    /// Returns the number of entries.
+    pub fn len(self: &WOrdMap) -> i64 { return self.count; }
+    /// Returns `true` when the keys are kept in jsonb's order.
+    pub fn sorted_pg(self: &WOrdMap) -> bool { return (self.flags & ORDMAP_SORTED_PG) != 0u64; }
+    /// Returns the raw flags word.
+    pub fn flags(self: &WOrdMap) -> u64 { return self.flags; }
+    /// Returns the entry capacity.
+    pub fn cap(self: &WOrdMap) -> i64 { return self.cap; }
+    /// Returns the key at position `i` (a Ref to the interned `WString`), `0 <= i < len()`.
+    pub fn key_at(self: &WOrdMap, i: i64) -> WAny { return unsafe { *(od_key(od_ent(self as *const WOrdMap, i))) }; }
+    /// Returns the key text at position `i`.
+    pub fn key_str<'a>(self: &'a WOrdMap, i: i64) -> &'a str { return unsafe { od_key_str(self as *const WOrdMap, i) }; }
+    /// Returns the value at position `i`, `0 <= i < len()`.
+    pub fn val_at(self: &WOrdMap, i: i64) -> WAny { return unsafe { *(od_val(od_ent(self as *const WOrdMap, i))) }; }
+}
+
+impl WAny {
+    /// Wraps an ordered map as a `WAny` (a Ref to its header).
+    pub fn from(m: &WOrdMap) -> WAny { return unsafe { WAny::ref_to(m as *const WOrdMap as *const u8) }; }
+    /// Returns `true` iff a Ref to a `W_ORDMAP` object.
+    pub fn is_ordmap(self: WAny) -> bool { return self.is_ref() && unsafe { w_type_code(self.resolve()) } == W_ORDMAP; }
+    /// Resolves to the ordered map, borrowed for the handle's region.
+    /// PANICS unless `is_ordmap()`.
+    pub fn as_ordmap<'a>(self: WAny<'a>) -> &'a WOrdMap {
+        if !self.is_ordmap() { panic("WAny::as_ordmap: the WAny is not a Ref to a W_ORDMAP object — check is_ordmap() first"); }
+        return unsafe { &*(self.resolve() as *const WOrdMap) };
+    }
+}

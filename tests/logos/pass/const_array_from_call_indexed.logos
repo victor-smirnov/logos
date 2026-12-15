@@ -1,0 +1,18 @@
+// A const array whose initializer is a call, indexed by a constant and a runtime index: the read's
+// value is the array itself (a call in the metacall program, the frozen value's rebuild after), not
+// an array literal's address — it is spilled to be indexed, as any array rvalue is. It failed MLIR
+// verification (a GEP over an array value).
+// rustc 1.98.1 --edition 2021 (`const fn`): prints 34, exit 34.
+package const_array_from_call_indexed;
+use logos.std.fmt;
+fn sq(x: i64) -> i64 { return x * x; }
+fn mk() -> [i64; 3] { return [4, 9, 16]; }
+fn mkf() -> [fn(i64) -> i64; 2] { return [sq, sq]; }
+const K: [i64; 3] = mk();
+const F: [fn(i64) -> i64; 2] = mkf();
+fn main() -> i32 {
+    let i = 2usize;
+    let n = K[1] + K[i] + F[1](3);
+    println!("{}", n);
+    return n as i32;
+}

@@ -1,0 +1,5 @@
+// An `unsafe fn` trait item through T as a fn value is an `unsafe fn` pointer, its type INFERRED (`let g = T::u;`, no annotation to lend the `unsafe`): calling it outside `unsafe` is rustc E0133.
+package trait_item_fn_value_unsafe_call_fail;
+trait U { unsafe fn u() -> Self; }
+fn f<T: U>() -> T { let g = T::u; return g(); }
+fn main() -> i32 { return 0; }

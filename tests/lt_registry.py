@@ -79,6 +79,20 @@ SINGLETONS = {
         T('writ_exerciser_memory_resource',
           ['{build}/src/writ/writ_exerciser_memory_resource'],
           'writ;cpp;tier_full'),
+        T('writ_exerciser_bulk_fill',
+          ['{build}/src/writ/writ_exerciser_bulk_fill'],
+          'writ;cpp;tier_full'),
+        # Memoria M-R16: a document over borrowed bytes is never written (LOGOS_WRIT_BORROWED_READ_ONLY).
+        T('writ_exerciser_read_only',
+          ['{build}/src/writ/writ_exerciser_read_only'],
+          'writ;cpp;tier_full'),
+        # Memoria: the ORDERED map kind (OrderedMap, tc::ORDMAP; LOGOS_WRIT_ORDERED_MAP), laws 1-6.
+        T('writ_exerciser_ordered_map',
+          ['{build}/src/writ/writ_exerciser_ordered_map'],
+          'writ;cpp;tier_full'),
+        T('writ_exerciser_value_view',
+          ['{build}/src/writ/writ_exerciser_value_view'],
+          'writ;cpp;tier_full'),
         T('writ_exerciser_accessors',
           ['{build}/src/writ/writ_exerciser_accessors'],
           'writ;cpp;tier_full'),
@@ -488,6 +502,32 @@ SINGLETONS = {
         T('logos_09_direct_door_census',
           ['{tsrc}/direct_door_census_gate.sh', '{logosc}', '{tsrc}/pass', '{tbin}/facts'],
           'logos;pass;suite_semantic_core;tier_full', timeout=900, env=LIB, fixtures_required=['logos_facts_all']),
+        # ADR 0064 I3 — THE DESCRIPTION DOCUMENT OF AN IDL FILE: equal to the hand-checked one, its
+        # command codes the ones the same file's program writes.
+        T('logos_09_idl_describe',
+          ['{tsrc}/idl_describe_gate.sh', '{logosc}', '{tsrc}/pass', '{tsrc}/idl'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=60, env=LIB),
+        # ADR 0064 I4 — THE C++ BACKEND, END TO END: logos-idl --cxx writes a header that compiles on its
+        # own; a C++ client over it round-trips every command against the Logos server of the same IDL file.
+        T('logos_09_idl_cxx',
+          ['{tsrc}/idl_cxx_gate.sh', '{logosc}', '{tsrc}/idl', '{src}/include', '{libdir}', '{build}/lib/logos/writ'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
+        # ADR 0064 — THE DEMO, AS SHIPPED: examples/idl_hrpc builds a Logos server and a C++ client (over the
+        # generated header) and runs them as two processes over an HRPC session; their output is pinned.
+        T('logos_09_idl_hrpc_demo',
+          ['{tsrc}/idl_hrpc_demo_gate.sh', '{src}/examples/idl_hrpc', '{build}'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
+        # The pipelining demo, as shipped: examples/idl_pipeline walks a Logos social graph from C++, call by
+        # call and as pipelines (one round trip each); its output (times left out) is pinned.
+        T('logos_09_idl_pipeline_demo',
+          ['{tsrc}/idl_hrpc_demo_gate.sh', '{src}/examples/idl_pipeline', '{build}'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
+        # The schemas demo, as shipped: examples/idl_schemas sends structured data (nested schemas, sequences,
+        # Options, defaults, a string-keyed map) both ways, then runs a client generated from the IDL's
+        # previous version against the same server (fields pair by key); its output is pinned.
+        T('logos_09_idl_schemas_demo',
+          ['{tsrc}/idl_hrpc_demo_gate.sh', '{src}/examples/idl_schemas', '{build}'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
         # ADR 0031 R4.5 — NO WELL-FORMED QUERY READS A NAME AS THE `i64` BASELINE.
         T('logos_09_ty_default',
           ['{tsrc}/ty_default_gate.sh', '{logosc}', '{tsrc}', '{tbin}/facts'],
@@ -544,6 +584,11 @@ SINGLETONS = {
         T('logos_09_ctr_point_parity',
           ['{tsrc}/ctr_point_parity_gate.sh', '{logosc}', '{tsrc}/pass/wql_ctr_point_parity.logos', '{libdir}', '{tsrc}/callgrind_calls.py'],
           'logos;pass;suite_semantic_core;tier_full', timeout=600, env=LIB),
+        # The multimap point read reads its key's LEAF: one structure walk, the
+        # run off the leaf's column; Ir per find under a ceiling (C++ floor 8926).
+        T('logos_09_mm_find_cost',
+          ['{tsrc}/mm_find_cost_gate.sh', '{logosc}', '{libdir}', '{tsrc}/callgrind_calls.py'],
+          'logos;pass;suite_semantic_core;tier_full', timeout=600, env=LIB),
         # ADR 0033: a circuit's tick costs its delta, not its state (callgrind, N vs 4N).
         T('logos_09_deem_circuit_tick_scale',
           ['{tsrc}/deem_circuit_tick_scale_gate.sh', '{logosc}', '{libdir}'],
@@ -568,12 +613,15 @@ SINGLETONS = {
           ['{tsrc}/device_crash_gate.sh', '{logosc}', '{tsrc}/pass/memoria_store_file_device.logos', '{libdir}'],
           'logos;pass;suite_semantic_core;tier_commit', timeout=900, env=LIB),
         # 2026-09-06k — A BLOCK IN EXPRESSION POSITION RUNS ITS OWN SCOPE-EXIT DROPS.
+        # Floor = the fixture's own blocks, counted from its source (the stdlib's incidental ones move
+        # with it): the loop's 20 `println!` buffers + its three Strings.
         T('logos_09_blockexpr_scope_drop_valgrind',
-          ['{src}/tests/lattice/valgrind/leak_gate.sh', '{logosc}', '{tsrc}/pass/blockexpr_scope_drop_valgrind.logos', '{libdir}', '40'],
+          ['{src}/tests/lattice/valgrind/leak_gate.sh', '{logosc}', '{tsrc}/pass/blockexpr_scope_drop_valgrind.logos', '{libdir}', '23'],
           'logos;pass;suite_semantic_core;tier_full', timeout=300, env=LIB),
         # THE CONTROL: the arm that MOVES its buffer out of the block. An over-reaching
+        # Floor: the loop's 20 `format!` Strings + the hand-built one.
         T('logos_09_blockexpr_scope_drop_format_ctl_valgrind',
-          ['{src}/tests/lattice/valgrind/leak_gate.sh', '{logosc}', '{tsrc}/pass/blockexpr_scope_drop_format_ctl.logos', '{libdir}', '40'],
+          ['{src}/tests/lattice/valgrind/leak_gate.sh', '{logosc}', '{tsrc}/pass/blockexpr_scope_drop_format_ctl.logos', '{libdir}', '21'],
           'logos;pass;suite_semantic_core;tier_full', timeout=300, env=LIB),
         # ADR 0053 R5: the closure struct's captures are released once each (loop literals, escaping
         # carriers) and a `Box<F>` consumed through `F: FnOnce` frees its block (N4).
@@ -599,8 +647,9 @@ SINGLETONS = {
           ['{src}/tests/lattice/valgrind/leak_gate.sh', '{logosc}', '{tsrc}/pass/a53_r6b_precise_capture_drop_order.logos', '{libdir}', '10'],
           'logos;pass;suite_semantic_core;tier_full', timeout=300, env=LIB),
         # ADR 0053 R8b N19: a `Box<[T]>` receiver of a slice method is reborrowed, not moved and leaked.
+        # Floor: its two boxes + the `println!` buffer.
         T('logos_09_a53_r8b_box_slice_method_reborrow_valgrind',
-          ['{src}/tests/lattice/valgrind/leak_gate.sh', '{logosc}', '{tsrc}/pass/a53_r8b_box_slice_method_reborrow.logos', '{libdir}', '10'],
+          ['{src}/tests/lattice/valgrind/leak_gate.sh', '{logosc}', '{tsrc}/pass/a53_r8b_box_slice_method_reborrow.logos', '{libdir}', '3'],
           'logos;pass;suite_semantic_core;tier_full', timeout=300, env=LIB),
         # ADR 0053 R7 (D9): with -g each closure type is a DWARF structure with its captures as named members.
         T('logos_09_a53_r7_closure_dwarf',
@@ -821,6 +870,10 @@ SINGLETONS = {
         # A SOURCE MEMBER THAT DOES NOT LOAD FAILS THE BUILD; a second input file is refused (census)
         T('logos_09_emit_member_fail',
           ['{tsrc}/emit_member_fail_gate.sh', '{logosc}', '{libdir}', '{tbin}/emit_member_fail_gate'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=120, env=LIB),
+        # A FAILED METAPROGRAM ROUND SAYS THE DEMAND IT WAS WAITING ON (an unknown field type), not only its cascade
+        T('logos_09_emit_round_pending',
+          ['{tsrc}/emit_round_pending_gate.sh', '{logosc}', '{libdir}', '{tbin}/emit_round_pending_gate'],
           'logos;pass;suite_semantic_core;tier_commit', timeout=120, env=LIB),
         # AN UPSTREAM GENERIC INSTANCE IS INLINABLE AT -O1+, rustc share_generics() (ADR 0050 D9)
         T('logos_09_share_generics',
@@ -1091,15 +1144,16 @@ PASS_ARCHIVE_USERS = [
       "qualified_impl_target_shadowed_enum", "renamed_impl_target_shadowed_enum",
       "renamed_impl_target_with_bare_import", "block_local_use", "block_local_use_shadows_import",
       "block_local_pub_use", "cross_pkg_const_one_import", "array_len_imported_const_def_site",
-      "const_initializer_read_where_written"}, ["COEX_BIN"]),
+      "const_initializer_read_where_written", "homonym_import_renamed_impls"}, ["COEX_BIN"]),
     # LOCAL_COEX2_USERS — same-pkg-same-name TYPE coexistence across two modules
     ({"coex_from_a", "coex_from_b"}, ["COEX2A_BIN", "COEX2B_BIN"]),
     # LOCAL_LAZY_PKG_USERS — Phase 6 lazy-mode archive
-    ({"lazy_pkg_basic"}, ["LAZY_PKG_BIN"]),
+    ({"lazy_pkg_basic", "lazy_pkg_closure_reach"}, ["LAZY_PKG_BIN"]),
     # LOCAL_SD_DST_MOD_USERS — generic self-describing DST from an archive
     ({"sd_dst_module_methods"}, ["SD_DST_MOD_BIN"]),
     # LOCAL_CTR_MOD_USERS — ADR 0020 container from a binary module
-    ({"container_item_from_module", "container_decl_named_imported"}, ["CTR_MOD_BIN"]),
+    ({"container_item_from_module", "container_decl_named_imported",
+      "ctr_queue_part_log_imported"}, ["CTR_MOD_BIN"]),
     # LOCAL_PMAP_MOD_USERS — ADR 0021 Phase 4a generic container alias
     ({"metaclass_pmap_from_module"}, ["PMAP_MOD_BIN"]),
     # LOCAL_LAZY_CHAIN_USERS — lazy→lazy chain
@@ -1149,7 +1203,7 @@ FAIL_ARCHIVE_USERS = [
       "metaprog_legacy_name_query_scope_fail"},
      ["PUB_LIB_BIN"]),
     # FAIL_CTR_MOD_USERS — ADR 0054 D3: a restricted container from another module
-    ({"container_private_from_module_fail"}, ["CTR_MOD_BIN"]),
+    ({"container_private_from_module_fail", "ctr_part_private_fail"}, ["CTR_MOD_BIN"]),
     # FAIL_WQLMAP_USERS
     ({"wql_mapping_cross_module_priv_fail", "wql_mapping_cross_module_modvis_fail",
       "wql_mapping_hidden_rel_fail"},

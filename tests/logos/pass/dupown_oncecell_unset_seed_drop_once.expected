@@ -1,14 +1,14 @@
 exit: 0
 stdout:
--- A built, never touched, dies unset. k=1
+-- A built, never touched, dies unset. k=0
 built
-DROP n=0
--- B read-only surface hands out no ownership. k=1
+-- B read-only surface hands out no ownership. k=0
 is_set=false
 get=None
 ptr_null=true
-DROP n=0
--- C a LazyCell that is never forced also dies owning its seed. k=1
+-- C a LazyCell that is never forced holds no value and drops none. k=0
 lazy built, never forced
-DROP n=0
+-- D an unforced LazyCell OWNS its initialiser: the captured value dies with the cell, once. k=1
+lazy built over a capture, never forced
+DROP n=4
 -- end

@@ -1,0 +1,8 @@
+// `view_of_str(s.as_str())` over a String dropped at `mk`'s end, returned as an `SView`. `SView<'a>` carries the borrow
+// of the bytes it views (Rust's `&'a [u8]`); before it had no lifetime, `mk` was admitted, and `*v.ptr` read
+// freed memory. Closed squeue row view_structs_without_borrow_lifetime_rest_admits (tier 1). rustc 1.98.1: E0106.
+package sview_outlives_its_string_fail;
+use logos.std.compiler.metaprog;
+use logos.mem.string;
+fn mk() -> SView { let mut s: String = String::new(); s.push_str("a view of a dropped String"); return view_of_str(s.as_str()); }
+fn main() -> i32 { let v = mk(); let mut big: String = String::new(); big.push_str("XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"); unsafe { return *v.ptr as i32; } }

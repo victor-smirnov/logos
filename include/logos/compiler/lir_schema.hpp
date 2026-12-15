@@ -703,7 +703,9 @@ inline constexpr Key IMPL_LIFETIMES {"IMPL_LIFETIMES", 50};  // Array<Varchar> (
 // ADR 0041: a local's type names an opaque return type, so the body is also
 // borrow-checked before mono, where the opaque type is not revealed.
 // A mono instance's `F: Fn*(..) -> R` bounds, which it loses with its type parameters: param
-// sub-maps, name `F` (then `:b` per `for<'b>` binder), type R as written. The slot VARIANTS has on an Enum.
+// sub-maps, name `F` (then `:b` per `for<'b>` binder), type the bound's signature as written, `fn(A, B) -> R`. Also, with no type,
+// `!T`: a type parameter no bound relates (lir_view::bounds_relate_type_param). The slot
+// VARIANTS has on an Enum.
 inline constexpr Key FN_BOUND_RETS {"FN_BOUND_RETS", 12};  // Array<param sub-map> (sparse) — Func
 inline constexpr Key MENTIONS_OPAQUE {"MENTIONS_OPAQUE", 10};  // bool (sparse) — Func; the slot ZONED2 has on an Enum (the key space is full)
 // ADR 0044 D1: the code-generation hints, a bitset (FnHint); the slot BACKING_TYPE has on an Enum.
@@ -711,7 +713,9 @@ inline constexpr Key FN_HINTS {"FN_HINTS", 14};  // i64 (sparse) — Func
 enum FnHint : int64_t { HintInline = 1, HintAlways = 2, HintNever = 4, HintCold = 8, HintMustUse = 16,
                         HintNoImplicitAutorefs = 32,     // `#[rustc_no_implicit_autorefs]`
                         HintWeak = 64,                   // `#[linkage = "weak"]`: a weak definition
-                        HintOverWeak = 128 };            // defines a bare symbol an archive defines weakly: emitted
+                        HintOverWeak = 128,              // defines a bare symbol an archive defines weakly: emitted
+                        HintIntrinsic = 256,             // `#[rustc_intrinsic]`: codegen expands the call (no call)
+                        HintCrossCrate = 512 };          // ADR 0044 D7: body published as `#[inline]`'s, no inlinehint
 } // namespace decl_keys
 
 // Function PARAM sub-map keys (own small key space — distinct map schema).
@@ -751,6 +755,12 @@ inline constexpr Key TB_ASSOC_NAMES  {"TB_ASSOC_NAMES",  5};  // Array<Varchar> 
 inline constexpr Key TB_ASSOC_TYPES  {"TB_ASSOC_TYPES",  6};  // Array<RelPtr<LogosType>> (sparse)
 // `Fn*(..) -> R`: R as written (the borrow checker reads its named lifetimes).
 inline constexpr Key TB_FN_RET       {"TB_FN_RET",       7};  // RelPtr<LogosType> (sparse)
+// `Fn*(A, B) -> R`: A, B as written (the borrow checker relates a call's arguments
+// to its result by the regions they share with R).
+inline constexpr Key TB_FN_PARAMS    {"TB_FN_PARAMS",    8};  // Array<RelPtr<LogosType>> (sparse)
+// `Tr<'x, ..>`: the bound's lifetime arguments as written (`x`, no quote) — the borrow checker binds a
+// trait method's lifetimes through them, and a caller's argument at the bounded parameter to them.
+inline constexpr Key TB_LIFETIME_ARGS {"TB_LIFETIME_ARGS", 9}; // Array<Varchar> (sparse)
 } // namespace fn_tbound_keys
 
 // where_type_bounds sub-map keys (own space) — pair (subject type, trait name).
@@ -830,6 +840,7 @@ inline constexpr Key SF_NAME     {"SF_NAME",     1};  // Varchar
 inline constexpr Key SF_KEY      {"SF_KEY",      2};  // i64 — the TOM key (wire code) 0..51
 inline constexpr Key SF_TYPE     {"SF_TYPE",     3};  // RelPtr<LogosType>
 inline constexpr Key SF_DECLARED {"SF_DECLARED", 4};  // i64 (sparse): 1 = `#[default]`, 2 = `#[retired]`
+inline constexpr Key SF_DEFAULT  {"SF_DEFAULT",  5};  // Varchar (sparse): a `#[default]`'s value, encoded `i:`/`f:`/`b:`/`s:` (encode_schema_default)
 } // namespace schema_field_keys
 inline constexpr uint64_t SCHEMA_FIELD_SUBMAP = 18;   // stmt::Count + 18
 
@@ -984,6 +995,9 @@ inline constexpr Key AE_TYPE {"AE_TYPE", 2};  // RelPtr<LogosType>
 // A generic associated type's own type parameters (`type Ptr<U> = HRel<U>`'s U),
 // in declaration order. Sparse: absent for a non-generic item.
 inline constexpr Key AE_PARAMS {"AE_PARAMS", 3};  // Array<Varchar> (sparse)
+// ... and its own lifetime parameters (`type View<'s> = &'s str`'s 's), which
+// a projection's lifetime arguments rename (`DT::View<'static>`). Sparse.
+inline constexpr Key AE_LT_PARAMS {"AE_LT_PARAMS", 4};  // Array<Varchar> (sparse)
 } // namespace assoc_entry_keys
 
 // extra_eq sub-map keys (own space — element of EXTRA_ASSOC_EQS). Schema Count+16.

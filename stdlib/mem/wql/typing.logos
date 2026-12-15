@@ -531,7 +531,7 @@ fn agg_has_arg(a: &CAgg) -> bool {
     match &a.arg { Option::Some(_x) => { return true; } Option::None => { return false; } }
 }
 
-fn agg_arg<'w>(a: &CAgg) -> SExpr<'w> {
+fn agg_arg<'w>(a: &CAgg<'w>) -> SExpr<'w> {
     match &a.arg { Option::Some(x) => { return x.view::<SExpr>(); } Option::None => { } }
     logos.lang.panic::panic("ICE: an aggregate with no argument has no argument type (ADR 0031 R4.2)");
     return WAny::null().view::<SExpr>();

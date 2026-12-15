@@ -1,0 +1,24 @@
+// `break <value>` whose value makes a statement temporary (`break f(&D(5))`, `break mk(1).get()`,
+// `break match mk(2).opt() {..}`, a labeled block's `break 'x ..`, a labeled break across an inner loop):
+// the temporary and every local of the scopes left were never dropped — the statement's temporary
+// wrap hid the exit from the unwind. rustc 1.98.1 --edition 2024: the drops before each value line.
+package break_value_temps_and_left_locals_dropped;
+use logos.std.fmt;
+pub struct D(i64);
+impl Drop for D { fn drop(&mut self) { println!("drop {}", self.0); } }
+impl D { fn get(&self) -> i64 { return self.0; } fn opt(&self) -> Option<i64> { return Some(self.0); } }
+fn mk(n: i64) -> D { return D(n); }
+fn main() -> i32 {
+    let a = loop { let _m = D(10); break mk(1).get(); };
+    println!("a {}", a);
+    let b = loop { let _m = D(20); break match mk(2).opt() { Some(v) => v, None => 0 }; };
+    println!("b {}", b);
+    let c = 'x: { let _m = D(30); if a > 0 { break 'x mk(6).get(); } 0 };
+    println!("c {}", c);
+    let d = 'o: loop { let _o = D(40); loop { let _i = D(41); break 'o mk(7).get(); } };
+    println!("d {}", d);
+    let mut n = 0;
+    while n < 2 { n += 1; let _w = D(50 + n); if mk(60 + n).get() > 0 { continue; } }
+    println!("end");
+    return 0;
+}

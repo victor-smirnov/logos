@@ -34,14 +34,14 @@ pub fn latch_new(count: i64) -> *mut Latch {
 }
 
 /// Deallocates a `Latch` created by `latch_new`.
-pub fn latch_free(l: *mut Latch) {
+pub unsafe fn latch_free(l: *mut Latch) {
     unsafe { dealloc(l as *mut u8, Layout::new::<Latch>()); }
 }
 
 /// Decrements the count (called by workers); wakes the waiter when the count reaches 0.
 ///
 /// Extra calls after the count hits 0 are no-ops (no underflow).
-pub fn latch_count_down(l: *mut Latch) {
+pub unsafe fn latch_count_down(l: *mut Latch) {
     // Bug 4 fix: guard against underflow — extra count_down calls are no-ops.
     let cur_count: i64 = unsafe { l.count };
     if cur_count <= 0 { return; }
@@ -60,7 +60,7 @@ pub fn latch_count_down(l: *mut Latch) {
 /// Suspends the current fiber until the count reaches 0; returns immediately if already 0.
 ///
 /// Single waiter only: a second concurrent `latch_wait` overwrites the first, deadlocking it.
-pub fn latch_wait(l: *mut Latch) {
+pub unsafe fn latch_wait(l: *mut Latch) {
     let c: i64 = unsafe { l.count };
     if c == 0 { return; }
     let s: *mut Scheduler = unsafe { logos_sched_get() } as *mut Scheduler;
@@ -115,7 +115,7 @@ pub fn chan_new<T>(cap: i64) -> *mut Chan<T> {
 }
 
 /// Deallocates the channel, its ring buffer, and any pending suspended-send value.
-pub fn chan_free<T>(ch: *mut Chan<T>) {
+pub unsafe fn chan_free<T>(ch: *mut Chan<T>) {
     // Bug 3 fix: free any heap-allocated pending send value.
     let sv: i64 = unsafe { ch.send_val };
     unsafe {
@@ -158,7 +158,7 @@ fn chan_ring_read<T>(ch: *mut Chan<T>) -> T {
 ///
 /// Wakes a suspended receiver if one is waiting. If another sender is already
 /// suspended (caller error), returns immediately and `val` is silently dropped.
-pub fn chan_send<T>(ch: *mut Chan<T>, val: T) {
+pub unsafe fn chan_send<T>(ch: *mut Chan<T>, val: T) {
     let cap: i64 = unsafe { ch.cap };
     let len: i64 = unsafe { ch.len };
 
@@ -199,7 +199,7 @@ pub fn chan_send<T>(ch: *mut Chan<T>, val: T) {
 ///
 /// Unblocks a suspended sender by moving its pending value into the ring. If another
 /// receiver is already suspended (caller error), the result is undefined (null read).
-pub fn chan_recv<T>(ch: *mut Chan<T>) -> T {
+pub unsafe fn chan_recv<T>(ch: *mut Chan<T>) -> T {
     let len: i64 = unsafe { ch.len };
 
     if len > 0 {

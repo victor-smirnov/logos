@@ -11,7 +11,7 @@ fn on_usr1(signum: i32) {
 fn main() -> i32 {
     // Install handler for SIGUSR1 -- previous handler is SIG_DFL (null).
     let fp: *const u8 = on_usr1 as *const u8;
-    let prev: *const u8 = install(SIGUSR1(), fp);
+    let prev: *const u8 = unsafe { install(SIGUSR1(), fp) };
     if (prev as i64) != 0 as i64 { return 1; }
 
     // Raise with the handler installed -- returns 0 and handler runs.

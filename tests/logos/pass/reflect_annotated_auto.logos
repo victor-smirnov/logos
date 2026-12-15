@@ -31,11 +31,11 @@ fn main() -> i32 { unsafe {
     let anns: AnnotationsView = info.annotations();
     let a0: AnnotationInfo = anns.get(0);
     let tname: StringView = a0.type_name();
-    if tname.len == 0 { return 3; }
+    if tname.len() == 0 { return 3; }
 
     // "msg" field must be "legacy"
     let msg: StringView = a0.get_str("msg");
-    if msg.len == 0 { return 4; }
+    if msg.len() == 0 { return 4; }
 
     return 42;
 } }

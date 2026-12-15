@@ -22,6 +22,7 @@
 // (the metaprog-diagnostics arc) — recorded there.
 package logos.lcm.canon.adapter;
 
+use logos.lang.marker;        // PhantomData (SView<'a>)
 use logos.std.compiler.metaprog;   // OView / quotes / emit — the handler kit
 use logos.mem.collections.vec;
 use logos.lang.writ.anyval;
@@ -44,17 +45,17 @@ fn ad_is_int(t: TypeH) -> bool {
 fn ad_is_str(t: TypeH) -> bool {
     let k: u32 = t.kind();
     if k == TYPE_KIND_STR { return true; }
-    return (k == TYPE_KIND_REF || k == TYPE_KIND_SLICE) && t.ref_pointee().kind() == TYPE_KIND_STR;
+    return k == TYPE_KIND_REF && t.ref_pointee().kind() == TYPE_KIND_STR;
 }
 
 fn ad_err(prefix: &str, nm: &SView, field: &SView, detail: &str) {
     let mut msg: String = String::new();
     msg.push_str("batch_entry: struct '");
-    msg.push_bytes(nm.ptr, nm.len as usize);
+    unsafe { msg.push_bytes(nm.ptr(), nm.len() as usize) };
     msg.push_str("'");
-    if field.len > 0u64 {
+    if field.len() > 0u64 {
         msg.push_str(", field '");
-        msg.push_bytes(field.ptr, field.len as usize);
+        unsafe { msg.push_bytes(field.ptr(), field.len() as usize) };
         msg.push_str("'");
     }
     msg.push_str(": ");
@@ -66,16 +67,16 @@ fn ad_err(prefix: &str, nm: &SView, field: &SView, detail: &str) {
 #[metaprog_handler("batch_entry")]
 fn batch_entry_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) {
+    if view.holder() == (0 as *mut u8) {
         return;
     }
     let item: WAny = view.node_at(target_offset);
     let nm_sv: SView = view.ast_node_name(item);
-    if nm_sv.len == (0 as u64) {
+    if nm_sv.len() == (0 as u64) {
         return;
     }
-    let nm: Ident = Ident { ptr: nm_sv.ptr, len: nm_sv.len };
-    let none: SView = SView { ptr: 0 as *const u8, len: 0u64 };
+    let nm: Ident = Ident::from_view(nm_sv);
+    let none: SView = SView::empty();
 
     let nf: u64 = view.ast_struct_field_count(item);
     if nf != 2u64 {
@@ -97,7 +98,7 @@ fn batch_entry_hook(target_offset: u32) -> () {
                &nm_sv, &f0n, "");
         return;
     }
-    let kf: Ident = Ident { ptr: f0n.ptr, len: f0n.len };
+    let kf: Ident = Ident::from_view(f0n);
     // The item's generic header, carried as the standard derives carry it.
     let sh: DeriveShape = derive_shape_of(&view, item);
     let lparams: Vec<Ident> = sh.lparams;
@@ -105,7 +106,7 @@ fn batch_entry_hook(target_offset: u32) -> () {
     let cparams: Vec<Ident> = sh.cparams;
     let ctypes: Vec<Ident> = sh.ctypes;
     let gargs: Vec<Ident> = sh.gargs;
-    let vf: Ident = Ident { ptr: f1n.ptr, len: f1n.len };
+    let vf: Ident = Ident::from_view(f1n);
 
     if ad_is_int(t1) {
         // fast map entry

@@ -952,7 +952,7 @@ fn cm_rel_verdict(p: &CProgram, ri: i64) -> i32 {
     return MS_DEMAND();
 }
 
-fn cm_head<'a>(head: WAny, cols: Vec<i64>, ncols: i64) -> MtHead<'a> {
+fn cm_head<'a>(head: WAny<'a>, cols: Vec<i64>, ncols: i64) -> MtHead<'a> {
     let mut hd: MtHead = MtHead { hv: Vec::<&str>::new(), hf: Vec::<&str>::new(), hi: Vec::<i64>::new() };
     let sel: WRef<SExpr> = WRef::<SExpr>::from_any(head);
     let mut k: usize = 0;

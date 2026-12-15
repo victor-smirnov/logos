@@ -79,7 +79,9 @@ use logos.lang.any;
 use logos.lang.arith;
 
 #[derive_graph_source]
-pub struct Cfg { pub n: i64 }
+pub struct Cfg {
+    /// (a field doc comment: the derive reads fields off the type, not the AST array)
+    pub n: i64 }
 
 // Leg D — the CONSUMER. `.n` is a graph path, so it lowers to the `__ga.parent
 // == 0` anchor plus one join step `x.parent == __ga.child`: the query answers

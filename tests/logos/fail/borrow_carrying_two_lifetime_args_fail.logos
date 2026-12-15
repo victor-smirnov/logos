@@ -1,0 +1,5 @@
+// ADR 0065 W1b: a #[borrow_carrying] type declaring no lifetime (WAny) carries one region, so it takes one argument naming it, not two (E0107).
+package test;
+use logos.lang.writ.anyval;
+fn f<'a, 'b>(x: WAny<'a, 'b>) -> bool { return x.is_null(); }
+fn main() -> i32 { return 0i32; }

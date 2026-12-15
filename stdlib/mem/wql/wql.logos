@@ -139,7 +139,7 @@ fn gp_err_str(s: &String) -> &str {
 // its slot's own address, so a foreign slot may point at a local node and vice
 // versa. Both arenas are never-move for the duration of the dispatch loop.
 #[token_macro]
-pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, tparams: &'d str,
+pub unsafe fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, tparams: &'d str,
             ir: *const u8, param_uids: &'d str, param_srcs: &'d str) -> ItemList {
     // The program and its params keep strings read off the module AST, so the
     // view is created here and outlives both (`deem_in`'s 'd).

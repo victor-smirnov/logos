@@ -1,0 +1,1 @@
+rel 'readings' column 'v: f64' — a rel column type must implement `Hash`

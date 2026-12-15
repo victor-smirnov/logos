@@ -32,8 +32,8 @@ container Dyn {
     measure max(key);
 }
 
-fn raw(p: *const u8, len: u64, tag: u64) -> DView { return DView::from_parts(p, len, tag, 0u64); }
-fn run_view(r: &WritObjectData) -> DView { return DView::from_parts(r.as_ptr(), r.len() as u64, r.tag(), 0u64); }
+unsafe fn raw<'a>(p: *const u8, len: u64, tag: u64) -> DView<'a> { return DView::from_parts(p, len, tag, 0u64); }
+fn run_view(r: &WritObjectData) -> DView<'_> { return unsafe { DView::from_parts(r.as_ptr(), r.len() as u64, r.tag(), 0u64) }; }
 
 fn run_all() -> i32 {
     let w: Writ = writ_new(4096i64);
@@ -58,18 +58,18 @@ fn run_all() -> i32 {
         m.try_insert(DView::from_str("b"), DView::from(&ids[0])).unwrap();
         m.try_insert(DView::from(&im3), DView::from(&ids[1])).unwrap();
         m.try_insert(DView::from(&u7), DView::from(&ids[2])).unwrap();
-        m.try_insert(raw(&fmz as *const f64 as *const u8, 8u64, W_F64), DView::from(&ids[3])).unwrap();
-        m.try_insert(raw(&f25 as *const f64 as *const u8, 8u64, W_F64), DView::from(&ids[4])).unwrap();
+        m.try_insert(unsafe { raw(&fmz as *const f64 as *const u8, 8u64, W_F64) }, DView::from(&ids[3])).unwrap();
+        m.try_insert(unsafe { raw(&f25 as *const f64 as *const u8, 8u64, W_F64) }, DView::from(&ids[4])).unwrap();
         m.try_insert(DView::from(&bt), DView::from(&ids[5])).unwrap();
-        m.try_insert(raw(0 as *const u8, 0u64, 0u64), DView::from(&ids[6])).unwrap();
+        m.try_insert(unsafe { raw(0 as *const u8, 0u64, 0u64) }, DView::from(&ids[6])).unwrap();
         m.try_insert(DView::from_str("a"), DView::from(&ids[7])).unwrap();
-        m.try_insert(raw(d150 as *const WDecimal as *const u8, 16u64, W_DECIMAL), DView::from(&ids[8])).unwrap();
+        m.try_insert(unsafe { raw(d150 as *const WDecimal as *const u8, 16u64, W_DECIMAL) }, DView::from(&ids[8])).unwrap();
         m.try_insert(run_view(&r1x), DView::from(&ids[9])).unwrap();
         m.try_insert(run_view(&r1), DView::from(&ids[10])).unwrap();
         m.try_insert(DView::from(&i1), DView::from(&ids[11])).unwrap();
         m.try_insert(DView::from(&u1), DView::from(&ids[12])).unwrap();
-        m.try_insert(raw(&fz as *const f64 as *const u8, 8u64, W_F64), DView::from(&ids[13])).unwrap();
-        m.try_insert(raw(&g25 as *const f32 as *const u8, 4u64, W_F32), DView::from(&ids[14])).unwrap();
+        m.try_insert(unsafe { raw(&fz as *const f64 as *const u8, 8u64, W_F64) }, DView::from(&ids[13])).unwrap();
+        m.try_insert(unsafe { raw(&g25 as *const f32 as *const u8, 4u64, W_F32) }, DView::from(&ids[14])).unwrap();
         m.try_insert(DView::from(&i7), DView::from(&ids[15])).unwrap();
         if m.len() != 12u64 { return 10i32; }
         let mut i: u64 = 0u64;
@@ -85,13 +85,13 @@ fn run_all() -> i32 {
         match m.get_at(7u64) { Option::Some(kv) => { if kv.0.type_code() != W_U64 { return 14i32; } } Option::None => { return 15i32; } }
         // point reads across types
         if (match m.get(DView::from(&u1)) { Option::Some(v) => v.to::<u64>(), Option::None => 999u64 }) != 12u64 { return 20i32; }
-        if (match m.get(raw(&fz as *const f64 as *const u8, 8u64, W_F64)) { Option::Some(v) => v.to::<u64>(), Option::None => 999u64 }) != 13u64 { return 21i32; }
+        if (match m.get(unsafe { raw(&fz as *const f64 as *const u8, 8u64, W_F64) }) { Option::Some(v) => v.to::<u64>(), Option::None => 999u64 }) != 13u64 { return 21i32; }
         if (match m.get(run_view(&r1b)) { Option::Some(v) => v.to::<u64>(), Option::None => 999u64 }) != 10u64 { return 22i32; }
         if (match m.get(DView::from_str("c")) { Option::Some(v) => v.to::<u64>(), Option::None => 999u64 }) != 999u64 { return 23i32; }
-        if (match m.get(raw(&g25 as *const f32 as *const u8, 4u64, W_F32)) { Option::Some(v) => v.to::<u64>(), Option::None => 999u64 }) != 14u64 { return 24i32; }
+        if (match m.get(unsafe { raw(&g25 as *const f32 as *const u8, 4u64, W_F32) }) { Option::Some(v) => v.to::<u64>(), Option::None => 999u64 }) != 14u64 { return 24i32; }
         // removal by an equal key of another type
-        if !m.dv_remove(raw(&g25 as *const f32 as *const u8, 4u64, W_F32)).unwrap() { return 25i32; }
-        if m.dv_remove(raw(&g25 as *const f32 as *const u8, 4u64, W_F32)).unwrap() { return 26i32; }
+        if !m.dv_remove(unsafe { raw(&g25 as *const f32 as *const u8, 4u64, W_F32) }).unwrap() { return 25i32; }
+        if m.dv_remove(unsafe { raw(&g25 as *const f32 as *const u8, 4u64, W_F32) }).unwrap() { return 26i32; }
         if m.len() != 11u64 { return 27i32; }
         if !m.check(CheckMode::Full).is_clean() { return 28i32; }
     }

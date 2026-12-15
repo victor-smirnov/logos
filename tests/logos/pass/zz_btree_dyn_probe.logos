@@ -167,7 +167,7 @@ impl<const STORE_CFG: WritStatic> Drop for NodeARC<STORE_CFG> {
                 } else {
                     Layout::new::<BranchN<STORE_CFG>>()
                 };
-                self.p.__drop_in_place();   // dyn dispatch — fires user Drop + field destructors
+                (*self.p).__drop_in_place();   // dyn dispatch — fires user Drop + field destructors
                 dealloc(data_p, layout);
             }
         }

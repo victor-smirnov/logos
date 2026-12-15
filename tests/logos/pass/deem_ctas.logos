@@ -1,0 +1,83 @@
+// deem_ctas — ADR 0020 §4.3/§4.4 CREATE FROM SELECT: `ctas::<F>(snap, id, fill)` makes
+// container `id` and fills it by a deem `insert into`, as one step. Expected, by hand:
+//   1. five arrivals in scrambled key order into id 1: Ok, size 5, find(4) = 40, sum of
+//      values 10+20+30+40+50 = 150;
+//   2. id 1 again: Err(Create(Exists)), Retry, and container 1 still holds its 5 rows;
+//   3. id 2 from rows naming key 7 twice: Err(KeyRepeated), Retry, and the snapshot does
+//      not hold id 2 (the container made for the statement is removed);
+//   4. id 2 then from good rows: Ok, size 2.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.bt.resolution;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.lang.result;
+use logos.lang.option;
+
+container Stock { kind ordered_map; entry { key: i64, val: i64 } measure max(key); }
+
+pub struct Arrival { pub sku: i64, pub qty: i64 }
+
+pub deem restock(t: &mut <typeof(Stock) as CtrFamily>::Handle, src: &[Arrival]) {
+    insert into t from src a select (a.sku, a.qty)
+}
+
+fn arrivals(ks: &[i64]) -> Vec<Arrival> {
+    let mut a: Vec<Arrival> = Vec::<Arrival>::new();
+    let mut i: usize = 0;
+    while i < ks.len() { a.push(Arrival { sku: ks[i], qty: ks[i] * 10i64 }); i = i + 1; }
+    return a;
+}
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+
+    let a: Vec<Arrival> = arrivals(&[3i64, 1i64, 5i64, 2i64, 4i64]);
+    let t = match ctas::<typeof(Stock), _>(&snap, 1u64, |t| restock(t, a.as_slice())) {
+        Result::Ok(t) => t,
+        Result::Err(_e) => { return 1i32; }
+    };
+    if t.size() != 5u64 { return 2i32; }
+    match t.find(4i64) { Option::Some(v) => { if v != 40i64 { return 3i32; } } Option::None => { return 4i32; } }
+    let mut sum: i64 = 0i64;
+    let mut k: i64 = 1i64;
+    while k <= 5i64 { match t.find(k) { Option::Some(v) => { sum = sum + v; } Option::None => { return 5i32; } } k = k + 1i64; }
+    if sum != 150i64 { return 6i32; }
+    drop(t);
+
+    match ctas::<typeof(Stock), _>(&snap, 1u64, |t| restock(t, a.as_slice())) {
+        Result::Ok(_t) => { return 7i32; }
+        Result::Err(e) => {
+            match e.kind { DmlErrorKind::Create(CtrError::Exists) => {} _ => { return 8i32; } }
+            if e.resolution.code() != Resolution::Retry.code() { return 9i32; }
+        }
+    }
+    match open_ctr::<typeof(Stock)>(&snap, 1u64) {
+        Result::Ok(t1) => { if t1.size() != 5u64 { return 10i32; } }
+        Result::Err(_e) => { return 11i32; }
+    }
+
+    let bad: Vec<Arrival> = arrivals(&[7i64, 6i64, 7i64]);
+    match ctas::<typeof(Stock), _>(&snap, 2u64, |t| restock(t, bad.as_slice())) {
+        Result::Ok(_t) => { return 12i32; }
+        Result::Err(e) => {
+            match e.kind { DmlErrorKind::KeyRepeated => {} _ => { return 13i32; } }
+            if e.resolution.code() != Resolution::Retry.code() { return 14i32; }
+        }
+    }
+    if snap.has_container(2u64) { return 15i32; }
+
+    let good: Vec<Arrival> = arrivals(&[9i64, 8i64]);
+    match ctas::<typeof(Stock), _>(&snap, 2u64, |t| restock(t, good.as_slice())) {
+        Result::Ok(t2) => { if t2.size() != 2u64 { return 16i32; } }
+        Result::Err(_e) => { return 17i32; }
+    }
+    return 0i32;
+}

@@ -78,7 +78,7 @@ extern fn alarm(seconds: u32) -> u32;
 /// Installs a signal handler for `signum` and returns the previous handler pointer.
 /// `handler` must be a `fn(i32)` function pointer (cast via `as *const u8`), or the
 /// `SIG_DFL()`/`SIG_IGN()` sentinels. Handlers run asynchronously: async-signal-safe code only.
-pub fn install(signum: i32, handler: *const u8) -> *const u8 {
+pub unsafe fn install(signum: i32, handler: *const u8) -> *const u8 {
     unsafe { return signal(signum, handler); }
 }
 

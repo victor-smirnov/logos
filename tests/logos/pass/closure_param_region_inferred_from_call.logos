@@ -1,0 +1,13 @@
+// An unannotated closure parameter whose expected signature names no region (`map(|b| b.name())`, the
+// iterator's Item not yet projected) has an INFERRED region (rustc 1.98.1 accepts, prints 2); it was
+// minted as the closure's own, and `f`'s return was refused ("the elided lifetime of parameter 'bs' and
+// the elided lifetime of closure parameter 'b' are two distinct regions"). Controls: the region is still
+// `bs`'s (closure_param_region_inferred_still_bounded_fail); an ANNOTATED `|y: &i64|` keeps its own
+// (closure_param_region_annotated_escapes_fail).
+package closure_param_region_inferred_from_call;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+struct B { k: i64 }
+impl B { fn name(&self) -> &i64 { return &self.k; } }
+fn f(bs: &Vec<B>) -> Option<&i64> { return bs.iter().map(|b| b.name()).next(); }
+fn main() { let bs: Vec<B> = vec![B { k: 2 }]; println!("{}", *f(&bs).unwrap()); }

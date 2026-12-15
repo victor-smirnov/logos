@@ -32,7 +32,7 @@ pub struct S {}
 
 fn main() -> i32 {
     let w: WritStatic = DOCX;
-    let v: WView2 = wview2_from_ptr(w.ptr);
+    let v: WView2 = unsafe { wview2_from_ptr(w.as_ptr()) };
     if !writ_equal(type_of::<Anchor>().doc().v, v.map_get(v.root(), "k")) { return 2i32; }
     if writ_equal(type_of::<Other>().doc().v, v.map_get(v.root(), "k")) { return 3i32; }
     if !writ_equal(type_of::<Wrap<Anchor>>().doc().v, v.map_get(v.root(), "g")) { return 4i32; }

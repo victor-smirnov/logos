@@ -1,11 +1,12 @@
 // IR snapshot for ADR 0044 D2 (inline_cross_archive.check, flags in .args): at -O2 the `#[inline]` callees of
-// libinline_lib.a leave no call in `main`, and the unhinted `add_far` stays a call into the archive.
+// libinline_lib.a and the unhinted small leaf `add_leaf` (D7) leave no call in `main`; the unhinted non-leaf
+// `add_far` stays a call into the archive.
 // The run half is tests/logos/pass/inline_cross_archive.
 package inline_cross_archive;
 use inline_lib;
 fn main() -> i32 {
     let a = Acc { v: 500000 };
-    let t = add_near(0) + add_far(0) + scaled(3) + a.get() + pick::<i64>(70000, 1, true) + pick_i64(0, 9);
-    if t != 576043 { return 1; }
+    let t = add_near(0) + add_far(0) + scaled(3) + a.get() + pick::<i64>(70000, 1, true) + pick_i64(0, 9) + add_leaf(0);
+    if t != 576643 { return 1; }
     return 0;
 }

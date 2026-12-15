@@ -10,7 +10,7 @@ fn through(d: &dyn Tv) -> i64 { return d.v(); }
 #[metaprog_handler("emit_ok")]
 fn emit_ok_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let mut em: Emitter = Emitter::new();
     em.emit_target_pkg(&view);
     let a: A = A { x: 41 };

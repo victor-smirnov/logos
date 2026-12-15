@@ -51,7 +51,7 @@ container Tags {
     }
 }
 
-unsafe fn col(node: *mut u8, slot: u32) -> PdtBuf { return pdtbuf_adopt((*node_pkd(node)).get::<u8>(slot)); }
+unsafe fn col<'a>(node: *mut u8, slot: u32) -> PdtBuf<'a> { return pdtbuf_adopt((*node_pkd(node)).get::<u8>(slot)); }
 
 unsafe fn child(ms: &MemorySnapshot, node: *mut u8, i: u64) -> *mut u8 {
     return ms.blocks().resolve_at(col(node, node_child_slot(node)).get(0u32, i)).ptr();

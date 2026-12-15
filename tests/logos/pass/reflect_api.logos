@@ -22,7 +22,7 @@ fn main() -> i32 { unsafe {
 
     // a datatype, named by its qualified path
     if !info.is_datatype() { return 2; }
-    if !str_eq(unsafe { str_from_raw(info.name().ptr, info.name().len as usize) }, "reflect_api.MyPoint") { return 1; }
+    if !str_eq(unsafe { str_from_raw(info.name().as_ptr(), info.name().len() as usize) }, "reflect_api.MyPoint") { return 1; }
 
     // the uid is type_of's
     if info.uid() == 0 || info.uid() != type_of::<MyPoint>().uid() { return 3; }
@@ -39,7 +39,7 @@ fn main() -> i32 { unsafe {
     let fields: FieldsView = info.fields();
     let f0: FieldInfo = fields.get(0);
     let fname: StringView = f0.name();
-    if fname.len != 1 { return 6; }
+    if fname.len() != 1 { return 6; }
     // a field's type is a reference by uid
     if f0.type_uid() != type_of::<i32>().uid() { return 6; }
 
@@ -47,11 +47,11 @@ fn main() -> i32 { unsafe {
     let anns: AnnotationsView = info.annotations();
     let a0: AnnotationInfo = anns.get(0);
     let atype: StringView = a0.type_name();
-    if atype.len == 0 { return 7; }
+    if atype.len() == 0 { return 7; }
 
     // Check annotation string field "msg"
     let msg: StringView = a0.get_str("msg");
-    if msg.len == 0 { return 8; }
+    if msg.len() == 0 { return 8; }
 
     return 42;
 } }

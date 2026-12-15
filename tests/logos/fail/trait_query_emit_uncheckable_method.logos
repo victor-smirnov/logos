@@ -73,10 +73,10 @@ pub struct Plain { pub a: i32, }
 #[metaprog_handler("tqeu")]
 fn tqeu_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let item: WAny = view.node_at(target_offset);
     let name: SView = view.ast_node_name(item);
-    if name.len == (0 as u64) { return; }
+    if name.len() == (0 as u64) { return; }
 
     // THE BOOLEAN CHOOSES WHAT IS GENERATED. It is true here; the emitted call
     // is aimed at `Plain`, so the text is exactly the text a FALSE YES about

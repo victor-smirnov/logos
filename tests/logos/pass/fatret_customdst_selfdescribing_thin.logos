@@ -13,7 +13,7 @@ extern fn free(p: *mut u8);
 struct Buf { count: i64, tail: [i64] }
 
 impl SelfDescribing for Buf {
-    fn dst_len(self: *const Buf) -> i64 { return unsafe { (*self).count }; }
+    unsafe fn dst_len(self: *const Buf) -> i64 { return unsafe { (*self).count }; }
 }
 
 unsafe fn mk<'a>(raw: *mut Buf) -> &'a Buf { return &*raw; }

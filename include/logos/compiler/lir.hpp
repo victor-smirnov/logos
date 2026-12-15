@@ -1044,6 +1044,40 @@ struct LProgram {
     // round, so no later round can supply its callee.
     std::unordered_map<const uint8_t*, std::vector<Diag>> metaprog_deferred_by_decl;
     std::unordered_map<std::string, std::vector<Diag>> metaprog_deferred_diags;
+
+    // ADR 0064 I3: the description of the program's `export I<A..>;`
+    // instantiations, closed over every interface a `Ref<dyn J<..>>` in them
+    // names, in the order sema reached them; every type concrete (D5). Read by
+    // `logosc --emit-idl` before mono_pass (mono does not carry it).
+    struct IdlMethod {
+        std::string name;
+        std::vector<std::pair<std::string, TypeRef>> params;          // after the receiver, the channels aside
+        std::vector<std::pair<std::string, TypeRef>> inputs, outputs; // the channels `In<T>`/`Out<T>`: their T
+        TypeRef ret = nullptr;                                        // unit when written without
+        TypeRef command = nullptr;                                    // the command schema at the instance
+        uint64_t command_code = 0;                                    // its wire code
+        std::vector<std::pair<std::string, TypeRef>> command_fields;  // its fields' types at the instance
+    };
+    struct IdlInterface {
+        std::string pkg, name;
+        std::vector<TypeRef> args;
+        std::vector<IdlMethod> methods;                               // in declaration order
+    };
+    std::vector<IdlInterface> idl_described;
+    // A program object with no Logos entry (Rust `#![no_main]`): it owns its
+    // statics and their initialization like an executable, though no `main`
+    // calls the initializer (an ELF constructor does), unlike a library build
+    // (`--emit-module`), whose statics the executable linking it owns.
+    bool no_main = false;
+    // ADR 0064 I4: every schema a command's field, a result or a channel names
+    // (nested, through type arguments and fields), commands aside: its type at
+    // the instance, the code it writes, its fields' types at the instance.
+    struct IdlSchema {
+        TypeRef type = nullptr;
+        uint64_t code = 0;
+        std::vector<std::pair<std::string, TypeRef>> fields;
+    };
+    std::vector<IdlSchema> idl_schemas;
     // ADR 0030 S8 row 6: trait items mono found no impl for (a `T::m(..)` at a
     // concrete Self). Left here — not reported — when the driver will run
     // another mono round (MonoOpts::defer_trait_item_misses); the driver reports
@@ -1308,6 +1342,9 @@ class SemaResolver;
 
 struct SemaOptions {
     bool metaprog_mode = false;
+    // The -O level: at 1+ a small leaf body of an archive fn is lowered in the consumer
+    // and emitted available_externally, as rustc's `cross_crate_inlinable` (ADR 0044 D7).
+    int opt_level = 0;
     // `--test`: the program is a test harness build (its `#[test]` fns are run).
     bool test_harness = false;
     size_t entry_ast_idx = static_cast<size_t>(-1);

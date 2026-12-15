@@ -23,6 +23,7 @@ using writ::TinyMapView;
 using writ::ArrayView;
 using writ::StringView;
 using writ::AnyVal;
+static bool av_is_array_(writ::AnyVal v) noexcept;
 using writ::MemHolder;
 
 // MC2.5: ODR-style structural equality between two AST sub-trees rooted at
@@ -433,6 +434,52 @@ void SemaChecker::collect(const std::vector<writ::Writ>& asts) {
     }
     pass0_decl_names_ = &pass0_decl_names;
 
+    // A false `#[cfg(..)]` on a parameter, a tuple field or a struct
+    // variant's field (their attributes ride as ATTRS, AST group `attr`)
+    // drops it, as Rust's cfg-stripping does: the node leaves its array here,
+    // before any reader, so no PARAMS/FIELDS reader judges cfg itself. A
+    // quote's body is left alone (its item is judged where it is emitted).
+    for (size_t ai = 0; ai < asts.size(); ++ai) {
+        if (ai < delta_start_idx_) continue;
+        if (from_binary_ && ai < from_binary_->size() && (*from_binary_)[ai]) continue;
+        holder_ = asts[ai].holder();
+        std::function<void(writ::AnyVal)> strip = [&](writ::AnyVal v) {
+            if (av_is_array_(v)) {
+                auto arr = arr_of(v);
+                uint64_t keep = 0;
+                for (uint64_t i = 0; i < arr.size(); ++i) {
+                    auto e = arr.get(i);
+                    TinyMapView m = map_of(e);
+                    bool drop = false;
+                    if (!m.is_null() && m.has_key(la::attr::ATTRS) && av_is_array_(m.get(la::attr::ATTRS.code))) {
+                        auto as = arr_of(m.get(la::attr::ATTRS.code));
+                        std::vector<TinyMapView> anns;
+                        for (uint64_t k = 0; k < as.size(); ++k)
+                            if (auto a = map_of(as.get(k)); !a.is_null() && code_of(a) == la::ANNOTATION) anns.push_back(a);
+                        drop = anns.size() == as.size() && !anns.empty() && cfg_attrs_drop_item(anns);
+                    }
+                    if (drop) continue;
+                    strip(e);
+                    if (keep != i) arr.set(keep, e);
+                    ++keep;
+                }
+                while (arr.size() > keep) arr.pop_back();
+                return;
+            }
+            TinyMapView n = map_of(v);
+            if (n.is_null()) return;
+            const auto c = code_of(n);
+            if (c == la::QUOTE_ITEM || c == la::QUOTE_EXPR || c == la::QUOTE_TY || c == la::REPEAT_GROUP) return;
+            const uint64_t bits = n.bitmap();
+            for (uint8_t k = 0; k < writ::TinyObjectMap::MAX_KEYS; ++k)
+                if ((bits & (1ull << k)) && k != la::CODE.code) strip(n.get(k));
+        };
+        auto root = asts[ai].root_object().as_tiny_map();
+        const uint64_t rbits = root.bitmap();
+        for (uint8_t k = 0; k < writ::TinyObjectMap::MAX_KEYS; ++k)
+            if ((rbits & (1ull << k)) && k != la::CODE.code) strip(root.get(k));
+    }
+
     // First pass: register names (so forward references work).
     loaded_pkgs_.clear();
     for (auto& a : asts)
@@ -765,10 +812,12 @@ void SemaChecker::collect(const std::vector<writ::Writ>& asts) {
             pkg_module_ids_[cur_package_] = cur_module_id_;
         cur_imports_ = build_import_scope(root);
         maybe_inject_implicit_prelude(root, cur_from_binary_);
+        index_impl_writes_(root);
         collect_module(root, 2);
     }
     // Second pass: fill in fields, variants, function signatures (Phase 1).
     type_sweep_defers_bounds_ = true;
+    defer_omitted_items_ = true;
     for (size_t ai = 0; ai < asts.size(); ++ai) {
         // M6.1: delta mode — already processed in a prior call.
         if (ai < delta_start_idx_) continue;
@@ -949,7 +998,7 @@ void SemaChecker::collect(const std::vector<writ::Writ>& asts) {
                 auto item = map_of(items.get(i));
                 if (code_of(item) != la::ANNOTATION) continue;
                 auto aname = std::string(str_of(item.get(la::NAME.code)));
-                if (aname.empty()) continue;
+                if (aname.empty() || tool_attr_(item)) continue;
                 if (attr_builtin_targets(aname) != 0) continue;
                 if (trigger_names.count(aname))         continue;
                 if (annotation_type_names.count(aname)) continue;
@@ -970,7 +1019,7 @@ void SemaChecker::collect(const std::vector<writ::Writ>& asts) {
             auto aname = std::string(str_of(ann.get(la::NAME.code)));
             node_line_ = get_line(ann);
             node_span_ = get_span(ann);
-            if (aname.empty() || attr_builtin_targets(aname) != 0 || annotation_type_names.count(aname)) continue;
+            if (aname.empty() || tool_attr_(ann) || attr_builtin_targets(aname) != 0 || annotation_type_names.count(aname)) continue;
             ctx_.clear();
             if (trigger_names.count(aname)) {
                 if (!on_local_type.count(ann.offset().value()))
@@ -979,6 +1028,67 @@ void SemaChecker::collect(const std::vector<writ::Writ>& asts) {
             }
             else
                 unknown_attribute_(aname);
+        }
+        // Every other position: a field, a variant, a parameter, a match arm, a
+        // statement of a body with no block-local item. rustc refuses an unknown
+        // attribute wherever it stands; a handler trigger runs on an item only.
+        // The item lists judged above or by their own pass (module, impl,
+        // trait, extern block, a schema's fields) and quote templates are not judged.
+        // A handler's helper attribute (`attributes(rel)`) is known inside the
+        // item that handler's trigger stands on, as a Rust derive's helper.
+        std::set<std::pair<size_t, uint64_t>> judged;
+        for (auto& [ai, ann] : local_annots_) judged.insert({ai, ann.offset().value()});
+        std::map<std::string, std::vector<std::string>> helpers_of;
+        for (const auto& mh : metaprog_handlers_)
+            for (const auto& h : mh.helpers) helpers_of[mh.trigger].push_back(h);
+        for (size_t ai = delta_start_idx_; ai < asts.size(); ++ai) {
+            if (from_binary_ && ai < from_binary_->size() && (*from_binary_)[ai]) continue;
+            holder_ = asts[ai].holder();
+            std::function<void(writ::AnyVal, bool, int, const std::set<std::string>&)> walk =
+                [&](writ::AnyVal v, bool items_judged, int depth, const std::set<std::string>& hs) {
+                if (depth > 512 || v.is_null() || !v.is_pointer()) return;
+                if (av_is_array_(v)) {
+                    writ::ArrayView a(v, nullptr);
+                    std::set<std::string> next = hs;   // + the helpers of the triggers before an element
+                    for (uint64_t i = 0; i < a.size(); ++i) {
+                        TinyMapView e = map_of(a.get(i));
+                        if (e.is_null() || code_of(e) != la::ANNOTATION) {
+                            walk(a.get(i), false, depth + 1, next);
+                            if (e.is_null() || (code_of(e) != la::DOC_LINE_LIT && code_of(e) != la::DOC_BLOCK_LIT)) next = hs;
+                            continue;
+                        }
+                        auto aname = std::string(str_of(e.get(la::NAME.code)));
+                        if (auto h = helpers_of.find(aname); h != helpers_of.end()) next.insert(h->second.begin(), h->second.end());
+                        if (items_judged || judged.count({ai, e.offset().value()})) continue;
+                        if (aname.empty() || hs.count(aname) || tool_attr_(e) || attr_builtin_targets(aname) != 0 ||
+                            annotation_type_names.count(aname)) continue;
+                        node_line_ = get_line(e);
+                        node_span_ = get_span(e);
+                        ctx_.clear();
+                        if (trigger_names.count(aname))
+                            error(std::format("`#[{}]` runs on an item: on a field, a variant, a parameter, an arm or "
+                                              "a statement it would do nothing", aname));
+                        else
+                            unknown_attribute_(aname);
+                    }
+                    return;
+                }
+                TinyMapView n = map_of(v);
+                if (n.is_null()) return;
+                const auto c = code_of(n);
+                if (c == la::QUOTE_ITEM || c == la::QUOTE_EXPR || c == la::QUOTE_TY || c == la::REPEAT_GROUP) return;
+                const bool own_pass = c == la::IMPL_BLOCK || c == la::TRAIT_DEF || c == la::EXTERN_BLOCK;
+                const bool schema = c == la::SCHEMA_DEF || c == la::SCHEMA_ENUM_DEF;   // its fields' own vocabulary
+                const uint64_t bits = n.bitmap();
+                for (uint8_t k = 0; k < writ::TinyObjectMap::MAX_KEYS; ++k)
+                    if ((bits & (1ull << k)) && k != la::CODE.code)
+                        walk(n.get(k), schema || (own_pass && k == la::ITEMS.code), depth + 1, hs);
+            };
+            auto root = asts[ai].root_object().as_tiny_map();
+            const uint64_t rbits = root.bitmap();
+            const std::set<std::string> none;
+            for (uint8_t k = 0; k < writ::TinyObjectMap::MAX_KEYS; ++k)
+                if ((rbits & (1ull << k)) && k != la::CODE.code) walk(root.get(k), k == la::ITEMS.code, 1, none);
         }
     }
 
@@ -1383,6 +1493,8 @@ void SemaChecker::check_type_bounds(const std::string& target_name,
                         if (got.empty()) logos::probe::census("st.tpbound.empty");
                         // PROBE st* (2026-09-01p): an EMPTY region is a body borrow, not 'static.
                         if (got.empty() && !logos::probe::on("sttpempty")) continue;
+                        // An inference region (a `let` annotation's elided slot) is the borrow checker's too.
+                        if (lt_is_call_inst("'" + got)) continue;
                         if (got == "static") continue;
                         if (bounds_probe_) { bounds_probe_ok_ = false; break; }
                         error(std::format("call to '{}': type argument '{}' has "
@@ -1450,6 +1562,8 @@ void SemaChecker::check_type_bounds(const std::string& target_name,
             std::function<bool(TypeRef)> mentions_tv = [&](TypeRef t) -> bool {
                 if (!t) return false;
                 if (t.kind() == LogosType::Kind::TypeVar && !is_opaque_(t)) return true;   // an opaque type is rigid
+                // A projection of a variable (`O::Item`) is as open as the variable.
+                if (t.kind() == LogosType::Kind::AssocType && mentions_tv(t.assoc_base())) return true;
                 if (t.pointee() && mentions_tv(t.pointee())) return true;
                 if (t.elem()    && mentions_tv(t.elem()))    return true;
                 for (auto a : t.type_args())     if (mentions_tv(a)) return true;
@@ -1574,7 +1688,9 @@ void SemaChecker::check_type_bounds(const std::string& target_name,
             //       can't be satisfied by independent bound binders.)
             // Walks Ref/MutRef pointee + Struct/Enum type_args recursively.
             auto region_ok = [&](const SemaImplInfo& info) {
-                if (bound.type_args.empty() || info.trait_type_args.empty())
+                const bool lt_args = !bound.hrtb_binders.empty() && !bound.lifetime_args.empty() &&
+                                     !info.trait_lifetime_args.empty();
+                if (!lt_args && (bound.type_args.empty() || info.trait_type_args.empty()))
                     return true;
                 std::unordered_map<std::string, std::string> impl_to_skolem;
                 auto univ_at_impl = [&](const std::string& lt) {
@@ -1632,6 +1748,20 @@ void SemaChecker::check_type_bounds(const std::string& target_name,
                     }
                     return true;
                 };
+                // The trait's own lifetime arguments (`for<'a> Keep<'a>`), a binder's
+                // position against the impl's (`impl Keep<'static> for S` holds for one
+                // instantiation, rustc's "implementation is not general enough"). Only a
+                // binder is universal; a named outer region is the caller's to choose.
+                auto quoted = [](std::string l) { return !l.empty() && l[0] != '\'' ? "'" + l : l; };
+                auto binder = [&](const std::string& l) {
+                    for (auto& b : bound.hrtb_binders) if (quoted(b) == quoted(l)) return true;
+                    return false;
+                };
+                if (lt_args)
+                    for (size_t i = 0; i < std::min(bound.lifetime_args.size(), info.trait_lifetime_args.size()); ++i)
+                        if (binder(bound.lifetime_args[i]) &&
+                            !unify(quoted(bound.lifetime_args[i]), quoted(info.trait_lifetime_args[i])))
+                            return false;
                 size_t n = std::min(bound.type_args.size(),
                                     info.trait_type_args.size());
                 for (size_t i = 0; i < n; ++i) {
@@ -1855,8 +1985,14 @@ void SemaChecker::obl_add_fact_(const SemaImplInfo& info, DefId trait_def, OblPe
         f.generics.push_back(tp.name);
         if (!tp.implicit_sized) f.unsized_ok.push_back(tp.name);
         if (tp.is_variadic) f.pack = tp.name;
-        for (auto& b : tp.bounds)
-            if (!b.is_relaxed) f.bounds.push_back({tp.name, bound_identity_(b), b.type_args, b.assoc_eqs});
+        for (auto& b : tp.bounds) {
+            if (b.is_relaxed) continue;
+            f.bounds.push_back({tp.name, bound_identity_(b), b.is_fn_family && b.type_args.empty() ? b.fn_params : b.type_args, b.assoc_eqs, {}});   // `F: FnMut(char)`: its arguments (mono_impl.hpp obl_bound_args)
+            for (auto& [an, inner] : b.assoc_bounds)
+                for (auto& ib : inner)
+                    if (!ib.is_relaxed && !ib.is_fn_family)
+                        f.bounds.back().assoc_bounds.push_back({an, bound_identity_(ib), ib.type_args});
+        }
     }
     f.negative = info.is_negative;
     f.assoc_types = info.assoc_types;
@@ -1977,7 +2113,7 @@ void SemaChecker::obl_str_facts_(obl::ImplFact f) {
     for (auto& a : by_ref.trait_args) if (a && f.self && types_equal(a, f.self)) a = by_ref.self;
     obl_table_.add(std::move(by_ref));
     if (sized_only) return;
-    f.self = make_unsized_slice_type(str_unit_t());
+    f.self = str_t();
     obl_table_.add(std::move(f));
 }
 
@@ -2054,8 +2190,6 @@ const obl::Env& SemaChecker::obl_env_() {
             return true;
         return has_infer_var_(t) || has_lit_var_(t) || has_float_lit_(t);
     };
-    e.unsized_of = [this](TypeRef s) { return make_unsized_slice_type(TypeRef(s).elem()); };
-    e.unsized_dyn_of = [this](TypeRef o) { return pool_->alloc(unsized_dyn_builder(o)); };
     e.len_type = [this](uint64_t len) {
         LogosTypeBuilder lt; lt.kind = LogosType::Kind::IntLit; lt.const_val = static_cast<int64_t>(len);
         return pool_->alloc(std::move(lt));
@@ -2078,9 +2212,9 @@ const obl::Env& SemaChecker::obl_env_() {
     };
     e.object_implements = [this](TypeRef obj, std::string_view trait) {
         if (TypeRef(obj).trait_name().empty()) return false;
-        // `dyn Tr: Tr` is built in; an owning `Box<dyn Tr>` implements nothing by
-        // being one (Rust: `Box<dyn Error>` is not `Error`).
-        if (TypeRef(obj).handle_kind().owning_object()) return false;
+        // `dyn Tr: Tr` is built in; `Box<dyn Tr>` implements nothing by being one
+        // (Rust: `Box<dyn Error>` is not `Error`).
+        if (TypeRef(obj).kind() != LogosType::Kind::UnsizedDyn) return false;
         const SemaTraitInfo* dyn_ti = trait_of_object_(obj);
         if (!dyn_ti) return false;
         std::set<DefId> seen;
@@ -2117,6 +2251,7 @@ const obl::Env& SemaChecker::obl_env_() {
             static bool tv(TypeRef t) {
                 if (!t) return false;
                 if (t.kind() == LogosType::Kind::TypeVar && !is_opaque_(t)) return true;   // an opaque type is rigid
+                if (t.kind() == LogosType::Kind::AssocType && tv(t.assoc_base())) return true;   // `O::Item`
                 if (t.pointee() && tv(t.pointee())) return true;
                 if (t.elem() && tv(t.elem())) return true;
                 for (auto a : t.type_args()) if (tv(a)) return true;
@@ -2476,11 +2611,11 @@ void SemaChecker::collect_annotated_type_item_(TinyMapView item, const std::vect
         // that reflect::<T>() and reflection emission consult.
         pending_trait_is_writ_ = false;
         pending_trait_must_use_ = must_use_attr_(pending_annots);
+        pending_trait_is_interface_ = false;
         for (auto& ann : pending_annots) {
-            if (str_of(ann.get(la::NAME.code)) == "type_code") {
-                pending_trait_is_writ_ = true;
-                break;
-            }
+            const auto an = str_of(ann.get(la::NAME.code));
+            if (an == "type_code") pending_trait_is_writ_ = true;
+            if (an == "interface") pending_trait_is_interface_ = true;
         }
         collect_trait(item);
     }
@@ -2510,6 +2645,7 @@ void SemaChecker::collect_module(TinyMapView mod, int phase) {
     // lets the rest of item collection treat extern fns identically
     // whether they came in flat or grouped.
     std::vector<TinyMapView> flat_items;
+    std::vector<std::string_view> flat_block_abi;   // an extern block child's block ABI
     flat_items.reserve(items.size());
     auto validate_abi = [&](std::string_view raw, writ::TinyMapView at_node) {
         // Strip optional enclosing quotes.
@@ -2551,6 +2687,8 @@ void SemaChecker::collect_module(TinyMapView mod, int phase) {
                         // calling convention is fine for slice 1).
                     }
                     flat_items.push_back(child);
+                    flat_block_abi.resize(flat_items.size());
+                    flat_block_abi.back() = block_abi;
                 }
             }
             continue;
@@ -2561,6 +2699,7 @@ void SemaChecker::collect_module(TinyMapView mod, int phase) {
             validate_abi(str_of(it.get(la::VALUE.code)), it);
         }
         flat_items.push_back(it);
+        flat_block_abi.resize(flat_items.size());
     }
 
     // Track pending #[...] annotations so the collect phase can populate
@@ -2573,6 +2712,7 @@ void SemaChecker::collect_module(TinyMapView mod, int phase) {
     for (uint64_t i = 0; i < flat_items.size(); ++i) {
         auto item = flat_items[i];
         int32_t c = code_of(item);
+        pending_extern_block_abi_ = std::string(flat_block_abi[i]);
         if (c == la::ANNOTATION) {
             // T0-6: accumulate in BOTH phases — phase 2 collects consts/
             // statics/type-aliases, and the cfg gate below must see their
@@ -2625,6 +2765,7 @@ void SemaChecker::collect_module(TinyMapView mod, int phase) {
             pending_annots.clear();
             continue;
         }
+        if (phase == 1 && is_local_deem_(item)) note_deem_attrs_(item, pending_annots, str_of(item.get(la::NAME.code)));
         if (phase == 1) {
             // §6.1: `union NAME { … }` shares STRUCT's collection
             // shape (named fields, optional type-params). Slice 1
@@ -2835,10 +2976,19 @@ void SemaChecker::collect_module(TinyMapView mod, int phase) {
                     if (str_of(ann.get(la::NAME.code)) != "metaprog_handler")
                         continue;
                     std::string trigger, implements;
+                    std::vector<std::string> helpers;
                     if (ann.has_key(la::ARGS.code)) {
                         auto args_map = map_of(ann.get(la::ARGS.code));
                         if (args_map.has_key(la::ITEMS.code)) {
                             auto args_items = arr_of(args_map.get(la::ITEMS.code));
+                            for (uint64_t k = 0; k < args_items.size(); ++k)   // `attributes(a, b)`
+                                if (auto a = map_of(args_items.get(k)); code_of(a) == la::ANNOT_CALL &&
+                                    str_of(a.get(la::NAME.code)) == "attributes" && a.has_key(la::ARGS.code)) {
+                                    auto hs = arr_of(map_of(a.get(la::ARGS.code)).get(la::ITEMS.code));
+                                    for (uint64_t h = 0; h < hs.size(); ++h)
+                                        if (auto hn = map_of(hs.get(h)); hn.has_key(la::NAME))
+                                            helpers.emplace_back(str_of(hn.get(la::NAME.code)));
+                                }
                             // Positional string args: [0] the trigger, [1] the trait
                             // the handler implements for its target (optional).
                             auto pos_str = [&](uint64_t k) -> std::string {
@@ -2869,7 +3019,8 @@ void SemaChecker::collect_module(TinyMapView mod, int phase) {
                         // the ast being collected.
                         (int64_t)cur_ast_idx_,
                         file_,
-                        std::move(implements)
+                        std::move(implements),
+                        std::move(helpers)
                     });
                     break;
                 }
@@ -2905,7 +3056,7 @@ void SemaChecker::collect_module(TinyMapView mod, int phase) {
                 pending_should_panic_expected_.clear();
             }
             else if (c == la::IMPL_BLOCK) {
-                if (impl_precedes_its_trait_(item))
+                if (impl_precedes_its_trait_(item) || impl_awaits_spec_parent_(item))
                     impls_before_trait_.push_back({item, cur_ast_idx_, file_, cur_unit_key_, cur_from_binary_,
                                                    cur_from_lazy_, cur_module_id_, cur_package_, cur_imports_,
                                                    take_pending_doc()});
@@ -3307,7 +3458,9 @@ void SemaChecker::collect_const(TinyMapView node) {
         // E0121: `const C: _ = …` rejected — const items are item
         // signatures, no inference context.
         ItemSignatureGuard sig_guard(in_item_signature_);
-        t = resolve_type(map_of(node.get(la::TYPE.code)));
+        // An elided region of a const / static item's type is 'static (rustc):
+        // `static G: &str` reads as `&'static str`.
+        t = static_item_regions_(resolve_type(map_of(node.get(la::TYPE.code))));
     } else if (node.has_key(la::VALUE)) {
         // Evaluate type of the value expression lazily.
         // We just store an i32 as placeholder for now.
@@ -3460,6 +3613,15 @@ void SemaChecker::collect_const(TinyMapView node) {
                 // literal: at module scope it has nothing to capture. `&X` is
                 // the UNARY arm above.
                 if (vc == la::VAR_REF || vc == la::GENERIC_REF || vc == la::CLOSURE_EXPR) return true;
+                // A place read off a value: `C.f`, `C.0` read; `C[i]` may panic, so a const's runs at
+                // compile time (lower_const_def), a static's would at startup — refused there (Rust:
+                // a bounds failure is an error of the static's evaluation, at compile time).
+                if (vc == la::FIELD_READ || vc == la::TUPLE_INDEX)
+                    return v.has_key(la::RECEIVER) && is_const_evaluable(map_of(v.get(la::RECEIVER.code)));
+                if (vc == la::INDEX_READ)
+                    return code_of(node) != la::STATIC_DEF && v.has_key(la::RECEIVER) && v.has_key(la::VALUE) &&
+                           is_const_evaluable(map_of(v.get(la::RECEIVER.code))) &&
+                           is_const_evaluable(map_of(v.get(la::VALUE.code)));
                 // A call — a tuple-struct or variant constructor, a fn, a method
                 // — when its operands are. Whether it RUNS code is a question of
                 // the lowered callee (lower_const_def): a const's initializer is
@@ -3609,6 +3771,7 @@ void SemaChecker::collect_trait(TinyMapView node) {
     info.is_writ = pending_trait_is_writ_;
     pending_trait_is_writ_ = false;
     info.must_use = std::exchange(pending_trait_must_use_, std::nullopt);
+    info.is_interface = std::exchange(pending_trait_is_interface_, false);
     // Read auto marker
     if (node.has_key(la::IS_AUTO)) {
         AnyVal av = node.get(la::IS_AUTO);
@@ -3673,9 +3836,30 @@ void SemaChecker::collect_trait(TinyMapView node) {
         auto items = arr_of(node.get(la::ITEMS.code));
         std::string trait_method_sweep_doc;
         int64_t trait_hints = 0;   // ADR 0044 D1: the hints before the next member
+        std::string idl_command;   // ADR 0064 D3: `#[command(S)]` before the next method
         for (uint64_t i = 0; i < items.size(); ++i) {
             auto m = map_of(items.get(i));
             if (try_append_doc(trait_method_sweep_doc, m)) continue;
+            if (code_of(m) == la::ANNOTATION && str_of(m.get(la::NAME.code)) == "command") {
+                node_line_ = get_line(m);
+                // `#[command(Scan)]`: one bare name in the argument list.
+                std::string named;
+                if (m.has_key(la::ARGS) && m.get(la::ARGS.code).is_pointer()) {
+                    auto al = map_of(m.get(la::ARGS.code));
+                    auto its = al.has_key(la::ITEMS) ? arr_of(al.get(la::ITEMS.code)) : ArrayView{};
+                    if (its.size() == 1) {
+                        auto a = map_of(its.get(0));
+                        if (!a.has_key(la::CODE) && a.has_key(la::NAME)) named = std::string(str_of(a.get(la::NAME.code)));
+                    }
+                }
+                if (!info.is_interface)
+                    error("`#[command(S)]` binds a command schema to a method of an `#[interface]` trait");
+                else if (named.empty())
+                    error("`#[command(S)]` names the command's schema: `#[command(Scan)]`");
+                else
+                    idl_command = std::move(named);
+                continue;
+            }
             if (code_of(m) == la::ANNOTATION) {
                 check_member_attr_(m);
                 trait_hints |= fn_hint_of_(m);
@@ -3921,9 +4105,7 @@ void SemaChecker::collect_trait(TinyMapView node) {
                                   mi.param_types,
                                   mi.has_self_receiver && !mi.param_types.empty() &&
                                       (TypeRef(mi.param_types[0]).kind() == LogosType::Kind::Ref ||
-                                       TypeRef(mi.param_types[0]).kind() == LogosType::Kind::MutRef ||
-                                       (TypeRef(mi.param_types[0]).kind() == LogosType::Kind::DstRef &&
-                                        !TypeRef(mi.param_types[0]).raw_fat())));
+                                       TypeRef(mi.param_types[0]).kind() == LogosType::Kind::MutRef));
             node_line_ = saved_line; node_span_ = saved_span; ctx_ = saved_ctx;
             }
             // P2-15: a `where Self: Sized` method is excluded from the vtable, so
@@ -3969,6 +4151,15 @@ void SemaChecker::collect_trait(TinyMapView node) {
                                 if (subject == "Self") {
                                     if (bound_trait == "Sized")
                                         mi.requires_sized_self = true;
+                                    else {
+                                        // `where Self: Clone` (Iterator::cycle): a bound on Self itself, gated
+                                        // per impl as `where Self::Item: B` is (an empty item name).
+                                        TraitBound rb;
+                                        rb.trait_name = bound_trait;
+                                        read_trait_bound_args(bnode, rb);
+                                        resolve_bound_trait_(rb);
+                                        mi.self_proj_bounds.emplace_back("", std::move(rb));
+                                    }
                                 } else {
                                     // §8.5: a where-bound whose subject is a
                                     // TRAIT type-param (Item, K, …) — captured
@@ -4007,6 +4198,36 @@ void SemaChecker::collect_trait(TinyMapView node) {
                 auto w_ = read_lifetime_outlives_from(m, la::WHERE.code);
                 for (auto& p : w_) mi.lifetime_outlives.push_back(p);
             }
+            if (info.is_interface) {
+                IdlMethod im;
+                im.trait = tname; im.method = mi.name; im.package = cur_package_;
+                im.file = file_; im.ctx = std::format("trait {}: method '{}'", tname, mi.name);
+                im.line = get_line(m); im.span = get_span(m);
+                im.has_receiver = mi.has_self_receiver;
+                im.has_default = mi.has_default;
+                im.receiver = mi.has_self_receiver && !mi.param_types.empty() ? mi.param_types[0] : nullptr;
+                if (m.has_key(la::PARAMS) && m.get(la::PARAMS.code).is_pointer()) {
+                    auto pl = map_of(m.get(la::PARAMS.code));
+                    if (pl.has_key(la::ITEMS)) {
+                        auto ps = arr_of(pl.get(la::ITEMS.code));
+                        for (uint64_t j = mi.has_self_receiver ? 1 : 0; j < ps.size(); ++j) {
+                            auto p = map_of(ps.get(j));
+                            im.param_names.push_back(p.has_key(la::NAME) ? std::string(str_of(p.get(la::NAME.code))) : "_");
+                        }
+                    }
+                }
+                for (size_t j = mi.has_self_receiver ? 1 : 0; j < mi.param_types.size(); ++j)
+                    im.param_types.push_back(mi.param_types[j]);
+                im.ret_type = mi.ret_type;
+                im.lifetime_params = mi.lifetime_params;
+                mi.idl_param_names = im.param_names;
+                mi.idl_command = idl_command;
+                im.command = std::move(idl_command);
+                im.order = static_cast<uint32_t>(idl_methods_.size());
+                im.type_params = mi.type_params;
+                idl_methods_[cur_package_ + "::" + tname + "::" + mi.name] = std::move(im);
+            }
+            idl_command.clear();
             if (!mi.type_params.empty())
                 pop_type_params(mi.type_params);
             info.methods.push_back(std::move(mi));
@@ -4092,7 +4313,7 @@ void SemaChecker::inject_implicit_prelude_(TinyMapView root) {
         for (uint64_t i = 0; i < items.size(); ++i)
             if (auto it = map_of(items.get(i)); code_of(it) == la::INNER_ANNOTATION.code && it.has_key(la::NAME) &&
                                                str_of(it.get(la::NAME.code)) == "no_main")
-                file_no_main_ = true;
+                file_no_main_ = program_no_main_ = true;
     }
     std::string pre = current_prelude_();
     if (pre.empty() || cur_package_ == pre) return;
@@ -4235,7 +4456,7 @@ SemaChecker::ImplTarget SemaChecker::impl_target_(TinyMapView tnode, const std::
         // `[T]` produces Kind::UnsizedSlice. Mangle:
         //   - `[T]` with TypeVar element → `$slice$T` (generic blanket).
         //   - `[u8]` with concrete element → `$slice$u8` (concrete).
-        // Dispatch (sema_expr) matches by recv's Slice<elem> kind.
+        // Dispatch (sema_expr) matches by the receiver's `[elem]`.
         bool was_ok = unsized_ok_;
         unsized_ok_ = true;
         auto resolved = resolve_type(tnode);
@@ -4269,24 +4490,21 @@ SemaChecker::ImplTarget SemaChecker::impl_target_(TinyMapView tnode, const std::
         target_resolved = resolved;
         std::string prefix = (code_of(tnode) == la::MUT_REF_TYPE) ? "$mut_ref_" : "$ref_";
         TypeRef pointee = resolved ? TypeRef(resolved).pointee() : TypeRef(nullptr);
-        // `impl Trait for &[T]` / `&mut [T]`: the reference-to-slice
-        // canonicalises to Kind::Slice (a fat pointer — Logos ABI). Register
-        // it under the SAME `$slice$<elem>` / `$slice$T` key as a bare
-        // `impl Trait for [T]`, so the slice-receiver dispatch
-        // (try_method_on_slice) finds it (`self: &[T]` ≡ Slice<T>).
-        if (resolved && TypeRef(resolved).kind() == LogosType::Kind::Slice) {
+        // `impl Trait for &[T]` / `&mut [T]`: registered under the SAME
+        // `$slice$<elem>` / `$slice$T` key as a bare `impl Trait for [T]`, so
+        // the slice-receiver dispatch (try_method_on_slice) finds it.
+        if (TypeRef rsp = slice_ref_pointee_of(resolved)) {
             // `&mut [T]` is another type: its own key (`$mut_slice$…`).
-            TypeRef selem = TypeRef(resolved).elem();
-            const std::string sk = TypeRef(resolved).mut_ptr() ? "$mut_slice$" : "$slice$";
-            target = (selem && TypeRef(selem).kind() == LogosType::Kind::TypeVar)
+            TypeRef selem = rsp.elem();
+            const std::string sk = TypeRef(resolved).kind() == LogosType::Kind::MutRef ? "$mut_slice$" : "$slice$";
+            target = is_str_type(rsp) ? sk + "str"
+                     : (selem && TypeRef(selem).kind() == LogosType::Kind::TypeVar)
                      ? sk + "T"
                      : sk + (selem ? type_str_regions_erased(selem) : std::string("?"));
             // Treat `impl Trait for &[T]` exactly like `impl Trait for [T]`:
-            // bind Self to the UnsizedSlice form so `&Self` canonicalises to
-            // Slice and the method body emits under the same `$slice$` symbol
-            // the slice-receiver dispatch calls (otherwise Self=Slice diverges
-            // and the body is never emitted under the expected name).
-            target_resolved = make_unsized_slice_type(selem);
+            // bind Self to `[T]` so the method body emits under the same
+            // `$slice$` symbol the slice-receiver dispatch calls.
+            target_resolved = rsp;
             impl_written_ref_slice = resolved;
         } else if (pointee && (TypeRef(pointee).kind() == LogosType::Kind::Struct ||
                         TypeRef(pointee).kind() == LogosType::Kind::ZonedStruct)) {
@@ -4419,14 +4637,14 @@ SemaChecker::ImplTarget SemaChecker::impl_target_(TinyMapView tnode, const std::
                 } else {
                     target = std::string(TypeRef(aliased).struct_name());
                 }
-            } else if (aliased && (TypeRef(aliased).kind() == LogosType::Kind::Slice ||
-                                   TypeRef(aliased).kind() == LogosType::Kind::UnsizedSlice)) {
+            } else if (TypeRef asp = is_len_pointee(aliased) ? TypeRef(aliased) : slice_ref_pointee_of(aliased)) {
                 // As the `&[T]` / `[T]` arms key and bind it: the alias names the type.
-                TypeRef selem = TypeRef(aliased).elem();
-                const bool mut_ref = TypeRef(aliased).kind() == LogosType::Kind::Slice && TypeRef(aliased).mut_ptr();
-                target = (mut_ref ? "$mut_slice$" : "$slice$") + (selem ? type_str_regions_erased(selem) : std::string("?"));
-                target_resolved = make_unsized_slice_type(selem);
-                if (TypeRef(aliased).kind() == LogosType::Kind::Slice) impl_written_ref_slice = aliased;
+                TypeRef selem = asp.elem();
+                const bool mut_ref = TypeRef(aliased).kind() == LogosType::Kind::MutRef;
+                target = (mut_ref ? "$mut_slice$" : "$slice$") +
+                         (is_str_type(asp) ? std::string("str") : selem ? type_str_regions_erased(selem) : std::string("?"));
+                target_resolved = asp;
+                if (asp != TypeRef(aliased)) impl_written_ref_slice = aliased;
             }
         }
         // A struct or enum its bare name does not denote here (`impl Tr for
@@ -4464,6 +4682,72 @@ SemaChecker::ImplTarget SemaChecker::impl_target_(TinyMapView tnode, const std::
         }
     }
     return r;
+}
+
+static std::string spec_trait_key_(std::string tn) {
+    if (auto p = tn.rfind("::"); p != std::string::npos) tn = tn.substr(p + 2);
+    if (auto p = tn.rfind('.'); p != std::string::npos) tn = tn.substr(p + 1);
+    return tn;
+}
+
+void SemaChecker::index_impl_writes_(TinyMapView root) {
+    if (!root.has_key(la::ITEMS)) return;
+    auto items = arr_of(root.get(la::ITEMS.code));
+    for (uint64_t i = 0; i < items.size(); ++i) {
+        auto it = map_of(items.get(i));
+        if (it.is_null() || code_of(it) != la::IMPL_BLOCK || !it.has_key(la::NAME) || !it.has_key(la::ITEMS)) continue;
+        const std::string tn = spec_trait_key_(trait_slot_name_(it));
+        auto ms = arr_of(it.get(la::ITEMS.code));
+        for (uint64_t k = 0; k < ms.size(); ++k) {
+            auto m = map_of(ms.get(k));
+            if (m.is_null() || !m.has_key(la::NAME)) continue;
+            const int32_t c = code_of(m);
+            if (c != la::FN && c != la::STATIC_FN && c != la::ASSOC_TYPE_IMPL && c != la::ASSOC_CONST_IMPL) continue;
+            ++spec_impl_writes_[tn][std::string(str_of(m.get(la::NAME.code)))];
+            if (m.has_key(la::spec::SPEC_DEFAULT)) spec_traits_.insert(tn);
+        }
+    }
+}
+
+bool SemaChecker::impl_awaits_spec_parent_(TinyMapView node) {
+    if (!node.has_key(la::NAME) || spec_traits_.empty()) return false;
+    const std::string tn = spec_trait_key_(trait_slot_name_(node));
+    if (!spec_traits_.count(tn)) return false;
+    const SemaTraitInfo* t = find_trait_iter_scoped(dealias_trait_name_(trait_slot_name_(node)));
+    auto wit = spec_impl_writes_.find(tn);
+    if (!t || wit == spec_impl_writes_.end()) return false;
+    StrSet own;
+    if (node.has_key(la::ITEMS)) {
+        auto ms = arr_of(node.get(la::ITEMS.code));
+        for (uint64_t k = 0; k < ms.size(); ++k)
+            if (auto m = map_of(ms.get(k)); !m.is_null() && m.has_key(la::NAME))
+                own.insert(std::string(str_of(m.get(la::NAME.code))));
+    }
+    for (auto& m : t->methods)
+        if (!own.count(m.name))
+            if (auto c = wit->second.find(m.name); c != wit->second.end() && c->second > 0) return true;
+    return false;
+}
+
+bool SemaChecker::inherits_spec_item_(TinyMapView node, const std::string& item) {
+    if (spec_traits_.empty() || !spec_traits_.count(spec_trait_key_(trait_slot_name_(node)))) return false;
+    const obl::ImplTable& table = obl_table_now_();
+    const obl::Env& env = obl_env_();
+    const std::string key = node_key_(node);
+    for (uint32_t i = 0; i < table.size(); ++i) {
+        const obl::ImplFact& lo = table.at(i);
+        if (lo.negative || obl_infos_[lo.source]->impl_node != key) continue;
+        for (uint32_t k : table.of(lo.trait)) {
+            const obl::ImplFact& up = table.at(k);
+            if (k == i || up.negative) continue;
+            const SemaImplInfo* iu = obl_infos_[up.source];
+            if (iu->impl_node == key) continue;
+            bool writes = false;
+            for (auto& [n, _] : iu->own_items) writes = writes || n == item;
+            if (writes && obl::specializes(table, env, lo, lo.trait_args, up, up.trait_args)) return true;
+        }
+    }
+    return false;
 }
 
 bool SemaChecker::impl_precedes_its_trait_(TinyMapView node) {
@@ -4516,6 +4800,20 @@ std::string SemaChecker::rel_col_bad_(const std::vector<TraitRelCol>& cols, cons
 }
 
 void SemaChecker::collect_impl(TinyMapView node) {
+    // ADR 0061 D1: the block's own items by name, each with its `default` lead.
+    auto impl_own_items_ = [&](TinyMapView blk) {
+        std::vector<std::pair<std::string, bool>> out;
+        if (!blk.has_key(la::ITEMS)) return out;
+        auto items = arr_of(blk.get(la::ITEMS.code));
+        for (uint64_t i = 0; i < items.size(); ++i) {
+            auto m = map_of(items.get(i));
+            if (m.is_null() || !m.has_key(la::NAME)) continue;
+            const int32_t c = code_of(m);
+            if (c != la::FN && c != la::STATIC_FN && c != la::ASSOC_TYPE_IMPL && c != la::ASSOC_CONST_IMPL) continue;
+            out.emplace_back(std::string(str_of(m.get(la::NAME.code))), m.has_key(la::spec::SPEC_DEFAULT));
+        }
+        return out;
+    };
     collecting_assoc_types_.clear();
     collecting_assoc_consts_.clear();
     collecting_method_keys_.clear();
@@ -4795,19 +5093,15 @@ void SemaChecker::collect_impl(TinyMapView node) {
         // Phase 1B-11: when target_resolved is set to an unsized self-type
         // kind (UnsizedSlice / UnsizedDyn from the 1B-10 grammar paths),
         // prefer it over the name-based lookup so method signatures see
-        // Self = UnsizedSlice<...> / UnsizedDyn<...>. `&Self` then
-        // canonicalises to the existing fat-pointer kind at resolve time
-        // (Phase 1B-11 resolve_type canonicalisation).
+        // Self = UnsizedSlice<...> / UnsizedDyn<...>; `&Self` is then the
+        // fat pointer (`&[T]`, or the TraitObject resolve_type folds `&dyn` to).
         if (target_resolved &&
-            (TypeRef(target_resolved).kind() == LogosType::Kind::UnsizedSlice ||
+            (is_len_pointee(target_resolved) ||
              TypeRef(target_resolved).kind() == LogosType::Kind::UnsizedDyn)) {
             self_type = target_resolved;
         }
-        // `impl Trait for str` falls through to the primitive lookup which
-        // returns Slice<u8> (Logos's fat-ptr alias). For method-body
-        // semantics we want Self = UnsizedSlice<u8> so `&Self` canonicalises
-        // to Slice<u8> rather than nesting to `&&[u8]`.
-        if (target == "str") self_type = make_unsized_slice_type(str_unit_t());
+        // `impl Trait for str`: Self = `str`, so `&Self` is `&str`.
+        if (target == "str") self_type = str_t();
         // `impl Tr for &[T]` / `for &str`: the methods share the slice's `$slice$` symbols, but
         // `Self` is the written reference (Rust), so `self` by value is `&[T]` and `-> Self`
         // returns one.
@@ -4868,11 +5162,16 @@ void SemaChecker::collect_impl(TinyMapView node) {
     // struct body and free fn the collector visited (ADR 0030 S9 row 1 keyed a
     // struct-body method by the previous impl's trait arguments).
     struct ImplTraitScope {
-        std::string& name; std::vector<TypeRef>& args; std::string saved_name; std::vector<TypeRef> saved_args;
-        ~ImplTraitScope() { name = std::move(saved_name); args = std::move(saved_args); }
-    } impl_trait_scope_{current_impl_trait_name_, current_impl_trait_args_, current_impl_trait_name_,
-                        current_impl_trait_args_};
+        std::string& name; std::vector<TypeRef>& args; std::vector<std::string>& lts; std::string saved_name;
+        std::vector<TypeRef> saved_args; std::vector<std::string> saved_lts;
+        ~ImplTraitScope() { name = std::move(saved_name); args = std::move(saved_args); lts = std::move(saved_lts); }
+    } impl_trait_scope_{current_impl_trait_name_, current_impl_trait_args_, current_impl_trait_lts_,
+                        current_impl_trait_name_, current_impl_trait_args_, current_impl_trait_lts_};
     current_impl_trait_name_ = trait_name;
+    struct ImplNodeScope {
+        std::string& slot; std::string saved;
+        ~ImplNodeScope() { slot = std::move(saved); }
+    } impl_node_scope_{current_impl_node_, std::exchange(current_impl_node_, node_key_(node))};
     // Resolve the trait's PACKAGE once, through the reader that already
     // implements Rust's shadowing order (cur_package_::Name first). A user
     // `trait Drop` in this package resolves to THIS package; the prelude's
@@ -5005,6 +5304,7 @@ void SemaChecker::collect_impl(TinyMapView node) {
     // G156-1: expose this impl's concrete trait type-args to collect_fn so the
     // method collision-detection can mangle by them (empty for inherent impls).
     current_impl_trait_args_ = trait_type_args;
+    current_impl_trait_lts_ = trait_lt_args;
     // Detect blanket impl: `impl<T: Bound> Trait for T` — target IS one of
     // this impl's own type parameters.  Methods are collected as generic fns
     // (target becomes the TypeVar name, e.g. "T__method"); later, at call
@@ -5076,6 +5376,17 @@ void SemaChecker::collect_impl(TinyMapView node) {
         for (uint64_t i = 0; i < items.size(); ++i) {
             auto m = map_of(items.get(i));
             if (try_append_doc(pending_doc_, m)) continue;
+            // ADR 0061 D1: the contextual lead of an impl item. Its text is
+            // `default` (any other bare word before `fn`/`type`/`const` is not
+            // an item), and only a trait impl's item may be overridden.
+            if (m.has_key(la::spec::SPEC_DEFAULT)) {
+                node_line_ = get_line(m);
+                const std::string_view lead = str_of(m.get(la::spec::SPEC_DEFAULT.code));
+                if (lead != "default")
+                    error(std::format("expected an impl item, found `{}` (only `default` may precede `fn`, `type` or `const`)", lead));
+                else if (trait_name.empty())
+                    error(std::format("`default` is only allowed on items of a trait impl: `impl {}` is inherent", target));
+            }
             if (!trait_name.empty() && m.has_key(la::IS_PUB)) {
                 node_line_ = get_line(m);
                 error(std::format("visibility qualifiers are not permitted here (E0449): the items of `impl {} for {}` "
@@ -5335,7 +5646,8 @@ void SemaChecker::collect_impl(TinyMapView node) {
                 // ADR 0016 §6: `rel edge = writ_graph_edges;` — bind one
                 // trait rel to its native materializer for this type.
                 std::string lead(str_of(m.get(la::REL_KW.code)));
-                std::string rn(str_of(m.get(la::NAME.code)));
+                std::string rn(str_of(m.has_key(la::NAME) ? m.get(la::NAME.code)   // `rel #r = #fn;`: the name is a child
+                                                          : map_of(m.get(la::TYPE_NAME.code)).get(la::NAME.code)));
                 if (lead == "size") {
                     // ADR 0024 S4 — `size <rel> = <fn>;`. The source's row
                     // count, reported at RUN time by a fn of the source alone.
@@ -5673,7 +5985,7 @@ void SemaChecker::collect_impl(TinyMapView node) {
                     const int32_t tc = code_of(tn);
                     const bool bare_unsized = (tc == la::DYN_TYPE && !tn.has_key(la::IS_REF)) ||
                                               tc == la::UNSIZED_SLICE_TYPE ||
-                                              (atype && TypeRef(atype).kind() == LogosType::Kind::UnsizedSlice);
+                                              is_len_pointee(atype);
                     if (bare_unsized)
                         for (auto& at_def : tit_gat->assoc_types) {
                             if (at_def.name != aname) continue;
@@ -5687,6 +5999,7 @@ void SemaChecker::collect_impl(TinyMapView node) {
                 }
                 {
                     obl::AssocItem item{aname, atype, {}, {}};
+                    item.is_default = m.has_key(la::spec::SPEC_DEFAULT);
                     for (auto& g : gat_tps) item.params.push_back(g.name);
                     if (m.has_key(la::TYPE_PARAMS) && !m.get(la::TYPE_PARAMS.code).is_null())
                         if (auto gl = map_of(m.get(la::TYPE_PARAMS.code)); gl.has_key(la::ITEMS)) {
@@ -5832,6 +6145,7 @@ void SemaChecker::collect_impl(TinyMapView node) {
         pi.assoc_types = collecting_assoc_types_;
         pi.assoc_consts = collecting_assoc_consts_;
         pi.trait_def = impl_trait_id(trait_name);
+        pi.own_items = impl_own_items_(node);
         pi.impl_node = node_key_(node);
         obl_pending_impl_ = std::move(pi);
         ++impls_gen_;
@@ -6031,12 +6345,11 @@ void SemaChecker::collect_impl(TinyMapView node) {
                                 self(TypeRef(t).pointee(), o, self); break;
                             case K2::Ptr:
                                 self(TypeRef(t).pointee(), o, self); break;
-                            case K2::Slice: case K2::Array:
+                            case K2::UnsizedSlice:   // `&[T]`'s region is its Ref's
+                                self(TypeRef(t).elem(), o, self); break;
+                            case K2::Array:
                                 o.push_back(lt_of(TypeRef(t)));
                                 self(TypeRef(t).elem(), o, self); break;
-                            case K2::TraitObject: case K2::DstRef:
-                                o.push_back(lt_of(TypeRef(t)));
-                                break;
                             case K2::Tuple:
                                 for (auto e : TypeRef(t).tuple_elems()) self(e, o, self);
                                 break;
@@ -6172,8 +6485,9 @@ void SemaChecker::collect_impl(TinyMapView node) {
                         {
                             auto _pfx = [](TypeRef t) {
                                 std::string s;
+                                // `&[T]` / `&str` is the slice value (an impl for `[T]` / `str` takes it).
                                 while (t && (TypeRef(t).kind() == K3::Ref ||
-                                             TypeRef(t).kind() == K3::MutRef)) {
+                                             TypeRef(t).kind() == K3::MutRef) && !slice_pointee_of(t)) {
                                     s += (TypeRef(t).kind() == K3::MutRef) ? 'm' : 'r';
                                     t = TypeRef(t).pointee();
                                 }
@@ -6520,12 +6834,13 @@ void SemaChecker::collect_impl(TinyMapView node) {
                         error(std::format("impl {} for {}: method '{}' does not match the trait declaration's signature",
                               trait_name, target, m.name));
                 } else if (m.has_default && m.requires_sized_self && impl_self_ty &&
-                           (TypeRef(impl_self_ty).kind() == LogosType::Kind::UnsizedSlice ||
-                            TypeRef(impl_self_ty).kind() == LogosType::Kind::UnsizedDyn ||
-                            (TypeRef(impl_self_ty).kind() == LogosType::Kind::TraitObject &&
-                             !TypeRef(impl_self_ty).handle_kind().owning_object()))) {   // ADR 0043 D4: `Box<dyn Tr>` is Sized
+                           (is_len_pointee(impl_self_ty) ||
+                            TypeRef(impl_self_ty).kind() == LogosType::Kind::UnsizedDyn)) {
                     // `where Self: Sized` (Ord::max) does not exist for an unsized
                     // implementor (`impl Ord for str`): nothing to register.
+                } else if (m.has_default && inherits_spec_item_(node, m.name)) {
+                    // ADR 0061 D5: a less specific impl this one specializes writes the
+                    // item: it is inherited from there (the chain lookup), not the trait's.
                 } else if (m.has_default) {
                     // This overload not explicitly provided; register the default.
                     // Build Self type; for generic impls include the type params as TypeVars.
@@ -6700,6 +7015,8 @@ void SemaChecker::collect_impl(TinyMapView node) {
                     // PROBE sigdiagmm — M-SIG step 1: the mismatch has no diagnostic.
                     error(std::format("impl {} for {}: method '{}' does not match the trait declaration's signature",
                           trait_name, target, m.name));
+                } else if (defer_omitted_items_) {
+                    omitted_items_.push_back({node_key_(node), trait_name, target, m.name, ctx_, file_, node_line_});
                 } else {
                     error(std::format("impl {} for {}: missing method '{}'",
                           trait_name, target, m.name));
@@ -6867,6 +7184,7 @@ void SemaChecker::collect_impl(TinyMapView node) {
         info.assoc_types = std::move(collecting_assoc_types_);
         info.assoc_consts = std::move(collecting_assoc_consts_);
         info.proj_where = std::move(impl_proj_where);
+        info.own_items = impl_own_items_(node);
         impl_items_by_node_[node_key_(node)] = {info.assoc_types, info.assoc_consts, std::move(collecting_method_keys_),
                                                 info.trait_type_args, info.impl_lifetime_params,
                                                 info.impl_lifetime_outlives};
@@ -6919,13 +7237,13 @@ void SemaChecker::collect_impl(TinyMapView node) {
         const ImplKey ikey{info.trait_def ? info.trait_def : impl_trait_id(trait_name), method_base};
         info.self_type = impl_self_ty;
         info.written_ref_slice = impl_written_ref_slice;
-        if (impl_self_ty && (TypeRef(impl_self_ty).kind() == LogosType::Kind::UnsizedSlice ||
+        if (is_len_pointee(impl_self_ty) || (impl_self_ty &&
                              TypeRef(impl_self_ty).kind() == LogosType::Kind::UnsizedDyn))
             impl_unsized_self_.insert(node_key_(node));
         // The LIR impl's Self is mono's C-OBL fact: the written `&[T]` of an
         // `impl … for &[T]`, as obl_table_ keys it.
         impl_self_by_node_[node_key_(node)] =
-            target == "str" ? make_unsized_slice_type(str_unit_t())
+            target == "str" ? str_t()
           : impl_written_ref_slice ? impl_written_ref_slice
           : (impl_self_ty ? impl_self_ty : target_resolved);
         impls_[ikey] = info;
@@ -7201,10 +7519,14 @@ void SemaChecker::collect_schema(TinyMapView node) {
         TypeRef wu6  = make_synth_struct("Wu6");
         TypeRef wany = make_synth_enum("WAny");
         TypeRef wmap = make_synth_generic_struct("WMap", {wu6, wany});
+        // Visibility as WSchemaH's: `pub m`, `pub z`. A view is that struct retyped, and a
+        // command is sent as `WAny::from(view.m)` from any package (ADR 0064). Private here
+        // held only where the field read found the view's declaration by its bare name — a
+        // generic instance (`OrderedMap__find<P>`) was never checked at all.
         info.fields.push_back({std::string_view{"m"}, make_ref(/*mut=*/false, wmap, std::string(kSchemaRegion)),
-                               Visibility{false, cur_package_}, /*is_variadic=*/false, {}});
+                               Visibility{true, {}}, /*is_variadic=*/false, {}});
         info.fields.push_back({std::string_view{"z"}, make_ptr(/*mut=*/true, prim(LogosType::Kind::U8)),
-                               Visibility{false, cur_package_}, /*is_variadic=*/false, {}});
+                               Visibility{true, {}}, /*is_variadic=*/false, {}});
     }
 
     // Declared sugar fields → schema_fields + parallel schema_keys (TOM keys 0..51).
@@ -7335,9 +7657,9 @@ void SemaChecker::collect_schema_enum(TinyMapView node) {
         make_ref(false, make_synth_generic_struct("WMap", {make_synth_struct("Wu6"),
                                                      make_synth_enum("WAny")}),
                  std::string(kSchemaRegion)),
-        Visibility{false, cur_package_}, false, {}});
+        Visibility{true, {}}, false, {}});   // pub, as WSchemaH's (see the schema view above)
     info.fields.push_back({std::string_view{"z"}, make_ptr(true, prim(LogosType::Kind::U8)),
-        Visibility{false, cur_package_}, false, {}});
+        Visibility{true, {}}, false, {}});
 
     // Variants: each VARIANT_DEF { NAME, TYPE=concrete schema }.
     if (node.has_key(la::FIELDS)) {
@@ -8101,6 +8423,7 @@ void SemaChecker::collect_nested_fns_(writ::AnyVal v, const std::string& outer, 
         for (auto& [k, sv] : nested_fn_sym_) if (sv == sym && k != key) { sym += "_" + std::to_string(get_line(n)); break; }
         nested_fn_sym_[key] = sym;
         local_deems_.push_back({cur_ast_idx_, n, sym});
+        note_deem_attrs_(n, local_item_annots_, sym);
         return;
     }
     // A quote_*! body is a TEMPLATE (its items are emitted elsewhere, names
@@ -8349,6 +8672,49 @@ bool SemaChecker::has_block_items_(writ::AnyVal v, int depth) {
     return false;
 }
 
+// ADR 0044 D7, rustc's `cross_crate_inlinable`: a body of at most `budget` nodes that calls
+// nothing (no call, method call, macro, closure or `for`) and holds no items.
+bool SemaChecker::small_leaf_body_(writ::AnyVal v, int& budget) {
+    if (av_is_array_(v)) {
+        writ::ArrayView a(v, nullptr);
+        for (uint64_t i = 0; i < a.size(); ++i)
+            if (!small_leaf_body_(a.get(i), budget)) return false;
+        return true;
+    }
+    TinyMapView n = map_of(v);
+    if (n.is_null()) return true;
+    if (--budget < 0) return false;
+    const int32_t c = code_of(n);
+    // A call to a `#[rustc_intrinsic]` is expanded by codegen, not a call (rustc's leaf rule): every
+    // candidate the callee's name can resolve to must be one.
+    if ((c == la::CALL || c == la::GENERIC_CALL) && n.has_key(la::CALLEE)) {
+        const std::string callee(str_of(n.get(la::CALLEE.code)));
+        auto cands = find_func_candidates(callee);
+        if (const SemaFuncInfo* g = find_generic_func(callee)) cands.push_back(g);
+        const bool intrinsic = !cands.empty() && std::ranges::all_of(cands, [](const SemaFuncInfo* fi) {
+            return fi && (fi->fn_hints & lir_schema::decl_keys::HintIntrinsic);
+        });
+        if (intrinsic) {
+            const uint64_t bits = n.bitmap();
+            for (uint8_t k = 0; k < writ::TinyObjectMap::MAX_KEYS; ++k)
+                if ((bits & (1ull << k)) && k != la::CODE.code && !small_leaf_body_(n.get(k), budget)) return false;
+            return true;
+        }
+    }
+    switch (c) {
+    case la::CALL: case la::METHOD_CALL: case la::GENERIC_CALL: case la::STATIC_CALL: case la::FN_MACRO_CALL:
+    case la::METACALL: case la::CLOSURE_EXPR: case la::FOR: case la::NESTED_FN: case la::IMPL_BLOCK:
+    case la::CONST_DEF: case la::STATIC_DEF: case la::USE: case la::USE_VARIANTS:
+    case la::DYN_TYPE:   // a coercion to `dyn` names a vtable: the trait's methods and the drop glue
+        return false;
+    default: break;
+    }
+    const uint64_t bits = n.bitmap();
+    for (uint8_t k = 0; k < writ::TinyObjectMap::MAX_KEYS; ++k)
+        if ((bits & (1ull << k)) && k != la::CODE.code && !small_leaf_body_(n.get(k), budget)) return false;
+    return true;
+}
+
 bool SemaChecker::block_has_items_(TinyMapView block, int depth) {
     if (auto it = block_items_memo_.find(block.ptr()); it != block_items_memo_.end()) return it->second;
     bool any = false;
@@ -8361,12 +8727,14 @@ bool SemaChecker::block_has_items_(TinyMapView block, int depth) {
 
 void SemaChecker::collect_fn(TinyMapView node, std::string_view struct_ctx,
                              std::string_view trait_ctx, std::string_view name_override) {
-    const int64_t fn_hints = std::exchange(pending_fn_hints_, 0);   // before the body's own fns are collected
+    int64_t fn_hints = std::exchange(pending_fn_hints_, 0);   // before the body's own fns are collected
     const auto defines = std::exchange(pending_define_opaque_, {});
     auto raw_name = name_override.empty() ? str_of(node.get(la::NAME.code)) : name_override;
     std::string base_name = struct_ctx.empty()
         ? std::string(raw_name)
         : std::string(struct_ctx) + "__" + std::string(raw_name);
+    if (struct_ctx.empty() && trait_ctx.empty())   // the query fn of a `deem` item (note_deem_attrs_)
+        if (auto dh = deem_fn_hints_.find(cur_package_ + "$" + base_name); dh != deem_fn_hints_.end()) fn_hints |= dh->second;
     // The body's block-local items, registered under `<base_name>$<name>`; its
     // local types are named in its other local items (LocalTypeScope).
     if (node.has_key(la::BODY) && has_block_items_(node.get(la::BODY.code))) {
@@ -8436,8 +8804,10 @@ void SemaChecker::collect_fn(TinyMapView node, std::string_view struct_ctx,
     // G156-1: carry the impl's concrete trait type-args (when this method is
     // collected within the current trait-impl) so collision detection + mangling
     // can distinguish `impl Trait<u64> for X` from `impl Trait<u8> for X`.
-    if (!trait_ctx.empty() && std::string(trait_ctx) == current_impl_trait_name_)
+    if (!trait_ctx.empty() && std::string(trait_ctx) == current_impl_trait_name_) {
         info.trait_type_args = current_impl_trait_args_;
+        info.trait_lifetime_args = current_impl_trait_lts_;
+    }
     // Free fn: pending_doc_ holds module-level doc. Methods (collect_fn called
     // from collect_impl/collect_trait/collect_struct method loops) — caller
     // has already cleared pending_doc_ via take_pending_doc(), so this is a
@@ -8571,6 +8941,11 @@ void SemaChecker::collect_fn(TinyMapView node, std::string_view struct_ctx,
     if (code_of(node) == la::EXTERN_FN) {
         info.is_unsafe = true;
         info.is_extern = true;
+        // Its own `extern "ABI"`, else its block's, else "C" (a bare `extern`).
+        std::string_view ea = node.has_key(la::VALUE) ? str_of(node.get(la::VALUE.code))
+                                                      : std::string_view(pending_extern_block_abi_);
+        if (ea.size() >= 2 && ea.front() == '"' && ea.back() == '"') ea = ea.substr(1, ea.size() - 2);
+        info.abi = ea.empty() ? "C" : ea == "Rust" ? "" : std::string(ea);
         // `safe fn f();` in an `unsafe extern` block: callable without `unsafe`.
         if (node.has_key(la::REL_KW)) {
             if (str_of(node.get(la::REL_KW.code)) == "safe") info.is_unsafe = false;
@@ -8582,6 +8957,7 @@ void SemaChecker::collect_fn(TinyMapView node, std::string_view struct_ctx,
         AnyVal av = node.get(la::IS_UNSAFE.code);
         info.is_unsafe = !av.is_null() && av.is_value() && av.as_value<uint8_t>() != 0;
     }
+    info.spec_default = node.has_key(la::spec::SPEC_DEFAULT);
     info.is_fn_macro = pending_fn_macro_;
     info.is_token_macro = pending_token_macro_;
     info.fn_hints = fn_hints;
@@ -8903,13 +9279,15 @@ void SemaChecker::collect_fn(TinyMapView node, std::string_view struct_ctx,
     pending_target_features_.clear();
     // The entry point's form (rustc E0131 / E0580 / E0646); its return type is
     // Logos's (`-> i32`).
-    // A defined fn's `extern "ABI"` (the FN's ABI node; `extern fn` is "C").
+    // A defined fn's `extern "ABI"` (the FN's ABI node; `extern fn` is "C"), a
+    // block-local fn item's too.
     std::string fn_abi;
-    if (code_of(node) == la::FN && node.has_key(la::ABI) && !node.get(la::ABI.code).is_null())
+    if ((code_of(node) == la::FN || code_of(node) == la::NESTED_FN) && node.has_key(la::ABI) && !node.get(la::ABI.code).is_null())
         if (auto an = map_of(node.get(la::ABI.code)); an.has_key(la::ABI)) {
             std::string_view s = str_of(an.get(la::ABI.code));
             if (s.size() >= 2 && s.front() == '"' && s.back() == '"') s = s.substr(1, s.size() - 2);
             fn_abi = std::string(s);
+            if (fn_abi != "Rust") info.abi = fn_abi;
             if (!known_abi_(fn_abi))
                 error(std::format("invalid ABI: found `\"{}\"` (E0703) — expected one of \"C\", \"C-unwind\", "
                                   "\"system\", \"system-unwind\", \"Rust\"", fn_abi));
@@ -8940,10 +9318,21 @@ void SemaChecker::collect_fn(TinyMapView node, std::string_view struct_ctx,
                     decl_symbols_[info.decl_key] = info.symbol_name;
                     return;
                 }
+                // ADR 0061: a method of another impl of the same trait over the same head
+                // (the chain is judged by check_impl_overlap_) takes a symbol of its own.
+                auto owner = sym_impl_node_.find(info.symbol_name);
+                if (!info.trait_name.empty() && it->second.trait_name == info.trait_name && !current_impl_node_.empty() &&
+                    owner != sym_impl_node_.end() && owner->second != current_impl_node_) {
+                    const std::string base = info.symbol_name;
+                    for (int n = 1; generic_funcs_.find(info.symbol_name) != generic_funcs_.end(); ++n)
+                        info.symbol_name = base + "$spec" + std::to_string(n);
+                    break;
+                }
                 error(std::format("duplicate function '{}'", base_name));
                 return;
             }
         }
+        if (!current_impl_node_.empty() && !info.trait_name.empty()) sym_impl_node_[info.symbol_name] = current_impl_node_;
         gen_overloads.push_back(info.symbol_name);
         decl_symbols_[info.decl_key] = info.symbol_name;
         note_registered_(info, info.symbol_name, true);
@@ -9146,12 +9535,8 @@ bool SemaChecker::type_local_to_module_(TypeRef t, const std::string& module_id)
     auto tk = TypeRef(t).kind();
     if (tk == K::Struct || tk == K::ZonedStruct || tk == K::Enum)
         return module_of(TypeRef(t).pkg_name()) == module_id;
-    if (tk == K::TraitObject || tk == K::UnsizedDyn) {
-        // `Box<dyn Tr>` is a Box: local in Box's own module, as `Box<T>` is.
-        if (tk == K::TraitObject && TypeRef(t).handle_kind().owning_object() &&
-            TypeRef(t).handle_kind().owning_kind() == TypeRef::OwningKind::Box)
-            if (const LangItem* bx = lang_item("owned_box"); bx && module_of(bx->package) == module_id)
-                return true;
+    if (TypeRef dp = tk != K::Ptr ? dyn_pointee_of(t) : TypeRef{}) t = dp, tk = K::UnsizedDyn;   // `&dyn Local`: `&` is fundamental
+    if (tk == K::UnsizedDyn) {
         // The object's trait, by its package when the type carries one.
         std::string_view tn = TypeRef(t).trait_name();
         std::string_view tp = TypeRef(t).pkg_name();
@@ -9286,6 +9671,140 @@ void SemaChecker::check_orphan_rule_() {
     ctx_ = saved_ctx; file_ = saved_file; node_line_ = saved_line;
 }
 
+std::string SemaChecker::region_blind_refusal_(const obl::ImplFact& lo, const std::vector<TypeRef>& lo_args,
+                                               const obl::ImplFact* up, const std::vector<TypeRef>& up_args,
+                                               int depth) {
+    using K = LogosType::Kind;
+    const SemaImplInfo* il = obl_infos_[lo.source];
+    auto bare = [](std::string_view l) { return std::string(!l.empty() && l[0] == '\'' ? l.substr(1) : l); };
+    // The less specific impl's generics in the specializing one's terms.
+    obl::Subst theta;
+    std::vector<std::string> uvars;
+    SemaSubst ren;
+    if (up) {
+        for (auto& g : up->generics) {
+            std::string n = g + "'up";
+            ren[g] = make_typevar(n);
+            uvars.push_back(std::move(n));
+        }
+        (void)obl::heads_unify(subst_type_sema(up->self, ren), lo.self, uvars, theta);
+        for (size_t k = 0; k < up_args.size() && k < lo_args.size(); ++k)
+            (void)obl::heads_unify(subst_type_sema(up_args[k], ren), lo_args[k], uvars, theta);
+    }
+    // 1. The head names a lifetime only as a distinct generic lifetime (an elided one is one).
+    // 2. No generic type parameter appears twice in the head.
+    // Both relative to the less specific impl, as rustc's check_static_lifetimes /
+    // check_duplicate_params: only what B puts where A has a generic counts (`impl<T: Copy> Tr<T>
+    // for [T]` under `impl<T: Clone> Tr<T> for [T]` repeats nothing A did not), each A
+    // generic once. With no A (clause 4's "by itself"), the whole head counts.
+    std::map<std::string, int> lifetimes, params;
+    std::function<void(TypeRef, int)> walk = [&](TypeRef t, int d) {
+        if (!t || d > 16) return;
+        if (t.kind() == K::TypeVar) {
+            const std::string n(t.type_var_name());
+            if (std::ranges::find(lo.generics, n) != lo.generics.end()) ++params[n];
+            return;
+        }
+        if (std::string l = bare(t.lifetime()); !l.empty() && l != "_") ++lifetimes[l];
+        for (auto& l : t.lifetime_args())
+            if (std::string b = bare(l); !b.empty() && b != "_") ++lifetimes[b];
+        if (t.pointee()) walk(t.pointee(), d + 1);
+        if (t.elem()) walk(t.elem(), d + 1);
+        for (auto a : t.type_args()) walk(a, d + 1);
+        for (auto e : t.tuple_elems()) walk(e, d + 1);
+    };
+    if (!up) {
+        walk(lo.self, 0);
+        for (auto a : lo_args) walk(a, 0);
+    } else {
+        std::set<std::string> seen_ty, seen_lt;
+        auto lt_pair = [&](std::string_view al, std::string_view bl) {
+            const std::string x = bare(al), y = bare(bl);
+            if (y.empty() || y == "_") return;
+            if (x == "static" && y == "static") return;              // A's own `'static`
+            if (!x.empty() && x != "_" && !seen_lt.insert(x).second) return;   // A repeats it
+            ++lifetimes[y];
+        };
+        std::function<void(TypeRef, TypeRef, int)> pair = [&](TypeRef at, TypeRef bt, int d) {
+            if (!at || !bt || d > 16) return;
+            if (at.kind() == K::TypeVar) {
+                const std::string g(at.type_var_name());
+                if (std::ranges::find(uvars, g) != uvars.end()) {
+                    if (seen_ty.insert(g).second) walk(bt, d);
+                    return;
+                }
+            }
+            lt_pair(at.lifetime(), bt.lifetime());
+            auto al = at.lifetime_args(), bl = bt.lifetime_args();
+            for (size_t k = 0; k < al.size() && k < bl.size(); ++k) lt_pair(al[k], bl[k]);
+            pair(at.pointee(), bt.pointee(), d + 1);
+            pair(at.elem(), bt.elem(), d + 1);
+            auto ata = at.type_args(), bta = bt.type_args();
+            for (size_t k = 0; k < ata.size() && k < bta.size(); ++k) pair(ata[k], bta[k], d + 1);
+            auto ate = at.tuple_elems(), bte = bt.tuple_elems();
+            for (size_t k = 0; k < ate.size() && k < bte.size(); ++k) pair(ate[k], bte[k], d + 1);
+        };
+        pair(subst_type_sema(up->self, ren), lo.self, 0);
+        for (size_t k = 0; k < up_args.size() && k < lo_args.size(); ++k)
+            pair(subst_type_sema(up_args[k], ren), lo_args[k], 0);
+    }
+    for (auto& [l, n] : lifetimes) {
+        if (l == "static") return "it names the `'static` lifetime (clause 1)";
+        if (n > 1) return std::format("it names the lifetime `'{}` twice (clause 1)", l);
+    }
+    for (auto& [p, n] : params)
+        if (n > 1) return std::format("it repeats the parameter `{}` (clause 2)", p);
+    auto image = [&](const std::string& g) -> TypeRef {
+        auto it = theta.find(g + "'up");
+        return it != theta.end() ? it->second : TypeRef{};
+    };
+    // 3. No outlives bound beyond the less specific impl's.
+    std::set<std::string> up_outlives;
+    if (up) {
+        const SemaImplInfo* iu = obl_infos_[up->source];
+        for (auto& tp : iu->impl_type_params)
+            for (auto& l : tp.lifetime_outlives)
+                if (TypeRef t = image(tp.name)) up_outlives.insert(type_str(t) + ":" + bare(l));
+        for (auto& [x, y] : iu->impl_lifetime_outlives) up_outlives.insert(bare(x) + ":" + bare(y));
+    }
+    for (auto& tp : il->impl_type_params)
+        for (auto& l : tp.lifetime_outlives)
+            if (!up_outlives.count(tp.name + ":" + bare(l)))
+                return std::format("it adds the outlives bound `{}: '{}` (clause 3)", tp.name, bare(l));
+    for (auto& [x, y] : il->impl_lifetime_outlives)
+        if (!up_outlives.count(bare(x) + ":" + bare(y)))
+            return std::format("it adds the outlives bound `'{}: '{}` (clause 3)", bare(x), bare(y));
+    // 4. A trait bound beyond the less specific impl's is on a region-blind trait: one
+    // whose every impl satisfies 1-3 by itself.
+    std::map<std::string, std::vector<std::string>> implied;
+    if (up)
+        for (auto& b : up->bounds)
+            if (TypeRef t = image(b.param); t && t.kind() == K::TypeVar)
+                implied[std::string(t.type_var_name())].push_back(b.trait);
+    const obl::ImplTable& table = obl_table_now_();
+    const obl::Env& env = obl_env_();
+    for (auto& b : lo.bounds) {
+        auto& have = implied[b.param];
+        if (std::ranges::find(have, b.trait) != have.end() || obl::bounds_imply(env, have, b.trait)) continue;
+        bool blind = true;
+        if (auto it = region_blind_trait_.find(b.trait); it != region_blind_trait_.end()) blind = it->second;
+        else {
+            region_blind_trait_[b.trait] = true;   // provisional: a trait whose impls bound on itself
+            blind = depth <= 4;
+            for (uint32_t k : table.of(b.trait)) {
+                const obl::ImplFact& f = table.at(k);
+                if (!blind) break;
+                if (!f.negative && !region_blind_refusal_(f, f.trait_args, nullptr, {}, depth + 1).empty()) blind = false;
+            }
+            region_blind_trait_[b.trait] = blind;
+        }
+        if (!blind)
+            return std::format("its bound `{}: {}` is on a trait an impl of which depends on regions (clause 4)",
+                               b.param, b.trait.substr(b.trait.rfind(':') == std::string::npos ? 0 : b.trait.rfind(':') + 1));
+    }
+    return {};
+}
+
 void SemaChecker::check_impl_overlap_() {
     using K = LogosType::Kind;
     const obl::ImplTable& table = obl_table_now_();
@@ -9397,11 +9916,45 @@ void SemaChecker::check_impl_overlap_() {
                         auto rit = ren.find(tp.name);
                         if (relaxed || rit == ren.end()) continue;
                         TypeRef t = resolved(rit->second, u);
-                        if (t && (TypeRef(t).kind() == K::UnsizedSlice || TypeRef(t).kind() == K::UnsizedDyn)) return true;
+                        if (type_is_unsized(t)) return true;
                     }
                     return false;
                 };
                 if (unsized_binding(ia, ra) || unsized_binding(ib, rb)) continue;
+                // ADR 0061 D2: two overlapping impls one of which specializes the other
+                // are a chain (any three over one type are then ordered pairwise). D1: the
+                // more specific one redefines only what the other marks `default`; an
+                // item the other inherits from the trait is final.
+                const bool b_under = obl::specializes(table, env, b, ab, a, aa);
+                if (b_under || obl::specializes(table, env, a, aa, b, ab)) {
+                    const SemaImplInfo* lower = b_under ? ib : ia;
+                    const SemaImplInfo* upper = b_under ? ia : ib;
+                    if (lower->from_binary || !overlap_reported_.insert(upper->impl_node + "<" + lower->impl_node).second)
+                        continue;
+                    if (std::string why = region_blind_refusal_(b_under ? b : a, b_under ? ab : aa,
+                                                                &(b_under ? a : b), b_under ? aa : ab);
+                        !why.empty()) {
+                        ctx_ = std::format("impl {} for {}", lower->trait_name, type_display((b_under ? b : a).self));
+                        file_ = lower->file;
+                        node_line_ = lower->line;
+                        error(std::format("`impl {} for {}` cannot specialize `impl {} for {}`: {} (ADR 0061 D3: "
+                                          "selection is region-blind)", lower->trait_name,
+                                          type_display((b_under ? b : a).self), upper->trait_name,
+                                          type_display((b_under ? a : b).self), why));
+                        continue;
+                    }
+                    for (auto& [item, _] : lower->own_items) {
+                        bool overridable = false;
+                        for (auto& [uitem, udef] : upper->own_items) overridable = overridable || (uitem == item && udef);
+                        if (overridable) continue;
+                        ctx_ = std::format("impl {} for {}", lower->trait_name, type_display((b_under ? b : a).self));
+                        file_ = lower->file;
+                        node_line_ = lower->line;
+                        error(std::format("`{}` specializes an item of `impl {} for {}`, which is not marked `default` "
+                                          "(E0520)", item, upper->trait_name, type_display((b_under ? a : b).self)));
+                    }
+                    continue;
+                }
                 // Reported at the later impl (source order within a file; the
                 // program's own over an archive's), naming the type both apply to.
                 bool b_later = ia->from_binary || (!ib->from_binary && ia->file == ib->file && ib->line >= ia->line) ||
@@ -9414,9 +9967,30 @@ void SemaChecker::check_impl_overlap_() {
                 ctx_ = std::format("impl {} for {}", later->trait_name, type_display(b_later ? b.self : a.self));
                 file_ = later->file;
                 node_line_ = later->line;
-                error(std::format("conflicting implementations of trait '{}' for type '{}' (E0119)",
+                error(std::format("conflicting implementations of trait '{}' for type '{}' (E0119): neither impl "
+                                  "specializes the other (overlapping impls must form a chain, ADR 0061)",
                                   later->trait_name, type_display(shared)));
             }
+    // ADR 0061 D5: an omitted item is inherited from a less specific impl the
+    // omitting one specializes, when that impl defines it.
+    defer_omitted_items_ = false;
+    for (auto& o : std::exchange(omitted_items_, {})) {
+        bool inherited = false;
+        for (uint32_t i = 0; i < table.size() && !inherited; ++i) {
+            const obl::ImplFact& lo = table.at(i);
+            if (lo.negative || obl_infos_[lo.source]->impl_node != o.impl_node) continue;
+            for (uint32_t k : table.of(lo.trait)) {
+                const obl::ImplFact& up = table.at(k);
+                const SemaImplInfo* iu = obl_infos_[up.source];
+                bool writes = false;
+                for (auto& [n, _] : iu->own_items) writes = writes || n == o.item;
+                if (writes && obl::specializes(table, env, lo, args_of(lo), up, args_of(up))) { inherited = true; break; }
+            }
+        }
+        if (inherited) continue;
+        ctx_ = o.ctx; file_ = o.file; node_line_ = o.line;
+        error(std::format("impl {} for {}: missing method '{}'", o.trait_name, o.target, o.item));
+    }
     ctx_ = saved_ctx; file_ = saved_file; node_line_ = saved_line;
 }
 
@@ -9590,11 +10164,39 @@ void SemaChecker::read_define_opaque_(TinyMapView ann) {
             pending_define_opaque_.emplace_back(str_of(a.get(la::NAME.code)));
 }
 
+// A `deem` item is a fn the handler emits a round later. Its code-generation hints reach that fn (collect_fn
+// reads deem_fn_hints_); the attributes any item takes are accepted; any other would be dropped on the way —
+// an attribute is applied or refused, never accepted and lost — so it is refused, once, on the fresh item.
+void SemaChecker::note_deem_attrs_(TinyMapView item, const std::vector<TinyMapView>& annots,
+                                   std::string_view sym) {
+    const bool fresh = code_of(item) == la::DEEM_DEF;
+    int64_t hints = 0;
+    for (auto& ann : annots) {
+        const std::string nm(str_of(ann.get(la::NAME.code)));
+        if (nm == "inline" || nm == "cold") { hints |= fn_hint_of_(ann); continue; }
+        static const char* const ok[] = {"deem_source", "doc", "allow", "warn", "deny", "forbid", "expect",
+                                         "deprecated", "cfg", "cfg_attr"};
+        if (!fresh || std::ranges::find_if(ok, [&](const char* k) { return nm == k; }) != std::end(ok)) continue;
+        node_line_ = get_line(ann);
+        ctx_ = std::format("deem {}", str_of(item.get(la::NAME.code)));
+        error(std::format("attribute `#[{}]` is not supported on a deem item", nm));
+    }
+    if (hints) deem_fn_hints_[cur_package_ + "$" + std::string(sym)] = hints;
+}
+
 int64_t SemaChecker::fn_hint_of_(TinyMapView ann) {
     namespace dk = lir_schema::decl_keys;
     const std::string nm(str_of(ann.get(la::NAME.code)));
     if (nm == "must_use") return dk::HintMustUse;
     if (nm == "rustc_no_implicit_autorefs") return dk::HintNoImplicitAutorefs;
+    if (nm == "rustc_intrinsic") {   // rustc's, internal: the stdlib's, never a user package's
+        node_line_ = get_line(ann);
+        if (!cur_package_.starts_with("logos.lang.")) {
+            error("the `#[rustc_intrinsic]` attribute is used to declare intrinsics as function items (E0658)");
+            return 0;
+        }
+        return dk::HintIntrinsic;
+    }
     if (nm == "linkage") {   // rustc's `#[linkage = "weak"]`, nightly-only: the stdlib's, never a user package's
         node_line_ = get_line(ann);
         if (!cur_package_.starts_with("logos.lang.") && !cur_package_.starts_with("logos.std.")) {

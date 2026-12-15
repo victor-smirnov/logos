@@ -18,11 +18,11 @@ use logos.lang.panic;
 // ── stream adoption (the VecCtr idiom: views re-resolved at EVERY use —
 // sibling slots move when earlier streams grow) ─────────────────────────────
 
-unsafe fn st_pdt(a: *mut PkdAlloc, s: u32) -> PdtBuf {
+unsafe fn st_pdt<'a>(a: *mut PkdAlloc, s: u32) -> PdtBuf<'a> {
     return pdtbuf_adopt((*a).get::<u8>(s));
 }
 
-unsafe fn st_seq(a: *mut PkdAlloc, s: u32) -> PkdSsrle {
+unsafe fn st_seq<'a>(a: *mut PkdAlloc, s: u32) -> PkdSsrle<'a> {
     return pkd_ssrle_adopt((*a).get::<u8>(s));
 }
 

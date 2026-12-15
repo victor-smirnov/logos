@@ -1,0 +1,13 @@
+// #[rel(..)] — #[derive_rel_source]'s helper attribute — takes `unique(<column>)`
+// calls, one column each; anything else is refused by the derive, not dropped.
+package test;
+
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+
+struct Line { pub at: i64, pub lvl: i64 }
+
+#[derive_rel_source]
+struct Log { #[rel(unique(at, lvl))] pub lines: Vec<Line> }
+
+fn main() -> i32 { return 0; }

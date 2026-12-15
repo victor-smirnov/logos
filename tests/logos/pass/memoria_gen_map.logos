@@ -29,10 +29,10 @@ container GenMapBranch {
 }
 
 // Descent hooks binding the child-agnostic GenMapBranch to GenMapLeaf children.
-fn leaf_lb(node: *mut u8, key: u64) -> u32 {
+unsafe fn leaf_lb(node: *mut u8, key: u64) -> u32 {
     return GenMapLeaf::adopt(node).lower_bound(key);
 }
-fn leaf_probe(node: *mut u8, key: u64, sentinel: u64) -> u64 {
+unsafe fn leaf_probe(node: *mut u8, key: u64, sentinel: u64) -> u64 {
     let lf: GenMapLeaf = GenMapLeaf::adopt(node);
     let p: u32 = lf.lower_bound(key);
     if p < lf.count() && lf.key_at(p) == key { return lf.val_at(p); }
@@ -70,9 +70,9 @@ fn run_all() -> i32 {
     // the last sorted key: key_at(count-1).
     let bs: MemBlocks = mem_blocks_at(0u64);
     let mut br: GenMapBranch = GenMapBranch::new();
-    br.push_child(l0.key_at(l0.count() - 1u32), l0.count() as u64, bt_cell(&bs, l0.block()));
-    br.push_child(l1.key_at(l1.count() - 1u32), l1.count() as u64, bt_cell(&bs, l1.block()));
-    br.push_child(l2.key_at(l2.count() - 1u32), l2.count() as u64, bt_cell(&bs, l2.block()));
+    br.push_child(l0.key_at(l0.count() - 1u32), l0.count() as u64, unsafe { bt_cell(&bs, l0.block()) });
+    br.push_child(l1.key_at(l1.count() - 1u32), l1.count() as u64, unsafe { bt_cell(&bs, l1.block()) });
+    br.push_child(l2.key_at(l2.count() - 1u32), l2.count() as u64, unsafe { bt_cell(&bs, l2.block()) });
     if br.child_count() != 3u32 { return 7i32; }
     if br.total_size() != 12u64 { return 8i32; }               // SUM column
     if br.find_child(5u64) != 0u32 { return 9i32; }            // search descent

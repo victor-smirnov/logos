@@ -49,7 +49,7 @@ fn summ(tag: &str, s: &<typeof(S) as CtrFamily>::Handle) {
     println_string(&format!("{}: n={} size={} wsum={} counts=[{}, {}, {}, {}, {}] first={} last={}", tag, n, s.size(), sum, c[0], c[1], c[2], c[3], c[4], list(&xs, 0, f), list(&xs, l, n)));
 }
 fn kind(e: &DmlError) -> &str {
-    match &e.kind { DmlErrorKind::QueryFailed(_q) => "query", DmlErrorKind::KeyPresent => "key present", DmlErrorKind::KeyRepeated => "key repeated", DmlErrorKind::TooLarge => "too large", DmlErrorKind::Store(_s) => "store", DmlErrorKind::NoParent => "no parent", DmlErrorKind::HasChildren => "has children" }
+    match &e.kind { DmlErrorKind::QueryFailed(_q) => "query", DmlErrorKind::KeyPresent => "key present", DmlErrorKind::KeyRepeated => "key repeated", DmlErrorKind::TooLarge => "too large", DmlErrorKind::Store(_s) => "store", DmlErrorKind::NoParent => "no parent", DmlErrorKind::HasChildren => "has children", DmlErrorKind::Create(_c) => "create" }
 }
 
 fn main() -> i32 {

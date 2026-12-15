@@ -22,7 +22,7 @@ use logos.std.io;
 use logos.std.fmt;
 use logos.lang.writ.container;
 
-fn dv(p: *const u8, len: u64, tag: u64) -> DView { return DView::from_parts(p, len, tag, 0u64); }
+unsafe fn dv<'a>(p: *const u8, len: u64, tag: u64) -> DView<'a> { return DView::from_parts(p, len, tag, 0u64); }
 
 fn sum_of(xs: &Vec<DView>) -> WritSum {
     let mut acc: WritSum = WritSum::empty();
@@ -100,23 +100,23 @@ fn main() -> i32 {
     let nan: u64 = 0xFFF8000000000001u64;
     let sx: &str = "x";
 
-    let v3: DView = dv(&i3 as *const i64 as *const u8, 8u64, W_I64);
-    let v200: DView = dv(&u200 as *const u8, 1u64, WT_U8 as u64);
-    let vm3: DView = dv(&i8m3 as *const u8, 1u64, WT_I8 as u64);
-    let vmax: DView = dv(&imax as *const i64 as *const u8, 8u64, W_I64);
-    let vmin: DView = dv(&imin as *const i64 as *const u8, 8u64, W_I64);
-    let v1: DView = dv(&i1 as *const i64 as *const u8, 8u64, W_I64);
-    let vm1: DView = dv(&im1 as *const i64 as *const u8, 8u64, W_I64);
-    let vm10: DView = dv(&im10 as *const i64 as *const u8, 8u64, W_I64);
-    let vbig: DView = dv(&ubig as *const u64 as *const u8, 8u64, W_U64);
-    let vd150: DView = dv(d150 as *const WDecimal as *const u8, dsz, W_DECIMAL);
-    let vdm05: DView = dv(dm05 as *const WDecimal as *const u8, dsz, W_DECIMAL);
-    let vf05: DView = dv(&f05 as *const f64 as *const u8, 8u64, W_F64);
-    let vfmz: DView = dv(&fmz as *const f64 as *const u8, 8u64, W_F64);
-    let vg10: DView = dv(&g10 as *const f32 as *const u8, 4u64, W_F32);
-    let vnan: DView = dv(&nan as *const u64 as *const u8, 8u64, W_F64);
-    let vnull: DView = dv(0 as *const u8, 0u64, 0u64);
-    let vstr: DView = dv(sx.as_ptr(), 1u64, W_STRING);
+    let v3: DView = unsafe { dv(&i3 as *const i64 as *const u8, 8u64, W_I64) };
+    let v200: DView = unsafe { dv(&u200 as *const u8, 1u64, WT_U8 as u64) };
+    let vm3: DView = unsafe { dv(&i8m3 as *const u8, 1u64, WT_I8 as u64) };
+    let vmax: DView = unsafe { dv(&imax as *const i64 as *const u8, 8u64, W_I64) };
+    let vmin: DView = unsafe { dv(&imin as *const i64 as *const u8, 8u64, W_I64) };
+    let v1: DView = unsafe { dv(&i1 as *const i64 as *const u8, 8u64, W_I64) };
+    let vm1: DView = unsafe { dv(&im1 as *const i64 as *const u8, 8u64, W_I64) };
+    let vm10: DView = unsafe { dv(&im10 as *const i64 as *const u8, 8u64, W_I64) };
+    let vbig: DView = unsafe { dv(&ubig as *const u64 as *const u8, 8u64, W_U64) };
+    let vd150: DView = unsafe { dv(d150 as *const WDecimal as *const u8, dsz, W_DECIMAL) };
+    let vdm05: DView = unsafe { dv(dm05 as *const WDecimal as *const u8, dsz, W_DECIMAL) };
+    let vf05: DView = unsafe { dv(&f05 as *const f64 as *const u8, 8u64, W_F64) };
+    let vfmz: DView = unsafe { dv(&fmz as *const f64 as *const u8, 8u64, W_F64) };
+    let vg10: DView = unsafe { dv(&g10 as *const f32 as *const u8, 4u64, W_F32) };
+    let vnan: DView = unsafe { dv(&nan as *const u64 as *const u8, 8u64, W_F64) };
+    let vnull: DView = unsafe { dv(0 as *const u8, 0u64, 0u64) };
+    let vstr: DView = unsafe { dv(sx.as_ptr(), 1u64, W_STRING) };
 
     let mut a: Vec<DView> = Vec::<DView>::new(); a.push(v3); a.push(v200); a.push(vm3); show("a", &sum_of(&a));
     let mut b: Vec<DView> = Vec::<DView>::new(); b.push(vmax); b.push(v1); show("b", &sum_of(&b));

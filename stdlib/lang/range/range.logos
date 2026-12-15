@@ -16,6 +16,7 @@ use logos.lang.iter;
 use logos.lang.ops;
 use logos.lang.cmp;
 use logos.lang.clone;
+use logos.lang.default;              // Default for the iterators (Rust's are)
 
 // §6.12: `Step` trait — Rust's iterator-element shape for ranges.
 // Three primitives: forward step, backward step, and ordered-lt
@@ -28,84 +29,121 @@ pub trait Step {
     fn step_backward(self: Self) -> Self;
     /// Returns `true` if `self` orders strictly before `other`.
     fn step_lt(self: Self, other: Self) -> bool;
+    /// The number of steps from `start` to `end` as `(lower, upper)`: exact when it fits a
+    /// `usize`, `(usize::MAX, None)` past it, `(0, Some(0))` when `end` is not after `start`
+    /// (Rust's `Step::steps_between`).
+    fn steps_between(start: &Self, end: &Self) -> (usize, Option<usize>);
 }
 
+// The distance of two integers through i128: exact when it fits a usize.
+fn steps_i128(s: i128, e: i128) -> (usize, Option<usize>) {
+    if s >= e { return (0, Option::Some(0)); }
+    let d: i128 = e - s;
+    if d <= (usize::MAX as i128) { return (d as usize, Option::Some(d as usize)); }
+    return (usize::MAX, Option::None);
+}
+
+
 impl Step for i32 {
+    fn steps_between(start: &i32, end: &i32) -> (usize, Option<usize>) { return steps_i128(*start as i128, *end as i128); }
     fn step_forward(self: i32)  -> i32  { return self + 1i32; }
     fn step_backward(self: i32) -> i32  { return self - 1i32; }
     fn step_lt(self: i32, other: i32) -> bool { return self < other; }
 }
 impl Step for i64 {
+    fn steps_between(start: &i64, end: &i64) -> (usize, Option<usize>) { return steps_i128(*start as i128, *end as i128); }
     fn step_forward(self: i64)  -> i64  { return self + (1 as i64); }
     fn step_backward(self: i64) -> i64  { return self - (1 as i64); }
     fn step_lt(self: i64, other: i64) -> bool { return self < other; }
 }
 impl Step for u32 {
+    fn steps_between(start: &u32, end: &u32) -> (usize, Option<usize>) { return steps_i128(*start as i128, *end as i128); }
     fn step_forward(self: u32)  -> u32  { return self + (1 as u32); }
     fn step_backward(self: u32) -> u32  { return self - (1 as u32); }
     fn step_lt(self: u32, other: u32) -> bool { return self < other; }
 }
 impl Step for u64 {
+    fn steps_between(start: &u64, end: &u64) -> (usize, Option<usize>) { return steps_i128(*start as i128, *end as i128); }
     fn step_forward(self: u64)  -> u64  { return self + (1 as u64); }
     fn step_backward(self: u64) -> u64  { return self - (1 as u64); }
     fn step_lt(self: u64, other: u64) -> bool { return self < other; }
 }
 impl Step for u8 {
+    fn steps_between(start: &u8, end: &u8) -> (usize, Option<usize>) { return steps_i128(*start as i128, *end as i128); }
     fn step_forward(self: u8)  -> u8  { return self + (1 as u8); }
     fn step_backward(self: u8) -> u8  { return self - (1 as u8); }
     fn step_lt(self: u8, other: u8) -> bool { return self < other; }
 }
 impl Step for u16 {
+    fn steps_between(start: &u16, end: &u16) -> (usize, Option<usize>) { return steps_i128(*start as i128, *end as i128); }
     fn step_forward(self: u16)  -> u16  { return self + (1 as u16); }
     fn step_backward(self: u16) -> u16  { return self - (1 as u16); }
     fn step_lt(self: u16, other: u16) -> bool { return self < other; }
 }
 impl Step for i8 {
+    fn steps_between(start: &i8, end: &i8) -> (usize, Option<usize>) { return steps_i128(*start as i128, *end as i128); }
     fn step_forward(self: i8)  -> i8  { return self + (1 as i8); }
     fn step_backward(self: i8) -> i8  { return self - (1 as i8); }
     fn step_lt(self: i8, other: i8) -> bool { return self < other; }
 }
 impl Step for i16 {
+    fn steps_between(start: &i16, end: &i16) -> (usize, Option<usize>) { return steps_i128(*start as i128, *end as i128); }
     fn step_forward(self: i16)  -> i16  { return self + (1 as i16); }
     fn step_backward(self: i16) -> i16  { return self - (1 as i16); }
     fn step_lt(self: i16, other: i16) -> bool { return self < other; }
 }
 impl Step for usize {
+    fn steps_between(start: &usize, end: &usize) -> (usize, Option<usize>) { return steps_i128(*start as i128, *end as i128); }
     fn step_forward(self: usize)  -> usize  { return self + (1 as usize); }
     fn step_backward(self: usize) -> usize  { return self - (1 as usize); }
     fn step_lt(self: usize, other: usize) -> bool { return self < other; }
 }
 impl Step for isize {
+    fn steps_between(start: &isize, end: &isize) -> (usize, Option<usize>) { return steps_i128(*start as i128, *end as i128); }
     fn step_forward(self: isize)  -> isize  { return self + (1 as isize); }
     fn step_backward(self: isize) -> isize  { return self - (1 as isize); }
     fn step_lt(self: isize, other: isize) -> bool { return self < other; }
 }
 impl Step for i24 {
+    fn steps_between(start: &i24, end: &i24) -> (usize, Option<usize>) { return steps_i128(*start as i128, *end as i128); }
     fn step_forward(self: i24)  -> i24  { return self + (1 as i24); }
     fn step_backward(self: i24) -> i24  { return self - (1 as i24); }
     fn step_lt(self: i24, other: i24) -> bool { return self < other; }
 }
 impl Step for u24 {
+    fn steps_between(start: &u24, end: &u24) -> (usize, Option<usize>) { return steps_i128(*start as i128, *end as i128); }
     fn step_forward(self: u24)  -> u24  { return self + (1 as u24); }
     fn step_backward(self: u24) -> u24  { return self - (1 as u24); }
     fn step_lt(self: u24, other: u24) -> bool { return self < other; }
 }
 impl Step for i56 {
+    fn steps_between(start: &i56, end: &i56) -> (usize, Option<usize>) { return steps_i128(*start as i128, *end as i128); }
     fn step_forward(self: i56)  -> i56  { return self + (1 as i56); }
     fn step_backward(self: i56) -> i56  { return self - (1 as i56); }
     fn step_lt(self: i56, other: i56) -> bool { return self < other; }
 }
 impl Step for u56 {
+    fn steps_between(start: &u56, end: &u56) -> (usize, Option<usize>) { return steps_i128(*start as i128, *end as i128); }
     fn step_forward(self: u56)  -> u56  { return self + (1 as u56); }
     fn step_backward(self: u56) -> u56  { return self - (1 as u56); }
     fn step_lt(self: u56, other: u56) -> bool { return self < other; }
 }
 impl Step for i128 {
+    fn steps_between(start: &i128, end: &i128) -> (usize, Option<usize>) { return steps_i128(*start as i128, *end as i128); }
     fn step_forward(self: i128)  -> i128  { return self + (1 as i128); }
     fn step_backward(self: i128) -> i128  { return self - (1 as i128); }
     fn step_lt(self: i128, other: i128) -> bool { return self < other; }
 }
 impl Step for char {
+    // The surrogates (U+D800..U+DFFF) are no chars: a range across them is 0x800 shorter.
+    fn steps_between(start: &char, end: &char) -> (usize, Option<usize>) {
+        let a: u32 = *start as u32;
+        let b: u32 = *end as u32;
+        if a >= b { return (0, Option::Some(0)); }
+        let mut d: u32 = b - a;
+        if a < 0xD800u32 && b >= 0xE000u32 { d = d - 0x800u32; }
+        return (d as usize, Option::Some(d as usize));
+    }
     fn step_forward(self: char)  -> char {
         let mut c: u32 = self as u32 + 1u32;
         if c == 0xD800u32 { c = 0xE000u32; }
@@ -119,6 +157,12 @@ impl Step for char {
     fn step_lt(self: char, other: char) -> bool { return (self as u32) < (other as u32); }
 }
 impl Step for u128 {
+    fn steps_between(start: &u128, end: &u128) -> (usize, Option<usize>) {
+        if *start >= *end { return (0, Option::Some(0)); }
+        let d: u128 = *end - *start;
+        if d <= (usize::MAX as u128) { return (d as usize, Option::Some(d as usize)); }
+        return (usize::MAX, Option::None);
+    }
     fn step_forward(self: u128)  -> u128  { return self + (1 as u128); }
     fn step_backward(self: u128) -> u128  { return self - (1 as u128); }
     fn step_lt(self: u128, other: u128) -> bool { return self < other; }
@@ -147,6 +191,7 @@ pub fn range_of<T: Copy>(start: T, end: T) -> RangeOf<T> {
 
 impl<T: Step + Copy> Iterator for RangeOf<T> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) { return T::steps_between(&self.start, &self.end); }
     fn next(self: &mut RangeOf<T>) -> Option<T> {
         if self.start.step_lt(self.end) {
             let v: T = self.start;
@@ -207,6 +252,12 @@ impl<T: PartialOrd + Copy> RangeOfIncl<T> {
 
 impl<T: Step + Copy> Iterator for RangeOfIncl<T> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        if self.done || self.end.step_lt(self.start) { return (0, Option::Some(0)); }
+        let (lo, hi): (usize, Option<usize>) = T::steps_between(&self.start, &self.end);
+        let hi1: Option<usize> = match hi { Option::Some(h) => h.checked_add(1), Option::None => Option::None };
+        return (lo.saturating_add(1), hi1);
+    }
     fn next(self: &mut RangeOfIncl<T>) -> Option<T> {
         if self.done { return Option::None; }
         let v: T = self.start;
@@ -236,6 +287,7 @@ pub fn range_from_of<T: Copy>(start: T) -> RangeOfFrom<T> {
 
 impl<T: Step + Copy> Iterator for RangeOfFrom<T> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) { return (usize::MAX, Option::None); }
     fn next(self: &mut RangeOfFrom<T>) -> Option<T> {
         let v: T = self.start;
         self.start = self.start.step_forward();
@@ -319,6 +371,7 @@ pub fn range_i32(lo: i32, hi: i32) -> RangeI32 {
 
 impl Iterator for RangeI32 {
     type Item = i32;
+    fn size_hint(&self) -> (usize, Option<usize>) { let n: usize = self.len(); return (n, Option::Some(n)); }
     fn next(self: &mut RangeI32) -> Option<i32> {
         if self.current >= self.end { return Option::None; }
         let v: i32 = self.current;
@@ -354,6 +407,7 @@ pub struct RevRangeI32 {
 
 impl Iterator for RevRangeI32 {
     type Item = i32;
+    fn size_hint(&self) -> (usize, Option<usize>) { let n: usize = if self.current > self.start { (self.current as i64 - self.start as i64) as usize } else { 0 }; return (n, Option::Some(n)); }
     fn next(self: &mut RevRangeI32) -> Option<i32> {
         if self.current <= self.start { return Option::None; }
         self.current = self.current - 1;
@@ -400,6 +454,7 @@ pub fn range_i64(lo: i64, hi: i64) -> RangeI64 {
 
 impl Iterator for RangeI64 {
     type Item = i64;
+    fn size_hint(&self) -> (usize, Option<usize>) { let n: usize = self.len(); return (n, Option::Some(n)); }
     fn next(self: &mut RangeI64) -> Option<i64> {
         if self.current >= self.end { return Option::None; }
         let v: i64 = self.current;
@@ -435,6 +490,7 @@ pub struct RevRangeI64 {
 
 impl Iterator for RevRangeI64 {
     type Item = i64;
+    fn size_hint(&self) -> (usize, Option<usize>) { let n: usize = if self.current > self.start { (self.current as i128 - self.start as i128) as usize } else { 0 }; return (n, Option::Some(n)); }
     fn next(self: &mut RevRangeI64) -> Option<i64> {
         if self.current <= self.start { return Option::None; }
         self.current = self.current - 1 as i64;
@@ -494,6 +550,7 @@ pub fn range_from_i64(start: i64) -> RangeFromI64 { return RangeFromI64 { curren
 
 impl Iterator for RangeFromI32 {
     type Item = i32;
+    fn size_hint(&self) -> (usize, Option<usize>) { return (usize::MAX, Option::None); }
     fn next(self: &mut RangeFromI32) -> Option<i32> {
         let v: i32 = self.current;
         self.current = self.current + 1;
@@ -503,6 +560,7 @@ impl Iterator for RangeFromI32 {
 
 impl Iterator for RangeFromI64 {
     type Item = i64;
+    fn size_hint(&self) -> (usize, Option<usize>) { return (usize::MAX, Option::None); }
     fn next(self: &mut RangeFromI64) -> Option<i64> {
         let v: i64 = self.current;
         self.current = self.current + 1i64;
@@ -660,3 +718,14 @@ impl<T: Copy> Clone for RangeOfFrom<T> { fn clone(&self) -> RangeOfFrom<T> { ret
 impl<T: Copy> Clone for RangeOfTo<T> { fn clone(&self) -> RangeOfTo<T> { return RangeOfTo { end: self.end }; } }
 impl<T: Copy> Clone for RangeOfToIncl<T> { fn clone(&self) -> RangeOfToIncl<T> { return RangeOfToIncl { end: self.end }; } }
 impl Clone for RangeOfFull { fn clone(&self) -> RangeOfFull { return RangeOfFull {}; } }
+
+// ── Default: an empty iterator (Rust's std iterators are Default) ──────────────
+impl<T: Copy + Default> Default for RangeOf<T> {
+    fn default() -> RangeOf<T> { return RangeOf { start: T::default(), end: T::default() }; }
+}
+impl Default for RangeI64 {
+    fn default() -> RangeI64 { return RangeI64 { current: 0, end: 0 }; }
+}
+impl Default for RangeI32 {
+    fn default() -> RangeI32 { return RangeI32 { current: 0, end: 0 }; }
+}

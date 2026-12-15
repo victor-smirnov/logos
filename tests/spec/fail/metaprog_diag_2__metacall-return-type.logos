@@ -1,9 +1,11 @@
 // @rule metaprog.metacall.return-type
 package metaprog_diag_2_metacall_return_type;
 
-fn make_vec() -> Vec<i64> { return Vec::new(); }
+// A `&mut` is refused (a fn pointer, once the example here, is relocated ).
+static mut X: i64 = 3;
+fn pick() -> &'static mut i64 { unsafe { return &mut X; } }
 
 fn main() -> i32 {
-    let p: Vec<i64> = metacall make_vec();
+    let p: &mut i64 = metacall pick();
     return 0;
 }

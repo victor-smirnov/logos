@@ -1,0 +1,32 @@
+// A closure's result holds only the captures its body returns (rustc's closure region requirements relate the return
+// region to those, not to every capture): a closure passed for `F: Fn*() -> &'x i64`, or called as a literal, may
+// borrow a dying local it does not return. row: squeue closure_value_origins_coarse_through_fn_bound_refused; lit: its
+// literal-call twin; moved / mixed / wrapped (a callee's early-bound `'x` is the call's, not a name the closure is
+// checked against): a returned capture beside an unreturned one; counted: FnMut over a
+// mutable capture; once: FnOnce; nested: through an inner closure that borrows but does not return; byref: a
+// by-reference capture beside the returned one meets only its own slot of the closure value.
+// rustc 1.98.1 --edition 2021: compiles clean, prints `5 5 9 9 7 7 9 5 9`, exit 65.
+package closure_ret_capture_origins_battery;
+use logos.std.fmt;
+static G: i64 = 5;
+static H: i64 = 7;
+struct W<'r> { r: &'r i64 }
+fn apply<'x, F: Fn() -> &'x i64>(f: F) -> &'x i64 { f() }
+fn apply_mut<'x, F: FnMut() -> &'x i64>(mut f: F) -> &'x i64 { f() }
+fn apply_once<'x, F: FnOnce() -> &'x i64>(f: F) -> &'x i64 { f() }
+fn id<'z>(x: &'z i64) -> &'z i64 { x }
+fn row<'a>(_q: &'a i64) -> &'a i64 { let l = 5i64; apply(|| { let _u = &l; &G }) }
+fn lit<'a>(_q: &'a i64) -> &'a i64 { let l = 5i64; (|| { let _u = &l; &G })() }
+fn moved<'a>(q: &'a i64) -> &'a i64 { let l = 5i64; apply(move || { let _u = &l; q }) }
+fn mixed<'a>(q: &'a i64) -> &'a i64 { let l = 6i64; apply(move || { let _u = l + 1; id(q) }) }
+fn counted<'a>(_q: &'a i64) -> &'a i64 { let l = 3i64; let mut n = 0i64; apply_mut(|| { n += l; if n > 2 { &H } else { &G } }) }
+fn once<'a>(_q: &'a i64) -> &'a i64 { let v = 4i64; apply_once(move || { let _k = &v; &H }) }
+fn wrapped<'a>(q: &'a i64) -> &'a i64 { let l = 1i64; apply(move || { let w = W { r: q }; let _u = &l; w.r }) }
+fn byref<'a>(q: &'a i64) -> &'a i64 { let l = 4i64; apply(|| { let _u = &l; q }) }
+fn nested<'a>(_q: &'a i64) -> &'a i64 { let l = 2i64; apply(|| { let g = || { let _u = &l; &G }; g() }) }
+fn main() -> i32 {
+    let p = 9i64;
+    let s = *row(&p) + *lit(&p) + *moved(&p) + *mixed(&p) + *counted(&p) + *once(&p) + *wrapped(&p) + *nested(&p) + *byref(&p);
+    println!("{} {} {} {} {} {} {} {} {}", row(&p), lit(&p), moved(&p), mixed(&p), counted(&p), once(&p), wrapped(&p), nested(&p), byref(&p));
+    (s % 100) as i32
+}

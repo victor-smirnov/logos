@@ -1,0 +1,159 @@
+// ADR 0064 I7: a pipeline document (D7). Its steps run in order in one round
+// trip; a step's target, and any of its arguments, may be an earlier step's
+// result. The bank of pass/idl_ref_tables runs the chain
+//     a = bank.open(10); a.deposit(5); bank.balance(a)
+// once as three calls, once as one pipeline, and the results are equal.
+//
+// Expected by hand:
+//   seq 2 15 15        three calls: the account is object 2, 10 + 5, its balance
+//   pipe 15 len 3      one call: the pipeline's last value; a second account (3)
+//   promise wins 15    a promised field replaces what the command wrote there
+//   bad forward badpipeline     a step's target is a step not yet run
+//   bad promise badpipeline     a promise of a step not yet run
+//   bad target badpipeline      a target step whose value is no Ref (an i64)
+//   fail noobject      a step's error ends the run (its target released)
+package test;
+
+use logos.lang.idl;
+use logos.mem.idl;
+use logos.lang.rc;
+use logos.lang.any;
+use logos.lang.cell.Cell as Cell;
+use logos.lang.cell.RefCell as RefCell;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.mem.string;
+use logos.std.io;
+
+#[interface]
+pub trait Account {
+    fn deposit(&self, n: i64) -> i64;
+}
+
+#[interface]
+pub trait Bank {
+    fn open(&self, start: i64) -> Ref<dyn Account>;
+    fn balance(&self, a: Ref<dyn Account>) -> i64;
+}
+
+struct Acct { bal: Cell<i64> }
+impl Account for Acct {
+    fn deposit(&self, n: i64) -> i64 { self.bal.set(self.bal.get() + n); return self.bal.get(); }
+}
+
+struct Teller { t: Weak<RefCell<Exports>> }
+impl Bank for Teller {
+    fn open(&self, start: i64) -> Ref<dyn Account> {
+        let t: Rc<RefCell<Exports>> = self.t.upgrade().unwrap();
+        return t.borrow_mut().export::<dyn Account, Acct>(Rc::new(Acct { bal: Cell::new(start) }), Account__serve::<Acct>);
+    }
+    fn balance(&self, a: Ref<dyn Account>) -> i64 {
+        let t: Rc<RefCell<Exports>> = self.t.upgrade().unwrap();
+        let o: Rc<dyn Any> = match t.borrow().resolve(&a) { Option::Some(o) => o, Option::None => { return -2i64; } };
+        let d: &dyn Any = &*o;
+        match d.downcast_ref::<Acct>() { Option::Some(x) => { return x.bal.get(); } Option::None => { return -1i64; } }
+    }
+}
+
+fn err(o: &mut String, r: Result<WAny, CallError>) {
+    match r {
+        Result::Ok(v) => { o.push_str(" ok "); o.push_i64(v.as_i64()); }
+        Result::Err(CallError::NoObject) => { o.push_str(" noobject"); }
+        Result::Err(CallError::NoCommand) => { o.push_str(" nocommand"); }
+        Result::Err(CallError::BadPipeline) => { o.push_str(" badpipeline"); }
+    }
+}
+
+fn value(r: Result<WAny, CallError>) -> WAny {
+    match r { Result::Ok(v) => { return v; } Result::Err(_) => { panic("no reply"); } }
+}
+
+// A step sending `cmd` to the object `to`.
+fn to(h: &Writ, cmd: WAny, to: Ref<dyn Any>) -> Step {
+    let s: Step = h.make::<Step>();
+    s.cmd = cmd;
+    s.to = Option::Some(to);
+    return s;
+}
+
+// A step sending `cmd` to the object step `on` answered.
+fn on(h: &Writ, cmd: WAny, on: i64) -> Step {
+    let s: Step = h.make::<Step>();
+    s.cmd = cmd;
+    s.on = on;
+    return s;
+}
+
+// A pipeline of `steps`.
+fn pipe(h: &Writ, a: Step, b: Step, c: Step, n: i64) -> WAny {
+    let p: Pipeline = h.make::<Pipeline>();
+    p.steps = h.seq::<Step>(n);
+    let ss: WSeq<Step> = p.steps;
+    ss.push(a);
+    if n > 1i64 { ss.push(b); }
+    if n > 2i64 { ss.push(c); }
+    return p.copy_to(h);   // the view as a value (its map is the schema's own)
+}
+
+fn main() -> i32 {
+    let t: Rc<RefCell<Exports>> = Rc::new(RefCell::new(Exports::new([0x11u64, 0x22u64, 0x33u64])));
+    let teller: Rc<Teller> = Rc::new(Teller { t: t.downgrade() });
+    let h: Writ = writ_new(8192i64);
+    let r: Writ = writ_new(8192i64);
+    let mut o: String = String::new();
+    let bank: Ref<dyn Bank> = t.borrow_mut().export::<dyn Bank, Teller>(teller.clone(), Bank__serve::<Teller>);
+    let bank_any: Ref<dyn Any> = Ref::<dyn Any>::from_id(bank.id);
+
+    // Three calls.
+    let op = h.make::<Bank__open>(); op.start = 10i64;
+    let a: Ref<dyn Account> = reply_ref::<dyn Account>(value(call(&*t, bank.id, WAny::from(op.m), &r)));
+    let dp = h.make::<Account__deposit>(); dp.n = 5i64;
+    let d: i64 = value(call(&*t, a.id, WAny::from(dp.m), &r)).as_i64();
+    let bl = h.make::<Bank__balance>(); bl.a = a;
+    let b: i64 = value(call(&*t, bank.id, WAny::from(bl.m), &r)).as_i64();
+    o.push_str("seq "); o.push_u64(a.id[0]); o.push_str(" "); o.push_i64(d); o.push_str(" "); o.push_i64(b); o.push_str("\n");
+
+    // One pipeline: step 2's `a` (key 0) is step 0's Ref.
+    let bp = h.make::<Bank__balance>();
+    let s2: Step = to(&h, WAny::from(bp.m), bank_any);
+    let s2p: WSeq<i64> = h.seq::<i64>(2i64);
+    s2p.push(0i64); s2p.push(0i64);
+    s2.promises = Option::Some(s2p);
+    let p1: WAny = pipe(&h, to(&h, WAny::from(op.m), bank_any), on(&h, WAny::from(dp.m), 0i64), s2, 3i64);
+    o.push_str("pipe "); o.push_i64(value(call(&*t, [0u64, 0u64, 0u64, 0u64], p1, &r)).as_i64());
+    o.push_str(" len "); o.push_u64(t.borrow().len()); o.push_str("\n");
+
+    // A promise replaces a written field: `a` written as the bank's own id.
+    let bw = h.make::<Bank__balance>(); bw.a = Ref::<dyn Account>::from_id(bank.id);
+    let s3: Step = to(&h, WAny::from(bw.m), bank_any);
+    let s3p: WSeq<i64> = h.seq::<i64>(2i64);
+    s3p.push(0i64); s3p.push(0i64);
+    s3.promises = Option::Some(s3p);
+    let p2: WAny = pipe(&h, to(&h, WAny::from(op.m), bank_any), on(&h, WAny::from(dp.m), 0i64), s3, 3i64);
+    o.push_str("promise wins "); o.push_i64(value(call(&*t, [0u64, 0u64, 0u64, 0u64], p2, &r)).as_i64()); o.push_str("\n");
+
+    o.push_str("bad forward");
+    err(&mut o, call(&*t, [0u64, 0u64, 0u64, 0u64], pipe(&h, on(&h, WAny::from(dp.m), 1i64), on(&h, WAny::from(dp.m), 0i64), on(&h, WAny::from(dp.m), 0i64), 2i64), &r));
+    o.push_str("\n");
+    let s4: Step = to(&h, WAny::from(bp.m), bank_any);
+    let s4p: WSeq<i64> = h.seq::<i64>(2i64);
+    s4p.push(0i64); s4p.push(3i64);
+    s4.promises = Option::Some(s4p);
+    o.push_str("bad promise");
+    err(&mut o, call(&*t, [0u64, 0u64, 0u64, 0u64], pipe(&h, s4, s4, s4, 1i64), &r));
+    o.push_str("\n");
+    o.push_str("bad target");
+    err(&mut o, call(&*t, [0u64, 0u64, 0u64, 0u64], pipe(&h, to(&h, WAny::from(dp.m), Ref::<dyn Any>::from_id(a.id)), on(&h, WAny::from(dp.m), 0i64), s4, 2i64), &r));
+    o.push_str("\n");
+
+    let rel: WAny = release_cmd(&h, 1u64);
+    value(call(&*t, a.id, rel, &r));
+    o.push_str("fail");
+    err(&mut o, call(&*t, [0u64, 0u64, 0u64, 0u64], pipe(&h, to(&h, WAny::from(dp.m), Ref::<dyn Any>::from_id(a.id)), s4, s4, 1i64), &r));
+    o.push_str("\n");
+    print(o.as_str());
+    return 0i32;
+}

@@ -20,7 +20,11 @@ type Hits = i32;
 type Ids = Vec<u64>;
 
 #[batch_entry]
-struct Cnt { id: Id, hits: Hits }
+struct Cnt {
+    /// the key
+    id: Id,
+    /// the value
+    hits: Hits }
 
 #[batch_entry]
 struct Tag<'a> { id: Id, note: &'a str }

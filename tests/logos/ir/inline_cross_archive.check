@@ -1,13 +1,15 @@
-; FileCheck spec for inline_cross_archive.logos (ADR 0044 D2), optimized IR at -O2.
+; FileCheck spec for inline_cross_archive.logos (ADR 0044 D2, D7), optimized IR at -O2.
 
 ; CHECK-LABEL: define {{.*}}i32 @main()
 ; CHECK-NOT: call {{.*}}add_near
 ; CHECK-NOT: call {{.*}}scaled
 ; CHECK-NOT: call {{.*}}__get__
 ; CHECK-NOT: call {{.*}}pick__
+; CHECK-NOT: call {{.*}}add_leaf
 ; CHECK: call {{.*}}inline_lib$add_far__f__i64"
 ; CHECK-NOT: call {{.*}}add_near
 ; CHECK-NOT: call {{.*}}scaled
 ; CHECK-NOT: call {{.*}}__get__
 ; CHECK-NOT: call {{.*}}pick__
+; CHECK-NOT: call {{.*}}add_leaf
 ; CHECK: {{^}}}

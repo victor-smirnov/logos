@@ -112,7 +112,7 @@ unsafe fn ak_leak_ident(s: &String) -> Ident {
         p[i] = s.as_str().as_ptr()[i];
         i = i + 1;
     }
-    return Ident { ptr: p as *const u8, len: n as u64 };
+    return Ident::from_raw(p as *const u8, n as u64);
 }
 
 fn ak_name(base: &str, tag: &str) -> Ident {

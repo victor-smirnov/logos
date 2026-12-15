@@ -59,7 +59,7 @@ pub fn s2str(s: &String) -> &str {
 }
 
 /// Compares two byte ranges exactly (ASCII, case-sensitive).
-pub fn bytes_eq(a: *const u8, an: i64, b: *const u8, bn: i64) -> bool {
+pub unsafe fn bytes_eq(a: *const u8, an: i64, b: *const u8, bn: i64) -> bool {
     if an != bn { return false; }
     let mut i: i64 = 0;
     while i < an {
@@ -70,7 +70,7 @@ pub fn bytes_eq(a: *const u8, an: i64, b: *const u8, bn: i64) -> bool {
 }
 
 /// Compares two byte ranges case-insensitively (ASCII only).
-pub fn ascii_ieq(a: *const u8, an: i64, b: *const u8, bn: i64) -> bool {
+pub unsafe fn ascii_ieq(a: *const u8, an: i64, b: *const u8, bn: i64) -> bool {
     if an != bn { return false; }
     let mut i: i64 = 0;
     while i < an {
@@ -131,13 +131,13 @@ impl Method {
 pub fn method_parse(s: &str) -> Method {
     let p: *const u8 = s.as_ptr();
     let n: i64 = s.len() as i64;
-    if bytes_eq(p, n, "GET"    .as_ptr(), 3) { return Method::get();     }
-    if bytes_eq(p, n, "PUT"    .as_ptr(), 3) { return Method::put();     }
-    if bytes_eq(p, n, "POST"   .as_ptr(), 4) { return Method::post();    }
-    if bytes_eq(p, n, "HEAD"   .as_ptr(), 4) { return Method::head();    }
-    if bytes_eq(p, n, "PATCH"  .as_ptr(), 5) { return Method::patch();   }
-    if bytes_eq(p, n, "DELETE" .as_ptr(), 6) { return Method::delete();  }
-    if bytes_eq(p, n, "OPTIONS".as_ptr(), 7) { return Method::options(); }
+    if unsafe { bytes_eq(p, n, "GET"    .as_ptr(), 3) } { return Method::get();     }
+    if unsafe { bytes_eq(p, n, "PUT"    .as_ptr(), 3) } { return Method::put();     }
+    if unsafe { bytes_eq(p, n, "POST"   .as_ptr(), 4) } { return Method::post();    }
+    if unsafe { bytes_eq(p, n, "HEAD"   .as_ptr(), 4) } { return Method::head();    }
+    if unsafe { bytes_eq(p, n, "PATCH"  .as_ptr(), 5) } { return Method::patch();   }
+    if unsafe { bytes_eq(p, n, "DELETE" .as_ptr(), 6) } { return Method::delete();  }
+    if unsafe { bytes_eq(p, n, "OPTIONS".as_ptr(), 7) } { return Method::options(); }
     let mut name: String = String::new();
     name.push_str(s);
     return Method { code: 7, name: name };

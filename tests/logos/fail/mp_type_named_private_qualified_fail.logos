@@ -8,7 +8,7 @@ type Priv = u16;
 #[metaprog_handler("mpb")]
 fn mpb_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let _n: u64 = type_named("mycanonkey.P", target_offset).size();
     return;
 }

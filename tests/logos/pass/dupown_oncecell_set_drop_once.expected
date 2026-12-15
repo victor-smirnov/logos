@@ -1,11 +1,9 @@
 exit: 0
 stdout:
--- A set once, cell dies SET. k=2
-DROP n=0
+-- A set once, cell dies SET. k=1
 set ok, cell alive
 DROP n=1
--- B second set is REJECTED and hands the value back. k=3
-DROP n=0
+-- B second set is REJECTED and hands the value back. k=2
 first ok
 err 4
 DROP n=4

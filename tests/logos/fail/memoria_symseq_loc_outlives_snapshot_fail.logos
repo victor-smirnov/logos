@@ -1,0 +1,22 @@
+// ADR 0066 R3: `symseq_select(&'s P::Store, ..) -> SymLoc<'s>` — the location names a leaf in the snapshot's
+// blocks, so it does not outlive the snapshot (rustc E0515 shape).
+package memoria_symseq_loc_outlives_snapshot_fail;
+use logos.mem.bt.memstore;
+use logos.mem.bt.node;
+use logos.mem.bt.symseq;
+use logos.mem.bt.symwalk;
+use logos.mem.collections.vec;
+use logos.mem.sync;
+fn mk(st: &mut Arc<MemoryStore>) -> SymLoc {
+    let snap: MemorySnapshot = store_fork(st);
+    let mut t: SymSeq<CowProfile> = symseq_create::<CowProfile>(&snap, 4096u32, 4096u32, 4u32);
+    let mut v: Vec<u64> = Vec::<u64>::new();
+    v.push(1u64); v.push(2u64);
+    symseq_append::<CowProfile>(&snap, &mut t, &v);
+    return symseq_select::<CowProfile>(&snap, &t, 1u64, 0u64);
+}
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let l: SymLoc = mk(&mut st);
+    return 0;
+}

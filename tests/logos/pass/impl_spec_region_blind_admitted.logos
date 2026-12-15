@@ -1,0 +1,36 @@
+// ADR 0061 D3: specializations that do not depend on regions are admitted — a distinct generic
+// lifetime, an added bound on a region-blind trait (`Copy`, `Ord`, a user trait whose impls name no
+// region) — and two impls of one head told apart by their bounds alone.
+package impl_spec_region_blind_admitted;
+use logos.std.fmt;
+
+trait Tr { fn n(&self) -> i32; }
+impl<T> Tr for T { default fn n(&self) -> i32 { 1 } }
+impl<'a> Tr for &'a str { fn n(&self) -> i32 { 2 } }
+
+trait Rb { fn r(&self) -> i32; }
+impl Rb for u8 { fn r(&self) -> i32 { 0 } }
+impl<'a> Rb for &'a u16 { fn r(&self) -> i32 { 0 } }
+impl<T: Rb> Tr for Vec<T> { fn n(&self) -> i32 { 3 } }
+
+trait Cl { fn c(&self) -> i32; }
+impl<T: Clone> Cl for [T] { default fn c(&self) -> i32 { 10 } }
+impl<T: Copy> Cl for [T] { fn c(&self) -> i32 { 20 } }
+impl<T: Clone> Cl for Option<T> { default fn c(&self) -> i32 { 10 } }
+impl<T: Clone + Ord> Cl for Option<T> { fn c(&self) -> i32 { 30 } }
+
+fn gen_tr<X: Tr>(x: X) -> i32 { x.n() }
+fn gen_cl<T: Clone>(s: &[T]) -> i32 { s.c() }
+fn dyn_cl(d: &dyn Cl) -> i32 { d.c() }
+
+fn main() {
+    let s = "x";
+    let v: Vec<u8> = Vec::new();
+    println!("{} {} {} {}", s.n(), gen_tr(s), v.n(), gen_tr(5i32));
+    let a = [1u8, 2u8];
+    let w = [String::new()];
+    println!("{} {} {} {}", a[..].c(), w[..].c(), gen_cl(&a[..]), gen_cl(&w[..]));
+    let o: Option<i32> = Some(1);
+    let f: Option<f64> = Some(1.0);
+    println!("{} {} {}", o.c(), f.c(), dyn_cl(&o));
+}

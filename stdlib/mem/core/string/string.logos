@@ -41,6 +41,9 @@ use logos.lang.iter;             // FromIterator — `collect::<String>()`
 use logos.mem.collections.vec;   // into_bytes
 use logos.lang.writ.dview;       // Datum / DView (capture into a runtime-typed container)
 use logos.lang.writ.anyval;      // W_STRING
+use logos.lang.writ.wmap;        // WritField — an owned string crosses the wire (ADR 0064 I5b)
+use logos.lang.writ.allocator;   // WritZone
+use logos.lang.writ.wstring;     // wstring_in_alloc
 
 // ── String ─────────────────────────────────────────────────────────────────
 
@@ -94,14 +97,14 @@ impl String {
     /// Creates a `String` by copying a null-terminated C string.
     pub static fn from_cstr(s: *const u8) -> String {
         let mut out: String = String::new();
-        out.push_cstr(s);
+        unsafe { out.push_cstr(s) };
         return out;
     }
 
     /// Creates a `String` by copying `n` bytes from `s`.
     pub static fn from_bytes(s: *const u8, n: usize) -> String {
         let mut out: String = String::new();
-        out.push_bytes(s, n);
+        unsafe { out.push_bytes(s, n) };
         return out;
     }
 
@@ -112,11 +115,14 @@ impl String {
 
     /// Ensures capacity for `needed` additional content bytes plus the null terminator.
     /// No-op (buffer and length preserved) on allocation failure.
+    // The capacity check inlines into every push; the reallocation stays out of line.
+    #[inline]
     pub fn grow(&mut self, needed: usize) {
-        let required: usize = self.nbytes + needed + 1;
-        if required <= self.cap + 1 {
-            return;
-        }
+        if self.nbytes + needed <= self.cap { return; }
+        self.grow_slow(needed);
+    }
+
+    fn grow_slow(&mut self, needed: usize) {
         let new_cap: usize = (self.cap + needed + 1) * 2;
         if self.data == 0 as *mut u8 {
             // Bug 4 guard (alloc branch): alloc can return null on OOM.
@@ -136,6 +142,7 @@ impl String {
     }
 
     /// Appends a single byte.
+    #[inline]
     pub fn push_u8(&mut self, c: u8) {
         self.grow(1);
         unsafe {
@@ -146,25 +153,27 @@ impl String {
     }
 
     /// Appends `n` bytes from `s`; no-op if `n == 0`.
-    pub fn push_bytes(&mut self, s: *const u8, n: usize) {
+    #[inline]
+    pub unsafe fn push_bytes(&mut self, s: *const u8, n: usize) {
         // Bug 1 guard: n=0 on String::new() (data=null, cap=0) would skip grow
         // (required=1 == cap+1=1) and then write null[0]=0 — a null-ptr dereference.
         if n == 0 { return; }
         self.grow(n);
-        mem_copy(self.data, self.nbytes as i64, s, n as i64);
+        unsafe { copy_bytes((self.data as usize + self.nbytes) as *mut u8, s, n); }
         self.nbytes = self.nbytes + n;
         unsafe { self.data[self.nbytes] = 0 as u8; }
     }
 
     /// Appends a null-terminated C string.
-    pub fn push_cstr(&mut self, s: *const u8) {
+    pub unsafe fn push_cstr(&mut self, s: *const u8) {
         let n: i64 = str_len(s);
         self.push_bytes(s, n as usize);
     }
 
     /// Appends a `str` slice.
+    #[inline]
     pub fn push_str(&mut self, s: &str) {
-        self.push_bytes(s.as_ptr(), s.len());
+        unsafe { self.push_bytes(s.as_ptr(), s.len()) };
     }
 
     /// Returns a read-only pointer to the null-terminated bytes; null if never allocated.
@@ -175,6 +184,7 @@ impl String {
     /// Returns a read-only `str` view of the content bytes.
     // Safe wrapper over `str_from_raw(self.as_ptr(), self.len())` — the raw ptr is
     // guaranteed valid because it came from this String.
+    #[inline]
     pub fn as_str(&self) -> &str {
         unsafe { return str_from_raw(self.data as *const u8, self.nbytes); }
     }
@@ -197,6 +207,7 @@ impl String {
     }
 
     /// Returns a mutable `str` view of the content bytes (Rust's `String::as_mut_str`).
+    #[inline]
     pub fn as_mut_str(&mut self) -> &mut str {
         unsafe { return str_from_raw_mut(self.data, self.nbytes); }
     }
@@ -238,6 +249,7 @@ impl String {
 
     /// Ensures `reserve` spare bytes and returns a pointer to the first spare byte.
     /// Write directly into the buffer, then call `advance_len`.
+    #[inline]
     pub fn spare_ptr(&mut self, reserve: usize) -> *mut u8 {
         self.grow(reserve);
         unsafe {
@@ -248,6 +260,7 @@ impl String {
 
     /// Advances the content length by `n` bytes and writes the null terminator.
     /// Call after writing into the buffer returned by `spare_ptr`.
+    #[inline]
     pub fn advance_len(&mut self, n: usize) {
         self.nbytes = self.nbytes + n;
         unsafe { self.data[self.nbytes] = 0 as u8; }
@@ -256,14 +269,14 @@ impl String {
     /// Appends the decimal representation of a signed 64-bit integer.
     pub fn push_i64(&mut self, v: i64) {
         let ptr: *mut u8 = self.spare_ptr(22);
-        let n: i64 = write_i64(ptr, 0, v);
+        let n: i64 = unsafe { write_i64(ptr, 0, v) };
         self.advance_len(n as usize);
     }
 
     /// Appends the decimal representation of an unsigned 64-bit integer.
     pub fn push_u64(&mut self, v: u64) {
         let ptr: *mut u8 = self.spare_ptr(22);
-        let n: i64 = write_u64(ptr, 0, v);
+        let n: i64 = unsafe { write_u64(ptr, 0, v) };
         self.advance_len(n as usize);
     }
 
@@ -306,7 +319,7 @@ impl String {
     }
 
     /// Returns `true` if the content equals the null-terminated C string `s`.
-    pub fn eq_cstr(&self, s: *const u8) -> bool {
+    pub unsafe fn eq_cstr(&self, s: *const u8) -> bool {
         let n: usize = str_len(s) as usize;
         if self.nbytes != n { return false; }
         let mut i: usize = 0;
@@ -323,6 +336,7 @@ impl String {
 }
 
 impl Drop for String {
+    #[inline]
     fn drop(self: &mut String) {
         if self.data != 0 as *mut u8 {
             unsafe { dealloc(self.data, Layout::from_size_align_unchecked(self.cap + 1, 1)); }
@@ -359,27 +373,27 @@ extern fn logos_fmt_f32_rust(buf: *mut u8, cap: i32, x: f32, debug: i32) -> i32;
 // `impl<T: Display> ToString for T` lives in `mem.fmt` (Display
 // is defined there; mem.string sits below mem.fmt in the import order).
 //
-// Method shape uses `self: Self` (by value) — primitives are Copy, so
-// the move semantics don't bite; user types that want `&self` can
-// implement ToString directly.
-/// Converts a value to an owned `String` (Rust-style `.to_string()`).
-/// Takes `self` by value; the blanket `impl<T: Display> ToString for T` lives in `mem.fmt`.
+// `&self`, as Rust's: `r.to_string()` at `r: &String` answers with `Self = String` (the by-value
+// probe step), `x.to_string()` at `x: &u64` with `Self = u64` and its specialization.
+/// Converts a value to an owned `String` (Rust's `ToString`).
+/// The blanket `impl<T: Display + ?Sized> ToString for T` lives in `mem.fmt`.
 pub trait ToString {
     /// Returns the value's string representation.
-    fn to_string(self: Self) -> String;
+    fn to_string(&self) -> String;
 }
 
-// The primitives' `to_string` is the blanket's (`impl<T: Display> ToString for T`
-// in `mem.fmt`, every primitive is `Display`), as in Rust: a concrete impl beside
-// it would overlap (E0119).
+// The primitives' `to_string` specializes the blanket (`impl<T: Display + ?Sized> ToString for T`
+// in `mem.fmt`, ADR 0061), as Rust's `impl_to_string!` and its `String` / `char` / `bool` impls.
 
 // Rust's `impl Deref for String { type Target = str; }`: str's methods (`chars`, `trim`,
 // `split`, ...) are String's through autoderef, and `&String` coerces to `&str`.
 impl Deref<str> for String {
+    #[inline]
     fn deref(&self) -> &str { return self.as_str(); }
 }
 // Rust's `impl DerefMut for String`: `&mut st[1..]`, `st.make_ascii_uppercase()`, `&mut String` as `&mut str`.
 impl DerefMut<str> for String {
+    #[inline]
     fn deref_mut(&mut self) -> &mut str { return self.as_mut_str(); }
 }
 
@@ -395,7 +409,7 @@ impl Hash for String {
 }
 
 impl ToString for str {
-    fn to_string(self: &str) -> String {
+    fn to_string(&self) -> String {
         let mut s: String = String::new();
         s.push_str(self);
         return s;
@@ -409,7 +423,9 @@ impl ToString for str {
 impl String {
     /// Encodes the Unicode codepoint `cp` as UTF-8 and appends it.
     /// Invalid codepoints (surrogates, above U+10FFFF) append U+FFFD.
+    #[inline]
     pub fn push_char(&mut self, cp: u32) {
+        if cp < 0x80u32 { self.push_u8(cp as u8); return; }
         self.grow(4);
         unsafe {
             let p: *mut u8 = (self.data as usize + self.nbytes) as *mut u8;
@@ -423,6 +439,7 @@ impl String {
 // ── Rust's char-level String surface ──────────────────────────────────────
 impl String {
     /// Appends `ch` encoded as UTF-8 (Rust `String::push`).
+    #[inline]
     pub fn push(&mut self, ch: char) { self.push_char(ch as u32); }
 
     /// Removes and returns the last `char`, or `None` if empty (Rust `String::pop`).
@@ -516,45 +533,45 @@ impl AddAssign<&str> for String {
     fn add_assign(&mut self, rhs: &str) { self.push_str(*rhs); }
 }
 
+/// A `&String` searches as the `&str` it holds (Rust's `impl Pattern for &String`).
+impl<'b> Pattern for &'b String {
+    type Searcher<'a> = StrSearcher<'a, 'b>;
+    fn into_searcher<'a>(self, haystack: &'a str) -> StrSearcher<'a, 'b> { return StrSearcher::new(haystack, self.as_str()); }
+    fn is_prefix_of(self, haystack: &str) -> bool { return self.as_str().is_prefix_of(haystack); }
+}
+
 // ── The allocating half of Rust's `impl str` ──────────────────────────────
 impl str {
     /// An owned copy (Rust `str::to_owned`).
     pub fn to_owned(&self) -> String { return String::from(self); }
 
-    /// A copy with every non-overlapping match of `from` replaced by `to` (Rust `str::replace`).
-    /// An empty pattern matches before every char and at the end.
-    pub fn replace<P: Pattern + Copy>(&self, from: P, to: &str) -> String {
+    /// A copy with every match of `from` replaced by `to` (Rust `str::replace`).
+    pub fn replace<P: Pattern>(&self, from: P, to: &str) -> String {
         let s: &str = self;
-        let m: usize = s.len();
-        let mut out: String = String::with_capacity(m);
-        let mlen: usize = from.match_len();
-        let mut pos: usize = 0;
-        unsafe {
-            let base: *const u8 = s.as_ptr();
-            if mlen == 0 {
-                while pos < m {
-                    out.push_str(*to);
-                    let n: usize = seq_len(base[pos]);
-                    let step: usize = if pos + n > m { m - pos } else { n };
-                    out.push_bytes(base.add(pos), step);
-                    pos = pos + step;
-                }
-                out.push_str(*to);
-                return out;
-            }
-            loop {
-                match from.find_in(s, pos) {
-                    Option::Some(idx) => {
-                        out.push_bytes(base.add(pos), idx - pos);
-                        out.push_str(*to);
-                        pos = idx + mlen;
-                    }
-                    Option::None => { break; }
-                }
-            }
-            out.push_bytes(base.add(pos), m - pos);
+        let mut result: String = String::new();
+        let mut last_end: usize = 0;
+        for (start, part) in s.match_indices(from) {
+            unsafe { result.push_str(str_slice_unchecked(s, last_end, start)); }
+            result.push_str(*to);
+            last_end = start + part.len();
         }
-        return out;
+        unsafe { result.push_str(str_slice_unchecked(s, last_end, s.len())); }
+        return result;
+    }
+
+    /// A copy with the first `count` matches of `pat` replaced by `to` (Rust `str::replacen`).
+    pub fn replacen<P: Pattern>(&self, pat: P, to: &str, count: usize) -> String {
+        let s: &str = self;
+        // Hope to reduce the times of re-allocation
+        let mut result: String = String::with_capacity(32);
+        let mut last_end: usize = 0;
+        for (start, part) in s.match_indices(pat).take(count) {
+            unsafe { result.push_str(str_slice_unchecked(s, last_end, start)); }
+            result.push_str(*to);
+            last_end = start + part.len();
+        }
+        unsafe { result.push_str(str_slice_unchecked(s, last_end, s.len())); }
+        return result;
     }
 
     /// `self` concatenated `n` times (Rust `str::repeat`).
@@ -670,14 +687,14 @@ impl PartialOrd for String {
 impl Datum for String {
     fn datum_tag(self: *const String) -> u64 { return W_STRING; }
     /// Captures the UTF-8 content bytes (not the `{ptr,len,cap}` struct) as a `W_STRING` view.
-    fn as_datum(&self) -> DView {
-        return DView::from_parts(self.as_ptr(), self.len() as u64, W_STRING, 0u64);
+    fn as_datum(&self) -> DView<'_> {
+        return unsafe { DView::from_parts(self.as_ptr(), self.len() as u64, W_STRING, 0u64) };
     }
     /// Materializes an owned `String` by copying the content bytes out of `d`.
     // READ: materialize an OWNED heap String from the stored content bytes
     // (override — the default's by-value POD read would misread the bytes as a
     // {ptr,len,cap} struct). The copy is independent of the view's source.
-    fn from_datum(self: *const String, d: DView) -> String {
+    fn from_datum(self: *const String, d: DView<'_>) -> String {
         return unsafe { String::from_bytes(d.obj_ptr(), d.obj_len() as usize) };
     }
 }
@@ -744,5 +761,16 @@ impl FromIterator<String> for String {
                 Option::Some(s) => { out.push_str(s.as_str()); }
             }
         }
+    }
+}
+
+/// The owned form of a string field (ADR 0064 I5b): stored as a string, as
+/// `&str` is; read back as a copy, so the value outlives the document (serde's
+/// `String` beside `&'de str`). An interface whose types are a container's
+/// owned `Key`/`Value` (a `str` column) takes and returns these.
+impl<'w> WritField<'w> for String {
+    fn from_slot(s: WSlot<'w>) -> String { return String::from(<&'w str>::from_slot(s)); }
+    unsafe fn to_wany(self: String, z: *mut WritZone) -> WAny {
+        return unsafe { WAny::ref_to(wstring_in_alloc(z, self.as_str()) as *const u8) };   // copied into the document
     }
 }

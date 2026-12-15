@@ -1,0 +1,29 @@
+// Computed consts (A2) of recursive types: a linked list (`Node { next: Option<&Node> }`), a tree whose
+// children are a `&[Tree]`, and two types referring to each other (`A` -> `&B` -> `&A`). The host's
+// relocation plan was a finite tree walk and a recursive type has none: the const was refused. A
+// reference or slice to a type an open block already walks is a back-reference to that block (`R` / `S`),
+// which the host re-enters over the new frame.
+// rustc 1.98.1 --edition 2021 (`const fn`): prints `6 100 15`, exit 121.
+package const_recursive_type_relocated;
+use logos.std.fmt;
+pub struct Node { v: i64, next: Option<&'static Node> }
+pub struct Tree { v: i64, kids: &'static [Tree] }
+pub struct A { x: i64, b: Option<&'static B> }
+pub struct B { y: &'static str, a: Option<&'static A> }
+fn list() -> Node { return Node { v: 1, next: Some(&Node { v: 2, next: Some(&Node { v: 3, next: None }) }) }; }
+fn tree() -> Tree { return Tree { v: 10, kids: &[Tree { v: 20, kids: &[] }, Tree { v: 30, kids: &[Tree { v: 40, kids: &[] }] }] }; }
+fn ab() -> A { return A { x: 5, b: Some(&B { y: "hey", a: Some(&A { x: 7, b: None }) }) }; }
+const L: Node = list();
+const T: Tree = tree();
+const M: A = ab();
+fn sum_l(n: &Node) -> i64 { return n.v + match n.next { Some(m) => sum_l(m), None => 0 }; }
+fn sum_t(t: &Tree) -> i64 { let mut s = t.v; for k in t.kids { s += sum_t(k); } return s; }
+fn clobber(n: i64) -> i64 { let a = [n; 64]; return a[(n % 64) as usize]; }
+fn main() -> i32 {
+    let z = clobber(3) - 3;
+    let a = sum_l(&L);
+    let b = sum_t(&T);
+    let c = match M.b { Some(bb) => bb.y.len() as i64 + match bb.a { Some(aa) => aa.x, None => 0 }, None => 0 } + M.x;
+    println!("{} {} {}", a, b, c + z);
+    return (a + b + c) as i32;
+}

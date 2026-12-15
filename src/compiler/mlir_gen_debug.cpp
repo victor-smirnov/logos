@@ -308,6 +308,25 @@ mlir::LLVM::DITypeAttr MLIRGenImpl::di_type(TypeRef t) {
         case K::IntLit:   result = basic("i64", 64, DW_ATE_signed); break;
         case K::FloatLit: result = basic("f64", 64, DW_ATE_float);  break;
         case K::Ptr: case K::Ref: case K::MutRef: {
+            if (TypeRef sp = slice_pointee_of(t)) {
+                // `&[T]` / `&str` / `*const [T]`: the fat pointer { ptr: *elem, len: i64 } — inspectable
+                // members, and the Vec/slice pretty-printer iterates elements.
+                auto i64ty = basic("i64", 64, DW_ATE_signed);
+                auto elemdi = seq_elem_of(sp) ? di_type(seq_elem_of(sp)) : mlir::LLVM::DITypeAttr{};
+                llvm::SmallVector<mlir::LLVM::DINodeAttr> m;
+                m.push_back(mlir::LLVM::DIDerivedTypeAttr::get(
+                    ctx, DW_TAG_member, mlir::StringAttr::get(ctx, "ptr"), ptr_to(elemdi),
+                    64, 64, /*offset=*/0, std::nullopt, mlir::LLVM::DINodeAttr{}));
+                m.push_back(mlir::LLVM::DIDerivedTypeAttr::get(
+                    ctx, DW_TAG_member, mlir::StringAttr::get(ctx, "len"), i64ty,
+                    64, 64, /*offset=*/64, std::nullopt, mlir::LLVM::DINodeAttr{}));
+                result = mlir::LLVM::DICompositeTypeAttr::get(
+                    ctx, DW_TAG_structure_type, mlir::StringAttr::get(ctx, type_str(t)), di_file_,
+                    0, mlir::LLVM::DIScopeAttr{}, mlir::LLVM::DITypeAttr{}, mlir::LLVM::DIFlags::Zero,
+                    /*sizeInBits=*/128, 0, m, mlir::LLVM::DIExpressionAttr{},
+                    mlir::LLVM::DIExpressionAttr{}, mlir::LLVM::DIExpressionAttr{}, mlir::LLVM::DIExpressionAttr{});
+                break;
+            }
             result = ptr_to(t.pointee() ? di_type(t.pointee()) : mlir::LLVM::DITypeAttr{});
             break;
         }
@@ -348,25 +367,6 @@ mlir::LLVM::DITypeAttr MLIRGenImpl::di_type(TypeRef t) {
         case K::Struct: case K::ZonedStruct:
             result = di_struct_type(t);
             break;
-        case K::Slice: {
-            // Fat pointer { ptr: *elem, len: i64 } — gives &[T] / str inspectable
-            // members and lets the Vec/slice pretty-printer iterate elements.
-            auto i64ty = basic("i64", 64, DW_ATE_signed);
-            auto elemdi = t.elem() ? di_type(t.elem()) : mlir::LLVM::DITypeAttr{};
-            llvm::SmallVector<mlir::LLVM::DINodeAttr> m;
-            m.push_back(mlir::LLVM::DIDerivedTypeAttr::get(
-                ctx, DW_TAG_member, mlir::StringAttr::get(ctx, "ptr"), ptr_to(elemdi),
-                64, 64, /*offset=*/0, std::nullopt, mlir::LLVM::DINodeAttr{}));
-            m.push_back(mlir::LLVM::DIDerivedTypeAttr::get(
-                ctx, DW_TAG_member, mlir::StringAttr::get(ctx, "len"), i64ty,
-                64, 64, /*offset=*/64, std::nullopt, mlir::LLVM::DINodeAttr{}));
-            result = mlir::LLVM::DICompositeTypeAttr::get(
-                ctx, DW_TAG_structure_type, mlir::StringAttr::get(ctx, type_str(t)), di_file_,
-                0, mlir::LLVM::DIScopeAttr{}, mlir::LLVM::DITypeAttr{}, mlir::LLVM::DIFlags::Zero,
-                /*sizeInBits=*/128, 0, m, mlir::LLVM::DIExpressionAttr{},
-                mlir::LLVM::DIExpressionAttr{}, mlir::LLVM::DIExpressionAttr{}, mlir::LLVM::DIExpressionAttr{});
-            break;
-        }
         case K::Enum:
             collect_enum_meta(t);   // record variant/layout metadata for the printer
             [[fallthrough]];

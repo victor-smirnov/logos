@@ -1,0 +1,1 @@
+container Events: part_missing: `Store` cannot serve as the `log`: it has no `z_store` because it is a `vector`, not an `ordered_map`

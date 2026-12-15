@@ -1,0 +1,34 @@
+// A const whose initializer runs code (A2: evaluated at compile time, frozen as its bytes) holds fn
+// pointers to closures: one returned (`C1`), two in an array, one that calls a nested closure, and the
+// closure a generic struct's method value lowers through (`B::<i64>::get`, `B::<i64>::new` in an
+// Option). Each closure's symbol names its literal; the read lowers the literal as the fn pointer, as
+// `const C: fn(i64) -> i64 = |x| ..;` does.
+// rustc 1.98.1 --edition 2021 (`const fn`): prints `55 9`, exit 64.
+package const_fnptr_closure_relocated;
+use logos.std.fmt;
+pub struct B<T> { v: T }
+impl<T: Copy> B<T> { fn get(&self) -> T { return self.v; } fn new(v: T) -> B<T> { return B { v: v }; } }
+fn sq(x: i64) -> i64 { return x * x; }
+fn c1() -> fn(i64) -> i64 { return |x: i64| -> i64 { return x + 1; }; }
+fn k1() -> [fn(i64) -> i64; 2] { return [|x: i64| -> i64 { return sq(x); }, |x: i64| -> i64 { return x - 1; }]; }
+fn k2() -> (fn(i64) -> i64, i64) { return (|x: i64| -> i64 { let f = |y: i64| -> i64 { return y * 10; }; return f(x); }, 3); }
+fn k3() -> Option<fn(i64) -> B<i64>> { let f: fn(i64) -> B<i64> = B::<i64>::new; return Some(f); }
+fn m1() -> fn(&B<i64>) -> i64 { return B::<i64>::get; }
+const C1: fn(i64) -> i64 = c1();
+const K1: [fn(i64) -> i64; 2] = k1();
+const K2: (fn(i64) -> i64, i64) = k2();
+const K3: Option<fn(i64) -> B<i64>> = k3();
+const M1: fn(&B<i64>) -> i64 = m1();
+// Behind a reference, the closure is a promoted constant: the value leaves the reading frame.
+fn k5() -> &'static [fn(i64) -> i64] { return &[|x: i64| -> i64 { return x * 4; }]; }
+const K5: &[fn(i64) -> i64] = k5();
+fn esc() -> &'static [fn(i64) -> i64] { return K5; }
+fn clobber(n: i64) -> i64 { let a = [n; 64]; return a[(n % 64) as usize]; }
+fn main() -> i32 {
+    let e = esc();
+    let c = clobber(9);
+    let a = C1(5) + K1[0](3) + K1[1](3) + K2.0(K2.1) + e[0](2) + c - 9;
+    let b = match K3 { Some(f) => f(7).v, None => 0 } + M1(&B { v: 2 });
+    println!("{} {}", a, b);
+    return (a + b) as i32;
+}

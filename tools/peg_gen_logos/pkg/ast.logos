@@ -65,6 +65,7 @@ pub const RTYPE: u8 = 32u8;
 pub const CODE_TEXT: u8 = 33u8;
 pub const CODE_LINE: u8 = 34u8;
 pub const STATE: u8 = 35u8;
+pub const LEXER: u8 = 36u8;  // the C++ backend's `%meta lexer: "dfa"`; unused here
 
 // ---------------------------------------------------------------------------
 // Node type discriminants  (stored as value of CODE field)

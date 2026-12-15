@@ -1,0 +1,20 @@
+// Computed consts (A2) in a package that declares a struct named `T`: one holding `&T` (its relocation
+// thunk) and one of another struct `U` (its plain bytes thunk). The thunk's freeze helper was
+// `fn _freeze<T>(v: T)`, and a bare `T` naming a type of the package makes a fn a specialization
+// (generic.spec.classify-fn): the helper for `U` or `&T` had no generic counterpart and its call to the
+// host was refused as unsafe. Its parameter is `__MetacallT`.
+// rustc 1.98.1 --edition 2021 (`const fn`): prints `16`, exit 16.
+package const_thunk_type_param_not_a_user_type;
+use logos.std.fmt;
+pub struct T { f: fn() -> i64, a: i64 }
+pub struct U { a: i64, b: i64 }
+fn g() -> i64 { return 7; }
+fn mt() -> &'static T { return &T { f: g, a: 2 }; }
+fn mu() -> U { return U { a: 3, b: 4 }; }
+const CT: &T = mt();
+const CU: U = mu();
+fn main() -> i32 {
+    let n = (CT.f)() + CT.a + CU.a + CU.b;
+    println!("{}", n);
+    return n as i32;
+}

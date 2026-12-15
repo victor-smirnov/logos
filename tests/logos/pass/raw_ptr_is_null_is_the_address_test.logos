@@ -1,0 +1,20 @@
+// `p.is_null()` on a raw pointer is the address test (Rust `<*const T>::is_null`), whatever the pointee
+// declares that is NOT a raw-pointer-receiver method: H's `is_null(&self)` does not apply to `*const H`
+// (no autoderef of raw pointers), and Rc's content check is `inner_is_null`. A null `*mut Rc<_>` is
+// never read. Fail twin: fail/raw_ptr_own_is_null_ambiguous_refused.
+package raw_ptr_is_null_is_the_address_test;
+use logos.lang.rc;
+struct H { v: i64 }
+impl H { fn is_null(&self) -> bool { return self.v == 0; } }
+static mut CELL: *mut Rc<i64> = 0 as *mut Rc<i64>;
+fn main() -> i32 {
+    let h = H { v: 0 };
+    let p: *const H = &h as *const H;
+    if p.is_null() { return 1; }
+    if !h.is_null() { return 2; }
+    if !unsafe { CELL.is_null() } { return 3; }
+    unsafe { CELL = Box::into_raw(Box::new(Rc::new(7i64))); }
+    if unsafe { CELL.is_null() } { return 4; }
+    if unsafe { CELL.inner_is_null() } { return 5; }
+    return 0;
+}

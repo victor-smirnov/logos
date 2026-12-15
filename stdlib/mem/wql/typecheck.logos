@@ -50,7 +50,7 @@ pub fn core_typecheck<'d>(p: &CProgram<'d>, prm: &MacroParams<'d>, h: &Writ,
     return true;
 }
 
-fn sx<'w>(w: WAny) -> SExpr<'w> { return w.view::<SExpr>(); }
+fn sx<'w>(w: WAny<'w>) -> SExpr<'w> { return w.view::<SExpr>(); }
 
 fn cond_where(cl: &CClause) -> WAny {
     let bs: &[CLit] = cl.body.as_slice();
@@ -95,7 +95,7 @@ fn cond_ok(e: WAny, ty: &ElTypes, ctx: &str) -> bool {
 
 /// Every bare name the rule's expressions read gets its type (R4.5): the
 /// head, the conditions, the group, the order key.
-fn stamp_rule_names(ru: &CRule, ty: &mut ElTypes) {
+fn stamp_rule_names<'d>(ru: &CRule<'d>, ty: &mut ElTypes<'d>) {
     let cl: &CClause = &ru.clause;
     let mut vars: Vec<&str> = Vec::<&str>::new();
     let mut tys: Vec<&str> = Vec::<&str>::new();

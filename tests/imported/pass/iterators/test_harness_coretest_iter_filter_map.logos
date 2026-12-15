@@ -34,10 +34,10 @@ fn test_filter_map_range() {
                         .collect::<Vec<i32>>();
     let want: [i32; 5] = [0i32, 4i32, 16i32, 36i32, 64i32];
     unsafe {
-        assert_eq!(v.len, 5);
+        assert_eq!(v.len(), 5);
         let mut i: usize = 0;
-        while i < v.len {
-            assert_eq!(v.ptr[i], want[i]);
+        while i < v.len() {
+            assert_eq!(v[i], want[i]);
             i = i + 1;
         }
     }
@@ -48,7 +48,7 @@ fn test_filter_map_empty() {
     let r = 5i32..5i32;
     let v: Vec<i32> = iter_filter_map::<RangeI32, i32, i32>(r, square_if_even)
                         .collect::<Vec<i32>>();
-    assert_eq!(v.len, 0);
+    assert_eq!(v.len(), 0);
 }
 
 #[test]

@@ -134,72 +134,8 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
     case LogosType::Kind::Ref:
     case LogosType::Kind::MutRef: {
         auto inner = subst_type(tv.pointee(), s);
-        // Phase 1B-2: when a `T: ?Sized` substitution lands an UnsizedSlice<U>
-        // inside `&T` / `&mut T` / `*const T` / `*mut T`, canonicalise to
-        // the existing Kind::Slice (fat-pointer ABI). Mirrors the sema-side
-        // subst_type_sema canonicalisation; mono operates over the same
-        // type-pool but with its own allocator/recorder.
-        // ADR 0028: behind a RAW pointer each canonical fat form is marked raw
-        // (a distinct type from the reference, as in Rust).
-        const bool raw_ptr = tv.kind() == LogosType::Kind::Ptr;
-        if (inner && inner.kind() == LogosType::Kind::UnsizedSlice) {
-            LogosTypeBuilder snt; snt.kind = LogosType::Kind::Slice;
-            snt.elem = inner.elem();
-            if (raw_ptr) { snt.mut_ptr = tv.mut_ptr(); snt.const_val = int64_t(TypeRef::RAW_FAT_BIT); }
-            else snt.mut_ptr = tv.kind() == LogosType::Kind::MutRef;   // `&mut X` at `X = [U]` (sema's subst_type_sema)
-            return out_.type_pool.alloc(std::move(snt));
-        }
-        // Phase 1B-4: same canonicalisation for UnsizedDyn → TraitObject.
-        if (inner && inner.kind() == LogosType::Kind::UnsizedDyn) {
-            LogosTypeBuilder tnt; tnt.kind = LogosType::Kind::TraitObject;
-            tnt.trait_name = std::string(inner.trait_name());
-            tnt.pkg_name   = std::string(inner.pkg_name());   // #438: the trait's package
-            tnt.type_args = inner.type_args();
-            tnt.gat_args = inner.gat_args();   // `dyn P<Out = T>`'s bindings
-            tnt.assoc_type_name = std::string(inner.assoc_type_name());
-            if (raw_ptr) { tnt.mut_ptr = tv.mut_ptr(); tnt.const_val = int64_t(TypeRef::RAW_FAT_BIT); }
-            else if (tv.kind() == LogosType::Kind::MutRef) tnt.const_val = int64_t(TypeRef::DYN_MUT_BORROW_BIT);   // #741
-            if (const int64_t bits = inner.const_val().value_or(0) & int64_t(0x300))   // `+ Send` / `+ Sync`
-                tnt.const_val = tnt.const_val.value_or(0) | bits;
-            return out_.type_pool.alloc(std::move(tnt));
-        }
-        // Phase 1B-14: when substitution lands a custom-DST struct as the
-        // pointee, canonicalise to DstRef. Mirror of sema_decl's resolve_type
-        // canonicalisation, applied at mono substitution time.
-        if (inner && (inner.kind() == LogosType::Kind::Struct ||
-                      inner.kind() == LogosType::Kind::ZonedStruct)) {
-            std::string sn(inner.struct_name());
-            auto sit_ptr = find_struct_template_bare_first(inner.pkg_name(), sn);
-            // A DST pointee — declared (`struct Buf { .., tail: [u8] }`) or by THIS instantiation
-            // (`RcInner<dyn Tr>`, `O<S<[T]>>`) — makes `*mut/&` to it a fat pointer. Without this, a
-            // generic method's `self.inner.field` baked a thin GEP at sema-lower time and reads the fat
-            // pointer's data half as the field → garbage.
-            auto any_sit = find_any_struct(inner.pkg_name(), sn);
-            const bool dst = (inner.kind() == LogosType::Kind::Struct || inner.kind() == LogosType::Kind::ZonedStruct) &&
-                             pointee_meta_(inner) != lay::Meta::Thin;
-            // Writ / RefRepr: a `#[self_describing]` DST recovers its tail
-            // length from an in-band prefix field, so a RAW `*const/*mut Self`
-            // stays THIN (kind=Ptr, 8B) — do NOT canonicalise to fat DstRef.
-            // `&Self` / `&mut Self` keep the fat repr (no in-band len contract),
-            // so the skip is gated on the pointer being a raw Ptr.
-            bool self_desc = (sit_ptr.valid() && sit_ptr.self_describing()) ||
-                             (any_sit.valid() && any_sit.self_describing());
-            if (self_desc && tv.kind() == LogosType::Kind::Ptr) {
-                if (inner == tv.pointee()) return tv;
-                LogosTypeBuilder nt = tv.to_builder(); nt.pointee = inner;
-                return out_.type_pool.alloc(nt);
-            }
-            if (dst) {
-                LogosTypeBuilder dn; dn.kind = LogosType::Kind::DstRef;
-                dn.struct_name = sn;
-                dn.pkg_name = std::string(inner.pkg_name());
-                dn.mut_ptr = (tv.kind() == LogosType::Kind::MutRef) ||
-                             (tv.kind() == LogosType::Kind::Ptr && tv.mut_ptr());
-                dn.type_args = inner.type_args();
-                if (raw_ptr) dn.const_val = int64_t(TypeRef::RAW_FAT_BIT);
-                return out_.type_pool.alloc(std::move(dn));
-            }
-        }
+        // ADR 0055 D1: a `[U]` lands as the pointee itself (`&[U]` is Ref of it).
+        // ADR 0055 D1: a pointer to a custom DST is the pointer of the substituted struct instance.
         if (inner == tv.pointee()) return tv;
         LogosTypeBuilder nt = tv.to_builder(); nt.pointee = inner;
         return out_.type_pool.alloc(nt);
@@ -245,22 +181,7 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
         record_needed_enum(result);
         return result;
     }
-    case LogosType::Kind::Slice: {
-        auto elem = subst_type(tv.elem(), s);
-        if (elem == tv.elem()) return tv;
-        LogosTypeBuilder nt; nt.kind = LogosType::Kind::Slice;
-        nt.elem = elem;
-        if (tv.raw_fat()) {   // ADR 0028: a raw slice pointer stays raw
-            nt.mut_ptr = tv.mut_ptr();
-            nt.const_val = int64_t(TypeRef::RAW_FAT_BIT);
-        }
-        return out_.type_pool.alloc(std::move(nt));
-    }
     case LogosType::Kind::UnsizedSlice: {
-        // Phase 1B-2: substitute the element. The UnsizedSlice kind survives
-        // here only when it appears outside a `&` / `*` wrapper (caught by
-        // the Ptr/Ref/MutRef canonicalisation above). At MLIR-gen time
-        // reaching this kind is a sentinel for an unsized value position.
         auto elem = subst_type(tv.elem(), s);
         if (elem == tv.elem()) return tv;
         LogosTypeBuilder nt; nt.kind = LogosType::Kind::UnsizedSlice;
@@ -281,42 +202,6 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
         for (auto g : tv.gat_args()) { auto ng = subst_type(g, s); changed |= (ng != g); new_binds.push_back(ng); }
         if (!changed) return tv;
         // ADR 0047 D3: the package, region and `+ Send` / `+ Sync` bits are kept.
-        LogosTypeBuilder nt = tv.to_builder();
-        nt.type_args = std::move(new_args);
-        nt.gat_args = std::move(new_binds);   // `dyn P<Out = T>`'s bindings
-        return out_.type_pool.alloc(std::move(nt));
-    }
-    case LogosType::Kind::DstRef: {
-        // Phase 1B-15: substitute type-args so DstRef<Wrap<T>> can be
-        // monomorphised through outer scopes.
-        if (tv.type_args().empty()) return tv;
-        std::vector<TypeRef> new_args;
-        bool changed = false;
-        for (auto a : tv.type_args()) {
-            auto na = subst_type(a, s);
-            changed |= (na != a);
-            new_args.push_back(na);
-        }
-        if (!changed) return tv;
-        LogosTypeBuilder dn; dn.kind = LogosType::Kind::DstRef;
-        dn.struct_name = std::string(tv.struct_name());
-        dn.pkg_name = std::string(tv.pkg_name());
-        dn.mut_ptr = tv.mut_ptr();
-        dn.type_args = std::move(new_args);
-        if (tv.raw_fat()) dn.const_val = int64_t(TypeRef::RAW_FAT_BIT);
-        return out_.type_pool.alloc(std::move(dn));
-    }
-    case LogosType::Kind::TraitObject: {
-        if (tv.type_args().empty() && tv.gat_args().empty()) return tv;
-        std::vector<TypeRef> new_args, new_binds;
-        bool changed = false;
-        for (auto a : tv.type_args()) {
-            auto na = subst_type(a, s);
-            changed |= (na != a);
-            new_args.push_back(na);
-        }
-        for (auto g : tv.gat_args()) { auto ng = subst_type(g, s); changed |= (ng != g); new_binds.push_back(ng); }
-        if (!changed) return tv;
         LogosTypeBuilder nt = tv.to_builder();
         nt.type_args = std::move(new_args);
         nt.gat_args = std::move(new_binds);   // `dyn P<Out = T>`'s bindings
@@ -453,7 +338,7 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
         // concrete base, by the trait's identity and arguments.
         // `<dyn P<Out = T> as P>::Out` is T: the object's binding, named in
         // assoc_type_name (as sema's dyn_bound_assoc_).
-        if (sbv && (sbv.kind() == LogosType::Kind::UnsizedDyn || sbv.kind() == LogosType::Kind::TraitObject)) {
+        if (sbv && sbv.kind() == LogosType::Kind::UnsizedDyn) {
             auto binds = sbv.gat_args();
             const std::string names(sbv.assoc_type_name());
             size_t pos = 0;
@@ -469,7 +354,11 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
             std::string bare(tv.trait_name());
             if (auto p = bare.find("$G"); p != std::string::npos) bare.resize(p);
             std::string id = tv.pkg_name().empty() ? bare : std::string(tv.pkg_name()) + "::" + bare;
-            if (TypeRef r = project_assoc_(id, subbed_base, targs, tv.assoc_type_name(), gargs)) return subst_type(r, {});
+            // The item's own lifetime parameters take the projection's arguments
+            // (`DT::View<'static>` at `type View<'s> = &'s str` is `&'static str`), as sema's.
+            std::vector<std::string> lts;
+            for (auto& lt : tv.lifetime_args()) lts.emplace_back(lt);
+            if (TypeRef r = project_assoc_(id, subbed_base, targs, tv.assoc_type_name(), gargs, lts)) return subst_type(r, {});
         }
         // Nothing else resolves the projection: the per-spelling key lookup, the
         // G156-1 suffix scan, the generic-impl bucket and the blanket fallback

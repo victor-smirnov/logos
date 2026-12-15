@@ -43,8 +43,14 @@
 //   Rc<X> / Vec<Rc<X>>   → the same as Box: X walked through the vtable. A
 //                         shared node gets one edge row PER REFERENCE and is
 //                         EXPANDED ONCE (Writ-walker convention, case 2a): the
-//                         walkers thread a `seen` set of node ids. DAG only: a cycle needs
-//                         Rc<RefCell<_>>, which is not a v1 class.
+//                         walkers thread a `seen` set of node ids.
+//   Rc<RefCell<X>> / Vec<Rc<RefCell<X>>> / Option<Rc<RefCell<X>>>
+//                       → X walked under its `borrow()` guard, so a CYCLE
+//                         (built through the RefCell) terminates on `seen`.
+//                         The walkers borrow the node for `'g` only and emit
+//                         rows of `'a`: a derived struct's rows borrow nothing
+//                         of it (string fields are `&'static str`, copied out;
+//                         scalars by value), so the rows outlive the guard.
 //   Option<Box<X>> / Option<Rc<X>>
 //                         → Some: as above; None: no row.
 //
@@ -78,7 +84,7 @@ fn gs_sv<'a>(s: SView) -> &'a str {
 // `&str` / `&'a str`: a reference whose pointee is `str`.
 fn gs_ref_str(t: TypeH, h_str: TypeH) -> bool {
     let k: u32 = t.kind();
-    return (k == TYPE_KIND_SLICE || k == TYPE_KIND_REF) && t.ref_pointee().ix == h_str.ix;
+    return k == TYPE_KIND_REF && t.ref_pointee().ix == h_str.ix;
 }
 
 // A `Box<_>` or `Rc<_>` instance: an owner whose pointee is walked through
@@ -86,6 +92,15 @@ fn gs_ref_str(t: TypeH, h_str: TypeH) -> bool {
 fn gs_is_owner(t: TypeH, h_box: TypeH, h_rc: TypeH) -> bool {
     return t.kind() == TYPE_KIND_STRUCT && t.arg_count() > (0 as u64)
         && (t.generic_head().ix == h_box.ix || t.generic_head().ix == h_rc.ix);
+}
+
+// An `Rc<RefCell<_>>` instance: a shared, mutable node (a cycle is built with
+// it). Its pointee is walked under the `borrow()` guard; the rows outlive the
+// guard because they borrow nothing of the node (see the walker's `'g`).
+fn gs_is_cell_owner(t: TypeH, h_rc: TypeH, h_cell: TypeH) -> bool {
+    if t.kind() != TYPE_KIND_STRUCT || t.arg_count() == (0 as u64) || t.generic_head().ix != h_rc.ix { return false; }
+    let c: TypeH = t.arg(0 as u64);
+    return c.kind() == TYPE_KIND_STRUCT && c.arg_count() > (0 as u64) && c.generic_head().ix == h_cell.ix;
 }
 
 // An `Option<owner>` instance.
@@ -131,7 +146,7 @@ fn derive_graph_source_hook(target_offset: u32) -> () {
     edge_s.push_str("__gs_edges_");
     edge_s.push_str(nm);
 
-    let tnm: Ident = Ident { ptr: nm_sv.ptr, len: nm_sv.len };
+    let tnm: Ident = Ident::from_view(nm_sv);
     let wnm: Ident = Ident::new(walk_s.as_str());
     let enm: Ident = Ident::new(edge_s.as_str());
 
@@ -149,12 +164,13 @@ fn derive_graph_source_hook(target_offset: u32) -> () {
     let h_box: TypeH = type_named("logos.mem.boxed.Box", target_offset);
     let h_rc: TypeH = type_named("logos.lang.rc.Rc", target_offset);
     let h_opt: TypeH = type_named("logos.lang.option.Option", target_offset);
-    let nf: u64 = view.ast_struct_field_count(item);
+    let h_cell: TypeH = type_named("logos.lang.cell.RefCell", target_offset);
+    // The fields from the TYPE: the AST's FIELDS array also holds a field's doc
+    // comments and attributes, so its index is not the field's.
+    let nf: u64 = tt.field_count();
     let mut i: u64 = 0 as u64;
     while i < nf {
-        let fld: WAny = view.ast_struct_field(item, i);
-        let fsv: SView = view.ast_field_name(fld);
-        let f: Ident = Ident { ptr: fsv.ptr, len: fsv.len };
+        let f: Ident = Ident::new(tt.field_name(i));
         let ft: TypeH = tt.field_type(i);
         let fk: u32 = ft.kind();
         if fk == TYPE_KIND_I64 {
@@ -195,6 +211,13 @@ fn derive_graph_source_hook(target_offset: u32) -> () {
                     }
                 }
             });
+        } else if gs_is_cell_owner(ft, h_rc, h_cell) {
+            flds.push(quote_block! { { let __b = v.#f.borrow(); (&*__b).gs_walk(id, ##f, -1i64, seen, out); } });
+        } else if ft.kind() == TYPE_KIND_ENUM && ft.arg_count() > (0 as u64) && ft.generic_head().ix == h_opt.ix
+                && gs_is_cell_owner(ft.arg(0 as u64), h_rc, h_cell) {
+            flds.push(quote_block! {
+                match &v.#f { Option::Some(__o) => { let __b = __o.borrow(); (&*__b).gs_walk(id, ##f, -1i64, seen, out); } Option::None => { } }
+            });
         } else if gs_is_owner(ft, h_box, h_rc) {
             flds.push(quote_block! { v.#f.gs_walk(id, ##f, -1i64, seen, out); });
         } else if gs_is_opt_owner(ft, h_opt, h_box, h_rc) {
@@ -218,6 +241,8 @@ fn derive_graph_source_hook(target_offset: u32) -> () {
                     out.push((__vid, "", __k as i64, gs_node_id((&__s[__k] as *const str) as i64, GS_LEAF), "str", 0i64,
                               0i64, __s[__k]));
                 };
+            } else if gs_is_cell_owner(et, h_rc, h_cell) {
+                elem = quote_block! { { let __b = __s[__k].borrow(); (&*__b).gs_walk(__vid, "", __k as i64, seen, out); } };
             } else if gs_is_owner(et, h_box, h_rc) {
                 elem = quote_block! { __s[__k].gs_walk(__vid, "", __k as i64, seen, out); };
             } else {
@@ -319,7 +344,7 @@ fn derive_graph_source_hook(target_offset: u32) -> () {
         // GraphSource (the trait) + the row alias live with the Writ walker.
         use logos.std.wql.writ_graph; use logos.lang.writ.container; use logos.lang.any;
         use logos.mem.collections.set;
-        pub fn #wnm<'a>(v: &'a #tnm, parent: i64, key: &'static str, idx: i64, tag: i64,
+        pub fn #wnm<'a, 'g>(v: &'g #tnm, parent: i64, key: &'static str, idx: i64, tag: i64,
                         seen: &mut HashSet<i64>, out: &mut Vec<WritEdgeRow<'a>>) {
             let id: i64 = gs_node_id((v as *const #tnm) as i64, type_id_of::<#tnm>().lo as i64);
             out.push((parent, key, idx, id, "struct", tag, 0i64, ""));
@@ -334,7 +359,7 @@ fn derive_graph_source_hook(target_offset: u32) -> () {
         }
         impl GraphSource for #tnm { rel edge = #enm; }
         impl GraphWalk for #tnm {
-            fn gs_walk<'a>(&'a self, parent: i64, key: &'static str, idx: i64,
+            fn gs_walk<'a, 'g>(&'g self, parent: i64, key: &'static str, idx: i64,
                            seen: &mut HashSet<i64>, out: &mut Vec<WritEdgeRow<'a>>) {
                 #wnm(self, parent, key, idx, type_id_of::<#tnm>().lo as i64, seen, out);
             }

@@ -1,0 +1,21 @@
+// `T: Srch<'b>` binds the trait's `'a` to `'b`: `t.haystack()` returns `&'b str`, which `h` returns as
+// its `&'b str` (rustc 1.98.1 accepts). The trait's region parameters were not substituted from the
+// bound at a method call on `T`, so the result kept the trait's own `'a` and the return was refused
+// ("expected &'b str, got &'a str"); `&'a i64` the same, before ADR 0055 R5b step 2 compared `&str`.
+package trait_bound_lifetime_method_return_region;
+use logos.std.fmt;
+use logos.mem.string;
+pub trait Srch<'a> { fn haystack(&self) -> &'a str; fn num(&self) -> &'a i64; }
+pub struct X<'a> { h: &'a str, n: &'a i64 }
+impl<'a> Srch<'a> for X<'a> {
+    fn haystack(&self) -> &'a str { return self.h; }
+    fn num(&self) -> &'a i64 { return self.n; }
+}
+fn h<'b, T: Srch<'b>>(t: &T) -> &'b str { return t.haystack(); }
+fn hn<'b, T: Srch<'b>>(t: &T) -> &'b i64 { return t.num(); }
+fn main() {
+    let s = String::from("abc"); let n: i64 = 4;
+    let x = X { h: s.as_str(), n: &n };
+    let r = h(&x); let q = hn(&x);
+    println!("{} {}", r.len(), *q);
+}

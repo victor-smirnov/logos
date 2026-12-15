@@ -42,7 +42,7 @@ fn main() -> i32 { unsafe {
 
     // 3. Static blob roundtrip through compactify.
     let s: WritStatic = @{"deep": [1, {"x": true}]};
-    let base: *const u8 = s.ptr;
+    let base: *const u8 = s.as_ptr();
     let w: i64 = *(base as *const i64);
     let sroot: WAny = unsafe { WAny::ref_to((base as i64 + w) as *const u8) };
     let p3: Rc<Writ> = writ_clone(sroot);

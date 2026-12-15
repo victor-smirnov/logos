@@ -1,0 +1,25 @@
+#![feature(layout_for_ptr)]
+// `Layout::for_value::<dyn Tr>(r)`, `Layout::for_value_raw::<dyn Tr>(p)` and `Layout::for_value_raw(p)` at
+// `p: *const dyn Tr` (T inferred as `dyn Tr`). Closed squeue row layout_of_dyn_type_argument_refused
+// (ADR 0055 R5c: `dyn Tr` as a type argument is the object, no longer the collapsed fat pointer).
+// rustc 1.98.1 --edition 2021 (RUSTC_BOOTSTRAP for layout_for_ptr): prints `24 8` three times, exit 0.
+package layout_of_dyn_type_argument;
+use logos.std.fmt;
+use logos.lang.alloc;
+
+trait Tr { fn v(&self) -> i64; }
+struct S { a: i64, b: i64, c: i32 }
+impl Tr for S { fn v(&self) -> i64 { self.a } }
+fn main() {
+    let s = S { a: 1, b: 2, c: 3 };
+    let p: *const dyn Tr = &s as *const dyn Tr;
+    let r: &dyn Tr = &s;
+    unsafe {
+        let a = Layout::for_value_raw(p);
+        println!("{} {}", a.size(), a.align());
+        let b = Layout::for_value_raw::<dyn Tr>(p);
+        println!("{} {}", b.size(), b.align());
+    }
+    let c = Layout::for_value::<dyn Tr>(r);
+    println!("{} {}", c.size(), c.align());
+}

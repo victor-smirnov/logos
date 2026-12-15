@@ -74,8 +74,8 @@ pub const MEM_STORE_BLOCKPTR: &str = "MemBlockPtr";
 /// win over external ones (a store's own facts are not overridable from
 /// outside); everything is read through this one surface.
 pub struct StoreCfg {
-    ext: WView2,
-    loc: WView2,
+    ext: WView2<'static>,
+    loc: WView2<'static>,
 }
 
 impl Copy for StoreCfg {}
@@ -83,8 +83,8 @@ impl Copy for StoreCfg {}
 /// Composes an external config with a store's local augmentation.
 pub fn store_cfg(ext: WritStatic, local: WritStatic) -> StoreCfg {
     return StoreCfg {
-        ext: wview2_from_ptr(ext.ptr),
-        loc: wview2_from_ptr(local.ptr),
+        ext: unsafe { wview2_from_ptr(ext.as_ptr()) },
+        loc: unsafe { wview2_from_ptr(local.as_ptr()) },
     };
 }
 
@@ -131,7 +131,7 @@ impl StoreCfg {
 /// slots, when present, must be sane (a node smaller than 512 bytes cannot
 /// hold a header + a formatted PkdAlloc worth using).
 pub fn store_cfg_check(ext: WritStatic) -> bool {
-    let v: WView2 = wview2_from_ptr(ext.ptr);
+    let v: WView2 = unsafe { wview2_from_ptr(ext.as_ptr()) };
     let root: WAny = v.root();
     if v.map_get(root, "snp_id").is_null() { return false; }
     if v.map_get(root, "block_id").is_null() { return false; }

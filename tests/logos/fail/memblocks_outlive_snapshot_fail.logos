@@ -1,0 +1,18 @@
+// A snapshot's block plane borrows the snapshot: `MemorySnapshot::blocks(&self) -> MemBlocks<'_>`.
+// Returning one past the snapshot (here a local) is refused — its `d` / `sp` point into the
+// snapshot's descriptor and the store's device space, and a safe `alloc_block` writes through them.
+// Rust: a handle that borrows its owner (E0515). squeue memoria_bt_views_without_snapshot_lifetime_admits.
+package memblocks_outlive_snapshot_fail;
+use logos.mem.bt.memstore;
+use logos.mem.bt.blockptr;
+use logos.mem.sync;
+fn mk<'x>() -> MemBlocks<'x> {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: MemorySnapshot = store_fork(&mut store);
+    return snap.blocks();
+}
+fn main() -> i32 {
+    let b: MemBlocks = mk();
+    let p = b.alloc_block(256u32, 1u32);
+    return 0;
+}

@@ -1,0 +1,12 @@
+// A pointee's own `is_null(self: *const H)` and the primitive `<*const T>::is_null` apply at the same
+// probe step: rustc E0034. Before, the struct's method won silently — on `*mut Rc<_>` it read THROUGH a
+// null pointer (examples/idl_schemas segfaulted at bootstrap). Pass twin: pass/raw_ptr_is_null_is_the_address_test.
+package raw_ptr_own_is_null_ambiguous_refused;
+struct H { v: i64 }
+impl H { fn is_null(self: *const H) -> bool { return unsafe { (*self).v == 0 }; } }
+fn main() -> i32 {
+    let h = H { v: 0 };
+    let p: *const H = &h as *const H;
+    if unsafe { p.is_null() } { return 1; }
+    return 0;
+}

@@ -1,0 +1,16 @@
+exit: 0
+stdout:
+EscapeDebug(EscapeIterInner('a')) [a] 0
+EscapeDebug(EscapeIterInner('a')) [a] 0
+EscapeDebug { inner: Chain { a: Some(Flatten { inner: FlattenCompat { iter: Fuse { iter: Some(IntoIter { inner: Item { opt: Some(EscapeDebug(EscapeIterInner('a'))) } }) }, frontiter: None, backiter: None } }), b: Some(FlatMap { inner: FlattenCompat { iter: Fuse { iter: Some(Map { iter: Chars(['\n']) }) }, frontiter: None, backiter: None } }) } }
+EscapeDebug { inner: Chain { a: Some(Flatten { inner: FlattenCompat { iter: Fuse { iter: Some(IntoIter { inner: Item { opt: None } }) }, frontiter: Some(EscapeDebug(EscapeIterInner('a'))), backiter: None } }), b: Some(FlatMap { inner: FlattenCompat { iter: Fuse { iter: Some(Map { iter: Chars(['\n']) }) }, frontiter: None, backiter: None } }) } }
+EscapeDebug { inner: Chain { a: None, b: Some(FlatMap { inner: FlattenCompat { iter: Fuse { iter: Some(Map { iter: Chars([]) }) }, frontiter: Some(EscapeDebug(EscapeIterInner('n'))), backiter: None } }) } }
+EscapeDebug { inner: Chain { a: None, b: Some(FlatMap { inner: FlattenCompat { iter: Fuse { iter: Some(Map { iter: Chars([]) }) }, frontiter: Some(EscapeDebug(EscapeIterInner(''))), backiter: None } }) } }
+EscapeDebug { inner: Chain { a: None, b: Some(FlatMap { inner: FlattenCompat { iter: Fuse { iter: Some(Map { iter: Chars([]) }) }, frontiter: None, backiter: None } }) } }
+EscapeDefault { inner: FlatMap { inner: FlattenCompat { iter: Fuse { iter: Some(Map { iter: Chars(['a', 'b']) }) }, frontiter: None, backiter: None } } }
+EscapeDefault { inner: FlatMap { inner: FlattenCompat { iter: Fuse { iter: Some(Map { iter: Chars(['b']) }) }, frontiter: Some(EscapeDefault(EscapeIterInner(''))), backiter: None } } }
+EscapeDefault { inner: FlatMap { inner: FlattenCompat { iter: Fuse { iter: Some(Map { iter: Chars([]) }) }, frontiter: Some(EscapeDefault(EscapeIterInner(''))), backiter: None } } }
+"a\\u{1}"
+a\u{1} x́
+(0, None)
+(0, None)

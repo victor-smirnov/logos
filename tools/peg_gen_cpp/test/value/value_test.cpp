@@ -4,6 +4,7 @@
 //   ip4_value.peg   an IPv4 address to a uint32_t; an octet's action rejects > 255
 //   calc_value.peg  every item kind, actions that fail an alternative, the caller's state
 //   ip4_ast.peg     the same IPv4 grammar in the AST mode, the --bench twin
+//   lex_ast_dfa.peg the AST mode on the DFA lexer (`%meta lexer: "dfa"`): SQL / Datalog token shapes
 //
 //   value_test            checks (the lt row)
 //   value_test --bench    the same plus timings: value mode against AST + walk
@@ -12,6 +13,7 @@
 #include "calc_value_parser.hpp"
 #include "ip4_ast_parser.hpp"
 #include "lex_value_parser.hpp"
+#include "lex_ast_dfa_parser.hpp"
 #include <logos/writ/pooled.hpp>
 
 #include <atomic>
@@ -122,6 +124,74 @@ bool lex_agrees(const std::string& s) {
     return true;
 }
 
+// The AST mode's DFA lexer (lex_ast_dfa.peg) against the same kind of oracle: the
+// policy is the same (longest; a literal beats a regex at equal length; then the
+// earlier declaration), the engine is std::regex, the tokens are Memoria's SQL /
+// Datalog shapes: case-insensitive keywords before IDENT, '' and "" escapes, E'…',
+// $N, -- and /* */ comments, multi-byte operators, a literal keyword (`lor`) beside
+// IDENT. The parse result is walked as a Writ document: TOK nodes, KIND + VALUE.
+const RefTok kRefSql[] = {
+    {"[sS][eE][lL][eE][cC][tT]", false, 0}, {"[fF][rR][oO][mM]", false, 1}, {"lor", true, 2},
+    {"!~*", true, 3}, {"~*", true, 4}, {"~", true, 5}, {"::", true, 6}, {":", true, 7},
+    {"||", true, 8}, {"<>", true, 9}, {"!=", true, 10}, {"<", true, 11}, {"-", true, 12},
+    {"*", true, 13}, {"/", true, 14},
+    {"[eE]'([^'\\\\]|\\\\.|'')*'", false, 15}, {"'([^']|'')*'", false, 16},
+    {"\"([^\"]|\"\")*\"", false, 17}, {"\\$[0-9]+", false, 18},
+    {"[0-9]+\\.[0-9]*([eE][+-]?[0-9]+)?", false, 19}, {"[0-9]+", false, 20},
+    {"[_a-zA-Z][_a-zA-Z0-9]*", false, 21},
+    {"[ \\t\\r\\n]+", false, -1}, {"--[^\\n]*", false, -1}, {"/\\*[\\s\\S]*?\\*/", false, -1},
+};
+std::vector<std::pair<int, std::string>> ref_lex_sql(const std::string& s, bool& whole) {
+    static const std::vector<std::regex> re = [] {
+        std::vector<std::regex> v;
+        for (const auto& t : kRefSql) if (!t.literal) v.emplace_back(t.pat); else v.emplace_back();
+        return v;
+    }();
+    std::vector<std::pair<int, std::string>> out;
+    size_t pos = 0;
+    while (pos < s.size()) {
+        int best = -1; size_t len = 0;
+        for (size_t i = 0; i < std::size(kRefSql); ++i) {
+            size_t l = 0;
+            if (kRefSql[i].literal) {
+                std::string_view lit = kRefSql[i].pat;
+                if (s.compare(pos, lit.size(), lit) == 0) l = lit.size();
+            } else {
+                std::smatch m;
+                if (std::regex_search(s.cbegin() + long(pos), s.cend(), m, re[i], std::regex_constants::match_continuous))
+                    l = size_t(m.length(0));
+            }
+            if (l == 0) continue;
+            if (l > len || (l == len && kRefSql[i].literal && !kRefSql[size_t(best)].literal)) { best = int(i); len = l; }
+        }
+        if (best < 0) { whole = false; return out; }
+        if (kRefSql[best].kind >= 0) out.push_back({kRefSql[best].kind, s.substr(pos, len)});
+        pos += len;
+    }
+    whole = true;
+    return out;
+}
+bool lex_ast_agrees(const std::string& s) {
+    bool whole = false;
+    auto want = ref_lex_sql(s, whole);
+    LexaParser p(s);
+    logos::writ::WritCtr doc = p.parse_toks();
+    if (doc.is_null() || doc.root().is_null()) return false;
+    if (p.at_eof() != whole) return false;
+    auto items = doc.root_object().get(uint8_t(lexa_ast::ITEMS.code));
+    const uint64_t n = items && items->is_array() ? items->size() : 0;
+    if (n != want.size()) return false;
+    for (uint64_t i = 0; i < n; ++i) {
+        auto tok = items->at(i);
+        auto kind = tok ? tok->get(uint8_t(lexa_ast::KIND.code)) : std::nullopt;
+        auto text = tok ? tok->get(uint8_t(lexa_ast::VALUE.code)) : std::nullopt;
+        auto k = kind ? kind->as_i64() : std::nullopt;
+        auto t = text ? text->as_str() : std::nullopt;
+        if (!k || !t || *k != want[i].first || *t != want[i].second) return false;
+    }
+    return true;
+}
+
 struct Counting final : std::pmr::memory_resource {
     std::atomic<uint64_t> allocs{0};
     void* do_allocate(size_t b, size_t a) override { ++allocs; return std::pmr::new_delete_resource()->allocate(b, a); }
@@ -193,6 +263,35 @@ int main(int argc, char** argv) {
             std::string t(rng() % 24, ' ');
             for (char& c : t) c = alpha[rng() % alpha.size()];
             if (!lex_agrees(t)) { std::printf("lexer disagrees with std::regex on [%s]\n", t.c_str()); ++bad; }
+        }
+        CHECK(bad == 0);
+    }
+    // 2c. The AST mode on the DFA lexer: Memoria's SQL / Datalog token shapes.
+    CHECK(lex_ast_agrees("SELECT sel select1 SeLeCt from FROMx lor lorry"));
+    CHECK(lex_ast_agrees("'it''s' E'a\\'b''c' e'x' \"q\"\"id\" $1 $ 12 1.5 1. 1.5e+3 2.e9 .5"));
+    CHECK(lex_ast_agrees("a !~* b ~* c ~ d :: e : f || g <> h != i < j - k * l / m"));
+    CHECK(lex_ast_agrees("x -- comment to the end\n y /* a\n * / */ z -- tail"));
+    CHECK(lex_ast_agrees("'open"));
+    CHECK(lex_ast_agrees(""));
+    {   // the winners named: a keyword regex beats IDENT (earlier), `lor` beats IDENT (literal), longer wins
+        LexaParser p("select lor lorry");
+        logos::writ::WritCtr doc = p.parse_toks();
+        auto items = doc.root_object().get(uint8_t(lexa_ast::ITEMS.code));
+        CHECK(items && items->size() == 3);
+        if (items && items->size() == 3) {
+            CHECK(items->at(0)->get(uint8_t(lexa_ast::KIND.code))->as_i64() == 0);
+            CHECK(items->at(1)->get(uint8_t(lexa_ast::KIND.code))->as_i64() == 2);
+            CHECK(items->at(2)->get(uint8_t(lexa_ast::KIND.code))->as_i64() == 21);
+        }
+    }
+    {   // random texts over the tokens' alphabet, against std::regex
+        std::mt19937 rng(20261205);
+        const std::string alpha = "sSeElLcCtTfFrRoOmM_xy'\"$019.+-~*!:|<>=/ \n\\";
+        int bad = 0;
+        for (int i = 0; i < 20000 && bad < 3; ++i) {
+            std::string t(rng() % 24, ' ');
+            for (char& c : t) c = alpha[rng() % alpha.size()];
+            if (!lex_ast_agrees(t)) { std::printf("AST-mode DFA lexer disagrees with std::regex on [%s]\n", t.c_str()); ++bad; }
         }
         CHECK(bad == 0);
     }

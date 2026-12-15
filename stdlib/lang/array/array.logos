@@ -100,6 +100,7 @@ impl<T, const N: usize> Drop for ArrayIntoIter<T, N> {
 
 impl<T, const N: usize> Iterator for ArrayIntoIter<T, N> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) { let n: usize = self.len(); return (n, Option::Some(n)); }
     fn next(self: &mut ArrayIntoIter<T, N>) -> Option<T> {
         if self.idx >= N { return Option::<T>::None; }
         // Move the element out via a raw-pointer read (Rust's array IntoIter

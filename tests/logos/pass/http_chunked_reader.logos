@@ -2,6 +2,7 @@
 // Encodes a body with chunked_write_chunk + chunked_finalize, writes to a
 // pipe, reads it back through the streaming decoder, verifies round-trip.
 package test;
+use logos.lang.slice;         // slice_from_raw[_mut] — (ptr, len) into the IO slice
 use logos.lcm.io.write;
 
 use logos.std.io.http;
@@ -45,7 +46,7 @@ fn main() -> i32 {
         let mut total: i64 = 0 as i64;
         while total < 32 as i64 {
             let dst: *mut u8 = (&mut out[0] as *mut u8 as i64 + total) as *mut u8;
-            let n: i64 = cr.read(dst, 32 as i64 - total);
+            let n: i64 = cr.read(unsafe { slice_from_raw_mut::<u8>((dst) as *mut u8, (32 as i64 - total) as usize) });
             if n == 0 as i64 { break; }
             if n < 0 as i64 { return 2; }
             total = total + n;

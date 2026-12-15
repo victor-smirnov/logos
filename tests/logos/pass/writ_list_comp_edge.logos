@@ -22,7 +22,7 @@ fn main() -> i32 {
     let big_doc: Rc<Writ> = @[x for x in big];
 
     unsafe {
-        let v0: WView2 = WView2 { base: 0 as *const u8 };
+        let v0: WView2 = unsafe { wview2_from_ptr(0 as *const u8) };
 
         let h1: &Writ = empty_doc.deref();
         if v0.array_len(h1.root()) != 0u64 { return 1; }

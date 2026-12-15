@@ -1,0 +1,7 @@
+// A closure passed for `F: Fn() -> &'x i64` that borrows the dying local `l` but returns `&G` (a static): the closure's result holds only the captures its body returns (rustc's closure region requirements), so `l`'s loan does not reach 'x. Was squeue closure_value_origins_coarse_through_fn_bound_refused (every origin of the closure value was taken to reach 'x).
+// rustc 1.98.1 --edition 2021: compiles clean, exit 0.
+package closure_value_origins_coarse_through_fn_bound;
+static G: i64 = 5;
+fn apply<'x, F: Fn() -> &'x i64>(f: F) -> &'x i64 { f() }
+fn get<'a>(_q: &'a i64) -> &'a i64 { let l = 5i64; apply(|| { let _u = &l; &G }) }
+fn main() -> i32 { let p = 5i64; let r = get(&p); if *r == 5 { 0 } else { 1 } }

@@ -1,0 +1,8 @@
+// `v == s` is `PartialEq::eq(&v, &s)`: the `&[i64]` operand is borrowed again for `impl PartialEq<&[U]>
+// for Vec<T>`'s `&Rhs` (rustc 1.98.1: "true false true"). An operand that already was a reference went in
+// unborrowed; with `i32` elements that read "expected &&[_], got &[i32]" instead of E0277
+// (slice_compare_mixed_rhs_elem_fail).
+package vec_eq_slice_ref_operand_autoref;
+use logos.std.fmt;
+use logos.lang.cmp;
+fn main() { let v = vec![1i64, 2]; let s: &[i64] = &[1i64, 2]; let t: &[i64] = &[1i64, 3]; println!("{} {} {}", v == s, v == t, v != t); }

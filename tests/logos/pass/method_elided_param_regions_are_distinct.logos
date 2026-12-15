@@ -1,0 +1,28 @@
+// Each `'_` in a method's parameters is its own anonymous region (Rust). The method-call site collected the
+// signature's regions BY NAME as binders, so two `V<'_>` parameters became one variable: a `'static` first argument
+// fixed it and the shorter second was refused ("method 'M__put' arg 2: variance mismatch — expected V<'static>").
+// The free-fn site and named lifetimes were right. Found adapting the Canon DView map's `try_insert(k: DView<'_>,
+// v: DView<'_>)` (examples/dynmap_showcase). rustc 1.98.1 accepts.
+package method_elided_param_regions_are_distinct;
+use logos.lang.marker;
+pub struct V<'a> { p: *const u8, _b: PhantomData<&'a [u8]> }
+impl<'a> V<'a> {
+    pub static fn of(x: &'a u64) -> V<'a> { return V { p: x as *const u64 as *const u8, _b: PhantomData }; }
+    pub static fn lit(s: &'a str) -> V<'a> { return V { p: s.as_ptr(), _b: PhantomData }; }
+}
+pub struct M { n: u64 }
+impl M {
+    pub fn put(&mut self, k: V<'_>, v: V<'_>) { self.n = self.n + 1u64; }
+    pub fn put2<'a, 'b>(&mut self, k: V<'a>, v: V<'b>) { self.n = self.n + 1u64; }
+}
+fn put3(m: &mut M, k: V<'_>, v: V<'_>) { m.n = m.n + 1u64; }
+fn main() -> i32 {
+    let mut m: M = M { n: 0u64 };
+    let n1: u64 = 3u64;
+    m.put(V::lit("a"), V::of(&n1));
+    m.put(V::of(&n1), V::lit("a"));
+    m.put2(V::lit("a"), V::of(&n1));
+    put3(&mut m, V::lit("a"), V::of(&n1));
+    if m.n != 4u64 { return 1; }
+    return 0;
+}

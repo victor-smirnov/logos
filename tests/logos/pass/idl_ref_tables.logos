@@ -1,0 +1,146 @@
+// ADR 0064 I6: object references through a session's tables (logos.mem.idl).
+// A bank serves accounts: `open` exports a new account and answers its Ref, and
+// `balance` takes an account's Ref back as an argument and resolves it to the
+// object. Commands go through `call`, as a session's server sends them.
+//
+// Expected by hand:
+//   bank 1 refs 2              the bank exported twice: one id, two references
+//   open 2                     the first account is the table's second object
+//   deposit 15                 10 + 5
+//   open 3
+//   deposit 101                100 + 1
+//   balance 15 101             each Ref resolved to its own account
+//   balance forged -2 -2       an unknown number; a known number with another nonce
+//   call forged noobject
+//   call other nocommand       a Bank command sent to an account
+//   imports bank 2 unknown none
+//   release bank ok len 2      Release { count: 2 } drops both references
+//   call bank noobject
+//   release a1 ok dropped 1 len 1     Release {} counts one; the last drops the account
+//   deposit a1 noobject
+//   release a1 noobject
+//   close dropped 2 len 0      the session's end drops the rest
+package test;
+
+use logos.lang.idl;
+use logos.mem.idl;
+use logos.lang.rc;
+use logos.lang.any;
+use logos.lang.cell.Cell as Cell;
+use logos.lang.cell.RefCell as RefCell;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.mem.string;
+use logos.std.io;
+
+static mut DROPPED: i64 = 0i64;
+
+#[interface]
+pub trait Account {
+    fn deposit(&self, n: i64) -> i64;
+}
+
+#[interface]
+pub trait Bank {
+    fn open(&self, start: i64) -> Ref<dyn Account>;
+    fn balance(&self, a: Ref<dyn Account>) -> i64;
+}
+
+struct Acct { bal: Cell<i64> }
+impl Drop for Acct { fn drop(&mut self) { unsafe { DROPPED = DROPPED + 1i64; } } }
+impl Account for Acct {
+    fn deposit(&self, n: i64) -> i64 { self.bal.set(self.bal.get() + n); return self.bal.get(); }
+}
+
+struct Teller { t: Weak<RefCell<Exports>> }
+impl Bank for Teller {
+    fn open(&self, start: i64) -> Ref<dyn Account> {
+        let t: Rc<RefCell<Exports>> = self.t.upgrade().unwrap();
+        let a: Rc<Acct> = Rc::new(Acct { bal: Cell::new(start) });
+        return t.borrow_mut().export::<dyn Account, Acct>(a, Account__serve::<Acct>);
+    }
+    fn balance(&self, a: Ref<dyn Account>) -> i64 {
+        let t: Rc<RefCell<Exports>> = self.t.upgrade().unwrap();
+        let o: Rc<dyn Any> = match t.borrow().resolve(&a) { Option::Some(o) => o, Option::None => { return -2i64; } };
+        let d: &dyn Any = &*o;
+        match d.downcast_ref::<Acct>() { Option::Some(x) => { return x.bal.get(); } Option::None => { return -1i64; } }
+    }
+}
+
+fn outcome(o: &mut String, r: Result<WAny, CallError>) {
+    match r {
+        Result::Ok(_) => { o.push_str(" ok"); }
+        Result::Err(CallError::NoObject) => { o.push_str(" noobject"); }
+        Result::Err(CallError::NoCommand) => { o.push_str(" nocommand"); }
+        Result::Err(CallError::BadPipeline) => { o.push_str(" badpipeline"); }
+    }
+}
+
+fn value(r: Result<WAny, CallError>) -> WAny {
+    match r { Result::Ok(v) => { return v; } Result::Err(_) => { panic("no reply"); } }
+}
+
+fn dropped() -> i64 { return unsafe { DROPPED }; }
+
+fn main() -> i32 {
+    let t: Rc<RefCell<Exports>> = Rc::new(RefCell::new(Exports::new([0x11u64, 0x22u64, 0x33u64])));
+    let teller: Rc<Teller> = Rc::new(Teller { t: t.downgrade() });
+    let h: Writ = writ_new(4096i64);
+    let r: Writ = writ_new(4096i64);
+    let mut im: Imports = Imports::new();
+    let mut o: String = String::new();
+
+    let bank: Ref<dyn Bank> = t.borrow_mut().export::<dyn Bank, Teller>(teller.clone(), Bank__serve::<Teller>);
+    let bank2: Ref<dyn Bank> = t.borrow_mut().export::<dyn Bank, Teller>(teller.clone(), Bank__serve::<Teller>);
+    o.push_str("bank "); o.push_u64(bank2.id[0]); o.push_str(" refs "); o.push_u64(t.borrow().refs(bank.id)); o.push_str("\n");
+
+    let op = h.make::<Bank__open>(); op.start = 10i64;
+    let a1: Ref<dyn Account> = reply_ref::<dyn Account>(value(call(&*t, bank.id, WAny::from(op.m), &r)));
+    o.push_str("open "); o.push_u64(a1.id[0]); o.push_str("\n");
+    let dp = h.make::<Account__deposit>(); dp.n = 5i64;
+    o.push_str("deposit "); o.push_i64(value(call(&*t, a1.id, WAny::from(dp.m), &r)).as_i64()); o.push_str("\n");
+
+    let op2 = h.make::<Bank__open>(); op2.start = 100i64;
+    let a2: Ref<dyn Account> = reply_ref::<dyn Account>(value(call(&*t, bank.id, WAny::from(op2.m), &r)));
+    o.push_str("open "); o.push_u64(a2.id[0]); o.push_str("\n");
+    let dp2 = h.make::<Account__deposit>(); dp2.n = 1i64;
+    o.push_str("deposit "); o.push_i64(value(call(&*t, a2.id, WAny::from(dp2.m), &r)).as_i64()); o.push_str("\n");
+
+    let b1 = h.make::<Bank__balance>(); b1.a = a1;
+    let b2 = h.make::<Bank__balance>(); b2.a = a2;
+    o.push_str("balance "); o.push_i64(value(call(&*t, bank.id, WAny::from(b1.m), &r)).as_i64());
+    o.push_str(" "); o.push_i64(value(call(&*t, bank.id, WAny::from(b2.m), &r)).as_i64()); o.push_str("\n");
+
+    let f1 = h.make::<Bank__balance>(); f1.a = Ref::<dyn Account>::from_id([9u64, 0x11u64, 0x22u64, 0x33u64]);
+    let f2 = h.make::<Bank__balance>(); f2.a = Ref::<dyn Account>::from_id([2u64, 0u64, 0u64, 0u64]);
+    o.push_str("balance forged "); o.push_i64(value(call(&*t, bank.id, WAny::from(f1.m), &r)).as_i64());
+    o.push_str(" "); o.push_i64(value(call(&*t, bank.id, WAny::from(f2.m), &r)).as_i64()); o.push_str("\n");
+
+    o.push_str("call forged"); outcome(&mut o, call(&*t, [9u64, 0x11u64, 0x22u64, 0x33u64], WAny::from(dp.m), &r)); o.push_str("\n");
+    o.push_str("call other"); outcome(&mut o, call(&*t, a1.id, WAny::from(op.m), &r)); o.push_str("\n");
+
+    im.note(&bank);
+    im.note(&bank2);
+    o.push_str("imports bank "); o.push_u64(im.received(bank.id));
+    o.push_str(" unknown "); match im.drop_ref(&a1) { Option::Some(_) => { o.push_str("some"); } Option::None => { o.push_str("none"); } }
+    o.push_str("\n");
+
+    let rel: WAny = release_cmd(&h, im.drop_ref(&bank).unwrap());
+    o.push_str("release bank"); outcome(&mut o, call(&*t, bank.id, rel, &r));
+    o.push_str(" len "); o.push_u64(t.borrow().len()); o.push_str("\n");
+    o.push_str("call bank"); outcome(&mut o, call(&*t, bank.id, WAny::from(op.m), &r)); o.push_str("\n");
+
+    let one: WAny = release_cmd(&h, 1u64);   // no count stored: the default, one reference
+    o.push_str("release a1"); outcome(&mut o, call(&*t, a1.id, one, &r));
+    o.push_str(" dropped "); o.push_i64(dropped()); o.push_str(" len "); o.push_u64(t.borrow().len()); o.push_str("\n");
+    o.push_str("deposit a1"); outcome(&mut o, call(&*t, a1.id, WAny::from(dp.m), &r)); o.push_str("\n");
+    o.push_str("release a1"); outcome(&mut o, call(&*t, a1.id, one, &r)); o.push_str("\n");
+
+    close(&*t);
+    o.push_str("close dropped "); o.push_i64(dropped()); o.push_str(" len "); o.push_u64(t.borrow().len()); o.push_str("\n");
+    print(o.as_str());
+    return 0i32;
+}

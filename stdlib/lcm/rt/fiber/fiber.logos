@@ -128,7 +128,7 @@ pub struct Scheduler {
 // stored as i64 for historical compatibility with call sites.
 // pub: the std-tier thread pool (thread.logos) re-enqueues cross-thread-woken
 // fibers through this after the fiber/future/sync core moved down to lcm.
-pub fn sched_enqueue(s: *mut Scheduler, fptr: i64) {
+pub unsafe fn sched_enqueue(s: *mut Scheduler, fptr: i64) {
     unsafe {
         let f: *mut Fiber = fptr as *mut Fiber;
         f.next = 0 as *mut Fiber;
@@ -154,7 +154,7 @@ fn sched_dequeue(s: *mut Scheduler) -> i64 {
 }
 
 // pub: the std-tier thread pool loop (thread.logos) tests the run queue.
-pub fn sched_empty(s: *const Scheduler) -> bool {
+pub unsafe fn sched_empty(s: *const Scheduler) -> bool {
     unsafe { return s.ready_head == (0 as *mut Fiber); }
 }
 
@@ -226,14 +226,14 @@ pub fn sched_new() -> *mut Scheduler {
 
 /// Registers this scheduler as the current one for this thread.
 /// Must be called before `spawn()` or `yield_fiber()` (`sched_run` sets it itself).
-pub fn sched_set_current(s: *mut Scheduler) {
+pub unsafe fn sched_set_current(s: *mut Scheduler) {
     unsafe { logos_sched_set(s as *mut u8); }
 }
 
 /// Enables (or resizes) the retired-stack pool; `cap = 0` disables pooling.
 /// Call after `sched_new()` and before the first `spawn()`.  Existing pool
 /// contents are munmap'd before the slot buffer is replaced.
-pub fn sched_set_stack_pool_cap(s: *mut Scheduler, cap: i64) {
+pub unsafe fn sched_set_stack_pool_cap(s: *mut Scheduler, cap: i64) {
     unsafe {
         // Drain the old pool, if any, before resizing.
         if s.stack_pool_buf != (0 as *mut i64) {
@@ -257,7 +257,7 @@ pub fn sched_set_stack_pool_cap(s: *mut Scheduler, cap: i64) {
 }
 
 /// Frees the scheduler, munmapping any pooled stacks (does NOT free live fibers).
-pub fn sched_free(s: *mut Scheduler) {
+pub unsafe fn sched_free(s: *mut Scheduler) {
     unsafe {
         // Drain stack pool (if enabled): munmap every retired stack still held.
         if s.stack_pool_buf != (0 as *mut i64) {
@@ -326,7 +326,7 @@ pub fn spawn(f: fn(i64) -> (), arg: i64) {
         fiber.fls = fls_i64;
     }
 
-    sched_enqueue(s, fiber as i64);
+    unsafe { sched_enqueue(s, fiber as i64) };
 }
 
 /// Yields voluntarily: re-enqueues the current fiber and switches to the scheduler.
@@ -334,7 +334,7 @@ pub fn spawn(f: fn(i64) -> (), arg: i64) {
 pub fn yield_fiber() {
     let s: *mut Scheduler = unsafe { logos_sched_get() } as *mut Scheduler;
     let cur: i64 = unsafe { s.current };
-    sched_enqueue(s, cur);
+    unsafe { sched_enqueue(s, cur) };
     unsafe { s.current = 0; }
     let fiber: *mut Fiber = cur as *mut Fiber;
     let from: *mut FiberCtx = unsafe { &mut fiber.ctx as *mut FiberCtx };
@@ -364,7 +364,7 @@ pub fn logos_fiber_done() {
 
 /// Runs the scheduler loop until the ready queue is empty.
 /// Sets the per-thread scheduler pointer so `spawn()` and `yield_fiber()` work.
-pub fn sched_run(s: *mut Scheduler) {
+pub unsafe fn sched_run(s: *mut Scheduler) {
     unsafe { logos_sched_set(s as *mut u8); }
 
     while !sched_empty(s) {
@@ -464,7 +464,7 @@ pub fn current_fiber() -> i64 {
 pub fn unpark_fiber(fiber_ptr: i64) {
     let s: *mut Scheduler = unsafe { logos_sched_get() } as *mut Scheduler;
     if s == 0 as *mut Scheduler { return; }
-    sched_enqueue(s, fiber_ptr);
+    unsafe { sched_enqueue(s, fiber_ptr) };
 }
 
 /// Stores a reactor CQE result into `fiber_ptr`'s FLS slot 0.

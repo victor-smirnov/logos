@@ -70,7 +70,8 @@ public:
     // Insert or update `key → value`. On a new key the value array is kept in
     // key order. A put that cannot be honoured is an ERROR, never a silent
     // drop — see the class comment.
-    [[nodiscard]] logos::expected<void> put(uint8_t key, AnyVal value, Arena& /*arena*/) noexcept {
+    [[nodiscard]] logos::expected<void> put(uint8_t key, AnyVal value, Arena& arena) noexcept {
+        if (arena.is_borrowed(this)) [[unlikely]] return std::unexpected(logos::err(ErrCode::read_only));   // a borrowed chunk is never written
         if (key >= MAX_KEYS) {
             std::fprintf(stderr,
                 "logos: TinyObjectMap::put — key %u is past the bitmap (MAX_KEYS = %u); "

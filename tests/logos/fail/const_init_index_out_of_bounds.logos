@@ -1,0 +1,8 @@
+// A const's index out of the array's bounds, by a const usize: an error of the const's evaluation at
+// compile time (rustc E0080 "index out of bounds: the length is 2 but the index is 7"), never a panic
+// at each read.
+package const_init_index_out_of_bounds;
+const A: [i64; 2] = [5, 6];
+const I: usize = 7;
+const W: i64 = A[I];
+fn main() -> i32 { return W as i32; }

@@ -99,7 +99,7 @@ fn main() -> i64 {
     // capture slot (no dedup). Two captures of the same expr text are distinct
     // values; both reproduce the computed result.
     {
-        let v0: WView2 = WView2 { base: 0 as *const u8 };
+        let v0: WView2 = unsafe { wview2_from_ptr(0 as *const u8) };
         let a: i32 = 3i32;
         let b: i32 = 4i32;
         let doc: Rc<Writ> = @{"x": ${a + b}, "y": ${a + b}};
@@ -113,7 +113,7 @@ fn main() -> i64 {
     // A static @-literal nested inside a ${expr} capture does not disturb the
     // outer $-captures: both the outer $-capture and the sibling capture survive.
     {
-        let v0: WView2 = WView2 { base: 0 as *const u8 };
+        let v0: WView2 = unsafe { wview2_from_ptr(0 as *const u8) };
         let outer: i32 = 11i32;
         let doc: Rc<Writ> = @{"a": ${ inner_static_size() }, "b": $outer};
         let h: &Writ = doc.deref();

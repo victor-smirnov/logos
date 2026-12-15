@@ -1,0 +1,15 @@
+// ADR 0064 I1: #[command(S)]: the method's parameters (channels aside) are S's fields, in order, by name and type.
+package test;
+use logos.lang.idl;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+
+schema Scan : code(0x0008000000000211) { from: i64 = 1, limit: u32 = 2 }
+#[interface]
+pub trait Store {
+    #[command(Scan)]
+    fn scan(&self, from: i64, count: u32, out: Out<i64>) -> u64;
+}
+fn main() -> i32 { return 0i32; }

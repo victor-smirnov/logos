@@ -620,7 +620,7 @@ private:
     std::unordered_map<std::string, mlir::Type>   var_elem_types_;
     std::unordered_map<std::string, std::string>  var_struct_;
     std::unordered_map<std::string, mlir::Type>   var_subscript_;
-    // Slice-typed variables/params (`&[T]` / `&mut [T]` — Kind::Slice). scope_
+    // Slice-typed variables/params (`&[T]` / `&mut [T]`). scope_
     // holds a pointer to the fat `{ptr, len}` descriptor, so indexed read/write
     // must GEP field 0 + load the data pointer before striding by element.
     // Maps name → element MLIR type (the GEP stride for the data array).
@@ -1591,6 +1591,7 @@ private:
     // ADR 0055 D2: the metadata of a pointer to `t`, by the layout law over `struct_tail_`, the last field
     // of the struct instance `t` names (a custom-DST pointer names its pointee's; fields substituted; null: none).
     logos::compiler::layout::Meta pointee_meta_(TypeRef t);
+    logos::compiler::layout::Meta dst_ptr_meta_(TypeRef t);
     TypeRef struct_tail_(TypeRef t);
     lir_view::StructView struct_instance_(TypeRef t);   // invalid: none
 
@@ -1603,11 +1604,10 @@ private:
     enum class RefReprKind {
         NotARef,        // not a reference-like type
         ThinPtr,        // *T / &T / &mut T / fn-ptr — 8B thin pointer
-        FatSlice,       // &[T] (Slice) — {data,len} 16B
         FatDyn,         // &dyn / TraitObject — {data,vtable} 16B
-        FatCustomDst,   // &CustomDst (DstRef) — {data,meta} 16B
+        FatCustomDst,   // `&[T]` / `&str` / `*const [T]` / &CustomDst (ADR 0055 D1) — {data,meta} 16B
         FatZoneMut,     // &mut T for a #[zone_mut] type — {data, zone=*mut WritZone}
-                        // 16B, returned by value (like FatSlice). The zone (allocator)
+                        // 16B, returned by value (like FatCustomDst). The zone (allocator)
                         // rides the &mut so grow methods reach it from &mut self.
         RelOffset,      // self-relative pointer — storage = i64 byte offset from
                         // the slot's own address; compute = absolute thin ptr.
@@ -1621,8 +1621,7 @@ private:
     // custom-DST reference that is not #[self_describing] (ADR 0052 D1).
     bool fat_pair_value_(TypeRef t) {
         switch (ref_repr_of(t)) {
-        case RefReprKind::FatSlice: case RefReprKind::FatDyn:
-        case RefReprKind::FatCustomDst: return true;
+        case RefReprKind::FatDyn: case RefReprKind::FatCustomDst: return true;
         default: return false;
         }
     }
@@ -1718,6 +1717,8 @@ private:
     // The discriminator routing data/len-extraction + repr/store/access onto the
     // thin path. See docs/internals/self-describing-dst-thin-ref.md.
     bool dstref_pointee_self_describing(TypeRef t);
+    bool dst_ptr_(TypeRef t);
+    bool fat_dst_(TypeRef t);
 
     // Enum representation access — the SINGLE chokepoint for the tagged-enum
     // memory layout, so niche-packing (Phase 3.5) becomes a localized change

@@ -9,7 +9,8 @@
 # THE MEASURE. The fixture (`pass/deem_ingest_dense`) is compiled twice, at its
 # N and at N/2; the per-row cost is
 #     (Ir(restock @ N) - Ir(restock @ N/2)) / (N/2)
-# over the inclusive cost of the deem `restock`: the query that reads the
+# over the inclusive cost of the deem `restock` (`#[inline(never)]` on the deem:
+# LLVM would otherwise inline its query fn into main): the query that reads the
 # slice, the statement's checks, and the bulk build of the leaves and
 # branches. The difference cancels what does not scale with N (the store, the
 # empty tree, the call). Building the source slice is outside `restock`.
@@ -97,7 +98,7 @@ build_run() {
 build_run full "$N"
 build_run half "$H"
 
-ir() { grep -E 'test[$]restock__f__' "$TMPD/$1.ann" | head -1 | awk '{ gsub(",", "", $1); print $1 }'; }
+ir() { { grep -E 'test[$]restock__f__' "$TMPD/$1.ann" || true; } | head -1 | awk '{ gsub(",", "", $1); print $1 }'; }
 IR_F=$(ir full); IR_H=$(ir half)
 if [ -z "$IR_F" ] || [ -z "$IR_H" ]; then
     echo "FAIL(2): the profile does not show the deem \`restock\` — inlined or renamed; no verdict."

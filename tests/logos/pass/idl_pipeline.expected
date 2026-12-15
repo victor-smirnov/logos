@@ -1,0 +1,7 @@
+seq 2 15 15
+pipe 15 len 3
+promise wins 15
+bad forward badpipeline
+bad promise badpipeline
+bad target badpipeline
+fail noobject

@@ -53,15 +53,14 @@ fn main() -> i32 {
     // ── Width + alignment via Formatter on str ──────────────
     let mut buf: String = String::new();
     let mut f: Formatter = formatter_for(&mut buf);
-    f.width = 6i64;
-    f.align_code = 3u8;   // Center
+    f.set_spec(32u8, 3u8, false, false, false, 6i64, -1i64);   // Center
     let _ = fmt_display(&"ab", &mut f);
     if !str_eq(buf.as_str(), "  ab  ") { return 20; }
 
     // Precision truncation on str.
     let mut buf2: String = String::new();
     let mut f2: Formatter = formatter_for(&mut buf2);
-    f2.precision = 3i64;
+    f2.set_spec(32u8, 0u8, false, false, false, -1i64, 3i64);
     let _ = fmt_display(&"abcdef", &mut f2);
     if !str_eq(buf2.as_str(), "abc") { return 21; }
 

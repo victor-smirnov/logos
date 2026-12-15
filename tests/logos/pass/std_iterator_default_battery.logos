@@ -1,0 +1,30 @@
+// std's iterators are Default (an empty iterator), as in Rust: vec / slice (Iter, IterMut, IntoIter), every
+// hash_map / hash_set / btree_map / btree_set iterator, Range, Empty, RepeatN, and Rev / Copied / Cloned /
+// Enumerate / Chain / Fuse at a Default inner; a defaulted Range is `0..0`. Closed squeue std_iterator_default_refused.
+// rustc 1.98.1 --edition 2021: prints `0 0 0 0 0 2`, exit 3.
+package std_iterator_default_battery;
+use logos.std.fmt;
+use logos.lang.iter;
+use logos.mem.collections.vec;
+use logos.mem.collections.hashmap;
+use logos.mem.collections.set;
+use logos.mem.collections.btree;
+use logos.mem.collections.btreeset;
+fn d<T: Default>(_t: &T) -> T { return T::default(); }
+fn main() -> i32 {
+    let v = vec![1i64, 2, 3];
+    let mut vm = vec![1i64];
+    let mut m: HashMap<i64, i64> = HashMap::new(); m.insert(1, 2);
+    let s: HashSet<i64> = HashSet::new();
+    let mut b: BTreeMap<i64, i64> = BTreeMap::new(); b.insert(1, 2);
+    let bs: BTreeSet<i64> = BTreeSet::new();
+    let n1 = d(&v.iter()).count() + d(&v.clone().into_iter()).count() + d(&vm.iter_mut()).count() + d(&v[..].iter()).count();
+    let n2 = d(&m.iter()).count() + d(&m.keys()).count() + d(&m.values()).count() + d(&m.iter_mut()).count() + d(&m.values_mut()).count() + d(&m.clone().into_iter()).count();
+    let n3 = d(&s.iter()).count() + d(&s.clone().into_iter()).count() + d(&b.iter()).count() + d(&b.iter_mut()).count() + d(&b.values_mut()).count() + d(&b.clone().into_iter()).count() + d(&bs.iter()).count() + d(&bs.clone().into_iter()).count();
+    let n4 = d(&(0i64..3)).count() + d(&empty::<i64>()).count() + d(&repeat_n(1i64, 2)).count();
+    let n5 = d(&v.iter().rev()).count() + d(&v.iter().copied()).count() + d(&v.iter().cloned()).count() + d(&v.iter().enumerate()).count() + d(&v.iter().chain(v.iter())).count() + d(&v.iter().fuse()).count();
+    let mut r = d(&(0i64..3)); r.end = 2;
+    let k = r.count();
+    println!("{} {} {} {} {} {}", n1, n2, n3, n4, n5, k);
+    return (k as i32) + 1;
+}

@@ -673,7 +673,9 @@ void MLIRGenImpl::emit_static_globals(mlir::ModuleOp mod, const LProgram& prog) 
     // linker resolves them pathologically and `main`'s init call lands inside a
     // data symbol → SIGSEGV (cross-module `pub static` crash). So a library
     // emits EXTERNAL declarations only and no initializer; the exe provides both.
-    bool is_library = true;
+    // A `#![no_main]` program object is no library: it owns its statics, and
+    // an ELF constructor runs their initializer (mlir_gen, pass 3b).
+    bool is_library = !prog.no_main;
     for (auto& f : prog.functions)
         if (f && f.name() == "main") { is_library = false; break; }
 
@@ -717,11 +719,16 @@ void MLIRGenImpl::emit_static_globals(mlir::ModuleOp mod, const LProgram& prog) 
         if (!llty) llty = logos_to_mlir(c_ty);
         if (!llty) llty = builder_.getI32Type();
         set_end();
-        if (!c.is_extern() && !c.is_mut() && c.value() &&
+        // A `static mut` with a constant initializer is the same DATA, written in place: defined
+        // linkonce_odr with its value in every module, the copies folding into ONE storage at link
+        // (a C++17 `inline` variable, which is mutable, is emitted the same way). A library thus
+        // owns it too — code that runs without the executable (the metaprog JIT calling
+        // `writ_new`, which takes the next container id from one) finds it defined.
+        if (!c.is_extern() && c.value() &&
             logos::compiler::const_promote::is_const_value(
                 c.value(), pool_impl(), [](TypeRef) { return false; })) {
             auto g = builder_.create<mlir::LLVM::GlobalOp>(
-                loc_, llty, /*isConstant=*/true, mlir::LLVM::Linkage::LinkonceODR,
+                loc_, llty, /*isConstant=*/!c.is_mut(), mlir::LLVM::Linkage::LinkonceODR,
                 c_sym, mlir::Attribute{}, /*alignment=*/0);
             auto* blk = builder_.createBlock(&g.getInitializerRegion());
             builder_.setInsertionPointToStart(blk);
@@ -1134,8 +1141,8 @@ mlir::Value MLIRGenImpl::coerce_value_to_dyn_if_needed(
         return t;
     };
     TypeRef ptl = unbox(slot_lt), alt = unbox(val_lt);
-    if (!(ptl && TypeRef(ptl).kind() == K::TraitObject)) return val;
-    if (alt && TypeRef(alt).kind() == K::TraitObject) return val;  // already dyn
+    if (!(ptl && dyn_pointee_of(ptl))) return val;
+    if (alt && dyn_pointee_of(alt)) return val;  // already dyn
     TypeRef vt_type = val_lt;
     if (TypeRef(vt_type).kind() == K::Ref || TypeRef(vt_type).kind() == K::MutRef)
         vt_type = TypeRef(vt_type).pointee();
@@ -1163,8 +1170,9 @@ mlir::Value MLIRGenImpl::coerce_value_to_dyn_if_needed(
     bug_printf("an aggregate slot of type `%s` received a `%s` value without its unsize — "
                "sema owes the coercion at the element (ADR 0030 C-EXP)",
                type_str(slot_lt).c_str(), type_str(val_lt).c_str());
-    auto fat = coerce_to_dyn(val, std::string(TypeRef(ptl).trait_name()), vt_name, vt_type, TypeRef(ptl).pkg_name(),
-                             TypeRef(ptl).type_args(), sl);
+    const TypeRef pto = dyn_pointee_of(ptl);
+    auto fat = coerce_to_dyn(val, std::string(pto.trait_name()), vt_name, vt_type, pto.pkg_name(),
+                             pto.type_args(), sl);
     return fat ? fat : val;
 }
 
@@ -1384,12 +1392,12 @@ mlir::Value MLIRGenImpl::dyn_storage_ptr(lir_view::ExprRef recv_ref) {
                 ref_param_names_.count(name);  // slice-for `&T` ref binding / &dyn param
         }
     }
+    // A name scope_ holds (a local's slot); a const's or a static's name is gen_expr's value.
+    const bool recv_from_varref = bool(recv_alloca);
     if (!recv_alloca) {
         recv_alloca = gen_expr(recv_ref);
     }
     if (!recv_alloca) return nullptr;
-    bool recv_from_varref =
-        bool(var_name_of_(recv_ref));
 
     auto dyn_struct = dyn_llvm_type();
 
@@ -1405,8 +1413,7 @@ mlir::Value MLIRGenImpl::dyn_storage_ptr(lir_view::ExprRef recv_ref) {
     if (recv_ty && recv_from_varref && !recv_var_holds_value) {
         TypeRef rlt(recv_ty);
         if ((rlt.kind() == LogosType::Kind::Ref ||
-             rlt.kind() == LogosType::Kind::MutRef) && rlt.pointee() &&
-            TypeRef(rlt.pointee()).kind() == LogosType::Kind::TraitObject)
+             rlt.kind() == LogosType::Kind::MutRef) && rlt.pointee() && dyn_pointee_of(rlt.pointee()))
             recv_alloca = builder_.create<mlir::LLVM::LoadOp>(
                 loc_, ptr_type(), recv_alloca);
     }
@@ -1768,12 +1775,12 @@ mlir::Value MLIRGenImpl::gen_closure(lir_view::EClosureBoxView v, TypeRef closur
     using K_ = LogosType::Kind;
     auto agg_kind = [&](TypeRef t) -> int {   // 0 none, 1 struct, 2 array, 3 tuple/closure, 4 enum, 5 dyn
         if (!t) return 0;
+        if (dyn_pointee_of(t)) return 5;   // `&dyn Tr`, `*const dyn Tr`: the pair
         switch (TypeRef(t).kind()) {
             case K_::Struct: case K_::ZonedStruct: return 1;
             case K_::Array:  return 2;
             case K_::Tuple: case K_::Closure: return 3;
             case K_::Enum:   return resolve_tagged_enum(std::string(TypeRef(t).enum_name()), t) ? 4 : 0;
-            case K_::TraitObject: return 5;
             default: return 0;
         }
     };
@@ -1804,8 +1811,9 @@ mlir::Value MLIRGenImpl::gen_closure(lir_view::EClosureBoxView v, TypeRef closur
             continue;
         }
         if (repr != 0) { capture_is_mut_ref[i] = true; continue; }
-        if (ck == K_::Ref || ck == K_::MutRef || ck == K_::Ptr) { capture_ref_bits[i] = true; continue; }
+        // A fat pair first: a pointer to a custom DST is a `Ref` / `Ptr` too (ADR 0055 D1).
         if (fat_pair_value_(ct)) { capture_fat[i] = true; continue; }
+        if (ck == K_::Ref || ck == K_::MutRef || ck == K_::Ptr) { capture_ref_bits[i] = true; continue; }
     }
 
     // ONE body per closure TYPE (ADR 0053 D3): weak_odr, so every object that

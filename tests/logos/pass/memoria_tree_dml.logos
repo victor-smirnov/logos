@@ -37,7 +37,7 @@ pub deem s_cut(s: &mut <typeof(Shape) as CtrFamily>::Handle, v: i64) { delete fr
 pub deem s_sprout(s: &mut <typeof(Shape) as CtrFamily>::Handle) { insert into s from s e where e.parent == 0 select e.child }
 
 fn kind(e: &DmlError) -> &str {
-    match &e.kind { DmlErrorKind::QueryFailed(_q) => "query", DmlErrorKind::KeyPresent => "key present", DmlErrorKind::KeyRepeated => "key repeated", DmlErrorKind::TooLarge => "too large", DmlErrorKind::Store(_s) => "store", DmlErrorKind::NoParent => "no parent", DmlErrorKind::HasChildren => "has children" }
+    match &e.kind { DmlErrorKind::QueryFailed(_q) => "query", DmlErrorKind::KeyPresent => "key present", DmlErrorKind::KeyRepeated => "key repeated", DmlErrorKind::TooLarge => "too large", DmlErrorKind::Store(_s) => "store", DmlErrorKind::NoParent => "no parent", DmlErrorKind::HasChildren => "has children", DmlErrorKind::Create(_c) => "create" }
 }
 fn said(tag: &str, r: Result<u64, DmlError>) {
     match r { Result::Ok(n) => { println_string(&format!("{} {}", tag, n)); } Result::Err(e) => { println_string(&format!("{} refused: {}", tag, kind(&e))); } }

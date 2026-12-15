@@ -27,7 +27,7 @@ pub struct CountSink {
 }
 
 impl Write for CountSink {
-    fn write(self: &mut CountSink, buf: *const u8, len: i64) -> i64 {
+    fn write(self: &mut CountSink, buf_s: &[u8]) -> i64 { let buf: *const u8 = buf_s.as_ptr(); let len: i64 = buf_s.len() as i64;
         unsafe {
             self.flushes[0 as i64] = self.flushes[0 as i64] + 1 as i64;
             return write(self.fd, buf, len);

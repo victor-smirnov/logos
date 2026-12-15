@@ -18,7 +18,7 @@ use logos.lang.str;
 /// Appends a JSON string literal (including surrounding double quotes) encoding the bytes
 /// `[src, src+len)` to `out`.
 /// Non-ASCII bytes pass through as-is (valid per RFC 8259 for UTF-8 input).
-pub fn json_escape_string(src: *const u8, len: usize, out: &mut String) {
+pub unsafe fn json_escape_string(src: *const u8, len: usize, out: &mut String) {
     unsafe {
         out.push_u8(34 as u8);          // '"'
         let mut i: usize = 0;
@@ -62,7 +62,7 @@ pub fn json_escape_str(s: &str, out: &mut String) {
 /// appending the decoded bytes to `out`.
 /// Returns bytes consumed including both quotes, or -1 on malformed input — in which case
 /// `out` may already hold a partial decode.
-pub fn json_unescape_string(src: *const u8, len: usize, out: &mut String) -> i64 {
+pub unsafe fn json_unescape_string(src: *const u8, len: usize, out: &mut String) -> i64 {
     unsafe {
         if len < 2 { return 0 - 1 as i64; }
         if src[0] != 34 as u8 { return 0 - 1 as i64; }
@@ -121,7 +121,7 @@ pub fn json_unescape_string(src: *const u8, len: usize, out: &mut String) -> i64
 /// Returns the byte length of the first valid JSON value in `[src, src+len)`, after skipping
 /// leading whitespace; -1 on malformed input.
 /// Purely syntactic; trailing bytes after the value are ignored.
-pub fn json_validate(src: *const u8, len: usize) -> i64 {
+pub unsafe fn json_validate(src: *const u8, len: usize) -> i64 {
     unsafe {
         let n: i64 = len as i64;
         let start: i64 = skip_ws(src, n, 0 as i64);

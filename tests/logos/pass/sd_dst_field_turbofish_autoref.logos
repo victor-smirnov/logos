@@ -8,7 +8,7 @@ use logos.lang.marker;
 #[self_describing]
 pub struct B { x: u32, tail: [u8] }
 impl SelfDescribing for B {
-    fn dst_len(self: *const B) -> i64 { return 0i64; }
+    unsafe fn dst_len(self: *const B) -> i64 { return 0i64; }
 }
 impl B {
     pub fn gen_mut<S: Copy>(self: &mut B, v: S) { let _ = v; self.x = self.x + 1u32; }
@@ -18,7 +18,7 @@ impl B {
 #[self_describing]
 pub struct W<T: ?Sized> { b: B, _t: PhantomData<T> }
 impl<T: ?Sized> SelfDescribing for W<T> {
-    fn dst_len(self: *const W<T>) -> i64 { return 0i64; }
+    unsafe fn dst_len(self: *const W<T>) -> i64 { return 0i64; }
 }
 impl<T: ?Sized> W<T> {
     pub fn poke(self: &mut W<T>) -> u32 {

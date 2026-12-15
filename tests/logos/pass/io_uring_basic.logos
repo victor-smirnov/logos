@@ -22,14 +22,14 @@ fn main() -> i32 {
     ];
 
     // Open (create + truncate) — O_RDWR|O_CREAT|O_TRUNC = 578, mode 0o666 = 438
-    let fd: i32 = match (&mut ring).openat(AT_FDCWD(), &path[0], 578, 438) {
+    let fd: i32 = match unsafe { (&mut ring).openat(AT_FDCWD(), &path[0], 578, 438) } {
         Result::Ok(v)  => { v }
         Result::Err(_) => { return 2; }
     };
 
     // Write "Hello\n" (6 bytes)
     let mut wbuf: [u8; 8] = [72, 101, 108, 108, 111, 10, 0, 0];
-    let nw: i64 = match (&mut ring).write(fd, &wbuf[0], 6 as i64, 0 as i64) {
+    let nw: i64 = match unsafe { (&mut ring).write(fd, &wbuf[0], 6 as i64, 0 as i64) } {
         Result::Ok(v)  => { v }
         Result::Err(_) => { let _: Result<(), IoUringError> = (&mut ring).close(fd); return 3; }
     };
@@ -40,7 +40,7 @@ fn main() -> i32 {
 
     // Read back from offset 0
     let mut rbuf: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0];
-    let nr: i64 = match (&mut ring).read(fd, &mut rbuf[0], 6 as i64, 0 as i64) {
+    let nr: i64 = match unsafe { (&mut ring).read(fd, &mut rbuf[0], 6 as i64, 0 as i64) } {
         Result::Ok(v)  => { v }
         Result::Err(_) => { let _: Result<(), IoUringError> = (&mut ring).close(fd); return 4; }
     };

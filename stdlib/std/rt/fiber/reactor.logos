@@ -76,7 +76,7 @@ pub unsafe fn reactor_free(r: *mut Reactor) {
 }
 
 /// Installs `r` as the current thread's reactor (asm TLS slot).
-pub fn reactor_set_current(r: *mut Reactor) {
+pub unsafe fn reactor_set_current(r: *mut Reactor) {
     unsafe { logos_reactor_set(r as *mut u8); }
 }
 
@@ -86,7 +86,7 @@ pub fn reactor_current() -> *mut Reactor {
 }
 
 /// Returns `true` if any fibers are parked awaiting CQEs; `false` for a null `r`.
-pub fn reactor_has_parked(r: *const Reactor) -> bool {
+pub unsafe fn reactor_has_parked(r: *const Reactor) -> bool {
     if r == 0 as *const Reactor { return false; }
     return unsafe { r.parked_count } > 0 as i64;
 }

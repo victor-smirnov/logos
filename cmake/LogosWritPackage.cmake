@@ -40,6 +40,10 @@ install(FILES ${CMAKE_SOURCE_DIR}/include/logos/core/expected.hpp ${CMAKE_SOURCE
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/include/logos/verification DESTINATION ${LOGOS_TREE_RELDIR}/include/logos
     COMPONENT writ FILES_MATCHING PATTERN "*.hpp")
 install(TARGETS peg_gen_cpp RUNTIME DESTINATION ${LOGOS_TREE_RELDIR}/bin COMPONENT writ)
+# ADR 0064 I4: the runtime of the C++ code `logos-idl --cxx` generates (header-only,
+# over Writ/C++): a client of a Logos interface links Writ/C++ and nothing else.
+install(DIRECTORY ${CMAKE_SOURCE_DIR}/include/logos/idl DESTINATION ${LOGOS_TREE_RELDIR}/include/logos
+    COMPONENT writ FILES_MATCHING PATTERN "*.hpp")
 install(EXPORT LogosWritTargets NAMESPACE Logos:: DESTINATION ${LOGOS_WRIT_CMAKEDIR} COMPONENT writ)
 
 include(CMakePackageConfigHelpers)

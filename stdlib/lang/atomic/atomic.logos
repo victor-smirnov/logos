@@ -568,11 +568,11 @@ impl<T> AtomicPtr<T> {
         unsafe { return logos_atomic_load64(self.val.get() as *const i64) as *mut T; }
     }
     /// Stores `p` atomically (seq-cst).
-    pub fn store(&self, p: *mut T) {
+    pub unsafe fn store(&self, p: *mut T) {
         unsafe { logos_atomic_store64(self.val.get(), p as i64); }
     }
     /// Atomically replaces the pointer with `desired` if it equals `expected`; `true` on success.
-    pub fn compare_exchange(&self, expected: *mut T, desired: *mut T) -> bool {
+    pub unsafe fn compare_exchange(&self, expected: *mut T, desired: *mut T) -> bool {
         unsafe { return logos_atomic_cas64(self.val.get(), expected as i64, desired as i64); }
     }
 
@@ -581,11 +581,11 @@ impl<T> AtomicPtr<T> {
         unsafe { return logos_atomic_load64(self.val.get() as *const i64) as *mut T; }
     }
     /// Stores `p`; the ordering argument is currently ignored (seq-cst).
-    pub fn store_ordered(&self, p: *mut T, _ord: Ordering) {
+    pub unsafe fn store_ordered(&self, p: *mut T, _ord: Ordering) {
         unsafe { logos_atomic_store64(self.val.get(), p as i64); }
     }
     /// Performs `compare_exchange`; the ordering arguments are currently ignored (seq-cst).
-    pub fn compare_exchange_ordered(&self, expected: *mut T, desired: *mut T,
+    pub unsafe fn compare_exchange_ordered(&self, expected: *mut T, desired: *mut T,
                                     _success: Ordering, _failure: Ordering) -> bool {
         unsafe { return logos_atomic_cas64(self.val.get(), expected as i64, desired as i64); }
     }

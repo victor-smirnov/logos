@@ -156,7 +156,7 @@ fn absent(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model, w: u64) ->
     if model_find_key(md, w) >= 0i64 {
         return true;
     }
-    return !btfl_seek_k::<2, CowProfile>(snap, t, &btfl_key_u64(w)).found;
+    return !btfl_seek_k::<2, CowProfile>(snap, t, &btfl_key_u64(w)).found();
 }
 
 fn check_keys(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model, sum: bool) -> i32 {
@@ -181,14 +181,14 @@ fn check_keys(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model, sum: b
         }
         let k: BtflKey = btfl_key_u64(w);
         let sk: BtflSeek = btfl_seek_k::<2, CowProfile>(snap, t, &k);
-        if !sk.found {
+        if !sk.found() {
             return 4i32;
         }
-        if sk.rank != rank {
+        if sk.rank() != rank {
             return 5i32;
         }
         // a SUM leaf row holds the gap, not the key
-        if btfl_leaf_key_k::<CowProfile>(sk.leaf, sk.kidx).w != (if sum { w - pw } else { w }) {
+        if unsafe { btfl_leaf_key_k::<CowProfile>(sk.leaf(), sk.kidx()) }.w != (if sum { w - pw } else { w }) {
             return 6i32;
         }
         let mut out: Vec<u64> = Vec::<u64>::new();
@@ -214,7 +214,7 @@ fn check_keys(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model, sum: b
     return 0i32;
 }
 
-fn drive(snap: &mut MemorySnapshot, t: &mut Btfl<2, CowProfile>, md: &mut Model, lcg: &mut Lcg,
+fn drive(snap: &MemorySnapshot, t: &mut Btfl<2, CowProfile>, md: &mut Model, lcg: &mut Lcg,
          steps: i64, span: u64, scale: u64, sum: bool) -> i32 {
     let mut i: i64 = 0i64;
     while i < steps {
@@ -329,7 +329,7 @@ fn drive(snap: &mut MemorySnapshot, t: &mut Btfl<2, CowProfile>, md: &mut Model,
     return 0i32;
 }
 
-fn run(snap: &mut MemorySnapshot, leaf: u32, branch: u32, seed: u64, steps: i64, span: u64, scale: u64, sum: bool, tag: &str) -> i32 {
+fn run(snap: &MemorySnapshot, leaf: u32, branch: u32, seed: u64, steps: i64, span: u64, scale: u64, sum: bool, tag: &str) -> i32 {
     let mut codes: Vec<u64> = Vec::<u64>::new();
     codes.push(BTFL_KIND_FSE64);
     let kind: u64 = if sum { BTFL_KIND_SUM64 } else { BTFL_KIND_FSE64 };
@@ -346,7 +346,7 @@ fn run(snap: &mut MemorySnapshot, leaf: u32, branch: u32, seed: u64, steps: i64,
     if btfl_key_sum::<2, CowProfile>(&t) != sum {
         return 3i32;
     }
-    let level: u32 = t.level;
+    let level: u32 = t.level();
     let keys: u64 = btfl_count::<2, CowProfile>(&t, 0u64);
     let values: u64 = btfl_count::<2, CowProfile>(&t, 1u64);
     let ents: u64 = keys + values;
@@ -367,7 +367,7 @@ fn run(snap: &mut MemorySnapshot, leaf: u32, branch: u32, seed: u64, steps: i64,
             return 6i32;
         }
     }
-    if t.level != 0u32 || btfl_key_sum::<2, CowProfile>(&t) != sum {
+    if t.level() != 0u32 || btfl_key_sum::<2, CowProfile>(&t) != sum {
         return 7i32;
     }
     let mut msg: String = String::new();
@@ -388,7 +388,7 @@ fn run(snap: &mut MemorySnapshot, leaf: u32, branch: u32, seed: u64, steps: i64,
 // nothing moved), one short of it, the first key down to 0 and not below, a
 // shift past every key (nothing to move), up from the middle, and key 1
 // onto key 0.
-fn shift_edges(snap: &mut MemorySnapshot) -> i32 {
+fn shift_edges(snap: &MemorySnapshot) -> i32 {
     let mut codes: Vec<u64> = Vec::<u64>::new();
     codes.push(BTFL_KIND_FSE64);
     let mut t: Btfl<2, CowProfile> = btfl_create_keyed::<2, CowProfile>(snap, 1024u32, 1024u32, BTFL_KIND_SUM64, &codes);
@@ -407,7 +407,7 @@ fn shift_edges(snap: &mut MemorySnapshot) -> i32 {
         md.cnt.push(1u64);
         id = id + 1u64;
     }
-    if t.level == 0u32 {
+    if t.level() == 0u32 {
         return 2i32;
     }
     let from: [u64; 7] = [20u64, 20u64, 0u64, 0u64, 5000u64, 1500u64, 1u64];
@@ -432,19 +432,19 @@ fn shift_edges(snap: &mut MemorySnapshot) -> i32 {
 }
 
 fn main() -> i32 {
-    let mut snap: MemorySnapshot = MemorySnapshot::with_id(93u64);
-    let mut code: i32 = run(&mut snap, 1024u32, 1024u32, 0x5e2bu64, 500i64, 400u64, 7u64, true, "sum small");
+    let snap: MemorySnapshot = MemorySnapshot::with_id(93u64);
+    let mut code: i32 = run(&snap, 1024u32, 1024u32, 0x5e2bu64, 500i64, 400u64, 7u64, true, "sum small");
     if code == 0i32 {
-        code = run(&mut snap, 4096u32, 2048u32, 0x77a1u64, 700i64, 3000u64, 1u64 << 40u64, true, "sum wide");
+        code = run(&snap, 4096u32, 2048u32, 0x77a1u64, 700i64, 3000u64, 1u64 << 40u64, true, "sum wide");
     }
     if code == 0i32 {
-        code = shift_edges(&mut snap);
+        code = shift_edges(&snap);
         if code != 0i32 {
             code = 300i32 + code;
         }
     }
     if code == 0i32 {
-        code = 200i32 + run(&mut snap, 1024u32, 1024u32, 0x5e2bu64, 500i64, 400u64, 7u64, false, "max small");
+        code = 200i32 + run(&snap, 1024u32, 1024u32, 0x5e2bu64, 500i64, 400u64, 7u64, false, "max small");
         if code == 200i32 {
             code = 0i32;
         }

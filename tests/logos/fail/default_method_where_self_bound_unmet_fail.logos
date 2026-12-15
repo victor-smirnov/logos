@@ -1,0 +1,9 @@
+// A trait's default method under `where Self: Sized + Clone` exists only for the impls whose Self is Clone: B's impl compiles, B's call is refused.
+// rustc 1.98.1 --edition 2021: error[E0277]: the trait bound `B: Clone` is not satisfied.
+package default_method_where_self_bound_unmet_fail;
+use logos.std.fmt;
+use logos.lang.iter;
+trait Dup { fn tag(&self) -> i64; fn dup(&self) -> i64 where Self: Sized + Clone { let c = self.clone(); c.tag() * 2 } }
+struct B { v: i64 }
+impl Dup for B { fn tag(&self) -> i64 { self.v } }
+fn main() -> i32 { println!("{}", B { v: 1 }.dup()); return 0; }

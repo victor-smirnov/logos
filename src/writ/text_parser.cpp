@@ -1,10 +1,13 @@
 // Logos project — https://github.com/victor-smirnov/logos
 
 #include <logos/writ/text_parser.hpp>
+
+#include <unordered_set>
 #include <logos/writ/type_codes.hpp>
 #include <logos/writ/arena_string.hpp>
 #include <logos/writ/object_array.hpp>
 #include <logos/writ/object_map.hpp>
+#include <logos/writ/ordered_map.hpp>
 #include <logos/writ/tiny_object_map.hpp>
 #include <logos/writ/typed_array.hpp>
 #include <logos/writ/map.hpp>
@@ -49,6 +52,7 @@ struct Parser {
     const char* begin;
     const char* end;
     Arena&      a;
+    bool        ordered_objects = false;   // TextParseOptions::ordered_maps
     bool        ok = true;
     size_t      epos = 0;
     const char* emsg = "";
@@ -59,7 +63,25 @@ struct Parser {
     }
     char peek(size_t k = 0) const { return p + k < end ? p[k] : '\0'; }
     bool at_end() const { return p >= end; }
-    void skip_ws() { while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) ++p; }
+    // Whitespace and comments (writ.peg %skip): `// ..` to the end of the line, `/* .. */`
+    // (not nested). An unterminated block comment fails at its `/*`.
+    void skip_ws() {
+        for (;;) {
+            while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) ++p;
+            if (peek() != '/') return;
+            if (peek(1) == '/') {
+                while (p < end && *p != '\n') ++p;
+            } else if (peek(1) == '*') {
+                const char* open = p;
+                p += 2;
+                while (p < end && !(*p == '*' && peek(1) == '/')) ++p;
+                if (p >= end) { p = open; fail("an unterminated comment"); p = end; return; }
+                p += 2;
+            } else {
+                return;
+            }
+        }
+    }
     bool kw(const char* s) {
         size_t n = std::strlen(s);
         if (static_cast<size_t>(end - p) < n || std::memcmp(p, s, n) != 0) return false;
@@ -386,6 +408,47 @@ struct Parser {
         expect('}', "a ',' or '}'");
     }
 
+    // `{ k: v, .. }`: an ObjectMap (kind 0), an OrderedMap in the given order (1, a key twice
+    // is an error as in a map), or in jsonb's canonical order (2: sorted, the last of a key wins).
+    AnyVal object(int depth, int kind) {
+        // A key twice is refused right after its value, as the map always did (the
+        // corpus pins the byte); jsonb's order keeps the last instead.
+        ++p;                                              // '{'
+        logos::expected<ObjectMap*> om = kind == 0 ? ObjectMap::create(a, 8) : logos::expected<ObjectMap*>(nullptr);
+        if (!om) return fail("out of memory");
+        std::vector<std::pair<std::string, AnyVal>> es;
+        std::unordered_set<std::string> seen_keys;
+        skip_ws();
+        if (peek() != '}')
+            for (;;) {
+                skip_ws();
+                std::string key = name();
+                if (!ok) return AnyVal::null();
+                if (!expect(':', "a ':' after the key")) return AnyVal::null();
+                AnyVal v = value(depth + 1);
+                if (!ok) return AnyVal::null();
+                if (kind == 0) {
+                    const uint64_t before = (*om)->size();
+                    if (!(*om)->put(key, v, a)) return fail("out of memory");
+                    if ((*om)->size() != before + 1) return fail("a key twice");
+                } else {
+                    if (kind == 1 && !seen_keys.insert(key).second) return fail("a key twice");
+                    es.emplace_back(std::move(key), v);
+                }
+                skip_ws();
+                if (peek() == ',') { ++p; continue; }
+                break;
+            }
+        if (!expect('}', "a ',' or '}' in a map")) return AnyVal::null();
+        if (kind == 0) return ref(std::move(om));
+        std::vector<std::pair<std::string_view, AnyVal>> ps;
+        ps.reserve(es.size());
+        for (auto& [k, v] : es) ps.emplace_back(k, v);
+        auto r = OrderedMap::build(a, ps, kind == 2 ? OrderedMap::Build::PG_CANONICAL : OrderedMap::Build::AS_GIVEN);
+        if (!r) return fail("out of memory");
+        return ref(std::move(r));
+    }
+
     AnyVal typed(int depth) {
         ++p;                                              // '<'
         skip_ws();
@@ -411,6 +474,14 @@ struct Parser {
             for (size_t i = 0; i < keys.size(); ++i)
                 if (!(*r)->put(static_cast<uint8_t>(keys[i]), vals[i], a)) return fail("out of memory");
             return ref(std::move(r));
+        }
+        if (kw("Ordered")) {                             // `<Ordered> {..}` / `<Ordered pg> {..}` (OrderedMap)
+            skip_ws();
+            const bool pg = kw("pg");
+            if (!expect('>', "a '>' after Ordered")) return AnyVal::null();
+            skip_ws();
+            if (peek() != '{') return fail("a '{' after <Ordered>");
+            return object(depth, pg ? 2 : 1);
         }
         if (kw("ExtRef")) {                              // `<ExtRef> [arena, object]` (ADR 0062 U9)
             if (!expect('>', "a '>' after ExtRef")) return AnyVal::null();
@@ -554,30 +625,7 @@ struct Parser {
             if (!ok) return AnyVal::null();
             return ref(Parameter::create(a, name_v, v));
         }
-        if (c == '{') {
-            ++p;
-            auto r = ObjectMap::create(a, 8);
-            if (!r) return fail("out of memory");
-            ObjectMap* m = *r;
-            skip_ws();
-            if (peek() == '}') { ++p; return ref(std::move(r)); }
-            for (;;) {
-                skip_ws();
-                std::string key = name();
-                if (!ok) return AnyVal::null();
-                if (!expect(':', "a ':' after the key")) return AnyVal::null();
-                AnyVal v = value(depth + 1);
-                if (!ok) return AnyVal::null();
-                uint64_t before = m->size();
-                if (!m->put(key, v, a)) return fail("out of memory");
-                if (m->size() != before + 1) return fail("a key twice");
-                skip_ws();
-                if (peek() == ',') { ++p; continue; }
-                break;
-            }
-            if (!expect('}', "a ',' or '}' in a map")) return AnyVal::null();
-            return ref(std::move(r));
-        }
+        if (c == '{') return object(depth, ordered_objects ? 1 : 0);
         if (c == '[') {
             ++p;
             auto r = ObjectArray::create(a, 8);
@@ -626,8 +674,13 @@ logos::expected<WritCtr> text_parse(std::string_view text) noexcept {
 }
 
 logos::expected<WritCtr> text_parse(std::string_view text, TextParseError* err) noexcept {
+    return text_parse(text, TextParseOptions{}, err);
+}
+
+logos::expected<WritCtr> text_parse(std::string_view text, const TextParseOptions& opts, TextParseError* err) noexcept {
     LOGOS_TRY(auto ctr, WritCtr::make());
     Parser ps{text.data(), text.data(), text.data() + text.size(), ctr.arena()};
+    ps.ordered_objects = opts.ordered_maps;
     AnyVal root = ps.value(0);
     if (ps.ok) { ps.skip_ws(); if (!ps.at_end()) ps.fail("text after the value"); }
     if (!ps.ok) {

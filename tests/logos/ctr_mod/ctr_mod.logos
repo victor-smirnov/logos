@@ -17,6 +17,14 @@ pub container Boxes<V> {
     entry { elem: V }
 }
 
+// ADR 0020 §5: a Z-set log another module's queue names as its part
+// (pass/ctr_queue_part_log_imported).
+pub container ZLog {
+    kind ordered_map;
+    entry { row: str, w: i64 }
+    measure max(row);
+}
+
 // ADR 0054 D3: a restricted container is named only inside this module
 // (container_private_from_module_fail).
 pub(crate) container Crates<V> {

@@ -1,0 +1,1 @@
+expected fn() -> T, got unsafe fn() -> T

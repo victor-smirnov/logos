@@ -32,10 +32,10 @@ container GenBrLeaf {
 
 // Descent hooks binding the child-agnostic branch to concrete GenBrLeaf children:
 // rank needs the child's lower_bound; get_or needs a full point probe.
-fn leaf_lb(node: *mut u8, key: u64) -> u32 {
+unsafe fn leaf_lb(node: *mut u8, key: u64) -> u32 {
     return GenBrLeaf::adopt(node).lower_bound(key);
 }
-fn leaf_probe(node: *mut u8, key: u64, sentinel: u64) -> u64 {
+unsafe fn leaf_probe(node: *mut u8, key: u64, sentinel: u64) -> u64 {
     let lf: GenBrLeaf = GenBrLeaf::adopt(node);
     let p: u32 = lf.lower_bound(key);
     if p < lf.count() && lf.key_at(p) == key { return lf.val_at(p); }
@@ -65,9 +65,9 @@ fn run_all() -> i32 {
     // build the GENERATED branch (children pushed in ascending separator order)
     let bs: MemBlocks = mem_blocks_at(0u64);
     let mut br: GenBr = GenBr::new();
-    br.push_child(leaf_max(&l0), l0.count() as u64, bt_cell(&bs, l0.block()));
-    br.push_child(leaf_max(&l1), l1.count() as u64, bt_cell(&bs, l1.block()));
-    br.push_child(leaf_max(&l2), l2.count() as u64, bt_cell(&bs, l2.block()));
+    br.push_child(leaf_max(&l0), l0.count() as u64, unsafe { bt_cell(&bs, l0.block()) });
+    br.push_child(leaf_max(&l1), l1.count() as u64, unsafe { bt_cell(&bs, l1.block()) });
+    br.push_child(leaf_max(&l2), l2.count() as u64, unsafe { bt_cell(&bs, l2.block()) });
     if br.child_count() != 3u32 { return 2i32; }
     if br.sep_at(0u32) != 8u64 || br.sep_at(1u32) != 16u64 || br.sep_at(2u32) != 24u64 { return 3i32; }
     if br.size_at(0u32) != 5u64 { return 4i32; }

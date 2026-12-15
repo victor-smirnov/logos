@@ -1,0 +1,13 @@
+// A column of a derived relation must be Hash (deem.source.trait); an f64
+// field of the element is refused by the rel-column check, naming the trait.
+package test;
+
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+
+struct Reading { pub at: i64, pub v: f64 }
+
+#[derive_rel_source]
+struct Series { pub readings: Vec<Reading> }
+
+fn main() -> i32 { return 0; }

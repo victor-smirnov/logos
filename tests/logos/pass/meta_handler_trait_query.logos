@@ -45,10 +45,10 @@ pub struct Plain { pub a: i32, }
 #[metaprog_handler("mhtq")]
 fn mhtq_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let item: WAny = view.node_at(target_offset);
     let name: SView = view.ast_node_name(item);
-    if name.len == (0 as u64) { return; }
+    if name.len() == (0 as u64) { return; }
 
     // ── THE QUESTION, ASKED FROM INSIDE A HANDLER ──────────────────────────
     let kw: i32    = if has_trait::<Marked, Clone>() { 1i32 } else { 0i32 };

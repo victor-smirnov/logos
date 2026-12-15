@@ -1,0 +1,12 @@
+// ADR 0020 §5: a part is a use of its container — a `pub(crate)` one of the
+// ctr_mod archive is not named from another module, as `typeof(C)` is not
+// (container_private_from_module_fail).
+package ctr_part_private_fail;
+
+use ctr_mod;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+
+container Events { kind queue; entry { id: u64, amt: i64 } part log Crates; }
+
+fn main() -> i32 { return 0i32; }

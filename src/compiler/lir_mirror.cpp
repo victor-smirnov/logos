@@ -186,6 +186,13 @@ public:
         auto a = type_array(tb.type_args);
         if (!a.is_null()) put(map_off, tbk::TB_TYPE_ARGS, a);
         if (tb.is_fn_family && tb.fn_ret) put(map_off, tbk::TB_FN_RET, type_av(tb.fn_ret));
+        if (tb.is_fn_family)
+            if (auto fp = type_array(tb.fn_params); !fp.is_null()) put(map_off, tbk::TB_FN_PARAMS, fp);
+        if (!tb.lifetime_args.empty()) {
+            auto arr_off = make_array(tb.lifetime_args.size());
+            for (auto& s : tb.lifetime_args) array_push(arr_off, put_string(s));
+            put(map_off, tbk::TB_LIFETIME_ARGS, mref_addr(arr_off));
+        }
         if (!tb.hrtb_binders.empty()) {
             auto arr_off = make_array(tb.hrtb_binders.size());
             for (auto& s : tb.hrtb_binders) array_push(arr_off, put_string(s));
@@ -340,12 +347,28 @@ public:
     }
     const uint8_t* emit_generic_ref_direct(TypeRef ty,
                                                     std::string_view name,
-                                                    const std::vector<TypeRef>& type_args) {
+                                                    const std::vector<TypeRef>& type_args,
+                                                    const lir::TraitItemRef* trait_item = nullptr) {
         auto cn_av = put_string(name);
         auto ta_av = type_array(type_args);
+        // A trait item through a type parameter as a fn value (`T::m`) rides in
+        // the Call map's TRAIT_ITEM_* keys: mono names the impl's method.
+        writ::AnyVal ti_t, ti_m, ti_s, ti_a;
+        if (trait_item) {
+            ti_t = put_string(trait_item->trait);
+            ti_m = put_string(trait_item->method);
+            if (trait_item->self) ti_s = type_av(trait_item->self);
+            ti_a = type_array(trait_item->trait_args);
+        }
         auto map_off = make_map(writ::schema::lir_expr(lir_schema::expr::Code::GenericRef));
         put(map_off, ek::CALLEE,    cn_av);
         put(map_off, ek::TYPE_ARGS, ta_av);
+        if (trait_item) {
+            put(map_off, ek::TRAIT_ITEM_TRAIT,  ti_t);
+            put(map_off, ek::TRAIT_ITEM_METHOD, ti_m);
+            if (trait_item->self) put(map_off, ek::TRAIT_ITEM_SELF, ti_s);
+            put(map_off, ek::TRAIT_ITEM_ARGS,   ti_a);
+        }
         if (ty) put(map_off, ec::TYPE, type_av(ty));
         return map_off;
     }
@@ -2071,11 +2094,12 @@ void lir_mirror_put_schema(DeclBuilder& sd, uint64_t code, const std::vector<LSc
     if (fields.empty()) return;
     auto fa = sd.array(stk::SCHEMA_FIELDS);
     for (auto& f : fields) {
-        auto e = fa.submap(writ::schema::lir_stmt(lir_schema::stmt::Count + lir_schema::SCHEMA_FIELD_SUBMAP), 4);
+        auto e = fa.submap(writ::schema::lir_stmt(lir_schema::stmt::Count + lir_schema::SCHEMA_FIELD_SUBMAP), 5);
         e.str_always(sfk::SF_NAME, f.name);
         e.i64(sfk::SF_KEY, f.key);
         e.type(sfk::SF_TYPE, f.type);
         e.i64_if(sfk::SF_DECLARED, f.declared);
+        if (!f.dflt.empty()) e.str_always(sfk::SF_DEFAULT, f.dflt);
     }
 }
 
@@ -2232,10 +2256,11 @@ const uint8_t* lir_mirror_emit_align_of(lir::LProgram& prog, TypeRef ty, TypeRef
 }
 const uint8_t* lir_mirror_emit_generic_ref(lir::LProgram& prog, TypeRef ty,
                                                     std::string_view name,
-                                                    const std::vector<TypeRef>& type_args) {
+                                                    const std::vector<TypeRef>& type_args,
+                                                    const lir::TraitItemRef* trait_item) {
     auto& ctr = prog.type_pool.ctr_or_init();
     LirMirrorEmitter em(ctr, *prog.mirror_table, prog.type_pool);
-    return em.emit_generic_ref_direct(ty, name, type_args);
+    return em.emit_generic_ref_direct(ty, name, type_args, trait_item);
 }
 const uint8_t* lir_mirror_emit_type_code_of(lir::LProgram& prog, TypeRef ty, TypeRef elem) {
     auto& ctr = prog.type_pool.ctr_or_init();
@@ -2780,7 +2805,8 @@ void lir_mirror_rewrite_capture_refs(lir::LProgram& prog, lir_view::BlockRef bod
         } else if (auto [f, d] = lir_view::dst_field_of(e); d) {   // a field of `&*b`, `b: Box<S<dyn Tr>>`
             if (lir_view::dst_field_of(d).second) r = chain(d);   // a field of a nested tail: `b.*.s.t`
             else if (auto c = lir_view::dst_place_of_fat_ref_(d, prog.type_pool.impl())) r = chain(c);   // `b.*`
-            else return std::nullopt;
+            else if ((r = chain(d)) && lir_view::capture_place_step_deref(d.type(prog.type_pool.impl()), false))
+                r->first += ".*";   // `p.*.f` off a reference `p` to a custom DST (ADR 0055 D1)
             step = std::string(f);
         } else if (e.kind() == EC::Deref) {   // ADR 0053 R8b: a deref step is `*`
             r = chain(base = lir_view::EDerefView{e}.operand());

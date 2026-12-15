@@ -1,1 +1,1 @@
-conflicting implementations of trait 'Kind' for type '[u8; 2]' (E0119)
+`kind` specializes an item of `impl Kind for [T; 2]`, which is not marked `default` (E0520)

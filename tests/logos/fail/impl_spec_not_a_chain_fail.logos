@@ -1,0 +1,12 @@
+// ADR 0061 D2: overlapping impls must form a chain. `T: A` and `T: B` both apply
+// to u8 and neither applies only where the other does, so a third impl for u8
+// below both does not order them (RFC 1210 chain rule; the lattice rule is U1).
+// Twin: pass/impl_spec_chain_dispatch.logos (a Copy / Clone chain).
+package main;
+trait A {} trait B {}
+impl A for u8 {} impl B for u8 {}
+trait Desc { fn d(&self) -> i64; }
+impl<T: A> Desc for T { default fn d(&self) -> i64 { 1 } }
+impl<T: B> Desc for T { default fn d(&self) -> i64 { 2 } }
+impl Desc for u8 { fn d(&self) -> i64 { 3 } }
+fn main() { let b: u8 = 3; let _ = b.d(); }

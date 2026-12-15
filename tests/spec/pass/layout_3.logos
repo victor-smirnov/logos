@@ -26,7 +26,7 @@ struct SliceFoo { header: i64, tail: [u8] }
 #[self_describing]
 struct Block { count: i64, tail: [i64] }
 impl SelfDescribing for Block {
-    fn dst_len(self: *const Block) -> i64 { return unsafe { (*self).count }; }
+    unsafe fn dst_len(self: *const Block) -> i64 { return unsafe { (*self).count }; }
 }
 
 // struct holding a slice member (indirect fat member).

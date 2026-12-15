@@ -67,6 +67,7 @@ use logos.lang.marker;         // StableLayout (Fst is auto)
 use logos.lang.result;
 use logos.lang.panic;
 use logos.lang.clone;
+use logos.lang.cmp;         // popcount_u64
 use logos.mem.collections.vec;
 
 // ── metadata ────────────────────────────────────────────────────────────────
@@ -156,6 +157,16 @@ impl Clone for SsrleSelect {
     }
 }
 
+/// select_span_eq's answer: [pos0, pos1) and the `b` counts before each end.
+pub struct SsrleSpan {
+    pub found: bool,
+    pub closed: bool,
+    pub pos0: u64,
+    pub b0: u64,
+    pub pos1: u64,
+    pub b1: u64,
+}
+
 /// The out-of-block update state (C++ InsertStepUS :707 / RemoveStepUS :810 /
 /// MergeWithUS :938 unified — every C++ step carries the same three fields):
 /// the FULL post-op run vector plus its pricing. Produced by plan_*, consumed
@@ -169,16 +180,16 @@ pub struct SsrleUpdate {
 /// Non-owning handle over a formatted PkdSsrle block (the VecCtr idiom:
 /// views re-resolved through the allocator on every call; the block itself
 /// never moves under the resize protocol).
-pub struct PkdSsrle {
+pub struct PkdSsrle<'a> {
     mem: *mut u8,
+    /// The region the sequence lives in (ADR 0066 R4): `NodeView::ssrle` ties it to the view's borrow.
+    _a: PhantomData<&'a u8>,
 }
 
-impl Copy for PkdSsrle {}
+impl Copy for PkdSsrle<'_> {}
 
-impl Clone for PkdSsrle {
-    fn clone(&self) -> PkdSsrle {
-        return *self;
-    }
+impl<'a> Clone for PkdSsrle<'a> {
+    fn clone(&self) -> PkdSsrle<'a> { return PkdSsrle { mem: self.mem, _a: PhantomData }; }
 }
 
 /// Formats `mem[0..block_size)` as an EMPTY sequence (C++ init_bs :294):
@@ -201,7 +212,7 @@ pub unsafe fn pkd_ssrle_format(mem: *mut u8, block_size: u32, alphabet_size: u32
     (*a).set_block_type(PkdSsrle::SLOT_SIZE_INDEX, SlotKind::Raw);
     (*a).set_block_type(PkdSsrle::SLOT_SUM_INDEX, SlotKind::Raw);
     (*a).set_block_type(PkdSsrle::SLOT_SYMBOLS, SlotKind::Raw);
-    return Result::Ok(PkdSsrle { mem: mem });
+    return Result::Ok(PkdSsrle { mem: mem, _a: PhantomData });
 }
 
 // ── the reindex walk (C++ ssrleseq_reindex_fn.hpp :53) ──────────────────────
@@ -300,8 +311,9 @@ fn ssrle_index_build(
 /// larger PkdAlloc (the BTFL leaf) must re-resolve the handle from the slot
 /// address on every call instead of caching it. `mem` must point at the
 /// block a pkd_ssrle_format once initialized.
-pub unsafe fn pkd_ssrle_adopt(mem: *mut u8) -> PkdSsrle {
-    return PkdSsrle { mem: mem };
+/// SAFETY: `mem` is a formatted sequence that stays live (unmoved) for `'a`.
+pub unsafe fn pkd_ssrle_adopt<'a>(mem: *mut u8) -> PkdSsrle<'a> {
+    return PkdSsrle { mem: mem, _a: PhantomData };
 }
 
 /// Format + set_runs in one step — create-from-runs over caller memory.
@@ -316,7 +328,7 @@ pub unsafe fn pkd_ssrle_create(
     return Result::Ok(seq);
 }
 
-impl PkdSsrle {
+impl<'a> PkdSsrle<'a> {
     // The 4-slot convention (C++ enum METADATA..SYMBOLS :105).
     const SLOT_METADATA:   u32 = 0u32;
     const SLOT_SIZE_INDEX: u32 = 1u32;
@@ -326,37 +338,37 @@ impl PkdSsrle {
 
     // ── views (re-resolved per call; never cached) ───────────────────────
 
-    fn alc(self: &PkdSsrle) -> *mut PkdAlloc {
+    fn alc(self: &Self) -> *mut PkdAlloc {
         return self.mem as *mut PkdAlloc;
     }
 
-    unsafe fn meta(self: &PkdSsrle) -> *mut SsrleMeta {
+    unsafe fn meta(self: &Self) -> *mut SsrleMeta {
         return (*self.alc()).get::<SsrleMeta>(PkdSsrle::SLOT_METADATA);
     }
 
     // ── metadata accessors ───────────────────────────────────────────────
 
     /// Logical symbol count (C++ SO size :135).
-    pub fn size(self: &PkdSsrle) -> u64 {
+    pub fn size(self: &Self) -> u64 {
         unsafe {
             return (*self.meta()).size;
         }
     }
 
     /// Used u16 units in the SYMBOLS slot.
-    pub fn code_units(self: &PkdSsrle) -> u64 {
+    pub fn code_units(self: &Self) -> u64 {
         unsafe {
             return (*self.meta()).code_units;
         }
     }
 
-    pub fn bps(self: &PkdSsrle) -> u32 {
+    pub fn bps(self: &Self) -> u32 {
         unsafe {
             return (*self.meta()).bps;
         }
     }
 
-    pub fn alphabet_size(self: &PkdSsrle) -> u32 {
+    pub fn alphabet_size(self: &Self) -> u32 {
         unsafe {
             return (*self.meta()).alphabet_size;
         }
@@ -364,19 +376,19 @@ impl PkdSsrle {
 
     /// SYMBOLS slot capacity in u16 units (C++ symbols_block_size counts
     /// units too — element_size / sizeof(CodeUnitT)).
-    pub fn symbols_block_units(self: &PkdSsrle) -> u64 {
+    pub fn symbols_block_units(self: &Self) -> u64 {
         unsafe {
             return ((*self.alc()).element_size(PkdSsrle::SLOT_SYMBOLS) as u64) / 2u64;
         }
     }
 
     /// Spare units in the SYMBOLS slot (C++ symbols_block_capacity :211).
-    pub fn symbols_block_capacity(self: &PkdSsrle) -> u64 {
+    pub fn symbols_block_capacity(self: &Self) -> u64 {
         return self.symbols_block_units() - self.code_units();
     }
 
     /// Code unit `i` — the raw stream cell (byte-identity gates read this).
-    pub fn unit_at(self: &PkdSsrle, i: u64) -> u16 {
+    pub fn unit_at(self: &Self, i: u64) -> u16 {
         assert(i < self.code_units(), "pkd_ssrle: unit index out of range");
         unsafe {
             let units: &[u16] = (*self.alc()).cells::<u16>(PkdSsrle::SLOT_SYMBOLS);
@@ -386,38 +398,38 @@ impl PkdSsrle {
 
     /// C++ has_size_index/has_sum_index/has_index (:175-:221): element size
     /// probes — true once reindex has materialized the flat arrays.
-    pub fn has_size_index(self: &PkdSsrle) -> bool {
+    pub fn has_size_index(self: &Self) -> bool {
         unsafe {
             return (*self.alc()).element_size(PkdSsrle::SLOT_SIZE_INDEX) > 0u32;
         }
     }
 
-    pub fn has_sum_index(self: &PkdSsrle) -> bool {
+    pub fn has_sum_index(self: &Self) -> bool {
         unsafe {
             return (*self.alc()).element_size(PkdSsrle::SLOT_SUM_INDEX) > 0u32;
         }
     }
 
-    pub fn has_index(self: &PkdSsrle) -> bool {
+    pub fn has_index(self: &Self) -> bool {
         return self.has_size_index() && self.has_sum_index();
     }
 
     /// The C++ index-materialization threshold (reindex_fn): true when the
     /// stream is long enough that reindex builds indexes.
-    pub fn needs_index(self: &PkdSsrle) -> bool {
+    pub fn needs_index(self: &Self) -> bool {
         return self.code_units() > ssrle_atoms_per_block(self.bps());
     }
 
     /// Materialized index blocks (0 when unindexed) — element-size derived,
     /// the flat-array analog of C++ size_index()->size().
-    pub fn index_blocks(self: &PkdSsrle) -> u64 {
+    pub fn index_blocks(self: &Self) -> u64 {
         unsafe {
             return ((*self.alc()).element_size(PkdSsrle::SLOT_SIZE_INDEX) as u64) / 8u64;
         }
     }
 
     /// Symbol count of index block `b` (the SIZE_INDEX cell).
-    pub fn index_size_at(self: &PkdSsrle, b: u64) -> u64 {
+    pub fn index_size_at(self: &Self, b: u64) -> u64 {
         assert(b < self.index_blocks(), "pkd_ssrle: index block out of range");
         unsafe {
             let cells: &[u64] = (*self.alc()).cells::<u64>(PkdSsrle::SLOT_SIZE_INDEX);
@@ -426,7 +438,7 @@ impl PkdSsrle {
     }
 
     /// Occurrences of `sym` within index block `b` (the SUM_INDEX cell).
-    pub fn index_sum_at(self: &PkdSsrle, b: u64, sym: u64) -> u64 {
+    pub fn index_sum_at(self: &Self, b: u64, sym: u64) -> u64 {
         assert(b < self.index_blocks(), "pkd_ssrle: index block out of range");
         assert(sym < self.alphabet_size() as u64, "pkd_ssrle: index symbol out of alphabet");
         unsafe {
@@ -442,7 +454,7 @@ impl PkdSsrle {
     // total priced by pkd_ssrle_block_size, the grows then cannot fail on an
     // adequately provisioned chain). No droppable locals live here, so `?`
     // is safe in this helper.
-    fn resize_slots(self: &mut PkdSsrle, sym_bytes: u32, size_bytes: u32, sum_bytes: u32)
+    fn resize_slots(self: &mut Self, sym_bytes: u32, size_bytes: u32, sum_bytes: u32)
         -> Result<(), PkdError> {
         unsafe {
             let a: *mut PkdAlloc = self.alc();
@@ -473,7 +485,7 @@ impl PkdSsrle {
     // The on-OOM total-failure reset: a failed grow after a completed shrink
     // would leave metadata pointing past the slot — reset to the canonical
     // EMPTY sequence instead (all resizes here are shrinks: infallible).
-    fn reset_empty(self: &mut PkdSsrle) {
+    fn reset_empty(self: &mut Self) {
         unsafe {
             let m: *mut SsrleMeta = self.meta();
             (*m).size = 0u64;
@@ -491,7 +503,7 @@ impl PkdSsrle {
     /// Err(OutOfMem) the sequence is reset to empty, never torn); infallible
     /// fill + metadata. Invalid (null/padding) source runs are skipped by
     /// writer and size oracle alike.
-    pub fn set_runs(self: &mut PkdSsrle, runs: &Vec<SsrleRun>) -> Result<(), PkdError> {
+    pub fn set_runs(self: &mut Self, runs: &Vec<SsrleRun>) -> Result<(), PkdError> {
         let bps: u32 = self.bps();
         let alphabet: u64 = self.alphabet_size() as u64;
         let apb: u64 = ssrle_atoms_per_block(bps);
@@ -575,7 +587,7 @@ impl PkdSsrle {
     /// the rewrite machinery (the C++ skip-when-code_units-match shortcut is
     /// dropped: re-encoding an unchanged run vector is byte-identical by
     /// writer determinism).
-    pub fn reindex(self: &mut PkdSsrle) -> Result<(), PkdError> {
+    pub fn reindex(self: &mut Self) -> Result<(), PkdError> {
         let bps: u32 = self.bps();
         let mut runs: Vec<SsrleRun> = self.as_runs();
         ssrle_compactify(bps, &mut runs);
@@ -585,7 +597,7 @@ impl PkdSsrle {
     // ── reading ──────────────────────────────────────────────────────────
 
     /// Decode the stream back to its run vector (C++ iterator().as_vector()).
-    pub fn as_runs(self: &PkdSsrle) -> Vec<SsrleRun> {
+    pub fn as_runs(self: &Self) -> Vec<SsrleRun> {
         unsafe {
             let units: &[u16] = (*self.alc()).cells::<u16>(PkdSsrle::SLOT_SYMBOLS);
             return ssrle_decode_runs_units(self.bps(), units, self.code_units());
@@ -598,7 +610,7 @@ impl PkdSsrle {
     // prefix of the blocks before b (C++ SizeIndex find_fw_gt semantics as
     // used by do_access :1539 / rank_fn :1215 / find_run :1600). Requires
     // pos < size — the block always exists.
-    unsafe fn idx_locate_pos(self: &PkdSsrle, pos: u64, prefix_out: &mut u64) -> u64 {
+    unsafe fn idx_locate_pos(self: &Self, pos: u64, prefix_out: &mut u64) -> u64 {
         let sizes: &[u64] = (*self.alc()).cells::<u64>(PkdSsrle::SLOT_SIZE_INDEX);
         let n: usize = sizes.len();
         let mut sum: u64 = 0u64;
@@ -621,7 +633,7 @@ impl PkdSsrle {
     // Σ of the `sym` rank column over index blocks [0, upto) (C++ RankEqFn
     // sum_fn :1058; upto = index_blocks() gives the whole-column total =
     // sum_all_fn :1062).
-    unsafe fn idx_rank_prefix(self: &PkdSsrle, upto: u64, sym: u64) -> u64 {
+    unsafe fn idx_rank_prefix(self: &Self, upto: u64, sym: u64) -> u64 {
         let alphabet: u64 = self.alphabet_size() as u64;
         let sums: &[u64] = (*self.alc()).cells::<u64>(PkdSsrle::SLOT_SUM_INDEX);
         let mut acc: u64 = 0u64;
@@ -638,7 +650,7 @@ impl PkdSsrle {
     /// Symbol at logical position `pos` (C++ SO access :139 + do_access
     /// :1529: the size index narrows the scan to one index block; without an
     /// index the scan starts at unit 0).
-    pub fn access(self: &PkdSsrle, pos: u64) -> u64 {
+    pub fn access(self: &Self, pos: u64) -> u64 {
         assert(pos < self.size(), "pkd_ssrle: access out of range");
         let bps: u32 = self.bps();
         let limit: u64 = self.code_units();
@@ -669,7 +681,7 @@ impl PkdSsrle {
     /// locates the block holding `pos` and seeds the scan with the block
     /// prefixes (:1210); full runs accumulate full_rank_eq, the run holding
     /// `pos` contributes a partial rank_eq.
-    pub fn rank_eq(self: &PkdSsrle, pos: u64, sym: u64) -> u64 {
+    pub fn rank_eq(self: &Self, pos: u64, sym: u64) -> u64 {
         if pos == 0u64 {
             return 0u64;
         }
@@ -708,7 +720,7 @@ impl PkdSsrle {
     }
 
     /// Occurrences of `sym` in the whole sequence (C++ rank_eq(symbol) :292).
-    pub fn rank_eq_all(self: &PkdSsrle, sym: u64) -> u64 {
+    pub fn rank_eq_all(self: &Self, sym: u64) -> u64 {
         return self.rank_eq(self.size(), sym);
     }
 
@@ -719,7 +731,7 @@ impl PkdSsrle {
     /// short-circuits to not-found (:1404). Found: idx = the position, rank
     /// = the rank PREFIX before the hit run. Not found: idx = size, rank =
     /// the total `sym` count.
-    pub fn select_fw_eq(self: &PkdSsrle, rank: u64, sym: u64) -> SsrleSelect {
+    pub fn select_fw_eq(self: &Self, rank: u64, sym: u64) -> SsrleSelect {
         assert(sym < self.alphabet_size() as u64, "pkd_ssrle: select symbol out of alphabet");
         let bps: u32 = self.bps();
         let limit: u64 = self.code_units();
@@ -728,35 +740,14 @@ impl PkdSsrle {
             let mut size_sum: u64 = 0u64;
             let mut rank_sum: u64 = 0u64;
             if self.has_index() {
-                let alphabet: u64 = self.alphabet_size() as u64;
-                let blocks: u64 = self.index_blocks();
-                {
-                    let sums: &[u64] = (*self.alc()).cells::<u64>(PkdSsrle::SLOT_SUM_INDEX);
-                    let mut b: u64 = 0u64;
-                    let mut going: bool = true;
-                    while going && b < blocks {
-                        let v: u64 = sums[(b * alphabet + sym) as usize];
-                        if rank < rank_sum + v {
-                            going = false;
-                        } else {
-                            rank_sum = rank_sum + v;
-                            b = b + 1u64;
-                        }
-                    }
-                    if b == blocks {
-                        return SsrleSelect {
-                            idx: self.size(),
-                            rank: rank_sum,
-                        };
-                    }
-                    let size_cells: &[u64] = (*self.alc()).cells::<u64>(PkdSsrle::SLOT_SIZE_INDEX);
-                    let mut i: u64 = 0u64;
-                    while i < b {
-                        size_sum = size_sum + size_cells[i as usize];
-                        i = i + 1u64;
-                    }
-                    idx = b * ssrle_atoms_per_block(bps);
+                let b: u64 = self.idx_seed_select(rank, sym, &mut size_sum, &mut rank_sum);
+                if b == self.index_blocks() {
+                    return SsrleSelect {
+                        idx: self.size(),
+                        rank: rank_sum,
+                    };
                 }
+                idx = b * ssrle_atoms_per_block(bps);
             }
             let units: &[u16] = (*self.alc()).cells::<u16>(PkdSsrle::SLOT_SYMBOLS);
             let mut run: SsrleRun = ssrle_make_null();
@@ -779,6 +770,161 @@ impl PkdSsrle {
         }
     }
 
+    // The index block holding the (rank+1)-th `sym` (index_blocks() when the
+    // column total is not past `rank`), with the size and `sym`-rank prefixes
+    // of the blocks before it — the select_fw_fn :1391 seed.
+    unsafe fn idx_seed_select(self: &Self, rank: u64, sym: u64, size_sum: &mut u64, rank_sum: &mut u64) -> u64 {
+        let alphabet: u64 = self.alphabet_size() as u64;
+        let blocks: u64 = self.index_blocks();
+        let sums: &[u64] = (*self.alc()).cells::<u64>(PkdSsrle::SLOT_SUM_INDEX);
+        let mut b: u64 = 0u64;
+        while b < blocks && rank >= *rank_sum + sums[(b * alphabet + sym) as usize] {
+            *rank_sum = *rank_sum + sums[(b * alphabet + sym) as usize];
+            b = b + 1u64;
+        }
+        if b < blocks {
+            let size_cells: &[u64] = (*self.alc()).cells::<u64>(PkdSsrle::SLOT_SIZE_INDEX);
+            let mut i: u64 = 0u64;
+            while i < b {
+                *size_sum = *size_sum + size_cells[i as usize];
+                i = i + 1u64;
+            }
+        }
+        return b;
+    }
+
+    /// The span between the (rank+1)-th and the (rank+2)-th `a` in ONE walk
+    /// (multimap_keys_chunk values_chunk: a key's symbol position and the
+    /// next key's), with the `b` count before each end: a key's run in stream
+    /// `b` is [b0, b1). Not found: found = false. No next `a`: closed =
+    /// false, pos1 = size, b1 = the `b` total.
+    pub fn select_span_eq(self: &Self, rank: u64, a: u64, b: u64) -> SsrleSpan {
+        let bps: u32 = self.bps();
+        let limit: u64 = self.code_units();
+        let mut sp: SsrleSpan = SsrleSpan { found: false, closed: false, pos0: 0u64, b0: 0u64, pos1: 0u64, b1: 0u64 };
+        if bps == 1u32 && a + b == 1u64 {
+            return self.select_span_eq2(rank, a);
+        }
+        unsafe {
+            let mut idx: u64 = 0u64;
+            let mut size_sum: u64 = 0u64;
+            let mut rank_sum: u64 = 0u64;
+            let mut b_sum: u64 = 0u64;
+            if self.has_index() {
+                let blk: u64 = self.idx_seed_select(rank, a, &mut size_sum, &mut rank_sum);
+                if blk == self.index_blocks() {
+                    return sp;
+                }
+                b_sum = self.idx_rank_prefix(blk, b);
+                idx = blk * ssrle_atoms_per_block(bps);
+            }
+            let units: &[u16] = (*self.alc()).cells::<u16>(PkdSsrle::SLOT_SYMBOLS);
+            let mut run: SsrleRun = ssrle_make_null();
+            // `want` = the rank of the `a` sought: `rank`, then `rank + 1`.
+            let mut want: u64 = rank;
+            while ssrle_next_run(bps, units, limit, &mut idx, &mut run) {
+                let ra: u64 = run.full_rank_eq(bps, a);
+                while want < rank_sum + ra {
+                    let local: u64 = run.select_fw_eq(bps, want - rank_sum, a);
+                    let bc: u64 = b_sum + run.rank_eq(bps, local, b);
+                    if !sp.found {
+                        sp.found = true; sp.pos0 = size_sum + local; sp.b0 = bc;
+                        want = rank + 1u64;
+                    } else {
+                        sp.closed = true; sp.pos1 = size_sum + local; sp.b1 = bc;
+                        return sp;
+                    }
+                }
+                rank_sum = rank_sum + ra;
+                b_sum = b_sum + run.full_rank_eq(bps, b);
+                size_sum = size_sum + run.full_run_length();
+            }
+            if sp.found {
+                sp.pos1 = size_sum; sp.b1 = b_sum;
+            }
+            return sp;
+        }
+    }
+
+    // select_span_eq over a 2-symbol alphabet (bps 1), b the other symbol:
+    // the `rank`-th `a` has exactly `rank` a's before it, so b0 = pos0 - rank
+    // and b1 = pos1 - (rank + 1) — the walk counts a's only. A run is
+    // decoded in place (the code word's units read without a bounds walk;
+    // ssrle_decode_run_units' layout: size-1 (2 bits), pattern length (6),
+    // pattern, run length in the rest) and costs one popcount.
+    fn select_span_eq2(self: &Self, rank: u64, a: u64) -> SsrleSpan {
+        let limit: u64 = self.code_units();
+        let mut sp: SsrleSpan = SsrleSpan { found: false, closed: false, pos0: 0u64, b0: 0u64, pos1: 0u64, b1: 0u64 };
+        unsafe {
+            let mut idx: u64 = 0u64;
+            let mut size_sum: u64 = 0u64;
+            let mut rank_sum: u64 = 0u64;
+            if self.has_index() {
+                let blk: u64 = self.idx_seed_select(rank, a, &mut size_sum, &mut rank_sum);
+                if blk == self.index_blocks() {
+                    return sp;
+                }
+                idx = blk * ssrle_atoms_per_block(1u32);
+            }
+            let units: &[u16] = (*self.alc()).cells::<u16>(PkdSsrle::SLOT_SYMBOLS);
+            let up: *const u16 = units.as_ptr();
+            let mut want: u64 = rank;
+            while idx < limit {
+                let u0: u64 = *up.add(idx as usize) as u64;
+                let us: u64 = (u0 & 3u64) + 1u64;
+                let mut cw: u64 = u0;
+                if us > 1u64 {
+                    cw = cw | ((*up.add((idx + 1u64) as usize) as u64) << 16u64);
+                    if us > 2u64 {
+                        cw = cw | ((*up.add((idx + 2u64) as usize) as u64) << 32u64);
+                        if us > 3u64 {
+                            cw = cw | ((*up.add((idx + 3u64) as usize) as u64) << 48u64);
+                        }
+                    }
+                }
+                cw = cw >> 2u64;
+                let plen: u64 = cw & 63u64;
+                cw = cw >> 6u64;
+                let hdr: u64 = 8u64 + plen;
+                let tot: u64 = us * 16u64;
+                let mut rl: u64 = 1u64;
+                if tot > hdr {
+                    rl = (cw >> plen) & ((1u64 << (tot - hdr)) - 1u64);
+                }
+                if plen == 0u64 {
+                    // padding (skips its run length of units) or the null end
+                    if rl == 0u64 { idx = limit; } else { idx = idx + rl; }
+                } else if rl == 0u64 {
+                    idx = limit;
+                } else {
+                    let pat: u64 = cw & ((1u64 << plen) - 1u64);
+                    let pc: u64 = popcount_u64(pat) as u64;
+                    let mut ra: u64 = plen - pc;
+                    if a == 1u64 { ra = pc; }
+                    ra = ra * rl;
+                    while want < rank_sum + ra {
+                        let run: SsrleRun = SsrleRun { pattern: pat, pattern_length: plen as u32, run_length: rl };
+                        let p: u64 = size_sum + run.select_fw_eq(1u32, want - rank_sum, a);
+                        if !sp.found {
+                            sp.found = true; sp.pos0 = p; sp.b0 = p - rank;
+                            want = rank + 1u64;
+                        } else {
+                            sp.closed = true; sp.pos1 = p; sp.b1 = p - want;
+                            return sp;
+                        }
+                    }
+                    rank_sum = rank_sum + ra;
+                    size_sum = size_sum + plen * rl;
+                    idx = idx + us;
+                }
+            }
+            if sp.found {
+                sp.pos1 = size_sum; sp.b1 = size_sum - rank_sum;
+            }
+            return sp;
+        }
+    }
+
     // ── the op-family queries (increment 7; C++ SO :185-:670) ────────────
     //
     // How every op derives from the per-symbol SUM rows (mirroring the C++
@@ -791,7 +937,7 @@ impl PkdSsrle {
 
     // Σ over index blocks [b_lo, b_hi) of SUM columns [c_lo, c_hi) — the
     // flat-array form of the C++ column loops.
-    unsafe fn idx_cols_sum(self: &PkdSsrle, b_lo: u64, b_hi: u64, c_lo: u64, c_hi: u64) -> u64 {
+    unsafe fn idx_cols_sum(self: &Self, b_lo: u64, b_hi: u64, c_lo: u64, c_hi: u64) -> u64 {
         let alphabet: u64 = self.alphabet_size() as u64;
         let sums: &[u64] = (*self.alc()).cells::<u64>(PkdSsrle::SLOT_SUM_INDEX);
         let mut acc: u64 = 0u64;
@@ -809,7 +955,7 @@ impl PkdSsrle {
 
     // The op-composed sum over index blocks [b_lo, b_hi) (the derivation
     // table above).
-    unsafe fn idx_op_sum(self: &PkdSsrle, b_lo: u64, b_hi: u64, sym: u64, op: u32) -> u64 {
+    unsafe fn idx_op_sum(self: &Self, b_lo: u64, b_hi: u64, sym: u64, op: u32) -> u64 {
         let alphabet: u64 = self.alphabet_size() as u64;
         if op == SSRLE_OP_EQ {
             return self.idx_cols_sum(b_lo, b_hi, sym, sym + 1u64);
@@ -835,7 +981,7 @@ impl PkdSsrle {
     /// rank_fn :1194: index fast path + scan fallback. rank_eq above stays
     /// the EQ specialization (as in C++); the op path must answer
     /// identically at op=EQ — gate-checked.
-    pub fn rank_op(self: &PkdSsrle, pos: u64, sym: u64, op: u32) -> u64 {
+    pub fn rank_op(self: &Self, pos: u64, sym: u64, op: u32) -> u64 {
         if pos == 0u64 {
             return 0u64;
         }
@@ -874,20 +1020,20 @@ impl PkdSsrle {
     }
 
     /// Matches in [start, end) (C++ SO rank :198 — the difference form).
-    pub fn rank_op_range(self: &PkdSsrle, start: u64, end: u64, sym: u64, op: u32) -> u64 {
+    pub fn rank_op_range(self: &Self, start: u64, end: u64, sym: u64, op: u32) -> u64 {
         assert(start <= end, "pkd_ssrle: rank range invalid");
         return self.rank_op(end, sym, op) - self.rank_op(start, sym, op);
     }
 
     /// Matches in the whole sequence (C++ SO rank :211).
-    pub fn rank_op_all(self: &PkdSsrle, sym: u64, op: u32) -> u64 {
+    pub fn rank_op_all(self: &Self, sym: u64, op: u32) -> u64 {
         return self.rank_op(self.size(), sym, op);
     }
 
     /// Per-symbol counts over positions [0, pos): a fresh alphabet-sized
     /// vector (C++ SO ranks :322 — the index seeds every column's block
     /// prefix, then the scan adds per-run full/partial counts).
-    pub fn ranks(self: &PkdSsrle, pos: u64) -> Vec<u64> {
+    pub fn ranks(self: &Self, pos: u64) -> Vec<u64> {
         assert(pos <= self.size(), "pkd_ssrle: ranks position out of range");
         let bps: u32 = self.bps();
         let alphabet: u64 = self.alphabet_size() as u64;
@@ -944,7 +1090,7 @@ impl PkdSsrle {
     /// find_fw_ge is the same walk on one column — increment-5 note). Found:
     /// idx = the position, rank = the rank prefix before the hit run; not
     /// found: idx = size, rank = the op total.
-    pub fn select_fw_op(self: &PkdSsrle, rank: u64, sym: u64, op: u32) -> SsrleSelect {
+    pub fn select_fw_op(self: &Self, rank: u64, sym: u64, op: u32) -> SsrleSelect {
         assert(sym < self.alphabet_size() as u64, "pkd_ssrle: select symbol out of alphabet");
         let bps: u32 = self.bps();
         let limit: u64 = self.code_units();
@@ -1008,7 +1154,7 @@ impl PkdSsrle {
     /// consumes the rank of NOT-FOUND results, which never wrap). Port
     /// clamps to 0 — "no whole matching runs skipped past idx". Not-found
     /// results are exact: rank = matches in [idx, size).
-    pub fn select_fw_op_from(self: &PkdSsrle, idx: u64, rank: u64, sym: u64, op: u32) -> SsrleSelect {
+    pub fn select_fw_op_from(self: &Self, idx: u64, rank: u64, sym: u64, op: u32) -> SsrleSelect {
         let rank_base: u64 = self.rank_op(idx, sym, op);
         let res: SsrleSelect = self.select_fw_op(rank + rank_base, sym, op);
         let mut adj: u64 = 0u64;
@@ -1025,7 +1171,7 @@ impl PkdSsrle {
     /// core/types.hpp:289): the (rank+1)-th `sym`, but with a HARD STOP at
     /// the first symbol of smaller value — whichever comes first wins. For
     /// sym == 0 there is nothing smaller: plain select_fw_eq.
-    pub fn select_fw_eq_nlt(self: &PkdSsrle, rank: u64, sym: u64) -> SsrleSelect {
+    pub fn select_fw_eq_nlt(self: &Self, rank: u64, sym: u64) -> SsrleSelect {
         let res_eq: SsrleSelect = self.select_fw_op(rank, sym, SSRLE_OP_EQ);
         if sym > 0u64 {
             let res_lt: SsrleSelect = self.select_fw_op(rank, sym, SSRLE_OP_LT);
@@ -1038,7 +1184,7 @@ impl PkdSsrle {
 
     /// The from-idx EQ_NLT (C++ SO :480 — the shuttle's leaf call comes
     /// through select_fw(idx, rank, sym, op), bt_select_shuttle.hpp:114).
-    pub fn select_fw_eq_nlt_from(self: &PkdSsrle, idx: u64, rank: u64, sym: u64) -> SsrleSelect {
+    pub fn select_fw_eq_nlt_from(self: &Self, idx: u64, rank: u64, sym: u64) -> SsrleSelect {
         let res_eq: SsrleSelect = self.select_fw_op_from(idx, rank, sym, SSRLE_OP_EQ);
         if sym > 0u64 {
             let res_lt: SsrleSelect = self.select_fw_op_from(idx, rank, sym, SSRLE_OP_LT);
@@ -1059,7 +1205,7 @@ impl PkdSsrle {
     /// C++ gt-total overshoots and the mirrored select lands on a wrong
     /// position (or misreports the not-found total). Port uses the op's own
     /// total for every op — gate-checked by the reversed-stream symmetry law.
-    pub fn select_bw_op(self: &PkdSsrle, rank: u64, sym: u64, op: u32) -> SsrleSelect {
+    pub fn select_bw_op(self: &Self, rank: u64, sym: u64, op: u32) -> SsrleSelect {
         let size: u64 = self.size();
         let full_rank: u64 = self.rank_op(size, sym, op);
         if rank < full_rank {
@@ -1073,7 +1219,7 @@ impl PkdSsrle {
 
     /// select_bw over positions ≤ `idx` only (C++ SO :582-:646). Not found:
     /// idx = idx+1, rank = matches in [0, idx].
-    pub fn select_bw_op_from(self: &PkdSsrle, idx: u64, rank: u64, sym: u64, op: u32) -> SsrleSelect {
+    pub fn select_bw_op_from(self: &Self, idx: u64, rank: u64, sym: u64, op: u32) -> SsrleSelect {
         assert(idx < self.size(), "pkd_ssrle: select_bw position out of range");
         let full_rank: u64 = self.rank_op(idx + 1u64, sym, op);
         if rank < full_rank {
@@ -1088,7 +1234,7 @@ impl PkdSsrle {
     /// Consecutive `sym` occurrences starting at `idx` (C++ SO count_fw :653
     /// — rank_neq/select_fw_neq composition): 0 when seq[idx] ≠ sym; idx may
     /// equal size (empty tail → 0).
-    pub fn count_fw(self: &PkdSsrle, idx: u64, sym: u64) -> u64 {
+    pub fn count_fw(self: &Self, idx: u64, sym: u64) -> u64 {
         let nr: u64 = self.rank_op(idx, sym, SSRLE_OP_NEQ);
         let next: SsrleSelect = self.select_fw_op(nr, sym, SSRLE_OP_NEQ);
         return next.idx - idx;
@@ -1103,7 +1249,7 @@ impl PkdSsrle {
     /// the C++ suite cannot see it). Port: rank_neq over [0, idx], then the
     /// distance to the last non-sym — symmetric to count_fw under stream
     /// reversal, gate-checked by that law.
-    pub fn count_bw(self: &PkdSsrle, idx: u64, sym: u64) -> u64 {
+    pub fn count_bw(self: &Self, idx: u64, sym: u64) -> u64 {
         assert(idx < self.size(), "pkd_ssrle: count_bw position out of range");
         let nr: u64 = self.rank_op(idx + 1u64, sym, SSRLE_OP_NEQ);
         if nr == 0u64 {
@@ -1116,7 +1262,7 @@ impl PkdSsrle {
     // ── two-phase mutations (C++ prepare/commit, SO :713-:979) ───────────
 
     // Price a finished post-op run vector into an update state.
-    fn plan_runs(self: &PkdSsrle, runs: Vec<SsrleRun>) -> SsrleUpdate {
+    fn plan_runs(self: &Self, runs: Vec<SsrleRun>) -> SsrleUpdate {
         let code_units: u64 = ssrle_compute_size(self.bps(), &runs, 0u64);
         let block_size: u32 = pkd_ssrle_block_size(self.alphabet_size(), code_units);
         return SsrleUpdate {
@@ -1129,7 +1275,7 @@ impl PkdSsrle {
     /// PLAN inserting `src` at logical position `pos` (C++ prepare_insert
     /// :713: split_buffer + splice + compactify + compute_size; the range
     /// check :741 is an assert here).
-    pub fn plan_insert(self: &PkdSsrle, pos: u64, src: &Vec<SsrleRun>) -> SsrleUpdate {
+    pub fn plan_insert(self: &Self, pos: u64, src: &Vec<SsrleRun>) -> SsrleUpdate {
         assert(pos <= self.size(), "pkd_ssrle: insert position out of range");
         let cur: Vec<SsrleRun> = self.as_runs();
         let spliced: Vec<SsrleRun> = ssrle_seq_insert(self.bps(), &cur, pos, src);
@@ -1138,7 +1284,7 @@ impl PkdSsrle {
 
     /// PLAN removing logical range [start, end) (C++ prepare_remove :818:
     /// remove_block + compactify + compute_size).
-    pub fn plan_remove(self: &PkdSsrle, start: u64, end: u64) -> SsrleUpdate {
+    pub fn plan_remove(self: &Self, start: u64, end: u64) -> SsrleUpdate {
         assert(start <= end && end <= self.size(), "pkd_ssrle: remove range invalid");
         let cur: Vec<SsrleRun> = self.as_runs();
         let cut: Vec<SsrleRun> = ssrle_seq_remove(self.bps(), &cur, start, end);
@@ -1149,7 +1295,7 @@ impl PkdSsrle {
     /// concatenate + compactify. DIRECTION NOTE: C++ merges self INTO other,
     /// the btree merge direction; the pkd-family convention here is
     /// merge_from — self ← self ++ other. Same concatenation either way).
-    pub fn plan_merge(self: &PkdSsrle, other: &PkdSsrle) -> SsrleUpdate {
+    pub fn plan_merge(self: &Self, other: &PkdSsrle) -> SsrleUpdate {
         assert(self.alphabet_size() == other.alphabet_size(),
                "pkd_ssrle: merge alphabet mismatch");
         let mut all: Vec<SsrleRun> = self.as_runs();
@@ -1162,7 +1308,7 @@ impl PkdSsrle {
     /// Can `commit(us)` succeed? True when the priced block size fits the
     /// current block, or the parent chain can grow it (the C++
     /// inc_allocated budget answer, asked of the allocator directly).
-    pub fn update_fits(self: &PkdSsrle, us: &SsrleUpdate) -> bool {
+    pub fn update_fits(self: &Self, us: &SsrleUpdate) -> bool {
         unsafe {
             let a: *mut PkdAlloc = self.alc();
             let bs: u32 = (*a).block_size();
@@ -1183,7 +1329,7 @@ impl PkdSsrle {
     /// / commit_merge_with :962 — rewrite + metadata + reindex, all of which
     /// set_runs is). Infallible by contract: the caller consulted
     /// update_fits; a resize failure here is a caller bug.
-    pub fn commit(self: &mut PkdSsrle, us: &SsrleUpdate) {
+    pub fn commit(self: &mut Self, us: &SsrleUpdate) {
         let r: Result<(), PkdError> = self.set_runs(&us.runs);
         match r {
             Result::Ok(_) => {}
@@ -1196,7 +1342,7 @@ impl PkdSsrle {
     // ── one-call conveniences (plan + fit check + commit) ────────────────
 
     /// Insert `src` at `pos`; Err(OutOfMem) leaves the sequence UNCHANGED.
-    pub fn insert_runs(self: &mut PkdSsrle, pos: u64, src: &Vec<SsrleRun>) -> Result<(), PkdError> {
+    pub fn insert_runs(self: &mut Self, pos: u64, src: &Vec<SsrleRun>) -> Result<(), PkdError> {
         let us: SsrleUpdate = self.plan_insert(pos, src);
         if !self.update_fits(&us) {
             return Result::Err(PkdError::OutOfMem);
@@ -1207,7 +1353,7 @@ impl PkdSsrle {
 
     /// Insert a flat symbol vector at `pos` (greedy-RLE packed, then the
     /// run-insert path).
-    pub fn insert_symbols(self: &mut PkdSsrle, pos: u64, syms: &Vec<u64>) -> Result<(), PkdError> {
+    pub fn insert_symbols(self: &mut Self, pos: u64, syms: &Vec<u64>) -> Result<(), PkdError> {
         if syms.length() == 0 {
             return Result::Ok(());
         }
@@ -1219,7 +1365,7 @@ impl PkdSsrle {
     /// UNCHANGED. (A remove can still GROW the stream: cutting mid-run can
     /// split one run into pieces costing more units — C++ prepare_remove
     /// prices it for the same reason.)
-    pub fn remove(self: &mut PkdSsrle, start: u64, end: u64) -> Result<(), PkdError> {
+    pub fn remove(self: &mut Self, start: u64, end: u64) -> Result<(), PkdError> {
         if start == end {
             return Result::Ok(());   // C++ prepare_remove :844 no-step
         }
@@ -1234,7 +1380,7 @@ impl PkdSsrle {
     /// self ← self ++ other (see the plan_merge direction note);
     /// Err(OutOfMem) leaves both sequences unchanged. `other` is not
     /// modified — clearing/freeing it is the caller's (node's) move.
-    pub fn merge_from(self: &mut PkdSsrle, other: &PkdSsrle) -> Result<(), PkdError> {
+    pub fn merge_from(self: &mut Self, other: &PkdSsrle) -> Result<(), PkdError> {
         let us: SsrleUpdate = self.plan_merge(other);
         if !self.update_fits(&us) {
             return Result::Err(PkdError::OutOfMem);
@@ -1250,7 +1396,7 @@ impl PkdSsrle {
     /// replaced (C++ writes its stream and sets size absolutely). Err leaves
     /// a partial state only between the two writes — same exposure as the
     /// C++ mid-way throw; prepare-style pricing by the caller avoids it.
-    pub fn split_to(self: &mut PkdSsrle, other: &mut PkdSsrle, at: u64) -> Result<(), PkdError> {
+    pub fn split_to(self: &mut Self, other: &mut PkdSsrle, at: u64) -> Result<(), PkdError> {
         assert(self.alphabet_size() == other.alphabet_size(),
                "pkd_ssrle: split alphabet mismatch");
         let size: u64 = self.size();
@@ -1290,14 +1436,14 @@ impl PkdSsrle {
     /// Block bytes this sequence needs AFTER inserting `src` at `pos` — the
     /// leaf sums (estimate − current block_size) across columns against its
     /// free space (the legacy estimate convention; PdtBuf paths price exactly).
-    pub fn estimate_insert(self: &PkdSsrle, pos: u64, src: &Vec<SsrleRun>) -> u32 {
+    pub fn estimate_insert(self: &Self, pos: u64, src: &Vec<SsrleRun>) -> u32 {
         let us: SsrleUpdate = self.plan_insert(pos, src);
         return us.block_size;
     }
 
     /// Block bytes needed after absorbing `other` (the legacy estimate_merge
     /// twin).
-    pub fn estimate_merge(self: &PkdSsrle, other: &PkdSsrle) -> u32 {
+    pub fn estimate_merge(self: &Self, other: &PkdSsrle) -> u32 {
         let us: SsrleUpdate = self.plan_merge(other);
         return us.block_size;
     }

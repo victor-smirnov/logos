@@ -7102,7 +7102,7 @@ fn split_agg_proj(proj: SExpr, ri: usize, prm: &MacroParams, t: &ElTypes, var0: 
 
 // One SIMPLE rel body: scan + optional where + dedup-push projection.
 // The single-source rel body's facts, read off the core clause and its chain.
-struct RelScanView<'d> { src_name: &'d str, row_ty: &'d str, var_name: &'d str, select: WAny, where_pred: WAny }
+struct RelScanView<'d> { src_name: &'d str, row_ty: &'d str, var_name: &'d str, select: WAny<'d>, where_pred: WAny<'d> }
 
 fn rel_body_simple_frag(cl: &CClause, ch: &DNest, ri: usize, b: usize,
                         prm: &MacroParams, out: &mut ExprBlob, h: &Writ) -> bool {
@@ -7667,7 +7667,7 @@ fn rel_body_frag<'d>(ri: usize, b: usize, ovr: &Vec<&str>, ovr_rel: bool,
 }
 
 // One rel body from a clause — the rule's, or a fixpoint variant's own (R7.3).
-fn rel_clause_frag<'d>(ri: usize, b: usize, cl: &CClause<'d>, ovr: &Vec<&str>, ovr_rel: bool,
+fn rel_clause_frag<'d>(ri: usize, b: usize, cl: &CClause<'d>, ovr: &Vec<&'d str>, ovr_rel: bool,
                    prm: &MacroParams<'d>, out: &mut ExprBlob, h: &Writ, hx: &mut Hoist) -> bool {
     let mut ch: DNest = plan_nest(cl);
     jchain_rel_rename(&mut ch, ovr, ovr_rel);

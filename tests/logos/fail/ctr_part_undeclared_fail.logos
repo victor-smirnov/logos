@@ -1,0 +1,10 @@
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.queue;
+
+// ADR 0020 §5 C2: a part names a container declared in the compile.
+container Events { kind queue; entry { id: u64 } part log Nope; }
+
+fn main() -> i32 { return 0i32; }

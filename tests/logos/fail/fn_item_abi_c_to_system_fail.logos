@@ -1,0 +1,7 @@
+// Two foreign ABIs are two fn-pointer types, though one calling convention on x86-64 SysV (rustc E0308).
+package fn_item_abi_c_to_system_fail;
+extern "C" fn f(a: i64) -> i64 { return a; }
+fn main() -> i32 {
+    let p: extern "system" fn(i64) -> i64 = f;
+    return 0;
+}

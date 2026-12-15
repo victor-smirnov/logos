@@ -99,3 +99,11 @@ pub fn downcast_mut<T>(a: &mut dyn Any) -> Option<&mut T> {
     }
     return Option::None;
 }
+
+// Rust's `impl dyn Any { fn is, downcast_ref, downcast_mut }`: the methods, for
+// a caller that names no path (ADR 0064 I6: a generated `I__serve`).
+impl dyn Any {
+    pub fn is<T>(&self) -> bool { return any_is::<T>(self); }
+    pub fn downcast_ref<T>(&self) -> Option<&T> { return downcast_ref::<T>(self); }
+    pub fn downcast_mut<T>(&mut self) -> Option<&mut T> { return downcast_mut::<T>(self); }
+}

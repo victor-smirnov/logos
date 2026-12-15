@@ -1,6 +1,6 @@
 # ADR 0044. `#[inline]` makes a body available to every calling module
 
-Status: DONE (ACCEPTED, User). R0, R1, R2a, R2b, R3 done; the D6 census closed (6fe3e1502). D6 added to scope by User the same day. The semantics are Rust's, under the standing ruling "open questions resolve as Rust" (User). User asked for cross-module inlining of small stdlib functions (relayed by the deem session). This ADR goes before ADR 0043 R1 (User).
+Status: DONE (ACCEPTED, User). D7 (rustc's automatic `cross_crate_inlinable`) added. R0, R1, R2a, R2b, R3 done; the D6 census closed (6fe3e1502). D6 added to scope by User the same day. The semantics are Rust's, under the standing ruling "open questions resolve as Rust" (User). User asked for cross-module inlining of small stdlib functions (relayed by the deem session). This ADR goes before ADR 0043 R1 (User).
 
 ## Problem
 
@@ -79,9 +79,27 @@ Every Logos symbol is `<module>..<pkg>$<item>`, where `<item>` is `<fn>` or `<Ow
 
 `sym::mangle` and `sym::link_name` become one function. Every consumer that parses or prefix-matches a symbol is re-keyed, found by grepping the symbol shape, not a sample: `is_binary_skip`, the sema skeleton skip (`module_id + ".." + name`), `.abi-pub`, `binary_symbols` / `.nm` caches, `abi/logos.abi`, the shard hash, runtime code naming a Logos symbol, and tests that grep symbols. It breaks every stdlib symbol and lands in R2 with the publication change, so the ABI breaks once.
 
+### D7. A small leaf is published without the hint
+
+As rustc's `cross_crate_inlinable` at opt-level ≥ 1. A non-generic function with a body is published as if it were `#[inline]` when:
+- its body has at most 48 AST nodes;
+- it calls nothing: no call, method call, macro, closure or `for`, and holds no items. A call whose every candidate is `#[rustc_intrinsic]` (the `wrapping_add` / `wrapping_sub` / `wrapping_mul` of `logos.lang.arith`, which codegen expands) is not a call, as in rustc. The attribute is refused outside `logos.lang.*` (E0658);
+- it names no `dyn` type: a coercion to `dyn` names a vtable, so the trait's methods and the drop glue;
+- it has no `#[inline]`, `#[inline(always)]`, `#[inline(never)]` or `#[cold]`.
+
+The producer marks its own function with `HintCrossCrate` at its `-O` level (`SemaOptions::opt_level`), so the hint rides the archive's persisted LIR. The bit is not `HintInline`: it keeps the body and emits it available_externally, but adds no `inlinehint`, so the producer's own inlining is unchanged (rustc's `cross_crate_inlinable` does not add one either). Every sema pass of one compile gets the same level: the metaprog discovery pass fills the M5 LIR bundle that the final pass reuses, and the archive's consumer-view pass writes the persisted state. A consumer that re-lowers an archive's AST marks the function the same way. Nothing else changes: the body is emitted available_externally (D2), and the archive's symbol set and ABI spec are unchanged.
+
+Two rules came with it, each one a place where an upstream body used to be lowered where nothing reached it:
+- At `-O0` (generics shared) mono keeps an upstream body only for `#[inline(always)]`; an `#[inline]` or `HintCrossCrate` function is cloned as its signature. Only the AlwaysInliner runs at `-O0`, so the body would never be used.
+- A library build's mono roots are its own functions. An upstream function is cloned only where a root reaches it; before, every upstream function with a body was a root, because a library build fills `binary_symbols` after mono.
+
+Price (`logosc` 0.193.0, callgrind Ir, all at `-O2`):
+- run time, Logos/rustc Ir per rep on a stdlib-heavy bench: `HashMap` entry/get 0.65 → 0.31, `to_string` + `push_str` 1.59 → 1.45, `sort` 1.53 → 1.40, `Vec<Vec<u64>>` build + clone 1.09 → 0.96; `bench/parity` unchanged or better (knuc 0.68 → 0.62). Primitive `Step` (every `for` over a range), `wrapping_*` methods and field accessors stop being calls.
+- compile time of a user program: hello world 3.926G → 3.964G Ir (+1.0%), the bench 8.206G → 8.326G (+1.5%). Building `logos-mem-core`: within noise (perf stat, ±0.5%).
+
 ## Out of scope
 
-- rustc's automatic `cross_crate_inlinable` for small leaf functions. A later row, priced after D2 shows what the explicit form buys.
+- rustc's automatic `cross_crate_inlinable` for small leaf functions. Landed later as D7.
 - ThinLTO over the archives. Only if D1 to D4 leave a measured gap.
 - `#[track_caller]` (panic.logos notes it is not wired).
 

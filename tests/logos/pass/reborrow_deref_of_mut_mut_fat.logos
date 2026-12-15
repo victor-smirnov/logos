@@ -1,0 +1,29 @@
+// `*m` at `m: &mut &mut X` passed where a `&mut [T]` / `&mut dyn Tr` is expected, or unsized from
+// `&mut [T; N]`, is an implicit reborrow (Rust coercion site), not a move out of `*m`: only the thin
+// `&mut T` was reborrowed. Twice in a row, then `m` used again.
+// rustc 1.98.1 --edition 2021: prints `3 7 2 9`.
+package reborrow_deref_of_mut_mut_fat;
+use logos.std.fmt;
+pub trait Tr { fn bump(&mut self); }
+impl Tr for i64 { fn bump(&mut self) { *self += 1; } }
+fn set(m: &mut [i64]) { m[0] += 1; }
+fn twice(m: &mut &mut [i64]) { set(*m); set(*m); }
+fn bumpd(d: &mut dyn Tr) { d.bump(); }
+fn main() -> i32 {
+    let mut a = [1i64, 2];
+    let mut s: &mut [i64] = &mut a;
+    twice(&mut s);
+    let mut x = 5i64;
+    let mut d: &mut dyn Tr = &mut x;
+    let md = &mut d;
+    bumpd(*md);
+    bumpd(*md);
+    let mut b = [1i64, 2];
+    let mut sa: &mut [i64; 2] = &mut b;
+    let ma = &mut sa;
+    set(*ma);
+    let t: &mut [i64] = *ma;
+    t[1] += 7;
+    println!("{} {} {} {}", a[0], x, b[0], b[1]);
+    return 0;
+}

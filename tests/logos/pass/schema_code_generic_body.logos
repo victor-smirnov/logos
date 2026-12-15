@@ -1,0 +1,61 @@
+// ADR 0065 W5/W6: a schema instance named in a generic body (`Get<C>`, `Lit<T>`)
+// has its code only at each instantiation, as `type_code_of::<T>()` does; mono
+// folds it. Before: sema folded the spelled name `Get<C>`, so `make` in the body
+// stamped one code for every instantiation and `view_checked` / an enum match
+// refused the instance's own documents. Oracle: the code a concrete `make` writes
+// (folded by sema from the concrete name) equals the generic body's, for two
+// instantiations, and each body accepts the other's documents.
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.mem.string;
+use logos.std.io;
+
+trait Ctr { type Key; }
+struct ById { }
+struct ByName { }
+impl Ctr for ById { type Key = i64; }
+impl Ctr for ByName { type Key = &'static str; }
+
+schema Get<C: Ctr> : code(0x0009000000000000) where C::Key: WritField { key: C::Key = 0 }
+schema Lit<T: WritField> : code(0x000A000000000001) { v: T = 0 }
+schema Bin<T: WritField> : code(0x000A000000000002) { lhs: T = 0, rhs: T = 1 }
+schema enum Expr<T: WritField> : category(0x000A000000000000) { L(Lit<T>), B(Bin<T>) }
+
+// make, view_checked and the typed literal in a body generic over C.
+fn made<C: Ctr>(h: &Writ) -> u64 where C::Key: WritField { return h.make::<Get<C>>().m.schema_type_code(); }
+fn lit<C: Ctr>(k: C::Key) -> u64 where C::Key: WritField { let g = @Get<C>{ key: k }; return g.m.schema_type_code(); }
+fn accepts<C: Ctr>(a: WAny) -> bool where C::Key: WritField { return a.view_checked::<Get<C>>().is_some(); }
+// a schema enum match in a body generic over T.
+fn which<T: WritField>(e: &Expr<T>) -> i64 {
+    match e {
+        Expr::L(l) => { return 1i64; }
+        Expr::B(b) => { return 2i64; }
+    }
+}
+
+fn yes(b: bool) { if b { println("yes"); } else { println("no"); } }
+
+fn main() -> i32 {
+    let h: Writ = writ_new(512i64);
+    let a = h.make::<Get<ById>>();
+    a.key = 1i64;
+    let n = h.make::<Get<ByName>>();
+    n.key = "k";
+    yes(made::<ById>(&h) == a.m.schema_type_code());
+    yes(made::<ByName>(&h) == n.m.schema_type_code());
+    yes(lit::<ById>(2i64) == a.m.schema_type_code());
+    yes(lit::<ByName>("x") == n.m.schema_type_code());
+    yes(accepts::<ById>(WAny::from(a.m)));
+    yes(accepts::<ByName>(WAny::from(n.m)));
+    yes(accepts::<ById>(WAny::from(n.m)));          // another instance's document: refused
+    let l: Lit<i64> = h.make::<Lit<i64>>();
+    let el: Expr<i64> = unsafe { WAny::ref_to(l.m as *const WMap<Wu6, WAny> as *const u8) }.view::<Expr<i64>>();
+    let b: Bin<&str> = h.make::<Bin<&str>>();
+    let eb: Expr<&str> = unsafe { WAny::ref_to(b.m as *const WMap<Wu6, WAny> as *const u8) }.view::<Expr<&str>>();
+    let mut o: String = String::new();
+    o.push_i64(which(&el)); o.push_str(" "); o.push_i64(which(&eb));
+    println(o.as_str());
+    return 0i32;
+}

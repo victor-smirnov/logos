@@ -48,14 +48,14 @@ const BV_CHILD: u32 = 1u32;
 fn bv_leaf_new<P: StoreProfile>(snap: &P::Store, snp: u64, leaf_bytes: u32) -> *mut u8 {
     let node: *mut u8 = block_alloc(snap, leaf_bytes, 1u32, snp);
     // One unordered FSE64 value column.
-    node_view_at(node).fmt_slot(0u32, false, false);
+    (unsafe { node_view_at(node) }).fmt_slot(0u32, false, false);
     return node;
 }
 
 fn bv_branch_new<P: StoreProfile>(snap: &P::Store, snp: u64, branch_bytes: u32) -> *mut u8 {
     let node: *mut u8 = block_alloc(snap, branch_bytes, 2u32, snp);
     P::set_child_slot(node, BV_CHILD);
-    let mut a: NodeView = node_view_at(node);
+    let mut a: NodeView = unsafe { node_view_at(node) };
     a.fmt_slot(BV_CNT, false, false);
     a.fmt_slot(BV_CHILD, false, false);
     return node;
@@ -71,10 +71,10 @@ fn bv_own<S: BlockStore>(snap: &S, node: *mut u8, level: u32, snp: u64) -> *mut 
 
 // Own child row `ci` of the OWNED branch `a`, repointing the row at the clone.
 fn bv_own_child<P: StoreProfile>(snap: &P::Store, a: &mut NodeView, ci: u64, child_level: u32, snp: u64) -> *mut u8 {
-    let c: *mut u8 = snap.resolve_at(bv_child(a).get(0u32, ci)).ptr();
+    let c: *mut u8 = unsafe { snap.resolve_at(bv_child(a).get(0u32, ci)) }.ptr();
     let o: *mut u8 = bv_own(snap, c, child_level, snp);
     if o != c {
-        a.col_mut(BV_CHILD).set(0u32, ci, block_cell(snap, o));
+        a.col_mut(BV_CHILD).set(0u32, ci, unsafe { block_cell(snap, o) });
     }
     return o;
 }
@@ -83,47 +83,56 @@ fn bv_own_child<P: StoreProfile>(snap: &P::Store, a: &mut NodeView, ci: u64, chi
 
 /// A positional single-stream tree: (root, level) + the node sizing splits
 /// reproduce. level 0 = root is a leaf.
-pub struct Btvec<P: NodeProfile> {
-    pub root: *mut u8,
-    pub level: u32,
-    pub leaf_bytes: u32,
-    pub branch_bytes: u32,
+pub struct Btvec<'s, P: NodeProfile> {
+    pub(crate) root: *mut u8,
+    pub(crate) level: u32,
+    pub(crate) leaf_bytes: u32,
+    pub(crate) branch_bytes: u32,
     /// Mentions the parameters no other field reaches (E0392; their variance).
-    pub _t: PhantomData<P>,
+    pub(crate) _t: PhantomData<P>,
+    /// The snapshot whose blocks `root` lies in (ADR 0066 R6 / D5).
+    pub(crate) _s: PhantomData<&'s u8>,
+}
+impl<'s, P: NodeProfile> Btvec<'s, P> {
+    /// Reads `root` (the field is not writable outside its module).
+    pub fn root(&self) -> *mut u8 { return self.root; }
+    /// Reads `level` (the field is not writable outside its module).
+    pub fn level(&self) -> u32 { return self.level; }
 }
 
+
 /// The vector handle over an existing root (a container's directory entry).
-pub fn btvec_at<P: NodeProfile>(root: *mut u8, level: u32, leaf_bytes: u32,
-                                 branch_bytes: u32) -> Btvec<P> {
+pub unsafe fn btvec_at<'s, P: NodeProfile>(root: *mut u8, level: u32, leaf_bytes: u32,
+                                 branch_bytes: u32) -> Btvec<'s, P> {
     return Btvec::<P> { root: root, level: level, leaf_bytes: leaf_bytes,
-                        branch_bytes: branch_bytes, _t: PhantomData {} };
+                        branch_bytes: branch_bytes, _t: PhantomData {}, _s: PhantomData };
 }
 
 /// Creates an empty vector (a single empty leaf).
-pub fn btvec_create<P: StoreProfile>(snap: &P::Store, leaf_bytes: u32, branch_bytes: u32) -> Btvec<P> {
+pub fn btvec_create<'s, P: StoreProfile>(snap: &'s P::Store, leaf_bytes: u32, branch_bytes: u32) -> Btvec<'s, P> {
     return Btvec::<P> {
         root: bv_leaf_new::<P>(snap, snap.snapshot_id(), leaf_bytes),
         level: 0u32,
         leaf_bytes: leaf_bytes,
         branch_bytes: branch_bytes,
-        _t: PhantomData {},
+        _t: PhantomData {}, _s: PhantomData
     };
 }
 
 /// Releases the tree (rc-aware recursive release via the declared child slot).
 pub fn btvec_drop<P: StoreProfile>(snap: &P::Store, t: &Btvec<P>) {
-    block_retire(snap, t.root, t.level);
+    unsafe { block_retire(snap, t.root, t.level) };
 }
 
 // ── reads ───────────────────────────────────────────────────────────────────
 
-fn bv_cnt(nv: &NodeView) -> ColRef { return nv.col(BV_CNT); }
-fn bv_child(nv: &NodeView) -> ColRef { return nv.col(BV_CHILD); }
-fn bv_vals(nv: &NodeView) -> ColRef { return nv.col(0u32); }
+fn bv_cnt<'b>(nv: &'b NodeView) -> ColRef<'b> { return nv.col(BV_CNT); }
+fn bv_child<'b>(nv: &'b NodeView) -> ColRef<'b> { return nv.col(BV_CHILD); }
+fn bv_vals<'b>(nv: &'b NodeView) -> ColRef<'b> { return nv.col(0u32); }
 
 /// Total entry count.
 pub fn btvec_size<P: NodeProfile>(t: &Btvec<P>) -> u64 {
-    let mut a: NodeView = node_view_at(t.root);
+    let mut a: NodeView = unsafe { node_view_at(t.root) };
     if t.level == 0u32 {
         return bv_vals(&a).size();
     }
@@ -146,20 +155,39 @@ pub fn btvec_size<P: NodeProfile>(t: &Btvec<P>) -> u64 {
 /// that does not know its ordinal cannot find the next entry once its leaf is
 /// exhausted, and a consumer forced to supply the destination re-descends per
 /// row.
-pub struct BtvecCur {
-    pub found: bool,
-    pub leaf: *mut u8,
-    pub idx: u32,
-    pub pos: u64,
+/// `'s` borrows the snapshot whose blocks `leaf` lies in (ADR 0066 R3 / D2): a
+/// cursor sought in a snapshot does not outlive it.
+pub struct BtvecCur<'s> {
+    pub(crate) found: bool,
+    pub(crate) leaf: *mut u8,
+    pub(crate) idx: u32,
+    pub(crate) pos: u64,
+    pub(crate) _s: PhantomData<&'s u8>,
+}
+impl<'s> BtvecCur<'s> {
+    /// A cursor at row `idx` of `leaf` (ordinal `pos`); `leaf` must be a live leaf of the tree it is walked in.
+    /// SAFETY: as above, and `leaf` stays live for `'s`.
+    pub unsafe fn from_raw(found: bool, leaf: *mut u8, idx: u32, pos: u64) -> BtvecCur<'s> {
+        return BtvecCur { found: found, leaf: leaf, idx: idx, pos: pos, _s: PhantomData };
+    }
+    /// Reads `idx` (the field is not writable outside its module).
+    pub fn idx(&self) -> u32 { return self.idx; }
+    /// Reads `pos` (the field is not writable outside its module).
+    pub fn pos(&self) -> u64 { return self.pos; }
+    /// Reads `leaf` (the field is not writable outside its module).
+    pub fn leaf(&self) -> *mut u8 { return self.leaf; }
+    /// Reads `found` (the field is not writable outside its module).
+    pub fn found(&self) -> bool { return self.found; }
 }
 
+
 /// Cursor at the `pos`-th entry (0-based) — the count descent.
-pub fn btvec_seek<P: StoreProfile>(snap: &P::Store, t: &Btvec<P>, pos: u64) -> BtvecCur {
+pub fn btvec_seek<'s, P: StoreProfile>(snap: &'s P::Store, t: &Btvec<P>, pos: u64) -> BtvecCur<'s> {
     let mut node: *mut u8 = t.root;
     let mut lvl: u32 = t.level;
     let mut rem: u64 = pos;
     while lvl > 0u32 {
-        let mut a: NodeView = node_view_at(node);
+        let mut a: NodeView = unsafe { node_view_at(node) };
         let b: ColRef = bv_cnt(&a);
         let n: u64 = b.size();
         let mut i: u64 = 0u64;
@@ -178,14 +206,14 @@ pub fn btvec_seek<P: StoreProfile>(snap: &P::Store, t: &Btvec<P>, pos: u64) -> B
             i = n - 1u64;
             rem = b.get(0u32, i);
         }
-        node = snap.resolve_at(bv_child(&a).get(0u32, i)).ptr();
+        node = unsafe { snap.resolve_at(bv_child(&a).get(0u32, i)) }.ptr();
         lvl = lvl - 1u32;
     }
-    let cnt: u64 = bv_vals(&node_view_at(node)).size();
+    let cnt: u64 = bv_vals(&unsafe { node_view_at(node) }).size();
     if rem >= cnt {
-        return BtvecCur { found: false, leaf: node, idx: cnt as u32, pos: pos };
+        return BtvecCur { found: false, leaf: node, idx: cnt as u32, pos: pos, _s: PhantomData };
     }
-    return BtvecCur { found: true, leaf: node, idx: rem as u32, pos: pos };
+    return BtvecCur { found: true, leaf: node, idx: rem as u32, pos: pos, _s: PhantomData };
 }
 
 // ── cursor navigation ────────────────────────────────────────────────────────
@@ -195,11 +223,11 @@ pub fn btvec_seek<P: StoreProfile>(snap: &P::Store, t: &Btvec<P>, pos: u64) -> B
 
 /// Step to the NEXT entry — an index bump inside the leaf, one descent at a
 /// leaf boundary. Stepping off the end stays off the end and costs nothing.
-pub fn btvec_cur_next<P: StoreProfile>(snap: &P::Store, t: &Btvec<P>, cur: BtvecCur) -> BtvecCur {
+pub fn btvec_cur_next<'s, P: StoreProfile>(snap: &'s P::Store, t: &Btvec<P>, cur: BtvecCur<'s>) -> BtvecCur<'s> {
     if !cur.found { return cur; }
-    let cnt: u64 = bv_vals(&node_view_at(cur.leaf)).size();
+    let cnt: u64 = bv_vals(&unsafe { node_view_at(cur.leaf) }).size();
     if (cur.idx as u64) + 1u64 < cnt {
-        return BtvecCur { found: true, leaf: cur.leaf, idx: cur.idx + 1u32, pos: cur.pos + 1u64 };
+        return BtvecCur { found: true, leaf: cur.leaf, idx: cur.idx + 1u32, pos: cur.pos + 1u64, _s: PhantomData };
     }
     return btvec_seek::<P>(snap, t, cur.pos + 1u64);
 }
@@ -207,25 +235,25 @@ pub fn btvec_cur_next<P: StoreProfile>(snap: &P::Store, t: &Btvec<P>, cur: Btvec
 /// Step to the PREVIOUS entry. From a past-the-end cursor this lands on the
 /// last entry; before the start there is none, and the cursor comes back
 /// invalid rather than clamping to zero.
-pub fn btvec_cur_prev<P: StoreProfile>(snap: &P::Store, t: &Btvec<P>, cur: BtvecCur) -> BtvecCur {
+pub fn btvec_cur_prev<'s, P: StoreProfile>(snap: &'s P::Store, t: &Btvec<P>, cur: BtvecCur<'s>) -> BtvecCur<'s> {
     if cur.pos == 0u64 {
-        return BtvecCur { found: false, leaf: cur.leaf, idx: 0u32, pos: 0u64 };
+        return BtvecCur { found: false, leaf: cur.leaf, idx: 0u32, pos: 0u64, _s: PhantomData };
     }
     if cur.idx > 0u32 {
-        return BtvecCur { found: true, leaf: cur.leaf, idx: cur.idx - 1u32, pos: cur.pos - 1u64 };
+        return BtvecCur { found: true, leaf: cur.leaf, idx: cur.idx - 1u32, pos: cur.pos - 1u64, _s: PhantomData };
     }
     return btvec_seek::<P>(snap, t, cur.pos - 1u64);
 }
 
 /// Jump `n` entries forward: a bump while the destination stays in this leaf,
 /// otherwise ONE descent to it rather than `n` steps.
-pub fn btvec_cur_skip<P: StoreProfile>(snap: &P::Store, t: &Btvec<P>, cur: BtvecCur, n: u64) -> BtvecCur {
+pub fn btvec_cur_skip<'s, P: StoreProfile>(snap: &'s P::Store, t: &Btvec<P>, cur: BtvecCur<'s>, n: u64) -> BtvecCur<'s> {
     if n == 0u64 { return cur; }
     if cur.found {
-        let cnt: u64 = bv_vals(&node_view_at(cur.leaf)).size();
+        let cnt: u64 = bv_vals(&unsafe { node_view_at(cur.leaf) }).size();
         if (cur.idx as u64) + n < cnt {
             return BtvecCur { found: true, leaf: cur.leaf,
-                              idx: cur.idx + (n as u32), pos: cur.pos + n };
+                              idx: cur.idx + (n as u32), pos: cur.pos + n, _s: PhantomData };
         }
     }
     return btvec_seek::<P>(snap, t, cur.pos + n);
@@ -259,7 +287,7 @@ pub fn btvec_set<P: StoreProfile>(snap: &P::Store, t: &mut Btvec<P>, pos: u64, v
     let mut lvl: u32 = t.level;
     let mut rem: u64 = pos;
     while lvl > 0u32 {
-        let mut a: NodeView = node_view_at(node);
+        let mut a: NodeView = unsafe { node_view_at(node) };
         let mut ci: u64 = 0u64;
         {
             let b: ColRef = bv_cnt(&a);
@@ -295,7 +323,7 @@ struct BvIns {
 fn bv_ins_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, pos: u64, v: u64, snp: u64,
                               leaf_bytes: u32, branch_bytes: u32) -> BvIns {
     if level == 0u32 {
-        let mut a: NodeView = node_view_at(node);
+        let mut a: NodeView = unsafe { node_view_at(node) };
         if a.fits_row(1u32) {
             a.put_cell(0u32, pos as u32, v);
             return BvIns { lcnt: bv_vals(&a).size(), split: false, rcnt: 0u64, rptr: node };
@@ -307,7 +335,7 @@ fn bv_ins_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, pos: 
         // its metadata splits into halves priced against ITS budget, and a
         // family-sized sibling could not take them.
         let rn: *mut u8 = bv_leaf_new::<P>(snap, snp, P::block_size(node));
-        let mut rv: NodeView = node_view_at(rn);
+        let mut rv: NodeView = unsafe { node_view_at(rn) };
         let at: u64 = bv_vals(&a).size() / 2u64;
         a.split_col_to(&mut rv, 0u32, at as u32);
         if pos <= at {
@@ -318,11 +346,11 @@ fn bv_ins_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, pos: 
         return BvIns {
             lcnt: bv_vals(&a).size(),
             split: true,
-            rcnt: bv_vals(&node_view_at(rn)).size(),
+            rcnt: bv_vals(&unsafe { node_view_at(rn) }).size(),
             rptr: rn,
         };
     }
-    let mut a: NodeView = node_view_at(node);
+    let mut a: NodeView = unsafe { node_view_at(node) };
     let cb: ColRef = bv_cnt(&a);
     let n: u64 = cb.size();
     let mut ci: u64 = 0u64;
@@ -339,21 +367,21 @@ fn bv_ins_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, pos: 
     }
     if a.fits_row(2u32) {
         a.put_cell(BV_CNT, (ci + 1u64) as u32, r.rcnt);
-        a.put_cell(BV_CHILD, (ci + 1u64) as u32, block_cell(snap, r.rptr));
+        a.put_cell(BV_CHILD, (ci + 1u64) as u32, unsafe { block_cell(snap, r.rptr) });
         return BvIns { lcnt: btvec_node_total::<P>(node), split: false, rcnt: 0u64, rptr: node };
     }
     // Branch split at the middle; graft the new right row into its owner.
     let rb: *mut u8 = bv_branch_new::<P>(snap, snp, branch_bytes);
     let at: u64 = n / 2u64;
-    let mut ra: NodeView = node_view_at(rb);
+    let mut ra: NodeView = unsafe { node_view_at(rb) };
     a.split_col_to(&mut ra, BV_CNT, at as u32);
     a.split_col_to(&mut ra, BV_CHILD, at as u32);
     if ci + 1u64 <= at {
         a.put_cell(BV_CNT, (ci + 1u64) as u32, r.rcnt);
-        a.put_cell(BV_CHILD, (ci + 1u64) as u32, block_cell(snap, r.rptr));
+        a.put_cell(BV_CHILD, (ci + 1u64) as u32, unsafe { block_cell(snap, r.rptr) });
     } else {
         ra.put_cell(BV_CNT, ((ci + 1u64) - at) as u32, r.rcnt);
-        ra.put_cell(BV_CHILD, ((ci + 1u64) - at) as u32, block_cell(snap, r.rptr));
+        ra.put_cell(BV_CHILD, ((ci + 1u64) - at) as u32, unsafe { block_cell(snap, r.rptr) });
     }
     return BvIns {
         lcnt: btvec_node_total::<P>(node),
@@ -368,7 +396,7 @@ fn btvec_node_total<P: NodeProfile>(node: *mut u8) -> u64 {
     // E0716: `&node_view_at(node)` is a temporary that drops at the end of
     // this statement, and `ColRef` is `#[borrow_carrying]` — it says it
     // BORROWS its NodeView. Bind the view so the borrow is honest.
-    let nv: NodeView = node_view_at(node);
+    let nv: NodeView = unsafe { node_view_at(node) };
     let b: ColRef = bv_cnt(&nv);
     let n: u64 = b.size();
     let mut s: u64 = 0u64;
@@ -613,12 +641,12 @@ fn bv_merged_len(m: &BvMerged) -> u64 {
 
 fn bv_merged_get<P: NodeProfile>(m: &BvMerged, i: u64) -> u64 {
     if i < m.split {
-        return node_view_at(m.leaf).col(0u32).get(0u32, i);
+        return unsafe { node_view_at(m.leaf) }.col(0u32).get(0u32, i);
     }
     if i < m.split + m.bcount {
         return unsafe { pdtbuf_adopt(m.buf).get(0u32, i - m.split) };
     }
-    return node_view_at(m.leaf).col(0u32).get(0u32, i - m.bcount);
+    return unsafe { node_view_at(m.leaf) }.col(0u32).get(0u32, i - m.bcount);
 }
 
 // Pack the merged sequence into fresh leaves at the 90% fill target; the
@@ -719,7 +747,7 @@ fn bv_pack_branches<P: StoreProfile>(snap: &P::Store, rows: &Vec<BvRow>, snp: u6
 fn bv_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, pos: u64, buf: &BtvecBuf,
                                  snp: u64, leaf_bytes: u32, branch_bytes: u32) -> Vec<BvRow> {
     if level == 0u32 {
-        let mut a: NodeView = node_view_at(node);
+        let mut a: NodeView = unsafe { node_view_at(node) };
         let m: u64 = buf.len();
         // Fast path: the whole batch fits this leaf — ONE bulk two-phase
         // insert in place, no structural change.
@@ -747,10 +775,10 @@ fn bv_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, po
         };
         let mut rows: Vec<BvRow> = Vec::<BvRow>::new();
         bv_pack_leaves::<P>(snap, &merged, snp, leaf_bytes, &mut rows);
-        block_free(snap, node);
+        unsafe { block_free(snap, node) };
         return rows;
     }
-    let mut a: NodeView = node_view_at(node);
+    let mut a: NodeView = unsafe { node_view_at(node) };
     // READ PHASE: locate the child row. The view is scoped so the borrow
     // ends here — everything below can move the region.
     let mut ci: u64 = 0u64;
@@ -769,7 +797,7 @@ fn bv_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, po
     if sub.length() == 1 {
         // No structural growth below: refresh the child row in place.
         a.col_mut(BV_CNT).set(0u32, ci, sub.borrow(0).cnt);
-        a.col_mut(BV_CHILD).set(0u32, ci, block_cell(snap, sub.borrow(0).ptr));
+        a.col_mut(BV_CHILD).set(0u32, ci, unsafe { block_cell(snap, sub.borrow(0).ptr) });
         let mut one: Vec<BvRow> = Vec::<BvRow>::new();
         one.push(BvRow { cnt: btvec_node_total::<P>(node), ptr: node });
         return one;
@@ -805,7 +833,7 @@ fn bv_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, po
         let mut q: usize = 1;
         while q < sub.length() {
             cells_c.push(sub.borrow(q).cnt);
-            cells_p.push(block_cell(snap, sub.borrow(q).ptr));
+            cells_p.push(unsafe { block_cell(snap, sub.borrow(q).ptr) });
             q = q + 1;
         }
         assert(a.col_mut(BV_CNT).insert_cells(ci + 1u64, &cells_c),
@@ -813,7 +841,7 @@ fn bv_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, po
         assert(a.col_mut(BV_CHILD).insert_cells(ci + 1u64, &cells_p),
                "btvec splice: priced child insert failed at commit");
         a.col_mut(BV_CNT).set(0u32, ci, sub.borrow(0).cnt);
-        a.col_mut(BV_CHILD).set(0u32, ci, block_cell(snap, sub.borrow(0).ptr));
+        a.col_mut(BV_CHILD).set(0u32, ci, unsafe { block_cell(snap, sub.borrow(0).ptr) });
         let mut one: Vec<BvRow> = Vec::<BvRow>::new();
         one.push(BvRow { cnt: btvec_node_total::<P>(node), ptr: node });
         return one;
@@ -834,14 +862,14 @@ fn bv_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, po
                 }
             } else {
                 rows.push(BvRow { cnt: cb.get(0u32, i),
-                                  ptr: snap.resolve_at(bv_child(&a).get(0u32, i)).ptr() });
+                                  ptr: unsafe { snap.resolve_at(bv_child(&a).get(0u32, i)) }.ptr() });
             }
             i = i + 1u64;
         }
     }
     let mut out: Vec<BvRow> = Vec::<BvRow>::new();
     bv_pack_branches::<P>(snap, &rows, snp, branch_bytes, &mut out);
-    block_free(snap, node);
+    unsafe { block_free(snap, node) };
     return out;
 }
 
@@ -891,8 +919,8 @@ fn bv_branch_remove_row(nv: &mut NodeView, i: u64) {
 fn bv_mergeable<P: NodeProfile>(l: *mut u8, r: *mut u8, slots: u32) -> bool {
     let d: PdtDescr = bv_buf_descr();
     let zero: Vec<u64> = pdt_payload_zero(&d);
-    let n: u64 = node_view_at(l).col(0u32).size()
-               + node_view_at(r).col(0u32).size();
+    let n: u64 = unsafe { node_view_at(l) }.col(0u32).size()
+               + unsafe { node_view_at(r) }.col(0u32).size();
     let w: u32 = pdtbuf_compute_block_size(&d, n, &zero);
     let mut ws: Vec<u32> = Vec::<u32>::new();
     let mut s: u32 = 0u32;
@@ -906,8 +934,8 @@ fn bv_mergeable<P: NodeProfile>(l: *mut u8, r: *mut u8, slots: u32) -> bool {
 // append every cell of `src` column `s` to `dst` (front or back)
 fn bv_absorb_col<P: StoreProfile>(snap: &P::Store, dst: *mut u8, src: *mut u8, s: u32,
                                  at_front: bool, bump_rc: bool) {
-    let mut da: NodeView = node_view_at(dst);
-    let sa: NodeView = node_view_at(src);
+    let mut da: NodeView = unsafe { node_view_at(dst) };
+    let sa: NodeView = unsafe { node_view_at(src) };
     let sn: u64 = sa.col(s).size();
     if sn == 0u64 {
         return;
@@ -921,7 +949,7 @@ fn bv_absorb_col<P: StoreProfile>(snap: &P::Store, dst: *mut u8, src: *mut u8, s
         while i < sn {
             let v: u64 = sb.get(0u32, i);
             if bump_rc {
-                snap.share(snap.id_at(v));  // copied child refs are NEW references
+                snap.share(unsafe { snap.id_at(v) });  // copied child refs are NEW references
             }
             cells.push(v);
             i = i + 1u64;
@@ -938,14 +966,14 @@ fn bv_try_merge<P: StoreProfile>(snap: &P::Store, a: &mut NodeView, ci: u64, chi
     let n: u64 = bv_cnt(a).size();
     let slots: u32 = if child_level == 0u32 { 1u32 } else { 2u32 };
     if ci + 1u64 < n {
-        let sib: *mut u8 = snap.resolve_at(bv_child(a).get(0u32, ci + 1u64)).ptr();
+        let sib: *mut u8 = unsafe { snap.resolve_at(bv_child(a).get(0u32, ci + 1u64)) }.ptr();
         if bv_mergeable::<P>(child, sib, slots) {
             bv_absorb_col::<P>(snap, child, sib, 0u32, false, false);
             if child_level > 0u32 {
                 bv_absorb_col::<P>(snap, child, sib, BV_CHILD, false, true);
             }
             let rcnt: u64 = bv_cnt(a).get(0u32, ci + 1u64);
-            block_retire(snap, sib, child_level);
+            unsafe { block_retire(snap, sib, child_level) };
             bv_branch_remove_row(a, ci + 1u64);
             let oc: u64 = bv_cnt(a).get(0u32, ci);
             a.col_mut(BV_CNT).set(0u32, ci, oc + rcnt);
@@ -953,14 +981,14 @@ fn bv_try_merge<P: StoreProfile>(snap: &P::Store, a: &mut NodeView, ci: u64, chi
         }
     }
     if ci >= 1u64 {
-        let sib: *mut u8 = snap.resolve_at(bv_child(a).get(0u32, ci - 1u64)).ptr();
+        let sib: *mut u8 = unsafe { snap.resolve_at(bv_child(a).get(0u32, ci - 1u64)) }.ptr();
         if bv_mergeable::<P>(child, sib, slots) {
             bv_absorb_col::<P>(snap, child, sib, 0u32, true, false);
             if child_level > 0u32 {
                 bv_absorb_col::<P>(snap, child, sib, BV_CHILD, true, true);
             }
             let lcnt: u64 = bv_cnt(a).get(0u32, ci - 1u64);
-            block_retire(snap, sib, child_level);
+            unsafe { block_retire(snap, sib, child_level) };
             bv_branch_remove_row(a, ci - 1u64);
             let at: u64 = ci - 1u64;
             let oc: u64 = bv_cnt(a).get(0u32, at);
@@ -973,17 +1001,17 @@ fn bv_try_merge<P: StoreProfile>(snap: &P::Store, a: &mut NodeView, ci: u64, chi
 // u64::MAX when the node vanished (freed — the parent drops the row)
 fn bv_remove_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, pos: u64) -> u64 {
     if level == 0u32 {
-        let mut a: NodeView = node_view_at(node);
+        let mut a: NodeView = unsafe { node_view_at(node) };
         assert(a.col_mut(0u32).remove_rows(pos, pos + 1u64, PDT_CAP_EXACT),
                "btvec: cell remove failed to prepare");
         let cnt: u64 = bv_vals(&a).size();
         if cnt == 0u64 {
-            block_free(snap, node);
+            unsafe { block_free(snap, node) };
             return 0xFFFFFFFFFFFFFFFFu64;
         }
         return cnt;
     }
-    let mut a: NodeView = node_view_at(node);
+    let mut a: NodeView = unsafe { node_view_at(node) };
     let cb: ColRef = bv_cnt(&a);
     let n: u64 = cb.size();
     let mut ci: u64 = 0u64;
@@ -1002,7 +1030,7 @@ fn bv_remove_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, po
     }
     let nn: u64 = bv_cnt(&a).size();
     if nn == 0u64 {
-        block_free(snap, node);
+        unsafe { block_free(snap, node) };
         return 0xFFFFFFFFFFFFFFFFu64;
     }
     return btvec_node_total::<P>(node);
@@ -1018,10 +1046,10 @@ pub fn btvec_remove_at<P: StoreProfile>(snap: &P::Store, t: &mut Btvec<P>, pos: 
     t.root = bv_own(snap, t.root, t.level, snap.snapshot_id());
     // the last element: the client document is copied out before the walk
     // frees the root, and the fresh leaf takes it back
-    let keep: Vec<u8> = if sz == 1u64 { user_meta_take(t.root) } else { Vec::new() };
+    let keep: Vec<u8> = if sz == 1u64 { unsafe { user_meta_take(t.root) } } else { Vec::new() };
     let r: u64 = bv_remove_rec::<P>(snap, t.root, t.level, pos);
     if r == 0xFFFFFFFFFFFFFFFFu64 {
-        t.root = user_meta_restore(snap, bv_leaf_new::<P>(snap, snap.snapshot_id(), t.leaf_bytes), &keep);
+        t.root = unsafe { user_meta_restore(snap, bv_leaf_new::<P>(snap, snap.snapshot_id(), t.leaf_bytes), &keep) };
         t.level = 0u32;
         return;
     }
@@ -1058,15 +1086,15 @@ pub fn btvec_check<P: StoreProfile>(snap: &P::Store, t: &Btvec<P>) -> bool {
 // Returns the subtree's entry count, or u64::MAX on a count mismatch.
 fn bv_check_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32) -> u64 {
     if level == 0u32 {
-        return bv_vals(&node_view_at(node)).size();
+        return bv_vals(&unsafe { node_view_at(node) }).size();
     }
-    let mut a: NodeView = node_view_at(node);
+    let mut a: NodeView = unsafe { node_view_at(node) };
     let cb: ColRef = bv_cnt(&a);
     let n: u64 = cb.size();
     let mut total: u64 = 0u64;
     let mut i: u64 = 0u64;
     while i < n {
-        let sub: u64 = bv_check_rec::<P>(snap, snap.resolve_at(bv_child(&a).get(0u32, i)).ptr(), level - 1u32);
+        let sub: u64 = bv_check_rec::<P>(snap, unsafe { snap.resolve_at(bv_child(&a).get(0u32, i)) }.ptr(), level - 1u32);
         if sub == 0xFFFFFFFFFFFFFFFFu64 {
             return sub;
         }

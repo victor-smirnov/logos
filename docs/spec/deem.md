@@ -353,6 +353,10 @@ Native Logos objects are deliberately UNTAGGED (types are known statically or vi
 
 *Evidence:* `stdlib/mem/core/compiler/metaprog/derive_graph_source.logos`, `tests/logos/pass/wql_native_graph_e2e.logos`
 
+The RELATIONAL form is `#[derive_rel_source]`: one relation per `Vec<E>` field, named by the field, its columns `E`'s fields (or one column `value: E` when `E` is not a non-generic struct); per field a source trait, a materializer (a `String` column borrowed as `&str`, any other cloned), `size` = `Vec::len`, and the impl — the mechanism of `deem.source.trait` below, generated; a generic `S` carries its type parameters into each (a deem over `&S<i64>` reads them off the param), a lifetime or const parameter is refused; `#[rel(unique(c))]` on the field (the derive's helper attribute, one column per call) adds `unique f = c;` (`deem.source.members`). A deem site over an annotated struct waits for the derive's round.
+
+*Evidence:* `stdlib/mem/core/compiler/metaprog/derive_rel_source.logos`, `tests/logos/pass/deem_derive_rel_source.logos`, `tests/logos/fail/derive_rel_source_no_vec_fail.logos`, `tests/logos/fail/derive_rel_source_float_col_fail.logos`, `tests/logos/fail/derive_rel_source_rel_arg_fail.logos`, `tests/logos/fail/derive_rel_source_rel_col_fail.logos`
+
 ## Source traits
 
 ### `deem.source.trait` — `trait { rel … }` declares a source vocabulary

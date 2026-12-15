@@ -1,0 +1,1 @@
+the trait bound `B: Clone` is not satisfied (E0277): `Dup::dup` requires it

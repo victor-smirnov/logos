@@ -178,6 +178,42 @@ fn ic_object(c: &mut Ic, obj: i64, depth: i64) -> bool {
         }
         return true;
     }
+    if code == 103u64 {                                        // ordered map
+        if !ic_body(c, obj, 32u64) { return false; }
+        let n: i64 = ic_u64(c, obj) as i64;
+        let cap: i64 = ic_u64(c, obj + 8i64) as i64;
+        if n < 0i64 || cap < 0i64 || n > cap { return ic_fail(c, "size past capacity"); }
+        if (cap as u64) > (c.size as u64) / 16u64 { return ic_fail(c, "buffer out of bounds"); }
+        let fl: u64 = ic_u64(c, obj + 24i64);
+        if fl > 1u64 { return ic_fail(c, "unknown ordered map flags"); }
+        let d: i64 = ic_buffer(c, obj + 16i64, (cap as u64) * 16u64);
+        if d == IC_NONE { return false; }
+        let mut pk: i64 = -1i64;        // the previous key's text offset and length
+        let mut pl: u64 = 0u64;
+        let mut i: i64 = 0i64;
+        while i < n {
+            let ks: i64 = d + i * 16i64;
+            if ic_u64(c, ks) == 0u64 { return ic_fail(c, "map key not a string"); }
+            let kt: i64 = ic_is_string_at(c, ks);
+            if kt == IC_NONE { return ic_fail(c, "map key not a string"); }
+            if !ic_object(c, kt, depth + 1i64) { return false; }
+            let (vl, len): (i64, u64) = ic_str_len(c, kt);
+            let key: &str = unsafe { str_from_raw(c.base.byte_add((kt + vl) as usize), len as usize) };
+            if (fl & 1u64) != 0u64 && pk >= 0i64 {
+                let prev: &str = unsafe { str_from_raw(c.base.byte_add(pk as usize), pl as usize) };
+                if prev.len() > key.len() || (prev.len() == key.len() && str_cmp(prev, key) >= 0i32) {
+                    return ic_fail(c, "ordered map keys not in jsonb order");
+                }
+            }
+            pk = kt + vl; pl = len;
+            let mut step: String = String::new();
+            step.push_str(".");
+            step.push_str(key);
+            if !ic_child(c, ks + 8i64, depth, step.as_str(), -1i64) { return false; }
+            i = i + 1i64;
+        }
+        return true;
+    }
     if code == 98u64 {                                         // tiny map
         if !ic_body(c, obj, 24u64) { return false; }
         let h: u64 = ic_u64(c, obj);

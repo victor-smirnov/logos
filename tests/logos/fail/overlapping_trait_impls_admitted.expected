@@ -1,1 +1,1 @@
-conflicting implementations of trait 'Speak' for type 'Foo' (E0119)
+`say` specializes an item of `impl Speak for T`, which is not marked `default` (E0520)

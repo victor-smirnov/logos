@@ -1,0 +1,38 @@
+// A false `#[cfg(..)]` on a parameter of an EMITTED item drops it as on a
+// written one: the emitted module is collected by the same sema pass. Both
+// roads: Emitter text, and a `quote_item!` blob.
+package main;
+
+use logos.std.compiler.metaprog;
+use logos.mem.string;
+use logos.std.fmt;
+
+#[metaprog_handler("emit_cfg_param_text")]
+fn emit_cfg_param_text_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder() == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn et(a: i64, #[cfg(any())] b: i64, #[cfg(all())] c: i64) -> i64 { return a * 10 + c; }");
+    em.commit();
+    return;
+}
+
+#[metaprog_handler("emit_cfg_param_quote")]
+fn emit_cfg_param_quote_hook(target_offset: u32) -> () {
+    let q: QuoteItemBlob = quote_item! {
+        pub fn eq(#[cfg(any())] z: i64, a: i64) -> i64 { return a + 1; }
+    };
+    unsafe { logos_emit_item_blob_subst(&q); }
+    return;
+}
+
+#[emit_cfg_param_text]
+struct T1 { x: i32 }
+
+#[emit_cfg_param_quote]
+struct T2 { x: i32 }
+
+fn main() {
+    println!("{} {}", et(1, 2), eq(40));
+}

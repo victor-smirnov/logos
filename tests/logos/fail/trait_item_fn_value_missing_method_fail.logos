@@ -1,0 +1,4 @@
+// `T::nope` as a fn value where no bound of T declares `nope`: rustc E0599 (was "unknown enum 'T'").
+package trait_item_fn_value_missing_method_fail;
+fn f<T: Default>() -> T { let g: fn() -> T = T::nope; return g(); }
+fn main() -> i32 { return 0; }

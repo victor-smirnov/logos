@@ -14,8 +14,8 @@ use logos.lang.writ.container;
 use logos.lang.writ.array;
 use logos.lang.writ.wmap;
 
-fn view(a: &WArray<WAny>) -> DView {
-    return DView::from_parts(a as *const WArray<WAny> as *const u8, 0u64, W_ARRAY, 0u64);
+fn view(a: &WArray<WAny>) -> DView<'_> {
+    return unsafe { DView::from_parts(a as *const WArray<WAny> as *const u8, 0u64, W_ARRAY, 0u64) };
 }
 
 fn decided_before_the_map() {

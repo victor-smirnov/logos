@@ -81,7 +81,7 @@ struct EmitModuleOptions {
     bool rtti = true;
 
     // Backend target CPU (`-C target-cpu=`); "native" = host CPU (AVX…).
-    std::string target_cpu = "generic";
+    std::string target_cpu = "native";
 };
 
 // Build a binary module (.a archive) from a module manifest.

@@ -82,7 +82,7 @@ fn main() -> i32 { unsafe {
         "tag":   "type-registry-v0",
         "kinds": [<type:i32>, <type:f64>, <type:bool>, <type:Point>],
     };
-    let v: WView2 = wview2_from_ptr(cfg.ptr);
+    let v: WView2 = wview2_from_ptr(cfg.as_ptr());
     let arr: WAny = v.map_get(v.root(), "kinds");
     if arr.is_null() { return 41; }
     let n: u64 = v.array_len(arr);

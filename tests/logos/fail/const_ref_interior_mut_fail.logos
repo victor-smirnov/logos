@@ -1,0 +1,7 @@
+// A const's value may not hold a reference to interior-mutable data (rustc refuses it in a constant's final value): the relocated copy is read-only, and a `Cell::set` through it would write there.
+package const_ref_interior_mut_fail;
+use logos.lang.cell;
+use logos.mem.boxed;
+fn f() -> &'static Cell<i64> { return Box::leak(Box::new(Cell::new(1))); }
+const K: &'static Cell<i64> = f();
+fn main() -> i32 { return 0; }

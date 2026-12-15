@@ -1,0 +1,1 @@
+#[derive_rel_source] on a struct with a lifetime or const parameter: not taken (only type parameters are carried)

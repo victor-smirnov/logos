@@ -133,10 +133,10 @@ fn name_of(i: i64) -> String {
 }
 
 fn rows_in_tree() -> i32 {
-    let mut snap: MemorySnapshot = MemorySnapshot::with_id(7u64);
+    let snap: MemorySnapshot = MemorySnapshot::with_id(7u64);
     let mut codes: Vec<u64> = Vec::<u64>::new();
     codes.push(BTFL_KIND_FSE64);
-    let mut t: Btfl<2, CowProfile> = btfl_create_keyed::<2, CowProfile>(&mut snap, 1024u32, 1280u32, BTFL_KIND_VLE, &codes);
+    let mut t: Btfl<2, CowProfile> = btfl_create_keyed::<2, CowProfile>(&snap, 1024u32, 1280u32, BTFL_KIND_VLE, &codes);
     let mut rows: Vec<(String, i32)> = Vec::new();
     let mut i: i64 = 0i64;
     while i < 60i64 {
@@ -152,7 +152,7 @@ fn rows_in_tree() -> i32 {
         flat.push(i as u64);
         let mut lens: Vec<u64> = Vec::<u64>::new();
         lens.push(1u64);
-        let ok: bool = btfl_insert_entry_k::<2, CowProfile>(&mut snap, &mut t, &btfl_key_bytes(kb.as_slice()), &flat, &lens, &pdt_vals_new());
+        let ok: bool = btfl_insert_entry_k::<2, CowProfile>(&snap, &mut t, &btfl_key_bytes(kb.as_slice()), &flat, &lens, &pdt_vals_new());
         if ok == dup { return 21i32; }
         if ok { rows.push(r); }
         i = i + 1i64;
@@ -166,8 +166,8 @@ fn rows_in_tree() -> i32 {
     let mut last: (String, i32) = (String::new(), 0i32);
     while k < n {
         let c: BtflEntryCur = btfl_seek_nth::<2, CowProfile>(&snap, &t, k);
-        if !c.found { return 24i32; }
-        let key: BtflKey = btfl_leaf_key_k::<CowProfile>(c.leaf, c.kidx);
+        if !c.found() { return 24i32; }
+        let key: BtflKey = unsafe { btfl_leaf_key_k::<CowProfile>(c.leaf(), c.kidx()) };
         let r: (String, i32) = kc_dec_bytes::<OrdRow, (String, i32)>(btfl_key_slice(&key));
         if k > 0u64 && cmp_row(&last, &r) >= 0i32 { return 25i32; }
         // the decoded row IS an inserted one (a broken escape decodes wrong)
@@ -197,7 +197,7 @@ fn rows_in_tree() -> i32 {
     msg.push_str("rows ");
     msg.push_u64(n);
     msg.push_str(" level ");
-    msg.push_u64(t.level as u64);
+    msg.push_u64(t.level() as u64);
     println_string(&msg);
     btfl_drop::<2, CowProfile>(&snap, &t);
     return 0i32;

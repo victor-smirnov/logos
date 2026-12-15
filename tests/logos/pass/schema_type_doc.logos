@@ -48,7 +48,7 @@ fn render(v: WAny, out: &mut String) {
 #[metaprog_handler("sd")]
 fn sd_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let names: [&str; 4] = ["Point", "Box<i64>", "Box<Option<i64>>", "u64"];
     let mut txt: String = String::new();
     let mut i: usize = 0;
@@ -72,7 +72,7 @@ pub struct Anchor { pub a: i64 }
 
 fn main() -> i32 {
     let d: WritStatic = @{ "0": <type:Point>, "1": <type:Box<i64>>, "2": <type:Box<Option<i64>>>, "3": <type:u64> };
-    let v: WView2 = wview2_from_ptr(d.ptr);
+    let v: WView2 = unsafe { wview2_from_ptr(d.as_ptr()) };
     let keys: [&str; 4] = ["0", "1", "2", "3"];
     let mut rt: String = String::new();
     let mut i: usize = 0;

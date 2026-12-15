@@ -69,7 +69,7 @@ fn nominals(h: TypeH, bare: &mut Vec<String>, pkg: &mut Vec<String>, need: &mut 
         while i < h.arg_count() { nominals(h.arg(i), bare, pkg, need, scope, depth + 1i64); i = i + 1u64; }
     } else if k == TYPE_KIND_TUPLE {
         while i < h.tuple_len() { nominals(h.tuple_elem(i), bare, pkg, need, scope, depth + 1i64); i = i + 1u64; }
-    } else if k == TYPE_KIND_REF || k == TYPE_KIND_MUT_REF || k == TYPE_KIND_SLICE {
+    } else if k == TYPE_KIND_REF || k == TYPE_KIND_MUT_REF {
         nominals(h.ref_pointee(), bare, pkg, need, scope, depth + 1i64);
     } else if k == TYPE_KIND_ARRAY {
         nominals(h.array_elem(), bare, pkg, need, scope, depth + 1i64);
@@ -265,7 +265,7 @@ pub fn nat_rels(params: &str, uids: &str, srcs: &str, cur_pkg: &str, skip: &str,
                     let c: &WMap<WString, WAny> = ca.get(i).as_map();
                     // Deem's column vocabulary: a borrowed `str` is the column type `str`.
                     let mut ct: TypeH = th(c.get("ty"));
-                    if ct.ix != 0u32 && (ct.kind() == TYPE_KIND_REF || ct.kind() == TYPE_KIND_SLICE) && !ct.ref_mut() && ct.ref_pointee().kind() == TYPE_KIND_STR { ct = ct.ref_pointee(); }
+                    if ct.ix != 0u32 && ct.kind() == TYPE_KIND_REF && !ct.ref_mut() && ct.ref_pointee().kind() == TYPE_KIND_STR { ct = ct.ref_pointee(); }
                     cols.push(NatCol { name: wtext(c.get("name")), ty: ct, tyt: nat_text(ct, scope) });
                     i = i + 1i64;
                 }
@@ -366,7 +366,7 @@ pub fn nat_find(rs: &Vec<NatRel>, pn: &str) -> i64 {
 /// registry's text carries it (`nat_text`); a borrowed `str` is `str`.
 pub fn named_text(t: &str, scope: u32) -> String {
     let mut h: TypeH = type_named(t, scope);
-    if h.ix != 0u32 && (h.kind() == TYPE_KIND_REF || h.kind() == TYPE_KIND_SLICE) && !h.ref_mut() && h.ref_pointee().kind() == TYPE_KIND_STR { h = h.ref_pointee(); }
+    if h.ix != 0u32 && h.kind() == TYPE_KIND_REF && !h.ref_mut() && h.ref_pointee().kind() == TYPE_KIND_STR { h = h.ref_pointee(); }
     return nat_text(h, scope);
 }
 
@@ -405,9 +405,9 @@ pub fn mentions_word(t: &str, list: &str) -> bool {
 pub fn sig_text(h: TypeH, scope: u32) -> String {
     if h.ix == 0u32 { return String::new(); }
     let k: u32 = h.kind();
-    if (k == TYPE_KIND_REF || k == TYPE_KIND_SLICE) && !h.ref_mut() && h.ref_pointee().kind() == TYPE_KIND_STR { return String::from("str"); }
+    if k == TYPE_KIND_REF && !h.ref_mut() && h.ref_pointee().kind() == TYPE_KIND_STR { return String::from("str"); }
     if k == TYPE_KIND_VOID || k == TYPE_KIND_ERROR || k == TYPE_KIND_PTR || k == TYPE_KIND_REF || k == TYPE_KIND_MUT_REF
-       || k == TYPE_KIND_ARRAY || k == TYPE_KIND_TUPLE || k == TYPE_KIND_SLICE || k == TYPE_KIND_FN_PTR || k == TYPE_KIND_FN_ITEM {
+       || k == TYPE_KIND_ARRAY || k == TYPE_KIND_TUPLE || k == TYPE_KIND_FN_PTR || k == TYPE_KIND_FN_ITEM {
         return String::new();
     }
     return nat_text(h, scope);

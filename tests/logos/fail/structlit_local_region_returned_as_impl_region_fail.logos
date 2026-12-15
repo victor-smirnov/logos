@@ -1,0 +1,9 @@
+// Twin of structlit_local_region_meets_impl_region: the literal IS returned as `Pair<'c, ..>`, so
+// its local borrow escapes. rustc 1.98.1: E0515 cannot return value referencing local variable.
+package structlit_local_region_returned_as_impl_region_fail;
+struct Pair<'p, A, B> { a: &'p A, b: &'p B }
+struct Holder<'c> { x: &'c i32 }
+impl<'c> Holder<'c> {
+    fn leak(&self) -> Pair<'c, i32, i32> { let local: i32 = 5; return Pair { a: &local, b: self.x }; }
+}
+fn main() -> i32 { let v = 3; let h = Holder { x: &v }; let p = h.leak(); return *p.b; }

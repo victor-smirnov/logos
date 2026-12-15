@@ -1,0 +1,11 @@
+// `WritField::to_wany(self, z: *mut WritZone)` writes a wide value into `z`: it is `unsafe fn`. A user call with a
+// forged zone is refused; the compiler's own synthesized calls (a schema field store) pass the view's zone.
+// squeue safe_fn_dereferences_caller_raw_pointer_admits.
+package writfield_to_wany_raw_zone_fail;
+use logos.lang.writ.wmap;
+use logos.lang.writ.anyval;
+use logos.lang.writ.allocator;
+fn main() -> i32 {
+    let a: WAny = 5i64.to_wany(4096 as *mut WritZone);
+    return a.raw() as i32;
+}

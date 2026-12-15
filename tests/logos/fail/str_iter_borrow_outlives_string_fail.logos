@@ -1,0 +1,11 @@
+// `CharIndices<'a>` borrows its string (Rust's `str::CharIndices<'a>`): kept past the String's scope it is refused, as rustc
+// refuses it (E0597). Before `Chars` / `CharIndices` / `Bytes` carried no lifetime, the program compiled and the
+// iterator read freed memory. Row view_struct_without_borrow_lifetime_admits holds the rest of the class.
+package str_iter_borrow_outlives_string_fail;
+use logos.mem.string;
+use logos.lang.iter;
+fn main() -> i32 {
+    let mut c: CharIndices;
+    { let s: String = String::from("xyz"); c = s.char_indices(); }
+    return match c.next() { Some((_, x)) => x as i32, None => 0 };
+}

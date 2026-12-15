@@ -107,3 +107,7 @@ pub fn alpha_tg_via_gen(z: &Tz) -> i64 { return alpha_tg_gen(z); }
 // A `pub use` in a fn body exports nothing from `alpha`
 // (fail/block_local_pub_use_not_reexported_fail).
 pub fn alpha_block_pub_use() -> i32 { pub use beta.beta_only; return beta_only(); }
+
+// `X` in both packages, named as a stdlib struct's type parameter (`Flatten<I, X>`):
+// homonym_import_renamed_impls.
+pub struct X { pub n: i64 }

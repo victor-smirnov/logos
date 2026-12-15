@@ -33,6 +33,7 @@
 #include <filesystem>
 #include <fstream>
 #include <set>
+#include <llvm/Transforms/Utils/ModuleUtils.h>
 #include <sys/eventfd.h>
 #include <unistd.h>
 
@@ -80,7 +81,7 @@ bool mlir_multithreading() {
 
 std::string resolve_target_cpu(const std::string& target_cpu)
 {
-    std::string cpu = target_cpu.empty() ? "generic" : target_cpu;
+    std::string cpu = target_cpu.empty() ? "native" : target_cpu;
     if (cpu == "native")
         cpu = std::string(llvm::sys::getHostCPUName());
     return cpu;
@@ -305,6 +306,10 @@ std::unique_ptr<llvm::Module> lower_to_llvm_ir(lir::LProgram& prog, const LowerE
         std::fprintf(stderr, "logosc: LLVM IR translation failed\n");
         return nullptr;
     }
+    // A `#![no_main]` object's initializer (mlir_gen pass 3b) as an ELF constructor.
+    if (auto ctor = (*mlir_module)->getAttrOfType<mlir::StringAttr>("logos.program_ctor"))
+        if (auto* fn = llvm_module->getFunction(ctor.getValue()))
+            llvm::appendToGlobalCtors(*llvm_module, fn, 65535);
 
     // --dump-metaprog phase 3: post-mlirgen LLVM IR snapshot.
     if (!opts.dump_metaprog_dir.empty()) {
@@ -350,10 +355,10 @@ std::unique_ptr<llvm::TargetMachine> make_target_machine(llvm::Module& m, const 
     llvm::TargetOptions tmopts;
     tmopts.FunctionSections = opts.function_sections;
     tmopts.DataSections     = opts.function_sections;
-    // Target CPU: "generic" (default — portable x86-64 baseline, SSE2) unless the
-    // caller asked for a specific cpu via `-C target-cpu=`. "native" resolves to
-    // the host CPU, letting the backend emit AVX/AVX2/AVX-512 (a large win on
-    // vectorizable loops; non-portable). The CPU name alone enables that CPU's
+    // Target CPU: "native" (default — the host CPU: popcnt, BMI2, AVX/AVX2/AVX-512
+    // as the host has them; a C++ build with -march=native is the floor we are
+    // priced against) unless the caller asked for another via `-C target-cpu=`;
+    // "generic" is the portable x86-64 baseline (SSE2). The CPU name alone enables that CPU's
     // default feature set in the backend.
     std::string cpu = resolve_target_cpu(opts.target_cpu);
     auto tm = std::unique_ptr<llvm::TargetMachine>(target->createTargetMachine(

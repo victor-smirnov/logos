@@ -1,1 +1,1 @@
-the region of 's' must outlive 'static
+expected &'static str, got &str

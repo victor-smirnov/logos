@@ -37,6 +37,11 @@
 //   • what does NOT work is the hash name in TYPE position (`let cur:
 //     Hs…Cur = …` errs «unknown type»). So the pattern name is the only
 //     spelling available, and it is the one used below.
+//: the cursor's `found` went private (a safe `key()` trusts it: squeue
+// pub_field_invariant_trusted_by_safe_method_admits), so binding it here is refused as
+// rustc refuses it (E0451); the FIELD half now lives in
+// fail/destructure_deferred_private_field_fail, whose «private to package» (not «unknown
+// field») is the proof the lookup found the emitted struct. Here: the pattern's TYPE.
 // The gap is closed here rather than in a new fixture: the sentence that was
 // wrong is the same sentence this file exists to make true.
 //
@@ -89,12 +94,14 @@ fn main() -> i32 {
     // pattern BINDS a name and the program READS its value in both directions
     // — a fix that resolved the field but bound garbage would answer 3 or 4.
     {
-        let Hs352959f3caf5b795Cur { found, .. } = c.seek(1u64);
-        if !found { return 3i32; }     // key 1 was inserted
+        let cur = c.seek(1u64);
+        let Hs352959f3caf5b795Cur { .. } = cur;
+        if !cur.valid() { return 3i32; }     // key 1 was inserted
     }
     {
-        let Hs352959f3caf5b795Cur { found, .. } = c.seek(9u64);
-        if found { return 4i32; }      // key 9 was not
+        let cur = c.seek(9u64);
+        let Hs352959f3caf5b795Cur { .. } = cur;
+        if cur.valid() { return 4i32; }      // key 9 was not
     }
 
     if n != 2u64 { return 1i32; }

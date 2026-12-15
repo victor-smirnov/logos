@@ -1,0 +1,28 @@
+// A method of an impl whose self type is a PATTERN over the struct's
+// parameters (`impl<'a, I, T> Iterator for Cp<I, &'a T>` on `struct Cp<I, R>`),
+// generic of its own (`fold<Acc, FoldFn>`), called from generic code (`total`,
+// J = Cp<VecIter<i64>, &i64>): the impl's T is bound by matching the pattern,
+// T = i64. Mono used to copy the struct's arguments positionally (T := &i64):
+// a `Cp<_, &&i64>` instance and a closure call whose argument types did not
+// match its definition (MLIR verifier: '!llvm.ptr' != 'i64'). rustc 1.98.1
+// compiles the same program; 2 + 3 = 5.
+package impl_pattern_self_method_generic_binds_by_pattern;
+use logos.mem.collections.vec;
+pub struct Cp<I, R> { inner: I, _t: PhantomData<R> }
+impl<'a, I: Iterator<Item = &'a T>, T: Copy> Iterator for Cp<I, &'a T> {
+    type Item = T;
+    fn next(self: &mut Cp<I, &'a T>) -> Option<T> {
+        match self.inner.next() { Option::Some(r) => { return Option::Some(*r); } Option::None => { return Option::None; } }
+    }
+    fn fold<Acc, FoldFn: FnMut(Acc, T) -> Acc>(self: Self, init: Acc, f: FoldFn) -> Acc where Self: Sized {
+        let mut g: FoldFn = f;
+        return self.inner.fold(init, move |acc: Acc, r: &'a T| -> Acc { return g(acc, *r); });
+    }
+}
+fn total<J: Iterator<Item = i64>>(it: J) -> i64 { return it.fold(0i64, |a: i64, b: i64| -> i64 { return a + b; }); }
+fn main() -> i32 {
+    let mut v: Vec<i64> = Vec::new(); v.push(2); v.push(3);
+    let c: Cp<VecIter<i64>, &i64> = Cp { inner: v.iter(), _t: PhantomData {} };
+    if total(c) != 5 { return 1; }
+    return 0;
+}

@@ -1,0 +1,13 @@
+// A quoted struct's where clause, the name an antiquote, is enforced: String is not Copy.
+package quote_item_antiquote_struct_where_unmet_fail;
+use logos.std.compiler.metaprog;
+use logos.mem.string;
+fn gen() -> QuoteItemBlob {
+    let s: Ident = Ident::new("Boxed");
+    return quote_item! { struct #s<T> where T: Copy { v: T } };
+}
+metacall gen();
+fn main() -> i32 {
+    let b: Boxed<String> = Boxed { v: String::new() };
+    return 0;
+}

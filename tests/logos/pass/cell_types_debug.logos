@@ -1,0 +1,29 @@
+// The cell family is Debug, as Rust's (squeue cell_types_not_debug_refused, closed).
+// Before: none of `Cell`, `RefCell`, `OnceCell`, `UnsafeCell`, `LazyCell` implemented Debug, so a struct
+// with a `Cell<&'a str>` field could not derive it. Expected output is rustc 1.98.1's, byte for byte:
+// `RefCell` reads through `try_borrow` (`<borrowed>` under a live `borrow_mut`), an unset `OnceCell` /
+// unforced `LazyCell` print `<uninit>`, `UnsafeCell` is opaque (`finish_non_exhaustive`).
+package cell_types_debug;
+use logos.std.fmt;
+use logos.lang.cell;
+use logos.mem.collections.vec;
+
+#[derive_debug]
+struct Tagged<'a> { name: Cell<&'a str>, hits: RefCell<i32> }
+
+fn main() -> i32 {
+    let c = Cell::new(5);
+    let r = RefCell::new(vec![1, 2]);
+    let o: OnceCell<i32> = OnceCell::new();
+    let o2: OnceCell<i32> = OnceCell::new(); o2.set(7).unwrap();
+    let u = UnsafeCell::new(3);
+    println!("{:?} {:?} {:?} {:?} {:?}", c, r, o, o2, u);
+    { let b = r.borrow(); println!("{:?} {:?}", b, r); }
+    { let m = r.borrow_mut(); println!("{:?} {:?}", m, r); }
+    let l = LazyCell::new(|| 4);
+    println!("{:?}", l); let _ = *l; println!("{:?}", l);
+    let t = Tagged { name: Cell::new("x"), hits: RefCell::new(2) };
+    println!("{:?}", t);
+    println!("{:#?}", o2);
+    return 6;
+}

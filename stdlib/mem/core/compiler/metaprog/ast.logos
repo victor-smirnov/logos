@@ -11,6 +11,7 @@
 
 package logos.std.compiler.metaprog;
 
+use logos.lang.marker;        // PhantomData (SView<'a>)
 use logos.lang.writ.wstatic;    // WritStatic — the quote/metacall splice handle ({ptr})
 use logos.lang.writ.anyval;     // WAny
 use logos.lang.writ.wmap;       // WMap<Wu6,WAny> (for schema_type_code on type_from_anyval)
@@ -37,7 +38,7 @@ pub struct Item {
 /// `type_from_anyval` could not decode; every accessor answers zero/empty on null.
 pub struct Type {
     /// The type document's address.
-    pub d: *const u8,
+    pub(crate) d: *const u8,
 }
 impl Copy for Type {}
 
@@ -157,10 +158,17 @@ pub struct TypeList<T...> {}
 /// Borrowed identifier bytes; `ptr` borrows the source arena.
 pub struct Ident {
     /// Pointer to the identifier bytes (borrowed, not owned).
-    pub ptr: *const u8,
+    pub(crate) ptr: *const u8,
     /// Byte length.
-    pub len: u64,
+    pub(crate) len: u64,
 }
+impl Ident {
+    /// Reads `len` (the field is not writable outside its module).
+    pub fn len(&self) -> u64 { return self.len; }
+    /// Reads `ptr` (the field is not writable outside its module).
+    pub fn ptr(&self) -> *const u8 { return self.ptr; }
+}
+
 
 impl Copy for Ident {}
 
@@ -310,6 +318,8 @@ pub fn gensym(prefix: &str) -> Ident {
 /// Bundle returned by `quote_item! { ... }` and consumed by the compiler's item-splice path.
 ///
 /// Carries the serialized item template plus packed ident/blob/cursor payloads.
+// Fields stay `pub`: the compiler's metacall thunk, emitted into the USER's package, builds and reads them. Its
+// pointers are consumed by the compiler host at metaprogram time (a forged one fails the compile, not the program).
 pub struct QuoteItemBlob {
     /// Pointer to the serialized item-template blob (rodata).
     pub template_ptr: *const u8,
@@ -327,10 +337,16 @@ pub struct QuoteItemBlob {
 }
 
 /// Marker return type for quoted expressions (ABI = `WritStatic`; a single `*const u8`).
+// Fields stay `pub` (as QuoteItemBlob's): metaprogram AST handles the compiler host consumes at metaprogram time.
 pub struct ExprBlob {
     /// `WritStatic`-shaped blob pointer.
     pub ptr: *const u8,
 }
+impl ExprBlob {
+    /// Reads `ptr` (the field is not writable outside its module).
+    pub fn ptr(&self) -> *const u8 { return self.ptr; }
+}
+
 
 /// A blob is a borrowed view for splicing: QIB packing memcpy's the bytes and
 /// nothing frees `ptr` (the buffer lives out the metaprog run), so Copy is
@@ -364,6 +380,16 @@ impl Ident {
         return Ident { ptr: s.as_ptr(), len: s.len() as u64 };
     }
 
+    /// Borrows a view's bytes as an identifier (an AST name; same contract as `new`).
+    pub static fn from_view(v: SView) -> Ident {
+        return Ident { ptr: v.ptr, len: v.len };
+    }
+
+    /// An identifier over `len` bytes at `ptr`, which must stay valid through the emission that consumes it.
+    pub static unsafe fn from_raw(ptr: *const u8, len: u64) -> Ident {
+        return Ident { ptr: ptr, len: len };
+    }
+
     /// Returns `true` if the two identifiers have identical byte content.
     pub fn eq(self: &Ident, other: &Ident) -> bool {
         if self.len != other.len { return false; }
@@ -390,6 +416,10 @@ pub fn type_from_anyval(val: WAny) -> Type {
     if !val.is_ref() || val.is_null() || !val.is_tinymap() { return Type { d: 0 as *const u8 }; }
     if unsafe { (&*(val.resolve() as *const WMap<Wu6, WAny>)).schema_type_code() } != W_TYPE_DOC { return Type { d: 0 as *const u8 }; }
     return Type { d: val.resolve() };
+}
+
+fn rs_sv_eq(v: SView, s: &str) -> bool {
+    return v.len == (s.len() as u64) && unsafe { str_from_raw(v.ptr, v.len as usize) } == s;
 }
 
 // ── OView convenience accessors (writ) ─────────────────────────────────
@@ -420,17 +450,82 @@ impl OView {
         return self.tiny_map_get(node, 3 as u8);   // TYPE = 3
     }
 
-    /// Returns the length of the node's FIELDS (key 22) array; 0 if absent.
+    /// An entry of a FIELDS array that is not a field: a field's doc comment
+    /// (DOC_LINE_LIT 237, DOC_BLOCK_LIT 239) or attribute (ANNOTATION 150)
+    /// shares the array, ahead of the field it belongs to.
+    pub fn ast_is_field_aside(self: &OView, e: WAny) -> bool {
+        let c: u64 = self.ast_node_code(e) & (0xFFFF as u64);
+        return c == (237 as u64) || c == (239 as u64) || c == (150 as u64);
+    }
+
+    /// The number of fields in the node's FIELDS (key 22) array, its doc
+    /// comments and attributes aside; 0 if absent.
     pub fn ast_struct_field_count(self: &OView, node: WAny) -> u64 {
         let fields: WAny = self.tiny_map_get(node, 22 as u8);
         if fields.is_null() { return 0 as u64; }
-        return self.array_len(fields);
+        let n: u64 = self.array_len(fields);
+        let mut k: u64 = 0 as u64;
+        let mut i: u64 = 0 as u64;
+        while i < n {
+            if !self.ast_is_field_aside(self.array_get(fields, i)) { k = k + (1 as u64); }
+            i = i + (1 as u64);
+        }
+        return k;
     }
 
-    /// Returns the `idx`-th field-def node from the node's FIELDS (key 22) array.
+    /// The `idx`-th field-def node of the node's FIELDS (key 22) array,
+    /// counting fields only (doc comments and attributes aside).
     pub fn ast_struct_field(self: &OView, node: WAny, idx: u64) -> WAny {
         let fields: WAny = self.tiny_map_get(node, 22 as u8);
-        return self.array_get(fields, idx);
+        let n: u64 = self.array_len(fields);
+        let mut k: u64 = 0 as u64;
+        let mut i: u64 = 0 as u64;
+        while i < n {
+            let e: WAny = self.array_get(fields, i);
+            if !self.ast_is_field_aside(e) {
+                if k == idx { return e; }
+                k = k + (1 as u64);
+            }
+            i = i + (1 as u64);
+        }
+        return WAny::null();   // past the last field (array_get does not bound-check)
+    }
+
+    /// The attribute `#[attr(..)]` written on the field named `field` of the
+    /// node's FIELDS array (its asides stand ahead of it); null if none. By
+    /// name, not index: a `#[cfg]`-dropped field is still in the array.
+    pub fn ast_field_attr(self: &OView, node: WAny, field: &str, attr: &str) -> WAny {
+        let fields: WAny = self.tiny_map_get(node, 22 as u8);
+        let n: u64 = self.array_len(fields);
+        let mut found: WAny = WAny::null();
+        let mut i: u64 = 0 as u64;
+        while i < n {
+            let e: WAny = self.array_get(fields, i);
+            if !self.ast_is_field_aside(e) {
+                if rs_sv_eq(self.ast_field_name(e), field) { return found; }
+                found = WAny::null();
+            } else if (self.ast_node_code(e) & (0xFFFF as u64)) == (150 as u64) && rs_sv_eq(self.ast_node_name(e), attr) {
+                found = e;
+            }
+            i = i + (1 as u64);
+        }
+        return WAny::null();
+    }
+
+    /// The argument count of an attribute or of a call inside one
+    /// (`#[rel(unique(id))]`: `rel` has one, `unique(id)` has one).
+    pub fn ast_attr_arg_count(self: &OView, node: WAny) -> u64 {
+        let args: WAny = self.tiny_map_get(node, 15 as u8);   // ARGS = 15 → { ITEMS = 2 }
+        if args.is_null() { return 0 as u64; }
+        let items: WAny = self.tiny_map_get(args, 2 as u8);
+        if items.is_null() { return 0 as u64; }
+        return self.array_len(items);
+    }
+
+    /// Argument `i`: a call (`unique(id)`, ANNOT_CALL 248, its NAME and args),
+    /// a bare name (`id`: NAME only), `k = v` (ANNOT_KV 192) or a literal (ANNOT_POS 193).
+    pub fn ast_attr_arg(self: &OView, node: WAny, i: u64) -> WAny {
+        return self.array_get(self.tiny_map_get(self.tiny_map_get(node, 15 as u8), 2 as u8), i);
     }
 
     /// Returns a field-def node's NAME as a string view.
@@ -443,7 +538,7 @@ impl OView {
     pub fn ast_field_type_name(self: &OView, field_def: WAny) -> SView {
         let ty: WAny = self.tiny_map_get(field_def, 3 as u8);   // TYPE
         if ty.is_null() {
-            return SView { ptr: 0 as *const u8, len: 0 as u64 };
+            return SView { ptr: 0 as *const u8, len: 0 as u64, _b: PhantomData };
         }
         let nm: WAny = self.tiny_map_get(ty, 1 as u8);          // NAME
         return self.get_str_view(nm);
@@ -453,7 +548,7 @@ impl OView {
     /// empty `SView` when the type is not a generic instantiation. ARGS = key 15,
     /// items = TYPE nodes whose NAME sits at key 1 (same shape ast_field_type_name reads).
     pub fn ast_field_type_arg0_name(self: &OView, field_def: WAny) -> SView {
-        let none: SView = SView { ptr: 0 as *const u8, len: 0 as u64 };
+        let none: SView = SView { ptr: 0 as *const u8, len: 0 as u64, _b: PhantomData };
         let ty: WAny = self.tiny_map_get(field_def, 3 as u8);   // TYPE
         if ty.is_null() { return none; }
         // GENERIC_INST collects its type args as a FLAT array in ITEMS (key 2)
@@ -479,9 +574,9 @@ impl OView {
     /// Returns the `idx`-th generic type-parameter name; empty `SView` if the list is absent.
     pub fn ast_type_param_name(self: &OView, node: WAny, idx: u64) -> SView {
         let tps: WAny = self.tiny_map_get(node, 27 as u8);
-        if tps.is_null() { return SView { ptr: 0 as *const u8, len: 0 as u64 }; }
+        if tps.is_null() { return SView { ptr: 0 as *const u8, len: 0 as u64, _b: PhantomData }; }
         let inner: WAny = self.tiny_map_get(tps, 2 as u8);
-        if inner.is_null() { return SView { ptr: 0 as *const u8, len: 0 as u64 }; }
+        if inner.is_null() { return SView { ptr: 0 as *const u8, len: 0 as u64, _b: PhantomData }; }
         let item: WAny = self.array_get(inner, idx);
         return self.ast_node_name(item);
     }
@@ -546,10 +641,11 @@ impl OView {
     pub fn ast_lit_str_view(self: &OView, lit: WAny) -> SView {
         let s_av: WAny = self.tiny_map_get(lit, 7 as u8);   // VALUE
         let raw: SView = self.get_str_view(s_av);
-        if raw.len < (2 as u64) { return SView { ptr: 0 as *const u8, len: 0 }; }
+        if raw.len < (2 as u64) { return SView { ptr: 0 as *const u8, len: 0, _b: PhantomData }; }
         return SView {
             ptr: (raw.ptr as i64 + 1i64) as *const u8,
             len: raw.len - (2 as u64),
+            _b: PhantomData,
         };
     }
 

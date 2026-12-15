@@ -28,12 +28,12 @@ use logos.std.wql.natsrc;          // sig_text, view_scope (ADR 0059 R5)
 
 // Byte-equality of an `SView` (borrowed AST bytes) against a `str`.
 fn sview_eq_str(sv: SView, name: &str) -> bool {
-    if sv.len != (name.len() as u64) { return false; }
+    if sv.len() != (name.len() as u64) { return false; }
     let nb: &[u8] = name.as_bytes();
     let n: usize = name.len();
     let mut i: usize = 0;
     while i < n {
-        let a: u8 = unsafe { *sv.ptr.add(i) };
+        let a: u8 = unsafe { *sv.ptr().add(i) };
         if a != nb[i] { return false; }
         i = i + 1;
     }
@@ -43,8 +43,8 @@ fn sview_eq_str(sv: SView, name: &str) -> bool {
 // Materialise an `SView`'s borrowed bytes as a `str` view (shares the AST arena;
 // valid for the OView's lifetime). Empty `str` for a null view.
 fn sview_str<'a>(sv: SView) -> &'a str {
-    if sv.ptr == (0 as *const u8) || sv.len == (0 as u64) { return ""; }
-    return unsafe { str_from_raw(sv.ptr, sv.len as usize) };
+    if sv.ptr() == (0 as *const u8) || sv.len() == (0 as u64) { return ""; }
+    return unsafe { str_from_raw(sv.ptr(), sv.len() as usize) };
 }
 
 /// A struct field node's NAME (for readers outside the type stamping, e.g. the
@@ -138,7 +138,7 @@ fn LA_SCHEMA_DEF() -> u64 { return 256 as u64; }
 /// alias to `[i64; 4]`) is "no schema" rather than "a schema with no fields".
 pub fn find_struct_decl(view: &OView, name: &str) -> WAny {
     let none: WAny = WAny::null();
-    if view.holder == (0 as *mut u8) { return none; }
+    if view.holder() == (0 as *mut u8) { return none; }
     let decl: WAny = find_decl_by_name(view, resolve_alias_name(view, name));
     if decl.is_null() { return none; }
     let code: u64 = view.ast_node_code(decl) & (0xFFFF as u64);
@@ -169,7 +169,7 @@ fn names_own_param(view: &OView, decl: WAny, nm: &str) -> bool {
 // an argument this module does not have.
 pub fn resolve_alias_name<'a>(view: &'a OView, name: &'a str) -> &'a str { return alias_hop(view, name, 0i64); }
 fn alias_hop<'a>(view: &'a OView, name: &'a str, depth: i64) -> &'a str {
-    if view.holder == (0 as *mut u8) || name.len() == 0 || el_class_lookup(name) >= 0i32 || depth > 8i64 { return name; }
+    if view.holder() == (0 as *mut u8) || name.len() == 0 || el_class_lookup(name) >= 0i32 || depth > 8i64 { return name; }
     let d: WAny = find_decl_by_name(view, name);
     if d.is_null() || (view.ast_node_code(d) & (0xFFFF as u64)) != LA_TYPE_ALIAS() { return name; }
     if view.ast_type_param_count(d) == (0 as u64) {
@@ -317,7 +317,8 @@ fn coll_kind(f0: TypeH) -> i32 {
     let f: TypeH = coll_base(f0);
     if f.ix == 0u32 { return 0i32; }
     let k: u32 = f.kind();
-    if k == TYPE_KIND_ARRAY || (k == TYPE_KIND_SLICE && f.ref_pointee().kind() != TYPE_KIND_STR) { return 2i32; }
+    if k == TYPE_KIND_ARRAY || k == TYPE_KIND_UNSIZED_SLICE { return 2i32; }
+    if (k == TYPE_KIND_REF || k == TYPE_KIND_MUT_REF) && f.ref_pointee().kind() == TYPE_KIND_UNSIZED_SLICE { return 2i32; }
     if k == TYPE_KIND_STRUCT && f.arg_count() == 1u64 && str_eq(f.decl_path(), "logos.mem.collections.vec::Vec") { return 1i32; }
     return 0i32;
 }
@@ -618,7 +619,7 @@ pub fn sig_name(t: TypeH, view: &OView) -> &'static str {
 // (`codegen::emit_udf_call`) and the relation the exporter reads
 // (`dl_export`), so a call is logged exactly when the export reads it.
 pub fn udf_oracle_kinds(view: &OView, name: &str, out: &mut String) -> bool {
-    if view.holder == (0 as *mut u8) { return false; }
+    if view.holder() == (0 as *mut u8) { return false; }
     if find_fn_decl(view, name).is_null() { return false; }
     let sg: FnSig = fn_sig(name);
     let mut i: u64 = 0u64;
@@ -649,7 +650,7 @@ fn udf_oracle_kind(tn: &str) -> &str {
 // signature-stable (they already thread &ElTypes); builtins shadow same-named
 // entries at LOOKUP time (emit_call checks the builtin registry first).
 pub fn stamp_udfs_from_module<'d>(view: &'d OView, t: &mut ElTypes<'d>) {
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let root: WAny = view.root();
     let items: WAny = view.tiny_map_get(root, 2 as u8);    // ITEMS = 2
     if items.is_null() { return; }
@@ -709,7 +710,7 @@ fn stamp_imported_fields<'d>(view: &'d OView, t: &mut ElTypes<'d>, struct_name: 
 // to the codegen.
 pub fn stamp_types_from_schema<'d>(view: &'d OView, t: &mut ElTypes<'d>, struct_name: &'d str,
                                row_var: &'d str) {
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     // ⚠ THROUGH THE ALIAS TABLE, exactly as the field type below is. `struct_name` is
     // an ELEMENT TYPE SPELLING — `&[Prec]` reaches here as `Prec` — and the raw item
     // lookup answers a `type Prec = Rec;` with the alias node, whose field count is
@@ -787,7 +788,7 @@ pub fn stamp_types_from_schema<'d>(view: &'d OView, t: &mut ElTypes<'d>, struct_
 /// query then resolves through. The full stamper stays the right call wherever a
 /// row VARIABLE is bound to the struct; this one is for the other case.
 pub fn stamp_type_fields<'d>(view: &'d OView, t: &mut ElTypes<'d>, sname: &'d str) {
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     stamp_schema_by_type(view, t, sname);
 }
 

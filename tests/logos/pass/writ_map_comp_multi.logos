@@ -16,7 +16,7 @@ fn main() -> i32 {
     let doc: Rc<Writ> = @{keys[x as usize]: x * 100 for x in idx};
 
     unsafe {
-        let v0: WView2 = WView2 { base: 0 as *const u8 };
+        let v0: WView2 = unsafe { wview2_from_ptr(0 as *const u8) };
         let h: &Writ = doc.deref();
         let r: WAny = h.root();
         if !r.is_map() { return 1; }

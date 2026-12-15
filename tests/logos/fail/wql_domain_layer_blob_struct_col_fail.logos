@@ -57,6 +57,8 @@ use logos.lang.hash;
 
 #[derive_hash]
 pub struct DH { pub a: i64 }
+// Not Copy: a struct of Copy fields without `Drop` is structurally Copy (DIVERGENCES A16).
+impl Drop for DH { fn drop(&mut self) {} }
 
 struct S { pub x: DH, pub id: i64 }
 

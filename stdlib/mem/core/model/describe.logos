@@ -192,7 +192,7 @@ fn flag(m: &WMap<WString, WAny>, key: &str) -> Result<bool, ModelError> {
     return Result::Ok(v.as_bool());
 }
 
-fn map_of<'a>(v: WAny, what: &str) -> Result<&'a WMap<WString, WAny>, ModelError> {
+fn map_of<'a>(v: WAny<'a>, what: &str) -> Result<&'a WMap<WString, WAny>, ModelError> {
     if !v.is_map() { return Result::Err(fail("not a map:", what)); }
     return Result::Ok(v.as_map());
 }
@@ -306,7 +306,7 @@ fn read_edge(v: WAny) -> Result<Edge, ModelError> {
     return Result::Ok(Edge { from: text(m, "from")?, to: text(m, "to")?, movement: movement(m, "movement")?, guarantee: guarantee(m, "guarantee")? });
 }
 
-fn array_of<'a>(m: &WMap<WString, WAny>, key: &str) -> Result<&'a WArray<WAny>, ModelError> {
+fn array_of<'a>(m: &'a WMap<WString, WAny>, key: &str) -> Result<&'a WArray<WAny>, ModelError> {
     let v: WAny = field(m, key)?;
     if !v.is_array() { return Result::Err(fail("not an array:", key)); }
     return Result::Ok(v.as_array());

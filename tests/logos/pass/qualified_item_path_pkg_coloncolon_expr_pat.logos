@@ -1,0 +1,30 @@
+// `pkg::Item` past a package in expressions and patterns, Rust's `std::cmp::Ordering::Less`:
+// `pkg::Type::Variant` / `pkg::Type::new(..)` (was a syntax error; only `pkg.Type::Variant` parsed),
+// the free fns `logos.lang.cmp::{max, min, max_by, min_by, max_by_key, min_by_key}` (were missing),
+// `pkg::S { .. }` (syntax error), and the patterns `pkg::E::V`, `pkg::S { .. }`, `pkg::S(..)` (the
+// last two were read as the variant `S` of an enum spelt by the package's last segment).
+// Expected = the stdout of rustc 1.98.1 --edition 2024, paths spelt `std::..`; `TypeId` (fields
+// private in Rust) a struct of a local module there.
+package qualified_item_path_pkg_coloncolon_expr_pat;
+use logos.std.fmt; use logos.lang.any; use logos.lang.cmp; use logos.lang.rc; use logos.mem.collections.vec;
+struct P { k: i64, tag: i64 }
+fn main() {
+    println!("{} {}", logos.lang.cmp::max(2i64, 9i64), logos.lang.cmp::min(2i64, 9i64));
+    let m = logos.lang.cmp::max_by(P { k: 1, tag: 10 }, P { k: 1, tag: 20 }, |x: &P, y: &P| x.k.cmp(&y.k));
+    let n = logos.lang.cmp::min_by(P { k: 1, tag: 10 }, P { k: 1, tag: 20 }, |x: &P, y: &P| x.k.cmp(&y.k));
+    let a = logos.lang.cmp::max_by_key(P { k: 5, tag: 10 }, P { k: 1, tag: 20 }, |x: &P| x.k);
+    let b = logos.lang.cmp::min_by_key(P { k: 5, tag: 10 }, P { k: 5, tag: 20 }, |x: &P| x.k);
+    println!("{} {} {} {}", m.tag, n.tag, a.tag, b.tag);
+    let o = logos.lang.cmp::Ordering::Less;
+    let k = match 3i64.cmp(&4i64) { logos.lang.cmp::Ordering::Less => 1i64, logos.lang.cmp::Ordering::Equal => 2i64, _ => 3i64 };
+    let r = logos.lang.rc::Rc::new(5i64);
+    let w = logos.lang.rc::Rc::downgrade(&r);
+    let v: Vec<i64> = logos.mem.collections.vec::Vec::new();
+    println!("{} {} {} {} {}", o == logos.lang.cmp::Ordering::Less, k, *r, w.upgrade().is_some(), v.len());
+    let t = logos.lang.any::TypeId { lo: 1u64, hi: 3u64 };
+    let logos.lang.any::TypeId { lo, hi } = t;
+    let s = match t { logos.lang.any::TypeId { lo: p, hi: q } => p * q };
+    let logos.lang.cmp::Reverse(x) = logos.lang.cmp::Reverse(4i64);
+    let y = match logos.lang.cmp::Reverse(6i64) { logos.lang.cmp::Reverse(z) => z };
+    println!("{} {} {} {} {}", t.lo, lo + hi, s, x, y);
+}

@@ -33,6 +33,7 @@
 package logos.mem.bt.pack;
 
 use logos.mem.pkd;               // PkdAlloc — slot rounding / region overhead
+use logos.lang.marker;            // PhantomData — PkSrc borrows its staging
 use logos.mem.pkd.pdtbuf;        // PdtBuf + pdtbuf_compute_block_size (the oracle)
 use logos.mem.pkd.sseq;          // pkd_ssrle_block_size — structure-stream price
 use logos.mem.pkd.ssrle;         // SsrleRun + ssrle_compute_size
@@ -595,11 +596,11 @@ impl BtssBuf {
 
 impl BtssBuf {
     /// The buffer as a run source: its key and value cells, stride 1.
-    pub fn src(self: &BtssBuf) -> PkSrc {
+    pub fn src(self: &BtssBuf) -> PkSrc<'_> {
         let n: u64 = self.len();
         unsafe {
             if n == 0u64 {
-                return PkSrc { kp: 0 as *const u64, vp: 0 as *const u64, stride: 1u64, n: 0u64, vmem: self.vmem, vle: self.vle };
+                return PkSrc { kp: 0 as *const u64, vp: 0 as *const u64, stride: 1u64, n: 0u64, vmem: self.vmem, vle: self.vle, _a: PhantomData };
             }
             let kb: PdtBuf = self.kb();
             let kp: *const u64 = kb.values(0u32).as_ptr();
@@ -608,7 +609,7 @@ impl BtssBuf {
                 let vb: PdtBuf = self.vb();
                 vp = vb.values(0u32).as_ptr();
             }
-            return PkSrc { kp: kp, vp: vp, stride: 1u64, n: n, vmem: self.vmem, vle: self.vle };
+            return PkSrc { kp: kp, vp: vp, stride: 1u64, n: n, vmem: self.vmem, vle: self.vle, _a: PhantomData };
         }
     }
 }
@@ -616,31 +617,34 @@ impl BtssBuf {
 /// A sorted run the batch insert reads in place: row `i`'s key cell at
 /// `kp + i*stride`, its value cell at `vp + i*stride`; a VLE run's values
 /// are the rows of the PdtBuf column at `vmem`. The source owns nothing.
-pub struct PkSrc {
+/// `'a` borrows the staging that owns the cells (ADR 0066 R4).
+pub struct PkSrc<'a> {
     kp: *const u64,
     vp: *const u64,
     stride: u64,
     n: u64,
     vmem: *mut u8,
     vle: bool,
+    _a: PhantomData<&'a u8>,
 }
 
 /// A run of `n` FSE rows whose cells lie `stride` cells apart, such as the
 /// key and value fields of a slice of `(i64, i64)`. The memory must outlive
 /// the insert that reads it.
-pub unsafe fn pk_src_cells(kp: *const u64, vp: *const u64, stride: u64, n: u64) -> PkSrc {
-    return PkSrc { kp: kp, vp: vp, stride: stride, n: n, vmem: 0 as *mut u8, vle: false };
+/// SAFETY: the `n` cells at `kp` / `vp` (stride `stride`) stay live and unmoved for `'a`.
+pub unsafe fn pk_src_cells<'a>(kp: *const u64, vp: *const u64, stride: u64, n: u64) -> PkSrc<'a> {
+    return PkSrc { kp: kp, vp: vp, stride: stride, n: n, vmem: 0 as *mut u8, vle: false, _a: PhantomData };
 }
 
-impl PkSrc {
-    fn len(self: &PkSrc) -> u64 { return self.n; }
-    fn key(self: &PkSrc, i: u64) -> u64 {
+impl<'a> PkSrc<'a> {
+    fn len(self: &Self) -> u64 { return self.n; }
+    fn key(self: &Self, i: u64) -> u64 {
         return unsafe { *self.kp.add((i * self.stride) as usize) };
     }
-    fn val_cell(self: &PkSrc, i: u64) -> u64 {
+    fn val_cell(self: &Self, i: u64) -> u64 {
         return unsafe { *self.vp.add((i * self.stride) as usize) };
     }
-    fn val_span(self: &PkSrc, i: u64) -> &[u8] {
+    fn val_span(self: &Self, i: u64) -> &[u8] {
         unsafe {
             let b: PdtBuf = pdtbuf_adopt(self.vmem);
             let off: u64 = b.row_offset(0u32, 0u32, i);
@@ -648,7 +652,7 @@ impl PkSrc {
             return slice_from_raw::<u8>(b.payload(0u32, 0u32).byte_add(off as usize), len as usize);
         }
     }
-    fn is_sorted(self: &PkSrc, signed: bool) -> bool {
+    fn is_sorted(self: &Self, signed: bool) -> bool {
         let mut i: u64 = 1u64;
         while i < self.n {
             if !pk_lt(self.key(i - 1u64), self.key(i), signed) { return false; }
@@ -685,7 +689,7 @@ fn pk_wt(a: &NodeView) -> bool {
 // The weight of the subtree at `node`: a weighted branch's weight column sum,
 // or a leaf's value column sum (a weighted map's value is its weight).
 fn pk_node_w(node: *mut u8) -> u64 {
-    let nv: NodeView = node_view_at(node);
+    let nv: NodeView = unsafe { node_view_at(node) };
     if pk_wt(&nv) { return pk_col_sum(&pk_slot(&nv, PKB_WGT)); }
     return pk_col_sum(&pk_slot(&nv, 1u32));
 }
@@ -695,7 +699,7 @@ fn pk_set_w(a: &mut NodeView, i: u64, child: *mut u8) {
     if pk_wt(a) { a.col_mut(PKB_WGT).set(0u32, i, pk_node_w(child)); }
 }
 
-fn pk_slot(nv: &NodeView, s: u32) -> ColRef {
+fn pk_slot<'b>(nv: &'b NodeView, s: u32) -> ColRef<'b> {
     return nv.col(s);
 }
 
@@ -714,7 +718,7 @@ fn pk_val_descr_of(nv: &NodeView) -> PdtDescr {
 fn pk_leaf_fmt<P: StoreProfile>(snap: &P::Store, bytes: u32, kd: &PdtDescr, vd: &PdtDescr, snp: u64) -> *mut u8 {
     let nov: bool = vd.dim_count() == 0u32;
     let node: *mut u8 = block_alloc(snap, bytes, if nov { 1u32 } else { 2u32 }, snp);
-    let mut a: NodeView = node_view_at(node);
+    let mut a: NodeView = unsafe { node_view_at(node) };
     a.fmt_slot_descr(0u32, kd);
     if !nov { a.fmt_slot_descr(1u32, vd); }
     return node;
@@ -725,7 +729,7 @@ fn pk_leaf_fmt<P: StoreProfile>(snap: &P::Store, bytes: u32, kd: &PdtDescr, vd: 
 // Fresh empty leaf shaped LIKE the donor (same block size, same column
 // descriptors read off the self-describing donor slots).
 fn pk_leaf_new_like<P: StoreProfile>(snap: &P::Store, donor: *mut u8, snp: u64) -> *mut u8 {
-    let mut da: NodeView = node_view_at(donor);
+    let mut da: NodeView = unsafe { node_view_at(donor) };
     let kd: PdtDescr = pk_slot(&da, 0u32).descr();
     let vd: PdtDescr = pk_val_descr_of(&da);
     return pk_leaf_fmt::<P>(snap, P::block_size(donor), &kd, &vd, snp);
@@ -735,7 +739,7 @@ fn pk_leaf_new_like<P: StoreProfile>(snap: &P::Store, donor: *mut u8, snp: u64) 
 fn pk_branch_new<P: StoreProfile>(snap: &P::Store, snp: u64, branch_bytes: u32, wt: bool) -> *mut u8 {
     let node: *mut u8 = block_alloc(snap, branch_bytes, if wt { 4u32 } else { 3u32 }, snp);
     P::set_child_slot(node, PKB_CHILD);
-    let mut a: NodeView = node_view_at(node);
+    let mut a: NodeView = unsafe { node_view_at(node) };
     a.fmt_slot(PKB_SEP, false, true);
     a.fmt_slot(PKB_CNT, false, false);
     a.fmt_slot(PKB_CHILD, false, false);
@@ -966,7 +970,7 @@ fn pk_leaf_rows_cap<P: NodeProfile>(m: &PkMerged, done: u64, remaining: u64,
 fn pk_leaf_clone_fill<P: StoreProfile>(snap: &P::Store, m: &PkMerged, proto: *mut u8, snp: u64,
                                       done: u64, take: u64, nov: bool, fv: &mut PdtVals) -> *mut u8 {
     let lf: *mut u8 = pk_clone_region::<P>(snap, proto, snp);
-    let mut a: NodeView = node_view_at(lf);
+    let mut a: NodeView = unsafe { node_view_at(lf) };
     let mut c: u32 = 0u32;
     while c < (if nov { 1u32 } else { 2u32 }) {
         unsafe { fv.cells.set_len(0usize); }
@@ -983,7 +987,7 @@ fn pk_leaf_clone_fill<P: StoreProfile>(snap: &P::Store, m: &PkMerged, proto: *mu
 // target; one two-phase bulk insert per column per fragment.
 fn pk_pack_leaves<P: StoreProfile>(snap: &P::Store, m: &PkMerged, donor: *mut u8, snp: u64,
                                   out: &mut Vec<PkRow>) {
-    let mut da: NodeView = node_view_at(donor);
+    let mut da: NodeView = unsafe { node_view_at(donor) };
     let kd: PdtDescr = pk_slot(&da, 0u32).descr();
     let vd: PdtDescr = pk_val_descr_of(&da);
     let nov: bool = vd.dim_count() == 0u32;
@@ -1009,7 +1013,7 @@ fn pk_pack_leaves<P: StoreProfile>(snap: &P::Store, m: &PkMerged, donor: *mut u8
             continue;
         }
         let lf: *mut u8 = pk_leaf_new_like::<P>(snap, donor, snp);
-        let mut a: NodeView = node_view_at(lf);
+        let mut a: NodeView = unsafe { node_view_at(lf) };
         // keys
         {
                             let us: PdtUpdate = match a.price_insert(0u32, 0u64, take, PDT_CAP_KEEP) {
@@ -1099,7 +1103,7 @@ fn pk_pack_branches<P: StoreProfile>(snap: &P::Store, rows: &Vec<PkRow>, snp: u6
         if total - done < take {
             take = total - done;
         }
-        let mut a: NodeView = node_view_at(cur);
+        let mut a: NodeView = unsafe { node_view_at(cur) };
         let mut sub: u64 = 0u64;
         // one two-phase bulk insert per column (the leaves' discipline), not a
         // priced one-row insert per cell
@@ -1112,7 +1116,7 @@ fn pk_pack_branches<P: StoreProfile>(snap: &P::Store, rows: &Vec<PkRow>, snp: u6
             let rw: &PkRow = rows.borrow((done + i) as usize);
             seps.push(rw.sep);
             cnts.push(rw.cnt);
-            kids.push(block_cell(snap, rw.ptr));
+            kids.push(unsafe { block_cell(snap, rw.ptr) });
             if wt { wgts.push(pk_node_w(rw.ptr)); }
             sub = sub + rw.cnt;
             i = i + 1u64;
@@ -1276,7 +1280,7 @@ fn pk_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, fi
                                  buf: &PkSrc, cur: u64, branch_bytes: u32) -> Vec<PkRow> {
     if level == 0u32 {
         let work: *mut u8 = pk_private::<P>(snap, node, cur, false);
-        let mut a: NodeView = node_view_at(work);
+        let mut a: NodeView = unsafe { node_view_at(work) };
         let m: u64 = buf.len();
         let kb0: ColRef = pk_slot(&a, 0u32);
         let pos: u64 = pk_lower_bound(&kb0, first, signed);
@@ -1369,7 +1373,7 @@ fn pk_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, fi
                 a.col_mut(1u32).commit_planned(&us, &cells);
             }
             if work != node {
-                block_retire(snap, node, 0u32);
+                unsafe { block_retire(snap, node, 0u32) };
             }
             let kbf: ColRef = pk_slot(&a, 0u32);
             let cnt: u64 = kbf.size();
@@ -1392,15 +1396,15 @@ fn pk_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, fi
         let mut rows: Vec<PkRow> = Vec::<PkRow>::new();
         pk_pack_leaves::<P>(snap, &merged, work, cur, &mut rows);
         if work != node {
-            block_free(snap, work);              // the private clone (leaf: no children)
-            block_retire(snap, node, 0u32);   // the original parent ref
+            unsafe { block_free(snap, work) };              // the private clone (leaf: no children)
+            unsafe { block_retire(snap, node, 0u32) };   // the original parent ref
         } else {
-            block_free(snap, node);
+            unsafe { block_free(snap, node) };
         }
         return rows;
     }
     let work: *mut u8 = pk_private::<P>(snap, node, cur, true);
-    let mut a: NodeView = node_view_at(work);
+    let mut a: NodeView = unsafe { node_view_at(work) };
     let wt: bool = pk_wt(&a);
     let sb: ColRef = pk_slot(&a, PKB_SEP);
     let n: u64 = sb.size();
@@ -1408,14 +1412,14 @@ fn pk_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, fi
     if ci >= n {
         ci = n - 1u64;                  // the FindShuttle clamp
     }
-    let old_child: *mut u8 = snap.resolve_at(pk_slot(&a, PKB_CHILD).get(0u32, ci)).ptr();
+    let old_child: *mut u8 = unsafe { snap.resolve_at(pk_slot(&a, PKB_CHILD).get(0u32, ci)) }.ptr();
     let sub: Vec<PkRow> = pk_splice_rec::<P>(snap, old_child, level - 1u32, first, signed,
                                              buf, cur, branch_bytes);
     // refresh row ci from the first sub row
     {
         a.col_mut(PKB_SEP).set(0u32, ci, sub.borrow(0).sep);
         a.col_mut(PKB_CNT).set(0u32, ci, sub.borrow(0).cnt);
-        a.col_mut(PKB_CHILD).set(0u32, ci, block_cell(snap, sub.borrow(0).ptr));
+        a.col_mut(PKB_CHILD).set(0u32, ci, unsafe { block_cell(snap, sub.borrow(0).ptr) });
         pk_set_w(&mut a, ci, sub.borrow(0).ptr);
     }
     if sub.length() > 1 {
@@ -1454,7 +1458,7 @@ fn pk_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, fi
             while q < sub.length() {
                 seps.push(sub.borrow(q).sep);
                 cnts.push(sub.borrow(q).cnt);
-                ptrs.push(block_cell(snap, sub.borrow(q).ptr));
+                ptrs.push(unsafe { block_cell(snap, sub.borrow(q).ptr) });
                 q = q + 1;
             }
             let s4: ColRef = pk_slot(&a, PKB_SEP);
@@ -1521,7 +1525,7 @@ fn pk_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, fi
                     rows.push(PkRow {
                         sep: sbx.get(0u32, i),
                         cnt: cbx.get(0u32, i),
-                        ptr: snap.resolve_at(pbx.get(0u32, i)).ptr(),
+                        ptr: unsafe { snap.resolve_at(pbx.get(0u32, i)) }.ptr(),
                         sepb: Vec::<u8>::new(),
                     });
                 }
@@ -1531,16 +1535,16 @@ fn pk_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, fi
             pk_pack_branches::<P>(snap, &rows, cur, branch_bytes, wt, &mut out);
             // the refs moved into the fresh branches: drop the shells
             if work != node {
-                block_free(snap, work);              // clone shell (no child walk)
-                block_retire(snap, node, level);  // original ref (decs children)
+                unsafe { block_free(snap, work) };              // clone shell (no child walk)
+                unsafe { block_retire(snap, node, level) };  // original ref (decs children)
             } else {
-                block_free(snap, node);              // own shell, refs transferred
+                unsafe { block_free(snap, node) };              // own shell, refs transferred
             }
             return out;
         }
     }
     if work != node {
-        block_retire(snap, node, level);
+        unsafe { block_retire(snap, node, level) };
     }
     // recompute this node's total off its refreshed count column
     let cbt: ColRef = pk_slot(&a, PKB_CNT);
@@ -1586,8 +1590,8 @@ fn pk_branch_remove_row(a: &mut NodeView, i: u64) {
 // Can the leaves at rows (li, ri) of branch `a` merge into one leaf?
 // EXACT admission off the two blocks' live geometry.
 fn pk_leaves_mergeable<P: NodeProfile>(l: *mut u8, r: *mut u8) -> bool {
-    let mut la: NodeView = node_view_at(l);
-    let mut ra: NodeView = node_view_at(r);
+    let mut la: NodeView = unsafe { node_view_at(l) };
+    let mut ra: NodeView = unsafe { node_view_at(r) };
     let kd: PdtDescr = pk_slot(&la, 0u32).descr();
     let vd: PdtDescr = pk_val_descr_of(&la);
     let n: u64 = pk_slot(&la, 0u32).size() + pk_slot(&ra, 0u32).size();
@@ -1679,8 +1683,8 @@ fn pk_leaf_absorb<P: NodeProfile>(dst: *mut u8, src: *mut u8, at_front: bool) {
 
 // Can the BRANCH nodes merge (3-col row admission)?
 fn pk_branches_mergeable<P: NodeProfile>(l: *mut u8, r: *mut u8) -> bool {
-    let mut la: NodeView = node_view_at(l);
-    let mut ra: NodeView = node_view_at(r);
+    let mut la: NodeView = unsafe { node_view_at(l) };
+    let mut ra: NodeView = unsafe { node_view_at(r) };
     let n: u64 = pk_slot(&la, PKB_SEP).size() + pk_slot(&ra, PKB_SEP).size();
     let d: PdtDescr = pk_key_descr();
     let w: u32 = pdtbuf_compute_block_size(&d, n, &pdt_payload_zero(&d));
@@ -1703,8 +1707,8 @@ fn pk_branches_mergeable<P: NodeProfile>(l: *mut u8, r: *mut u8) -> bool {
 // (private). The copied child refs are NEW references: rc-bump each — the
 // release of `src` afterwards nets the transfer for shared and owned alike.
 fn pk_branch_absorb<P: StoreProfile>(snap: &P::Store, dst: *mut u8, src: *mut u8, at_front: bool) {
-    let mut da: NodeView = node_view_at(dst);
-    let mut sa: NodeView = node_view_at(src);
+    let mut da: NodeView = unsafe { node_view_at(dst) };
+    let mut sa: NodeView = unsafe { node_view_at(src) };
     let sn: u64 = pk_slot(&sa, PKB_SEP).size();
     if sn == 0u64 {
         return;
@@ -1739,7 +1743,7 @@ fn pk_branch_absorb<P: StoreProfile>(snap: &P::Store, dst: *mut u8, src: *mut u8
         while i < sn {
             let v: u64 = sb.get(0u32, i);
             if s == PKB_CHILD {
-                snap.share(snap.id_at(v));
+                snap.share(unsafe { snap.id_at(v) });
             }
             cells.push(v);
             i = i + 1u64;
@@ -1758,7 +1762,7 @@ fn pk_try_merge<P: StoreProfile>(snap: &P::Store, a: &mut NodeView, ci: u64, wor
     let n: u64 = pk_slot(a, PKB_SEP).size();
     // right neighbor: absorb it at the child's BACK
     if ci + 1u64 < n {
-        let sib: *mut u8 = snap.resolve_at(pk_slot(a, PKB_CHILD).get(0u32, ci + 1u64)).ptr();
+        let sib: *mut u8 = unsafe { snap.resolve_at(pk_slot(a, PKB_CHILD).get(0u32, ci + 1u64)) }.ptr();
         let can: bool = if child_level == 0u32 {
             pk_leaves_mergeable::<P>(work_child, sib)
         } else {
@@ -1774,7 +1778,7 @@ fn pk_try_merge<P: StoreProfile>(snap: &P::Store, a: &mut NodeView, ci: u64, wor
             // its row is removed below)
             let rsep: PkRow = pk_row_of(&pk_slot(a, PKB_SEP), ci + 1u64, 0u64, sib);
             let rcnt: u64 = pk_slot(a, PKB_CNT).get(0u32, ci + 1u64);
-            block_retire(snap, sib, child_level);
+            unsafe { block_retire(snap, sib, child_level) };
             pk_branch_remove_row(a, ci + 1u64);
             pk_set_sep(a, ci, &rsep);
             let oc: u64 = pk_slot(a, PKB_CNT).get(0u32, ci);
@@ -1785,7 +1789,7 @@ fn pk_try_merge<P: StoreProfile>(snap: &P::Store, a: &mut NodeView, ci: u64, wor
     }
     // left neighbor: absorb it at the child's FRONT
     if ci >= 1u64 {
-        let sib: *mut u8 = snap.resolve_at(pk_slot(a, PKB_CHILD).get(0u32, ci - 1u64)).ptr();
+        let sib: *mut u8 = unsafe { snap.resolve_at(pk_slot(a, PKB_CHILD).get(0u32, ci - 1u64)) }.ptr();
         let can: bool = if child_level == 0u32 {
             pk_leaves_mergeable::<P>(work_child, sib)
         } else {
@@ -1798,7 +1802,7 @@ fn pk_try_merge<P: StoreProfile>(snap: &P::Store, a: &mut NodeView, ci: u64, wor
                 pk_branch_absorb::<P>(snap, work_child, sib, true);
             }
             let lcnt: u64 = pk_slot(a, PKB_CNT).get(0u32, ci - 1u64);
-            block_retire(snap, sib, child_level);
+            unsafe { block_retire(snap, sib, child_level) };
             pk_branch_remove_row(a, ci - 1u64);
             // rows shifted left by one: the child now sits at ci-1;
             // its separator (own max) is unchanged, its count grows
@@ -1818,7 +1822,7 @@ fn pk_remove_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, ke
                                  cur: u64) -> Vec<PkRow> {
     if level == 0u32 {
         let work: *mut u8 = pk_private::<P>(snap, node, cur, false);
-        let mut a: NodeView = node_view_at(work);
+        let mut a: NodeView = unsafe { node_view_at(work) };
         let pos: u64 = pk_key_lb(&pk_slot(&a, 0u32), key);
         // the pre-checked key IS here (btss_remove verified read-only)
         assert(a.col_mut(0u32).remove_rows(pos, pos + 1u64, PDT_CAP_EXACT),
@@ -1826,12 +1830,12 @@ fn pk_remove_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, ke
         assert(!pk_has_vals(&a) || a.col_mut(1u32).remove_rows(pos, pos + 1u64, PDT_CAP_EXACT),
                "pack: val remove failed to prepare");
         if work != node {
-            block_retire(snap, node, 0u32);
+            unsafe { block_retire(snap, node, 0u32) };
         }
         let kbf: ColRef = pk_slot(&a, 0u32);
         let cnt: u64 = kbf.size();
         if cnt == 0u64 {
-            block_free(snap, work);                     // emptied — the parent drops the row
+            unsafe { block_free(snap, work) };                     // emptied — the parent drops the row
             return Vec::<PkRow>::new();
         }
         let mut one: Vec<PkRow> = Vec::<PkRow>::new();
@@ -1839,32 +1843,32 @@ fn pk_remove_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, ke
         return one;
     }
     let work: *mut u8 = pk_private::<P>(snap, node, cur, true);
-    let mut a: NodeView = node_view_at(work);
+    let mut a: NodeView = unsafe { node_view_at(work) };
     let sb: ColRef = pk_slot(&a, PKB_SEP);
     let n: u64 = sb.size();
     let mut ci: u64 = pk_key_lb(&sb, key);
     if ci >= n {
         ci = n - 1u64;
     }
-    let old_child: *mut u8 = snap.resolve_at(pk_slot(&a, PKB_CHILD).get(0u32, ci)).ptr();
+    let old_child: *mut u8 = unsafe { snap.resolve_at(pk_slot(&a, PKB_CHILD).get(0u32, ci)) }.ptr();
     let sub: Vec<PkRow> = pk_remove_rec::<P>(snap, old_child, level - 1u32, key, cur);
     if sub.length() == 0 {
         pk_branch_remove_row(&mut a, ci);
     } else {
         pk_set_sep(&mut a, ci, sub.borrow(0));
         a.col_mut(PKB_CNT).set(0u32, ci, sub.borrow(0).cnt);
-        a.col_mut(PKB_CHILD).set(0u32, ci, block_cell(snap, sub.borrow(0).ptr));
+        a.col_mut(PKB_CHILD).set(0u32, ci, unsafe { block_cell(snap, sub.borrow(0).ptr) });
         pk_set_w(&mut a, ci, sub.borrow(0).ptr);
         // the C++ step-4 analog: try to merge the touched child with a
         // neighbor — weight-admitted, path-child-mutating only
         pk_try_merge::<P>(snap, &mut a, ci, sub.borrow(0).ptr, level - 1u32);
     }
     if work != node {
-        block_retire(snap, node, level);
+        unsafe { block_retire(snap, node, level) };
     }
     let nn: u64 = pk_slot(&a, PKB_SEP).size();
     if nn == 0u64 {
-        block_free(snap, work);
+        unsafe { block_free(snap, work) };
         return Vec::<PkRow>::new();
     }
     let tot: u64 = pk_col_sum(&pk_slot(&a, PKB_CNT));
@@ -1876,22 +1880,31 @@ fn pk_remove_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, ke
 /// The map removal result: `found = false` = the key was absent and NOTHING
 /// was mutated; on success root/level carry the (possibly collapsed) tree.
 pub struct BtssRemRet {
-    pub found: bool,
-    pub root: *mut u8,
-    pub level: u32,
+    pub(crate) found: bool,
+    pub(crate) root: *mut u8,
+    pub(crate) level: u32,
 }
+impl BtssRemRet {
+    /// Reads `level` (the field is not writable outside its module).
+    pub fn level(&self) -> u32 { return self.level; }
+    /// Reads `found` (the field is not writable outside its module).
+    pub fn found(&self) -> bool { return self.found; }
+    /// Reads `root` (the field is not writable outside its module).
+    pub fn root(&self) -> *mut u8 { return self.root; }
+}
+
 
 /// Remove `key` from the btss map. Existence is checked READ-ONLY first (an
 /// absent key mutates nothing); the mutating walk is CoW; merges follow the
 /// C++ step-4 discipline under weight admission; the root collapses while it
 /// is a one-child branch. An emptied container becomes a fresh empty leaf.
-pub fn btss_remove<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32,
+pub unsafe fn btss_remove<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32,
                                    key: u64, signed: bool) -> BtssRemRet {
     return btss_remove_key::<P>(snap, root, level, &pk_key_cell(key, signed));
 }
 
 /// `btss_remove` for a `str`-keyed map: `key` is the key's bytes.
-pub fn btss_remove_bytes<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32,
+pub unsafe fn btss_remove_bytes<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32,
                                          key: &[u8]) -> BtssRemRet {
     return btss_remove_key::<P>(snap, root, level, &pk_key_of_bytes(key));
 }
@@ -1931,7 +1944,7 @@ fn btss_remove_key<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32,
         leaf_bytes = P::block_size(node);
         if kb.size() != 1u64 { sole = false; }
     }
-    let keep: Vec<u8> = if sole { user_meta_take(root) } else { Vec::new() };
+    let keep: Vec<u8> = if sole { unsafe { user_meta_take(root) } } else { Vec::new() };
     let cur: u64 = snap.snapshot_id();
     let rows: Vec<PkRow> = pk_remove_rec::<P>(snap, root, level, key, cur);
     assert(rows.length() > 0 || sole, "btss remove: the container emptied by a removal that was not its last key");
@@ -1991,16 +2004,16 @@ fn pk_remove_range_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u
                                        cur: u64) -> Vec<PkRow> {
     if level == 0u32 {
         let work: *mut u8 = pk_private::<P>(snap, node, cur, false);
-        let mut a: NodeView = node_view_at(work);
+        let mut a: NodeView = unsafe { node_view_at(work) };
         assert(a.col_mut(0u32).remove_rows(from, to, PDT_CAP_EXACT), "pack: key range remove failed to prepare");
         assert(!pk_has_vals(&a) || a.col_mut(1u32).remove_rows(from, to, PDT_CAP_EXACT), "pack: val range remove failed to prepare");
         if work != node {
-            block_retire(snap, node, 0u32);
+            unsafe { block_retire(snap, node, 0u32) };
         }
         let kbf: ColRef = pk_slot(&a, 0u32);
         let cnt: u64 = kbf.size();
         if cnt == 0u64 {
-            block_free(snap, work);
+            unsafe { block_free(snap, work) };
             return Vec::<PkRow>::new();
         }
         let mut one: Vec<PkRow> = Vec::<PkRow>::new();
@@ -2008,7 +2021,7 @@ fn pk_remove_range_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u
         return one;
     }
     let work: *mut u8 = pk_private::<P>(snap, node, cur, true);
-    let mut a: NodeView = node_view_at(work);
+    let mut a: NodeView = unsafe { node_view_at(work) };
     let n: u64 = pk_slot(&a, PKB_SEP).size();
     // the children the range touches: [ci, cj], with their first positions
     let mut ci: u64 = 0u64;
@@ -2030,16 +2043,16 @@ fn pk_remove_range_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u
     let mut right_gone: bool = false;
     if cj > ci {
         let rc: u64 = pk_slot(&a, PKB_CNT).get(0u32, cj);
-        let old: *mut u8 = snap.resolve_at(pk_slot(&a, PKB_CHILD).get(0u32, cj)).ptr();
+        let old: *mut u8 = unsafe { snap.resolve_at(pk_slot(&a, PKB_CHILD).get(0u32, cj)) }.ptr();
         if to - cj_base == rc {
-            block_retire(snap, old, level - 1u32);
+            unsafe { block_retire(snap, old, level - 1u32) };
             right_gone = true;
         } else {
             let sub: Vec<PkRow> = pk_remove_range_rec::<P>(snap, old, level - 1u32, 0u64, to - cj_base, cur);
             assert(sub.length() == 1, "pack: a partly removed child vanished");
             pk_set_sep(&mut a, cj, sub.borrow(0));
             a.col_mut(PKB_CNT).set(0u32, cj, sub.borrow(0).cnt);
-            rcell = block_cell(snap, sub.borrow(0).ptr);
+            rcell = unsafe { block_cell(snap, sub.borrow(0).ptr) };
             a.col_mut(PKB_CHILD).set(0u32, cj, rcell);
             pk_set_w(&mut a, cj, sub.borrow(0).ptr);
             right = sub.borrow(0).ptr;
@@ -2048,7 +2061,7 @@ fn pk_remove_range_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u
     // the children strictly between: whole subtrees released
     let mut k: u64 = ci + 1u64;
     while k < cj {
-        block_retire(snap, snap.resolve_at(pk_slot(&a, PKB_CHILD).get(0u32, k)).ptr(), level - 1u32);
+        unsafe { block_retire(snap, snap.resolve_at(pk_slot(&a, PKB_CHILD).get(0u32, k)).ptr(), level - 1u32) };
         k = k + 1u64;
     }
     // the left boundary child
@@ -2058,16 +2071,16 @@ fn pk_remove_range_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u
     let mut lcell: u64 = 0u64;
     let mut left_gone: bool = false;
     {
-        let old: *mut u8 = snap.resolve_at(pk_slot(&a, PKB_CHILD).get(0u32, ci)).ptr();
+        let old: *mut u8 = unsafe { snap.resolve_at(pk_slot(&a, PKB_CHILD).get(0u32, ci)) }.ptr();
         if from == ci_base && lend == lc {
-            block_retire(snap, old, level - 1u32);
+            unsafe { block_retire(snap, old, level - 1u32) };
             left_gone = true;
         } else {
             let sub: Vec<PkRow> = pk_remove_range_rec::<P>(snap, old, level - 1u32, from - ci_base, lend, cur);
             assert(sub.length() == 1, "pack: a partly removed child vanished");
             pk_set_sep(&mut a, ci, sub.borrow(0));
             a.col_mut(PKB_CNT).set(0u32, ci, sub.borrow(0).cnt);
-            lcell = block_cell(snap, sub.borrow(0).ptr);
+            lcell = unsafe { block_cell(snap, sub.borrow(0).ptr) };
             a.col_mut(PKB_CHILD).set(0u32, ci, lcell);
             pk_set_w(&mut a, ci, sub.borrow(0).ptr);
             left = sub.borrow(0).ptr;
@@ -2093,11 +2106,11 @@ fn pk_remove_range_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u
         }
     }
     if work != node {
-        block_retire(snap, node, level);
+        unsafe { block_retire(snap, node, level) };
     }
     let nn: u64 = pk_slot(&a, PKB_SEP).size();
     if nn == 0u64 {
-        block_free(snap, work);
+        unsafe { block_free(snap, work) };
         return Vec::<PkRow>::new();
     }
     let tot: u64 = pk_col_sum(&pk_slot(&a, PKB_CNT));
@@ -2111,7 +2124,7 @@ fn pk_remove_range_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u
 /// nothing mutated. The walk is CoW; the boundary children merge with a
 /// neighbour when the weight admits; the root collapses while it is a
 /// one-child branch; an emptied container becomes a fresh empty leaf.
-pub fn btss_remove_range<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32,
+pub unsafe fn btss_remove_range<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32,
                                          from: u64, to: u64) -> BtssRemRet {
     let mut kd: PdtDescr = pk_key_descr();
     let mut vd: PdtDescr = pk_key_descr();
@@ -2153,10 +2166,19 @@ pub fn btss_remove_range<P: StoreProfile>(snap: &P::Store, root: *mut u8, level:
 /// (unsorted, or its key range interleaves an existing key) and NOTHING was
 /// mutated; on success root/level carry the (possibly repointed) tree top.
 pub struct BtssBatchRet {
-    pub ok: bool,
-    pub root: *mut u8,
-    pub level: u32,
+    pub(crate) ok: bool,
+    pub(crate) root: *mut u8,
+    pub(crate) level: u32,
 }
+impl BtssBatchRet {
+    /// Reads `level` (the field is not writable outside its module).
+    pub fn level(&self) -> u32 { return self.level; }
+    /// Reads `ok` (the field is not writable outside its module).
+    pub fn ok(&self) -> bool { return self.ok; }
+    /// Reads `root` (the field is not writable outside its module).
+    pub fn root(&self) -> *mut u8 { return self.root; }
+}
+
 
 /// Batch insert into the btss map: `buf` strictly ascending under `signed`,
 /// landing whole between two adjacent existing keys (the sorted-run
@@ -2164,7 +2186,7 @@ pub struct BtssBatchRet {
 /// READ-ONLY and precedes any mutation — a rejected batch leaves the tree
 /// untouched. The mutating walk is CoW: every touched node is privatized
 /// to `cur` first.
-pub fn btss_batch_insert<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32,
+pub unsafe fn btss_batch_insert<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32,
                                          buf: &BtssBuf, signed: bool,
                                          branch_bytes: u32) -> BtssBatchRet {
     return btss_batch_insert_src::<P>(snap, root, level, &buf.src(), false, signed, branch_bytes);
@@ -2172,7 +2194,7 @@ pub fn btss_batch_insert<P: StoreProfile>(snap: &P::Store, root: *mut u8, level:
 
 /// `btss_batch_insert` over a run read in place. `ascends`: the caller has
 /// proved the keys ascend strictly under the sign verdict; not re-checked.
-pub fn btss_batch_insert_src<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32,
+pub unsafe fn btss_batch_insert_src<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32,
                                              buf: &PkSrc, ascends: bool, signed: bool,
                                              branch_bytes: u32) -> BtssBatchRet {
     return btss_batch_insert_src_w::<P>(snap, root, level, buf, ascends, signed, branch_bytes, false);
@@ -2181,7 +2203,7 @@ pub fn btss_batch_insert_src<P: StoreProfile>(snap: &P::Store, root: *mut u8, le
 /// `btss_batch_insert_src` for a family whose branches may be WEIGHTED (ADR
 /// 0020 §4.1): `wt` shapes the branches a root growth creates; an existing
 /// branch says its own shape.
-pub fn btss_batch_insert_src_w<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32,
+pub unsafe fn btss_batch_insert_src_w<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32,
                                                buf: &PkSrc, ascends: bool, signed: bool,
                                                branch_bytes: u32, wt: bool) -> BtssBatchRet {
     let m: u64 = buf.len();

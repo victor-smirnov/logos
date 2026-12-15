@@ -71,7 +71,7 @@ fn main() -> i32 {
         p.append(100u64).unwrap();
         p.append(101u64).unwrap();
         ms.ctr_part_attach(1u64, pid, 7u64).unwrap();
-        ctr_meta_set(ms, 1u64, doc_ptr(&doc)).unwrap();
+        (unsafe { ctr_meta_set(ms, 1u64, doc_ptr(&doc)) }).unwrap();
         show("attached", ms, pid);
         while i < 6000u64 { v.append(i).unwrap(); i = i + 1u64; }
         println_string(&format!("grown: level>0={} cols={}", v.level() > 0u32, cols(ms, 1u64)));
@@ -84,7 +84,7 @@ fn main() -> i32 {
         let q: u64 = ms.mint_nested_id();
         let _mp = create_ctr::<typeof(Vled)>(&s, q).unwrap();
         ms.ctr_part_attach(2u64, q, 7u64).unwrap();
-        ctr_meta_set(ms, 2u64, doc_ptr(&doc)).unwrap();
+        (unsafe { ctr_meta_set(ms, 2u64, doc_ptr(&doc)) }).unwrap();
         let mut k: u64 = 0u64;
         while k < 3000u64 { m.insert(k, k).unwrap(); k = k + 1u64; }
         m.clear().unwrap();

@@ -45,7 +45,7 @@ impl NodeStore for Other {
     fn write_entry(self: &Other, ctr_id: u64) -> Result<(), StoreError> { return Result::Ok(()); }
     fn root_of(self: &Other, ctr_id: u64) -> DirEntry { return DirEntry { ctr_id: ctr_id, root: 0 as *mut u8, level: 0u32 }; }
     fn root_of_mut(self: &Other, ctr_id: u64) -> DirEntry { return DirEntry { ctr_id: ctr_id, root: 0 as *mut u8, level: 0u32 }; }
-    fn set_root(self: &Other, ctr_id: u64, root: *mut u8, level: u32) { }
+    unsafe fn set_root(self: &Other, ctr_id: u64, root: *mut u8, level: u32) { }
     fn ctr_hold(self: &Other, ctr_id: u64, excl: bool) -> u32 { return 1u32; }
     fn ctr_unhold(self: &Other, ctr_id: u64, excl: bool) { }
     fn as_any(self: &Other) -> &dyn Any { return self as &dyn Any; }

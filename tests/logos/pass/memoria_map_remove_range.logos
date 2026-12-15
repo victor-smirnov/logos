@@ -132,7 +132,7 @@ fn refs_of(p: *mut u8) -> Vec<u64> {
 
 fn walk(ms: &MemorySnapshot, cell: u64, seen: &mut HashSet<u64>) {
     if !seen.insert(cell) { return; }
-    let rs: Vec<u64> = refs_of(ms.get_child(cell));
+    let rs: Vec<u64> = refs_of(unsafe { ms.get_child(cell) });
     let mut i: usize = 0;
     while i < rs.len() { walk(ms, rs.get(i), seen); i = i + 1; }
 }

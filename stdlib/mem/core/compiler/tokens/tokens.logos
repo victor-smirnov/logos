@@ -78,9 +78,9 @@ pub enum Delim {
 /// Identifier token text as a non-owning `(ptr, len)` byte view.
 pub struct Ident {
     /// Pointer to the first byte of the identifier text (UTF-8, not owned).
-    pub ptr: *const u8,
+    pub(crate) ptr: *const u8,
     /// Length of the identifier text in bytes.
-    pub len: u64,
+    pub(crate) len: u64,
 }
 
 impl Ident {

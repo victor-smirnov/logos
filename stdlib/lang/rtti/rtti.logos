@@ -22,7 +22,7 @@ pub fn type_count() -> u64 { return unsafe { logos_rtti_count() }; }
 pub fn type_at(i: u64) -> TypeDoc {
     let p: *const u8 = unsafe { logos_rtti_at(i) };
     if p == (0 as *const u8) { panic("type_at: no registry entry of that index"); }
-    return TypeDoc::of(wview2_from_ptr(p).root());
+    return TypeDoc::of(unsafe { wview2_from_ptr(p) }.root());
 }
 
 /// The document of the type whose uid is `uid`, if the program holds one.

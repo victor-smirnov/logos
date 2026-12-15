@@ -1,0 +1,22 @@
+// str's iterator surface as Rust's `core::str`: splitn / rsplit / rsplitn / split_terminator / split_ascii_whitespace /
+// split_inclusive / rmatches / encode_utf16 / escape_*, over the Pattern API (`char`, `&str`, `[char; N]`, `&[char]`,
+// `FnMut(char) -> bool`) with Rust's searchers (CharSearcher, MultiCharEqSearcher, StrSearcher's Two-Way), and Debug in
+// Rust's format, which shows the searcher. Closed squeue row str_iterator_surface_gaps_refused; before it the
+// methods were missing ("slice has no method 'splitn'") and Lines / Split / SplitWhitespace / Matches were not Debug.
+// rustc 1.98.1 --edition 2021: the three lines below, exit 4.
+package str_iterator_surface;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+fn main() -> i32 {
+    let s = "a b,c d";
+    let n: Vec<&str> = s.splitn(2, ' ').collect();
+    let r: Vec<&str> = s.rsplit(' ').collect();
+    let t: Vec<&str> = "x;y;".split_terminator(';').collect();
+    let w = s.split_ascii_whitespace().count();
+    let i: Vec<&str> = s.split_inclusive(' ').collect();
+    let u = s.encode_utf16().count();
+    println!("{:?} {:?} {:?} {} {:?} {}", n, r, t, w, i, u);
+    println!("{:?}", "a\nb".lines());
+    println!("{:?}", s.split(','));
+    return 4;
+}

@@ -20,6 +20,8 @@ pub struct V<T> { pub v: T }
 impl<T> Tag for V<T> where T: Copy {}
 pub struct P { pub a: i64 }
 impl Tag for P {}
+// Not Copy (else `W<P>: Tag`): a struct of Copy fields without `Drop` is structurally Copy (DIVERGENCES A16).
+impl Drop for P { fn drop(&mut self) {} }
 pub struct N { pub a: i64 }
 impl !Send for N {}
 pub struct RawP { pub p: *const u8 }
@@ -33,7 +35,7 @@ fn show_b(em: &mut Emitter, tag: &str, b: bool) {
 #[metaprog_handler("ht")]
 fn ht_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let mut em: Emitter = Emitter::new();
     em.emit_target_pkg(&view);
     em.buf.push_str("pub fn report() { unsafe {\n");

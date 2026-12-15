@@ -171,7 +171,7 @@ impl PdtColVar {
 #[borrow_carrying]
 pub struct ColsBatch {
     /// The leaf's column slot, resolved ONCE from `(allocator, slot)`.
-    buf: PdtBuf,
+    buf: PdtBuf<'static>,   // detached: the batch is #[borrow_carrying] to the leaf it reads
     /// Which slot it was resolved from — kept so a column constructor can CHECK
     /// its `&NodeView` witness (see `pdt_col`) instead of trusting it.
     slot: u32,
@@ -228,13 +228,13 @@ pub fn cols_batch_at(nv: &NodeView, slot: u32, lo: u64, hi: u64) -> ColsBatch {
     let b: PdtBuf = nv.col(slot).as_buf();
     assert(lo <= hi, "cols_batch_at: inverted window");
     assert(hi <= b.size(), "cols_batch_at: window past the leaf's live rows");
-    return ColsBatch { buf: b, slot: slot, lo: lo, hi: hi };
+    return ColsBatch { buf: unsafe { b.detach() }, slot: slot, lo: lo, hi: hi };
 }
 
 /// The batch over the WHOLE leaf slot — the unbounded scan's first window.
 pub fn cols_batch(nv: &NodeView, slot: u32) -> ColsBatch {
     let b: PdtBuf = nv.col(slot).as_buf();
-    return ColsBatch { buf: b, slot: slot, lo: 0u64, hi: b.size() };
+    return ColsBatch { buf: unsafe { b.detach() }, slot: slot, lo: 0u64, hi: b.size() };
 }
 
 impl ColsBatch {

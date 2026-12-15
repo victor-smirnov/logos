@@ -77,7 +77,7 @@ pub struct CAtom<'d> {
     /// An OUTER step: 0 inner, OUTER_LEFT (`left join`), OUTER_FULL (`full join`).
     /// Its `on` rides in `conds`, as an anti step's does: the match is its scope.
     pub outer: i32,
-    pub conds: Vec<WAny>,
+    pub conds: Vec<WAny<'d>>,
     /// A join step's strategy as the planner decided it (`plan_decide_chain`,
     /// on a planned core's entry): `JS_*`, the equi-key term, the packed ground.
     /// 0 / -1 / 0 = undecided (a base atom, a rel body's step).
@@ -98,7 +98,7 @@ pub struct CTrav<'d> {
     pub row_ty: &'d str,
     pub neg: bool,
     pub outer: i32,
-    pub conds: Vec<WAny>,
+    pub conds: Vec<WAny<'d>>,
     /// The final segment is read through `.as_slice()` (`typing::resolve_trav`).
     pub slice: bool,
 }
@@ -125,21 +125,21 @@ pub enum CLit<'d> {
 pub struct CAgg<'d> {
     pub name: &'d str,
     pub func: &'d str,
-    pub arg: Option<WAny>,
+    pub arg: Option<WAny<'d>>,
 }
 
 /// `group by key`, the aggregates over each group, and `having` over the
 /// group's row. At most one per clause; aggregates live only here.
 pub struct CGroup<'d> {
-    pub key: WAny,
+    pub key: WAny<'d>,
     pub aggs: Vec<CAgg<'d>>,
-    pub having: Option<WAny>,
+    pub having: Option<WAny<'d>>,
 }
 
 pub struct CClause<'d> {
     /// The projected row (`select …`). Null only in `Find` mode, whose answer
     /// is the row bound by the first atom.
-    pub head: WAny,
+    pub head: WAny<'d>,
     pub body: Vec<CLit<'d>>,
     pub group: Option<CGroup<'d>>,
     /// A graph path (`from g .a ** .b v …`), not yet lowered into its join
@@ -201,7 +201,7 @@ pub struct CRel<'d> {
 pub struct CSub<'d> {
     pub a: &'d str,
     pub b: &'d str,
-    pub pred: WAny,
+    pub pred: WAny<'d>,
 }
 
 pub enum CMode {
@@ -222,7 +222,7 @@ pub enum CLimit<'d> {
 pub struct CEnvelope<'d> {
     pub mode: CMode,
     pub distinct: bool,
-    pub order: Option<WAny>,
+    pub order: Option<WAny<'d>>,
     pub desc: bool,
     pub limit: CLimit<'d>,
     pub result_ty: &'d str,
@@ -258,14 +258,14 @@ pub struct CDml<'d> {
     pub target: &'d str,
     pub var: &'d str,
     pub set_cols: Vec<&'d str>,
-    pub set_exprs: Vec<WAny>,
+    pub set_exprs: Vec<WAny<'d>>,
 }
 
 // ── lowering: the four surface shapes and the rel bodies, ONCE ─────────────
 
 // The program's rel names, in order — a program with no rel has no rel array
 // at all (`has_rels`), not an empty one.
-fn prog_rel_names<'a>(root: WAny) -> Vec<&'a str> {
+fn prog_rel_names<'a>(root: WAny<'a>) -> Vec<&'a str> {
     let mut out: Vec<&str> = Vec::<&str>::new();
     let prog: RQProgram = root.view::<RQProgram>();
     if !prog.has_rels() { return out; }

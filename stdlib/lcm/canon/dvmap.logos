@@ -42,7 +42,7 @@ fn push_le(out: &mut Vec<u8>, v: u64) {
 }
 
 /// `v`'s cell: tag, meta, object bytes.
-pub fn dv_cell_bytes(v: &DView, out: &mut Vec<u8>) {
+pub fn dv_cell_bytes(v: &DView<'_>, out: &mut Vec<u8>) {
     push_le(out, v.type_code());
     push_le(out, v.meta_word());
     let p: *const u8 = v.obj_ptr();
@@ -51,8 +51,8 @@ pub fn dv_cell_bytes(v: &DView, out: &mut Vec<u8>) {
     while i < n { out.push(unsafe { *p.byte_add(i as usize) }); i = i + 1u64; }
 }
 
-/// The DView a cell decodes to: its object bytes in place.
-pub fn dv_cell_view(b: &[u8]) -> DView {
+/// The DView a cell decodes to: its object bytes in place (borrows `b`).
+pub fn dv_cell_view(b: &[u8]) -> DView<'_> {
     let len: u64 = b.len() as u64;
     if len < DV_CELL_HEAD { panic("dvmap: a cell shorter than its header"); }
     unsafe {
@@ -63,13 +63,21 @@ pub fn dv_cell_view(b: &[u8]) -> DView {
     }
 }
 
+/// The DView of a cell read out of `owner`'s pages: it borrows `owner`, as a
+/// map's `get` answers a view valid until the map is next written.
+/// Unsafe: `b` lies in storage `owner` keeps unchanged while it is borrowed.
+pub unsafe fn dv_cell_view_in<'a, O>(owner: &'a O, b: &[u8]) -> DView<'a> {
+    let v: DView<'_> = dv_cell_view(b);
+    return DView::from_parts(v.obj_ptr(), v.obj_len(), v.type_code(), v.meta_word());
+}
+
 /// Two key cells under the Writ order: <0, 0, >0.
 pub fn dv_key_cmp(a: &[u8], b: &[u8]) -> i32 {
     return writ_order(&dv_cell_view(a), &dv_cell_view(b));
 }
 
-/// The cell of a `&str`-carried key as bytes.
-pub fn dv_str_bytes<'a>(s: &str) -> &'a [u8] {
+/// The cell of a `&str`-carried key as bytes (borrows `s`).
+pub fn dv_str_bytes(s: &str) -> &[u8] {
     return unsafe { slice_from_raw::<u8>(s.as_ptr(), s.len()) };
 }
 

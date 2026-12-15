@@ -68,6 +68,10 @@
 #) closes 178 METHOD: MASKED -> BOTH_REFUSE 154, REFUSES -> AGREE 24 (the `dyn Tr` / `S<dyn Tr>` receivers of
 # `allm` / `fldm` / `gfnm` / `rcvm`). Full = AGREE 10341, BOTH_REFUSE 12611, REFUSES 68, MASKED 56, ICE 40.
 # Rows: METHOD 108, GENERIC 36, TRAITS 19, DROP 1 = 164.
+# ADR 0055 R5a (a pointer to a custom DST is `Ref`/`MutRef`/`Ptr` of its struct; `Rc`/`Arc`/`Weak`
+# covariant in T as rustc's `NonNull`) closes 28: the `sdyn_*` / `sslice_*` `poke` / `usert` cells (REFUSES -> AGREE:
+# METHOD 12, GENERIC 16). Full = AGREE 10369, BOTH_REFUSE 12611, REFUSES 40, MASKED 56, ICE 40.
+# Rows: METHOD 96, GENERIC 20, TRAITS 19, DROP 1 = 136.
 arr_default_conc_bare REFUSES TRAITS
 arr_eq_conc_bare REFUSES TRAITS
 arr_eq_conc_opt REFUSES TRAITS
@@ -201,34 +205,6 @@ inv_viamut_meth_swap_slice_gen_rd MASKED METHOD
 inv_viamut_meth_swap_str_gen_meth MASKED METHOD
 inv_viamut_meth_swap_str_gen_none ICE METHOD
 inv_viamut_meth_swap_str_gen_rd MASKED METHOD
-sdyn_poke_conc_bare REFUSES METHOD
-sdyn_poke_conc_opt REFUSES METHOD
-sdyn_poke_conc_vec REFUSES METHOD
-sdyn_poke_gfn_bare REFUSES GENERIC
-sdyn_poke_gfn_opt REFUSES GENERIC
-sdyn_poke_gst_bare REFUSES GENERIC
-sdyn_poke_gst_opt REFUSES GENERIC
-sdyn_usert_conc_bare REFUSES METHOD
-sdyn_usert_conc_opt REFUSES METHOD
-sdyn_usert_conc_vec REFUSES METHOD
-sdyn_usert_gfn_bare REFUSES GENERIC
-sdyn_usert_gfn_opt REFUSES GENERIC
-sdyn_usert_gst_bare REFUSES GENERIC
-sdyn_usert_gst_opt REFUSES GENERIC
 slicea_default_conc_bare REFUSES TRAITS
 slice_default_conc_bare REFUSES TRAITS
-sslice_poke_conc_bare REFUSES METHOD
-sslice_poke_conc_opt REFUSES METHOD
-sslice_poke_conc_vec REFUSES METHOD
-sslice_poke_gfn_bare REFUSES GENERIC
-sslice_poke_gfn_opt REFUSES GENERIC
-sslice_poke_gst_bare REFUSES GENERIC
-sslice_poke_gst_opt REFUSES GENERIC
-sslice_usert_conc_bare REFUSES METHOD
-sslice_usert_conc_opt REFUSES METHOD
-sslice_usert_conc_vec REFUSES METHOD
-sslice_usert_gfn_bare REFUSES GENERIC
-sslice_usert_gfn_opt REFUSES GENERIC
-sslice_usert_gst_bare REFUSES GENERIC
-sslice_usert_gst_opt REFUSES GENERIC
 str_default_conc_bare REFUSES TRAITS

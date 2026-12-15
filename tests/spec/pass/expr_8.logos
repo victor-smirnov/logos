@@ -192,7 +192,7 @@ fn main() -> i64 {
         let src: [i32; 4] = [1, 2, 3, 4];
         let doc: Rc<Writ> = @[x * x for x in src];
         unsafe {
-            let v0: WView2 = WView2 { base: 0 as *const u8 };
+            let v0: WView2 = unsafe { wview2_from_ptr(0 as *const u8) };
             let h: &Writ = doc.deref();
             let root: WAny = h.root();
             if !root.is_array() { return 25; }
@@ -208,7 +208,7 @@ fn main() -> i64 {
         let idx: [i32; 3] = [0, 1, 2];
         let doc: Rc<Writ> = @{keys[x as usize]: x * 100 for x in idx};
         unsafe {
-            let v0: WView2 = WView2 { base: 0 as *const u8 };
+            let v0: WView2 = unsafe { wview2_from_ptr(0 as *const u8) };
             let h: &Writ = doc.deref();
             let root: WAny = h.root();
             if !root.is_map() { return 28; }

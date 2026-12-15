@@ -92,7 +92,7 @@ fn sq_branch_new<P: StoreProfile>(snap: &P::Store, snp: u64, bytes: u32, sigma: 
     let k: u32 = sq_groups(sigma);
     let node: *mut u8 = block_alloc(snap, bytes, k + 1u32, snp);
     P::set_child_slot(node, k);
-    let mut a: NodeView = node_view_at(node);
+    let mut a: NodeView = unsafe { node_view_at(node) };
     let mut gi: u32 = 0u32;
     while gi < k {
         a.fmt_slot_descr(gi, &pdt_descr_fse(sq_group_cols(sigma, gi), 8u32, PDT_ORD_SUM, true));
@@ -105,20 +105,29 @@ fn sq_branch_new<P: StoreProfile>(snap: &P::Store, snp: u64, bytes: u32, sigma: 
 // ── the handle ──────────────────────────────────────────────────────────────
 
 /// A symbol sequence: (root, level), the node sizes it was created with, σ.
-pub struct SymSeq<P: NodeProfile> {
-    pub root: *mut u8,
-    pub level: u32,
-    pub leaf_bytes: u32,
-    pub branch_bytes: u32,
-    pub sigma: u32,
-    pub _t: PhantomData<P>,
+pub struct SymSeq<'s, P: NodeProfile> {
+    pub(crate) root: *mut u8,
+    pub(crate) level: u32,
+    pub(crate) leaf_bytes: u32,
+    pub(crate) branch_bytes: u32,
+    pub(crate) sigma: u32,
+    pub(crate) _t: PhantomData<P>,
+    /// The snapshot whose blocks `root` lies in (ADR 0066 R6 / D5).
+    pub(crate) _s: PhantomData<&'s u8>,
+}
+impl<'s, P: NodeProfile> SymSeq<'s, P> {
+    /// Reads `level` (the field is not writable outside its module).
+    pub fn level(&self) -> u32 { return self.level; }
+    /// Reads `root` (the field is not writable outside its module).
+    pub fn root(&self) -> *mut u8 { return self.root; }
 }
 
+
 /// The handle over an existing root (a container's directory entry).
-pub fn symseq_at<P: NodeProfile>(root: *mut u8, level: u32, leaf_bytes: u32, branch_bytes: u32,
-                                 sigma: u32) -> SymSeq<P> {
+pub unsafe fn symseq_at<'s, P: NodeProfile>(root: *mut u8, level: u32, leaf_bytes: u32, branch_bytes: u32,
+                                 sigma: u32) -> SymSeq<'s, P> {
     return SymSeq::<P> { root: root, level: level, leaf_bytes: leaf_bytes, branch_bytes: branch_bytes,
-                         sigma: sigma, _t: PhantomData {} };
+                         sigma: sigma, _t: PhantomData {}, _s: PhantomData };
 }
 
 // Whether a branch of `bytes` holds three rows (a probe on a scratch block).
@@ -130,12 +139,12 @@ fn sq_branch_holds3<P: StoreProfile>(snap: &P::Store, bytes: u32, sigma: u32) ->
     let mut i: u64 = 0u64;
     let zero: Vec<u64> = sq_counts(b, 1u32, sigma);
     while i < 3u64 && fits {
-        let mut a: NodeView = node_view_at(b);
+        let mut a: NodeView = unsafe { node_view_at(b) };
         fits = sq_branch_fits_one(&a, sigma);
         if fits { sq_insert_row(snap, &mut a, i, &zero, b, sigma); }
         i = i + 1u64;
     }
-    block_free(snap, b);
+    unsafe { block_free(snap, b) };
     return fits;
 }
 
@@ -151,68 +160,68 @@ pub fn symseq_branch_floor<P: StoreProfile>(snap: &P::Store, want: u32, sigma: u
 }
 
 /// An empty sequence over σ symbols (2 ≤ σ ≤ 256): one empty leaf.
-pub fn symseq_create<P: StoreProfile>(snap: &P::Store, leaf_bytes: u32, branch_bytes: u32,
-                                      sigma: u32) -> SymSeq<P> {
+pub fn symseq_create<'s, P: StoreProfile>(snap: &'s P::Store, leaf_bytes: u32, branch_bytes: u32,
+                                      sigma: u32) -> SymSeq<'s, P> {
     assert(sigma >= 2u32 && sigma <= 256u32, "symseq: the alphabet is 2..=256 symbols");
     assert(sq_branch_holds3::<P>(snap, branch_bytes, sigma),
            "symseq: branch_bytes too small: a branch must hold three rows");
-    return symseq_at::<P>(sq_leaf_new::<P>(snap, snap.snapshot_id(), leaf_bytes, sigma), 0u32,
-                          leaf_bytes, branch_bytes, sigma);
+    return unsafe { symseq_at::<P>(sq_leaf_new::<P>(snap, snap.snapshot_id(), leaf_bytes, sigma), 0u32,
+                          leaf_bytes, branch_bytes, sigma) };
 }
 
 /// Releases the tree (rc-aware, through the declared child slot).
 pub fn symseq_drop<P: StoreProfile>(snap: &P::Store, t: &SymSeq<P>) {
-    block_retire(snap, t.root, t.level);
+    unsafe { block_retire(snap, t.root, t.level) };
 }
 
 // ── reads ───────────────────────────────────────────────────────────────────
 
 /// The number of symbols.
 pub fn symseq_size<P: NodeProfile>(t: &SymSeq<P>) -> u64 {
-    return sw_size(t.root, t.level, sq_geom(t.sigma));
+    return unsafe { sw_size(t.root, t.level, sq_geom(t.sigma)) };
 }
 
 /// The occurrences of `sym`.
 pub fn symseq_count<P: NodeProfile>(t: &SymSeq<P>, sym: u64) -> u64 {
-    return sw_count(t.root, t.level, sq_geom(t.sigma), sym);
+    return unsafe { sw_count(t.root, t.level, sq_geom(t.sigma), sym) };
 }
 
 /// The symbol at `pos` (< size).
 pub fn symseq_access<P: StoreProfile>(snap: &P::Store, t: &SymSeq<P>, pos: u64) -> u64 {
     assert(pos < symseq_size::<P>(t), "symseq: access past the end");
-    return sw_access::<P>(snap, t.root, t.level, sq_geom(t.sigma), pos);
+    return unsafe { sw_access::<P>(snap, t.root, t.level, sq_geom(t.sigma), pos) };
 }
 
 /// The occurrences of `sym` in [0, pos) (pos ≤ size).
 pub fn symseq_rank<P: StoreProfile>(snap: &P::Store, t: &SymSeq<P>, pos: u64, sym: u64) -> u64 {
-    return sw_rank_at::<P>(snap, t.root, t.level, sq_geom(t.sigma), pos, sym);
+    return unsafe { sw_rank_at::<P>(snap, t.root, t.level, sq_geom(t.sigma), pos, sym) };
 }
 
 /// The position of the (rank+1)-th `sym`; found = false past the last one.
-pub fn symseq_select<P: StoreProfile>(snap: &P::Store, t: &SymSeq<P>, sym: u64, rank: u64) -> SymLoc {
-    return sw_select::<P>(snap, t.root, t.level, sq_geom(t.sigma), sym, rank);
+pub fn symseq_select<'s, P: StoreProfile>(snap: &'s P::Store, t: &SymSeq<P>, sym: u64, rank: u64) -> SymLoc<'s> {
+    return unsafe { sw_select::<P>(snap, t.root, t.level, sq_geom(t.sigma), sym, rank) };
 }
 
 /// The entries satisfying (op, sym).
 pub fn symseq_count_op<P: NodeProfile>(t: &SymSeq<P>, sym: u64, op: SeqOp) -> u64 {
-    return sw_count_op(t.root, t.level, sq_geom(t.sigma), sym, op);
+    return unsafe { sw_count_op(t.root, t.level, sq_geom(t.sigma), sym, op) };
 }
 
 /// The entries satisfying (op, sym) in [0, pos).
 pub fn symseq_rank_op<P: StoreProfile>(snap: &P::Store, t: &SymSeq<P>, pos: u64, sym: u64, op: SeqOp) -> u64 {
-    return sw_rank_op::<P>(snap, t.root, t.level, sq_geom(t.sigma), pos, sym, op);
+    return unsafe { sw_rank_op::<P>(snap, t.root, t.level, sq_geom(t.sigma), pos, sym, op) };
 }
 
 /// The position of the (rank+1)-th entry satisfying (op, sym) from the front.
-pub fn symseq_select_op<P: StoreProfile>(snap: &P::Store, t: &SymSeq<P>, sym: u64, rank: u64, op: SeqOp) -> SymLoc {
-    return sw_select_op::<P>(snap, t.root, t.level, sq_geom(t.sigma), sym, rank, op);
+pub fn symseq_select_op<'s, P: StoreProfile>(snap: &'s P::Store, t: &SymSeq<P>, sym: u64, rank: u64, op: SeqOp) -> SymLoc<'s> {
+    return unsafe { sw_select_op::<P>(snap, t.root, t.level, sq_geom(t.sigma), sym, rank, op) };
 }
 
 /// The same from the back: rank 0 is the last such entry.
-pub fn symseq_select_bw_op<P: StoreProfile>(snap: &P::Store, t: &SymSeq<P>, sym: u64, rank: u64, op: SeqOp) -> SymLoc {
+pub fn symseq_select_bw_op<'s, P: StoreProfile>(snap: &'s P::Store, t: &SymSeq<P>, sym: u64, rank: u64, op: SeqOp) -> SymLoc<'s> {
     let n: u64 = symseq_count_op::<P>(t, sym, op);
     if rank >= n {
-        return SymLoc { found: false, leaf: t.root, idx: 0u64, pos: symseq_size::<P>(t) };
+        return SymLoc { found: false, leaf: t.root, idx: 0u64, pos: symseq_size::<P>(t), _s: PhantomData };
     }
     return symseq_select_op::<P>(snap, t, sym, n - 1u64 - rank, op);
 }
@@ -240,8 +249,9 @@ pub fn symseq_read<P: StoreProfile>(snap: &P::Store, t: &SymSeq<P>, start: u64, 
     let mut pos: u64 = start;
     let end: u64 = start + len;
     while pos < end {
-        let l: SymLoc = sw_locate::<P>(snap, t.root, t.level, g, pos);
-        let seq: PkdSsrle = node_view_at(l.leaf).ssrle(SQ_SEQ);
+        let l: SymLoc = unsafe { sw_locate::<P>(snap, t.root, t.level, g, pos) };
+        let nv_251: NodeView = unsafe { node_view_at(l.leaf) };
+        let seq: PkdSsrle = nv_251.ssrle(SQ_SEQ);
         let bps: u32 = seq.bps();
         let runs: Vec<SsrleRun> = seq.as_runs();
         let mut at: u64 = 0u64;           // the leaf-local index of run ri's start
@@ -294,7 +304,7 @@ pub fn symseq_insert_runs<P: StoreProfile>(snap: &P::Store, t: &mut SymSeq<P>, p
 
 // The σ counts of a node's subtree: its branch row in the parent.
 fn sq_counts(node: *mut u8, level: u32, sigma: u32) -> Vec<u64> {
-    let a: NodeView = node_view_at(node);
+    let a: NodeView = unsafe { node_view_at(node) };
     let mut row: Vec<u64> = Vec::<u64>::new();
     let mut s: u32 = 0u32;
     if level == 0u32 {
@@ -344,7 +354,7 @@ fn sq_insert_row<S: BlockStore>(snap: &S, a: &mut NodeView, i: u64, row: &Vec<u6
         gi = gi + 1u32;
     }
     let mut c: Vec<u64> = Vec::<u64>::new();
-    c.push(block_cell(snap, child));
+    c.push(unsafe { block_cell(snap, child) });
     assert(a.col_mut(k).insert_cells(i, &c), "symseq: branch child row insert failed");
 }
 
@@ -360,8 +370,8 @@ fn sq_remove_row(a: &mut NodeView, i: u64, sigma: u32) {
 
 // Move rows [mid..] of `node` into the fresh branch `right`.
 fn sq_branch_split(node: *mut u8, right: *mut u8, mid: u64, sigma: u32) {
-    let mut a: NodeView = node_view_at(node);
-    let mut ra: NodeView = node_view_at(right);
+    let mut a: NodeView = unsafe { node_view_at(node) };
+    let mut ra: NodeView = unsafe { node_view_at(right) };
     let n: u64 = sq_rows(&a);
     let k: u32 = sq_groups(sigma);
     let mut s: u32 = 0u32;
@@ -380,7 +390,7 @@ fn sq_own<S: BlockStore>(snap: &S, node: *mut u8, level: u32, snp: u64) -> *mut 
 }
 
 fn sq_child<P: StoreProfile>(snap: &P::Store, a: &NodeView, ci: u64, sigma: u32) -> *mut u8 {
-    return snap.resolve_at(a.col(sq_groups(sigma)).get(0u32, ci)).ptr();
+    return unsafe { snap.resolve_at(a.col(sq_groups(sigma)).get(0u32, ci)) }.ptr();
 }
 
 fn sq_own_child<P: StoreProfile>(snap: &P::Store, a: &mut NodeView, ci: u64, child_level: u32, snp: u64,
@@ -388,7 +398,7 @@ fn sq_own_child<P: StoreProfile>(snap: &P::Store, a: &mut NodeView, ci: u64, chi
     let c: *mut u8 = sq_child::<P>(snap, a, ci, sigma);
     let o: *mut u8 = sq_own(snap, c, child_level, snp);
     if o != c {
-        a.col_mut(sq_groups(sigma)).set(0u32, ci, block_cell(snap, o));
+        a.col_mut(sq_groups(sigma)).set(0u32, ci, unsafe { block_cell(snap, o) });
     }
     return o;
 }
@@ -411,9 +421,11 @@ struct SqRes {
 
 fn sq_leaf_split<P: StoreProfile>(snap: &P::Store, node: *mut u8, snp: u64, sigma: u32) -> *mut u8 {
     let rn: *mut u8 = sq_leaf_new::<P>(snap, snp, P::block_size(node), sigma);
-    let at: u64 = node_view_at(node).ssrle(SQ_SEQ).size() / 2u64;
-    let mut sl: PkdSsrle = node_view_at(node).ssrle(SQ_SEQ);
-    let mut sr: PkdSsrle = node_view_at(rn).ssrle(SQ_SEQ);
+    let at: u64 = unsafe { node_view_at(node) }.ssrle(SQ_SEQ).size() / 2u64;
+    let nv_422: NodeView = unsafe { node_view_at(node) };
+    let mut sl: PkdSsrle = nv_422.ssrle(SQ_SEQ);
+    let nv_423: NodeView = unsafe { node_view_at(rn) };
+    let mut sr: PkdSsrle = nv_423.ssrle(SQ_SEQ);
     match sl.split_to(&mut sr, at) {
         Result::Ok(_u) => {}
         Result::Err(_e) => { assert(false, "symseq: leaf split failed"); }
@@ -424,14 +436,16 @@ fn sq_leaf_split<P: StoreProfile>(snap: &P::Store, node: *mut u8, snp: u64, sigm
 fn sq_leaf_step<P: StoreProfile>(snap: &P::Store, node: *mut u8, pos: u64, syms: &Vec<u64>, rmn: u64,
                                  snp: u64, sigma: u32) -> SqRes {
     if rmn == 0u64 {
-        let mut seq: PkdSsrle = node_view_at(node).ssrle(SQ_SEQ);
+        let nv_434: NodeView = unsafe { node_view_at(node) };
+        let mut seq: PkdSsrle = nv_434.ssrle(SQ_SEQ);
         match seq.insert_symbols(pos, syms) {
             Result::Ok(_u) => { return SqRes { split: false, rptr: node, empty: false, did: syms.len() as u64 }; }
             Result::Err(_e) => {}
         }
         let at: u64 = seq.size() / 2u64;
         let rn: *mut u8 = sq_leaf_split::<P>(snap, node, snp, sigma);
-        let mut own: PkdSsrle = if pos <= at { node_view_at(node).ssrle(SQ_SEQ) } else { node_view_at(rn).ssrle(SQ_SEQ) };
+        let nv_own: NodeView = if pos <= at { unsafe { node_view_at(node) } } else { unsafe { node_view_at(rn) } };
+        let mut own: PkdSsrle = nv_own.ssrle(SQ_SEQ);
         let lp: u64 = if pos <= at { pos } else { pos - at };
         match own.insert_symbols(lp, syms) {
             Result::Ok(_u) => {}
@@ -439,7 +453,8 @@ fn sq_leaf_step<P: StoreProfile>(snap: &P::Store, node: *mut u8, pos: u64, syms:
         }
         return SqRes { split: true, rptr: rn, empty: false, did: syms.len() as u64 };
     }
-    let mut seq: PkdSsrle = node_view_at(node).ssrle(SQ_SEQ);
+    let nv_449: NodeView = unsafe { node_view_at(node) };
+    let mut seq: PkdSsrle = nv_449.ssrle(SQ_SEQ);
     let size: u64 = seq.size();
     let m: u64 = if rmn < size - pos { rmn } else { size - pos };
     match seq.remove(pos, pos + m) {
@@ -460,8 +475,10 @@ fn sq_try_merge<P: StoreProfile>(snap: &P::Store, a: &mut NodeView, ci: u64, lev
     }
     let l: *mut u8 = sq_child::<P>(snap, a, ci, sigma);
     let r: *mut u8 = sq_child::<P>(snap, a, ci + 1u64, sigma);
-    let mut sl: PkdSsrle = node_view_at(l).ssrle(SQ_SEQ);
-    let sr: PkdSsrle = node_view_at(r).ssrle(SQ_SEQ);
+    let nv_470: NodeView = unsafe { node_view_at(l) };
+    let mut sl: PkdSsrle = nv_470.ssrle(SQ_SEQ);
+    let nv_471: NodeView = unsafe { node_view_at(r) };
+    let sr: PkdSsrle = nv_471.ssrle(SQ_SEQ);
     // a write at this snapshot already owns l (the descent did); r is read only
     if unsafe { node_snapshot(l) } != snap.snapshot_id() {
         return;
@@ -470,7 +487,7 @@ fn sq_try_merge<P: StoreProfile>(snap: &P::Store, a: &mut NodeView, ci: u64, lev
         Result::Ok(_u) => {}
         Result::Err(_e) => { return; }
     }
-    block_retire(snap, r, 0u32);
+    unsafe { block_retire(snap, r, 0u32) };
     sq_remove_row(a, ci + 1u64, sigma);
     sq_set_row(a, ci, &sq_counts(l, 0u32, sigma), sigma);
 }
@@ -480,7 +497,7 @@ fn sq_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, pos: u64,
     if level == 0u32 {
         return sq_leaf_step::<P>(snap, node, pos, syms, rmn, snp, sigma);
     }
-    let mut a: NodeView = node_view_at(node);
+    let mut a: NodeView = unsafe { node_view_at(node) };
     let g: SymGeom = sq_geom(sigma);
     let n: u64 = sq_rows(&a);
     let mut ci: u64 = 0u64;
@@ -498,7 +515,7 @@ fn sq_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, pos: u64,
     let child: *mut u8 = sq_own_child::<P>(snap, &mut a, ci, level - 1u32, snp, sigma);
     let r: SqRes = sq_rec::<P>(snap, child, level - 1u32, rem, syms, rmn, snp, sigma, branch_bytes);
     if r.empty {
-        block_free(snap, child);
+        unsafe { block_free(snap, child) };
         sq_remove_row(&mut a, ci, sigma);
         return SqRes { split: false, rptr: node, empty: sq_rows(&a) == 0u64, did: r.did };
     }
@@ -518,10 +535,10 @@ fn sq_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, pos: u64,
     let mid: u64 = n / 2u64;
     sq_branch_split(node, rb, mid, sigma);
     if ci + 1u64 <= mid {
-        let mut la: NodeView = node_view_at(node);
+        let mut la: NodeView = unsafe { node_view_at(node) };
         sq_insert_row(snap, &mut la, ci + 1u64, &rrow, r.rptr, sigma);
     } else {
-        let mut ra: NodeView = node_view_at(rb);
+        let mut ra: NodeView = unsafe { node_view_at(rb) };
         sq_insert_row(snap, &mut ra, ci + 1u64 - mid, &rrow, r.rptr, sigma);
     }
     return SqRes { split: true, rptr: rb, empty: false, did: r.did };
@@ -534,10 +551,10 @@ fn sq_top<P: StoreProfile>(snap: &P::Store, t: &mut SymSeq<P>, pos: u64, syms: &
     let r: SqRes = sq_rec::<P>(snap, t.root, t.level, pos, syms, rmn, snp, t.sigma, t.branch_bytes);
     if r.split {
         let nr: *mut u8 = sq_branch_new::<P>(snap, snp, t.branch_bytes, t.sigma);
-        let mut a: NodeView = node_view_at(nr);
+        let mut a: NodeView = unsafe { node_view_at(nr) };
         sq_insert_row(snap, &mut a, 0u64, &sq_counts(t.root, t.level, t.sigma), t.root, t.sigma);
         sq_insert_row(snap, &mut a, 1u64, &sq_counts(r.rptr, t.level, t.sigma), r.rptr, t.sigma);
-        t.root = meta_migrate(snap, t.root, nr, snp);
+        t.root = unsafe { meta_migrate(snap, t.root, nr, snp) };
         t.level = t.level + 1u32;
     }
     return r;
@@ -578,18 +595,18 @@ pub fn symseq_remove<P: StoreProfile>(snap: &P::Store, t: &mut SymSeq<P>, from: 
         if r.empty && t.level > 0u32 {
             // the whole tree emptied: a fresh leaf takes the documents back
             // (an emptied root leaf simply stays)
-            let keep: Vec<u8> = user_meta_take(t.root);
-            block_free(snap, t.root);
-            t.root = user_meta_restore(snap, sq_leaf_new::<P>(snap, snap.snapshot_id(), t.leaf_bytes, t.sigma), &keep);
+            let keep: Vec<u8> = unsafe { user_meta_take(t.root) };
+            unsafe { block_free(snap, t.root) };
+            t.root = unsafe { user_meta_restore(snap, sq_leaf_new::<P>(snap, snap.snapshot_id(), t.leaf_bytes, t.sigma), &keep) };
             t.level = 0u32;
         }
     }
     // the root collapses while it is a one-child branch
-    while t.level > 0u32 && sq_rows(&node_view_at(t.root)) == 1u64 {
-        let mut a: NodeView = node_view_at(t.root);
+    while t.level > 0u32 && sq_rows(&unsafe { node_view_at(t.root) }) == 1u64 {
+        let mut a: NodeView = unsafe { node_view_at(t.root) };
         let child: *mut u8 = sq_own_child::<P>(snap, &mut a, 0u64, t.level - 1u32, snap.snapshot_id(), t.sigma);
-        let nc: *mut u8 = meta_handover(snap, t.root, child);
-        block_free(snap, t.root);
+        let nc: *mut u8 = unsafe { meta_handover(snap, t.root, child) };
+        unsafe { block_free(snap, t.root) };
         t.root = nc;
         t.level = t.level - 1u32;
     }
@@ -604,7 +621,7 @@ pub fn symseq_check<P: StoreProfile>(snap: &P::Store, t: &SymSeq<P>) -> bool {
 }
 
 fn sq_check_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, sigma: u32, root: bool) -> bool {
-    let a: NodeView = node_view_at(node);
+    let a: NodeView = unsafe { node_view_at(node) };
     if level == 0u32 {
         let seq: PkdSsrle = a.ssrle(SQ_SEQ);
         return seq.alphabet_size() == sigma && (root || seq.size() > 0u64);

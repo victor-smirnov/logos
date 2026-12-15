@@ -36,7 +36,7 @@ fn lo_bits(n: u64, bit: u64) -> Vec<u64> {
 }
 
 /// A bit sequence over σ = 2 for a tree: empty, with no nodes.
-pub fn louds_create<P: StoreProfile>(snap: &P::Store, leaf_bytes: u32, branch_bytes: u32) -> SymSeq<P> {
+pub fn louds_create<'s, P: StoreProfile>(snap: &'s P::Store, leaf_bytes: u32, branch_bytes: u32) -> SymSeq<'s, P> {
     return symseq_create::<P>(snap, leaf_bytes, branch_bytes, 2u32);
 }
 

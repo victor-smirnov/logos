@@ -1231,9 +1231,62 @@ fn validate_memo(cg: &Codegen) {
     }
 }
 
+// %fields lets two keys share a slot on the condition that they never meet on
+// one node: a node's CODE then tells which one it holds. Two keys of one slot
+// written on one CODE (each by some alternative of the grammar) are refused:
+// NAME_VAR, an antiquote's name, once shared WHERE's slot, and a quoted fn's
+// where clause read as an antiquote. A spread or CODE-less map is not seen.
+fn alt_writes(cg: &Codegen, alt_idx: usize, name: &str) -> bool {
+    let a: &Alt = cg.alts.borrow(alt_idx);
+    let mut i: usize = 0;
+    while i < a.fields.len() {
+        if str_eq(a.fields.borrow(i).name.as_str(), name) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn validate_shared_slots(cg: &Codegen) {
+    let mut i: usize = 0;
+    while i < cg.fields.len() {
+        let mut j: usize = i + 1;
+        while j < cg.fields.len() {
+            let fa: &NameDecl = cg.fields.borrow(i);
+            let fb: &NameDecl = cg.fields.borrow(j);
+            if fa.group.len() == 0 && fb.group.len() == 0 && fa.code == fb.code {
+                let mut x: usize = 0;
+                while x < cg.alts.len() {
+                    let cx: String = action_code_name(cg, x);
+                    if cx.len() > 0 && alt_writes(cg, x, fa.name.as_str()) {
+                        let mut y: usize = 0;
+                        while y < cg.alts.len() {
+                            if alt_writes(cg, y, fb.name.as_str()) && str_eq(action_code_name(cg, y).as_str(), cx.as_str()) {
+                                let mut m: String = String::new();
+                                m.push_str(fa.name.as_str());
+                                m.push_str(" and ");
+                                m.push_str(fb.name.as_str());
+                                m.push_str(" share slot ");
+                                m.push_str(fa.code.to_string().as_str());
+                                m.push_str(" and meet on ");
+                                m.push_str(cx.as_str());
+                                panic(m.as_str());
+                            }
+                            y = y + 1;
+                        }
+                    }
+                    x = x + 1;
+                }
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+}
+
 fn emit_all(cg: &mut Codegen) -> String {
     validate_skips(cg);
     validate_memo(cg);
+    validate_shared_slots(cg);
     let mut w: CodeWriter = code_writer_new();
     emit_prologue(cg, &mut w);
     emit_token_consts(cg, &mut w);

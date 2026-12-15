@@ -20,19 +20,19 @@ use logos.std.io;
 #[metaprog_handler("derive_dbg_md")]
 fn derive_dbg_md_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
 
     let item: WAny = view.node_at(target_offset);
     let name: SView = view.ast_node_name(item);
-    if name.len == (0 as u64) { return; }
+    if name.len() == (0 as u64) { return; }
 
     let mut em: Emitter = Emitter::new();
     em.emit_target_pkg(&view);
 
     em.buf.push_str("pub fn dbg_name_");
-    unsafe { em.buf.push_bytes(name.ptr, name.len as usize); }
+    unsafe { em.buf.push_bytes(name.ptr(), name.len() as usize); }
     em.buf.push_str("() -> i32 { return ");
-    em.buf.push_u64(name.len);
+    em.buf.push_u64(name.len());
     em.buf.push_str(" as i32; }");
     em.commit();
     return;
@@ -41,11 +41,11 @@ fn derive_dbg_md_hook(target_offset: u32) -> () {
 #[metaprog_handler("derive_size_md")]
 fn derive_size_md_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
 
     let item: WAny = view.node_at(target_offset);
     let name: SView = view.ast_node_name(item);
-    if name.len == (0 as u64) { return; }
+    if name.len() == (0 as u64) { return; }
 
     let n: u64 = view.ast_struct_field_count(item);
 
@@ -53,7 +53,7 @@ fn derive_size_md_hook(target_offset: u32) -> () {
     em.emit_target_pkg(&view);
 
     em.buf.push_str("pub fn field_count_");
-    unsafe { em.buf.push_bytes(name.ptr, name.len as usize); }
+    unsafe { em.buf.push_bytes(name.ptr(), name.len() as usize); }
     em.buf.push_str("() -> i32 { return ");
     em.buf.push_u64(n);
     em.buf.push_str(" as i32; }");

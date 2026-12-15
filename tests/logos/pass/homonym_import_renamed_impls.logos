@@ -1,0 +1,28 @@
+// Two imported types of one name, told apart by renamed imports (rustc: `use alpha::X as AX;`).
+// Each is named only through its rename; the bare name is ambiguous (E0659), and the compiler
+// must not ask that question on the program's behalf:
+//  - a non-generic impl's methods took `Self` by looking the target's bare name up again from
+//    this scope: `impl Show for AP` (alpha's `Ping`) reported "`Ping` is ambiguous";
+//  - a stdlib struct's type parameter `X` (`Flatten<I, X>`'s field `cur: Option<X::IntoIter>`)
+//    was looked up by name from this scope while field types were simplified: importing two
+//    `X`s reported "`X` is ambiguous" against the program for the stdlib's parameter.
+// rustc 1.98.1 (`use alpha::*; use beta::*;` + the renames): prints `16`, exit 16.
+package homonym_import_renamed_impls;
+use logos.std.fmt;
+use alpha;
+use beta;
+use alpha.Ping as AP;
+use beta.Ping as BP;
+use alpha.X as AX;
+use beta.X as BX;
+trait Show { fn show(&self) -> i64; }
+impl Show for AP { fn show(&self) -> i64 { return self.a as i64; } }
+impl Show for BP { fn show(&self) -> i64 { return self.x + self.y; } }
+impl Show for AX { fn show(&self) -> i64 { return self.n; } }
+impl<'s> Show for BX<'s> { fn show(&self) -> i64 { return self.s.len() as i64; } }
+fn all(a: &AP, b: &BP, x: &AX, y: &BX) -> i64 { return a.show() + b.show() + x.show() + y.show(); }
+fn main() -> i32 {
+    let n = all(&AP { a: 2 }, &BP { x: 3, y: 4 }, &AX { n: 4 }, &BX { s: "abc" });
+    println!("{}", n);
+    return n as i32;
+}

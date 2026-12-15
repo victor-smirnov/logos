@@ -493,6 +493,11 @@ private:
                 meta.put(ast::MODE, ref).get();
             }
             else if (k == "state")     meta.put(ast::STATE,     ref).get();
+            else if (k == "lexer") {
+                if (unquote(val.text) != "dfa")
+                    error(val, "lexer is \"dfa\" (the AST mode's default lexer needs no key)");
+                meta.put(ast::LEXER, ref).get();
+            }
             else error(key, std::format("unknown meta key '{}'", k));
         }
         expect(TK::RBrace, "}");

@@ -16,7 +16,7 @@ struct Block {
 }
 
 impl SelfDescribing for Block {
-    fn dst_len(self: *const Block) -> i64 { return unsafe { (*self).count }; }
+    unsafe fn dst_len(self: *const Block) -> i64 { return unsafe { (*self).count }; }
 }
 
 fn main() -> i32 { unsafe {

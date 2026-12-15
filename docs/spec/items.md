@@ -76,7 +76,7 @@ Evidence: `tools/peg_gen_cpp/grammars/logos.peg#L1286-L1335`
 
 ### `item.fn.antiquot-name` — Function with antiquoted name
 
-`[pub] [unsafe] fn #(expr) [<type-params>] ( [params] ) [-> T] block` carries an expr-TOM name (NAME_VAR), valid only inside a quote body; these alts omit the where-clause because NAME_VAR and WHERE share a slot.
+`[pub] [unsafe] fn #(expr) [<type-params>] ( [params] ) [-> T] [where ...] block` carries an expr-TOM name (NAME_VAR), valid only inside a quote body.
 
 **Divergence:** A6
 
@@ -131,7 +131,7 @@ Evidence: `tools/peg_gen_cpp/grammars/logos.peg#L1266-L1267`
 
 ### `item.fn.def-forms` — Function definition forms
 
-A [pub] function definition takes one of: an antiquote-name form `fn #(expr)(...)` / `fn #IDENT(...)` (NAME_VAR, no where-clause slot, valid only inside quote_item!-style contexts); or `[unsafe] fn NAME[<TypeParams>](params) [-> RetType] [where ...] { body }` where NAME may be a plain identifier or the contextual names `new`/`null`. unsafe, return-type, and where-clause are each independently optional.
+A [pub] function definition takes one of: an antiquote-name form `fn #(expr)(...)` / `fn #IDENT(...)` (NAME_VAR, valid only inside quote_item!-style contexts); or `[unsafe] fn NAME[<TypeParams>](params) [-> RetType] [where ...] { body }` where NAME may be a plain identifier or the contextual names `new`/`null`. unsafe, return-type, and where-clause are each independently optional.
 
 Evidence: `tools/peg_gen_cpp/grammars/logos.peg#L1333-L1395`
 
@@ -389,7 +389,7 @@ Evidence: `tools/peg_gen_cpp/grammars/logos.peg#L1151-L1152`, `tools/peg_gen_cpp
 
 ### `item.struct.where-clause-named-only` — Where-clause only on IDENT-name struct alternatives
 
-A struct/enum definition where-clause is accepted only on the IDENT-NAME alternatives, not on the antiquot (NAME_VAR / `#`-prefixed) alternatives, because WHERE and NAME_VAR share an AST slot.
+A struct/enum definition where-clause is accepted on the IDENT-NAME alternatives and on the antiquot (NAME_VAR / `#`-prefixed) ones; an enum's antiquote name is `#IDENT` or `#(expr)`, as a struct's.
 
 **Uncertainty:** Slot-sharing is an implementation constraint surfaced as a grammar restriction.
 

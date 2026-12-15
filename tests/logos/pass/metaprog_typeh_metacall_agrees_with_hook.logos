@@ -1,0 +1,59 @@
+// ONE ORACLE, ONE VERDICT (ADR 0059 D2). The same `facts` digest over the same types — a struct with tuple /
+// Option / array fields, an enum, a field's own type, a trait query — computed in a metaprog HOOK (emitted as
+// `hook_digest()`) and in a METACALL (`metacall digest(0u32)`), each resolving the names at its own module. A
+// metacall-only oracle that disagreed with the hook's on any of these facts prints false. Expected by hand: true.
+package metaprog_typeh_metacall_agrees_with_hook;
+use logos.std.compiler.metaprog;
+use logos.std.fmt;
+use logos.mem.string;
+use logos.lang.str;
+
+pub trait Tag {}
+pub struct LS { pub a: i64, pub b: (u8, i32), pub c: Option<i64>, pub d: [u16; 3] }
+impl Tag for LS {}
+pub enum E { A(i64), B, C(u8, u8) }
+
+fn mix(h: i64, x: i64) -> i64 { return (h * 31 + x) % 1000000007; }
+fn facts(t: TypeH) -> i64 {
+    let mut h: i64 = mix(0, t.kind() as i64);
+    h = mix(h, t.size() as i64); h = mix(h, t.align() as i64);
+    if t.kind() == TYPE_KIND_STRUCT {
+        let n = t.field_count();
+        h = mix(h, n as i64);
+        let mut i: u64 = 0;
+        while i < n { let f = t.field_type(i); h = mix(h, f.kind() as i64); h = mix(h, f.size() as i64); i += 1; }
+    }
+    if t.kind() == TYPE_KIND_ENUM { h = mix(h, t.variant_count() as i64); }
+    return h;
+}
+fn digest(off: u32) -> i64 {
+    let ls = type_named("metaprog_typeh_metacall_agrees_with_hook.LS", off);
+    let e = type_named("metaprog_typeh_metacall_agrees_with_hook.E", off);
+    let mut h = mix(facts(ls), facts(e));
+    h = mix(h, ls.has_trait("metaprog_typeh_metacall_agrees_with_hook::Tag") as i64);
+    h = mix(h, facts(ls.field_type(2u64)));
+    h = mix(h, e.variant_payload_count(2u64) as i64);
+    return h;
+}
+
+#[metaprog_handler("dg")]
+fn dg_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder() == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn hook_digest() -> i64 { return ");
+    em.buf.push_str(&digest(target_offset).to_string());
+    em.buf.push_str("i64; }\n");
+    em.commit();
+    return;
+}
+#[dg]
+pub struct Trigger { pub x: i64 }
+
+fn main() -> i32 {
+    let m: i64 = metacall digest(0u32);
+    let h = hook_digest();
+    println!("{}", m == h && m != 0);
+    return 0;
+}

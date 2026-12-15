@@ -1,0 +1,22 @@
+// `type_named` of a non-builtin type inside a `metacall` answers (squeue metaprog_type_named_in_metacall_refused,
+// closed): the metacall loop's mono builds the type oracle over the metacall's OWN program and lends it
+// to the thunks, as a hook's round lends its own (ADR 0059 D2: one oracle per program, never a metacall-only one;
+// cf. C++26 P2996 `^^T` in a consteval function). Dropping the oracle refuses again, "type queries run only in a
+// metaprogram hook" (control run). pass/metaprog_typeh_metacall_agrees_with_hook compares the two.
+package metaprog_type_named_in_metacall;
+use logos.std.fmt;
+use logos.std.compiler.metaprog;
+
+pub struct LS { pub a: i64 }
+
+fn probe() -> i64 {
+    if type_named("metaprog_type_named_in_metacall.LS", 0u32).kind() != TYPE_KIND_STRUCT { return 1i64; }
+    if type_named("i64", 0u32).kind() != TYPE_KIND_I64 { return 2i64; }
+    return 0i64;
+}
+
+fn main() -> i32 { unsafe {
+    let n: i64 = metacall probe();
+    println!("{}", n);
+    return n as i32;
+} }

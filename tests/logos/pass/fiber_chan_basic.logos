@@ -16,13 +16,13 @@ struct Args {
 fn run_consumer(arg: i64) {
     let a: *mut Args = arg as *mut Args;
     let ch: *mut Chan<i32> = unsafe { a.ch };
-    let val: i32 = chan_recv::<i32>(ch);
+    let val: i32 = unsafe { chan_recv::<i32>(ch) };
     unsafe { a.result = val; }
 }
 
 fn run_producer(arg: i64) {
     let ch: *mut Chan<i32> = arg as *mut Chan<i32>;
-    chan_send::<i32>(ch, 42);
+    unsafe { chan_send::<i32>(ch, 42) };
 }
 
 fn main() -> i32 { unsafe {

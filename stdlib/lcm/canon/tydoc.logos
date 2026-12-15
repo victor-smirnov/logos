@@ -27,7 +27,7 @@ pub fn known_uid(k: &str) -> u128 {
                          "WritObjectData": <type:logos.lang.writ.objdata.WritObjectData>,
                          "F64Data": <type:logos.lang.num.float.F64Data>, "F32Data": <type:logos.lang.num.float.F32Data>,
                          "OrdU64": <type:logos.mem.bt.keycodec.OrdU64>, "OrdRow": <type:logos.mem.bt.keycodec.OrdRow> };
-    let v: WView2 = wview2_from_ptr(d.ptr);
+    let v: WView2 = unsafe { wview2_from_ptr(d.as_ptr()) };
     return TypeDoc::of(v.map_get(v.root(), k)).uid();
 }
 

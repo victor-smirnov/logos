@@ -1,0 +1,7 @@
+// A type argument no use fixes is E0282, also when a method is called on the
+// value first (rustc: "type annotations needed").
+package let_generic_call_uninferred_fail;
+use logos.lang.default;
+use logos.mem.string;
+fn dflt<T: Default>() -> T { return T::default(); }
+fn main() -> i32 { let x = dflt(); return x.len() as i32; }

@@ -78,11 +78,13 @@ pub unsafe fn __logos_realloc(ptr: *mut u8, size: usize, align: usize, new_size:
 }
 
 /// Copies `n` bytes from `src` to `dst`; regions must not overlap (use `move_bytes` if they may).
+#[inline]
 pub unsafe fn copy_bytes(dst: *mut u8, src: *const u8, n: usize) {
     memcpy(dst, src, n);
 }
 
 /// Copies `n` bytes from `src` to `dst`; safe for overlapping regions.
+#[inline]
 pub unsafe fn move_bytes(dst: *mut u8, src: *const u8, n: usize) {
     memmove(dst, src, n);
 }

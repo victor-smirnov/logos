@@ -55,7 +55,8 @@ public:
     lir_view::ExprRef align_of  (TypeRef elem_type, TypeRef ty);
     lir_view::ExprRef generic_ref(std::string name,
                               std::vector<TypeRef> type_args,
-                              TypeRef ty);
+                              TypeRef ty,
+                              const lir::TraitItemRef* trait_item = nullptr);
     lir_view::ExprRef type_code_of(TypeRef elem_type, TypeRef ty);
     lir_view::ExprRef reflect_of(TypeRef elem_type, TypeRef ty);
 

@@ -19,7 +19,7 @@ fn sg(o: Ordering) -> i32 { return match o { Ordering::Less => { -1 } Ordering::
 fn sgi(x: i32) -> i32 { if x < 0 { return -1; } if x > 0 { return 1; } return 0; }
 
 // f64 has no `Datum` impl (`DView::from`): a view is built from its parts.
-fn fv(x: &f64) -> DView { return DView::from_parts(x as *const f64 as *const u8, 8u64, W_F64, 0u64); }
+fn fv(x: &f64) -> DView<'_> { return unsafe { DView::from_parts(x as *const f64 as *const u8, 8u64, W_F64, 0u64) }; }
 
 fn main() -> i32 {
     let mut d: Vec<u64> = Vec::new();
@@ -31,8 +31,8 @@ fn main() -> i32 {
     while i < d.len() {
         let mut j: usize = 0;
         while j < d.len() {
-            let a: DView = DView::from_parts(&d[i] as *const u64 as *const u8, 8u64, W_F64, 0u64);
-            let b: DView = DView::from_parts(&d[j] as *const u64 as *const u8, 8u64, W_F64, 0u64);
+            let a: DView = unsafe { DView::from_parts(&d[i] as *const u64 as *const u8, 8u64, W_F64, 0u64) };
+            let b: DView = unsafe { DView::from_parts(&d[j] as *const u64 as *const u8, 8u64, W_F64, 0u64) };
             if sg(a.compare(&b)) != sgi(writ_order(&a, &b)) { bad = bad + 1; }
             j = j + 1;
         }
@@ -47,8 +47,8 @@ fn main() -> i32 {
     while i < e.len() {
         let mut j: usize = 0;
         while j < e.len() {
-            let a: DView = DView::from_parts(&e[i] as *const u32 as *const u8, 4u64, W_F32, 0u64);
-            let b: DView = DView::from_parts(&e[j] as *const u32 as *const u8, 4u64, W_F32, 0u64);
+            let a: DView = unsafe { DView::from_parts(&e[i] as *const u32 as *const u8, 4u64, W_F32, 0u64) };
+            let b: DView = unsafe { DView::from_parts(&e[j] as *const u32 as *const u8, 4u64, W_F32, 0u64) };
             if sg(a.compare(&b)) != sgi(writ_order(&a, &b)) { bad = bad + 1; }
             j = j + 1;
         }

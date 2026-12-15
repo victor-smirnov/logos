@@ -27,7 +27,7 @@ fn same(t: Type, d: WAny, code: i32) -> i32 {
 
 fn main() -> i32 {
     let w: WritStatic = @{ "u": <type:u64>, "p": <type:P>, "g": <type:Wrap<i32>>, "t": <type:(u64, i32)>, "a": <type:[u8; 4]>, "r": <type:&P>, "i": <type:i32> };
-    let v: WView2 = wview2_from_ptr(w.ptr);
+    let v: WView2 = unsafe { wview2_from_ptr(w.as_ptr()) };
     let mut rc: i32 = same(view_of::<u64>(), v.map_get(v.root(), "u"), 20i32);
     if rc == 0i32 { rc = same(view_of::<P>(), v.map_get(v.root(), "p"), 21i32); }
     if rc == 0i32 { rc = same(view_of::<Wrap<i32>>(), v.map_get(v.root(), "g"), 22i32); }

@@ -33,7 +33,7 @@ fn picked() -> i64 { return 32i64; }
 
 // Reify the `<type:T>` slot of a parametric WritStatic back to its Type uid.
 unsafe fn slot_uid<const W: WritStatic>() -> u128 {
-    let v: WView2 = wview2_from_ptr(W.ptr);
+    let v: WView2 = wview2_from_ptr(W.as_ptr());
     let inner: WAny = v.map_get(v.root(), "t");
     let t: Type = type_from_anyval(inner);
     return t.uid();

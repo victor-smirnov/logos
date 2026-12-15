@@ -12,6 +12,8 @@ use logos.lang.cmp;
 use logos.lang.clone;
 
 pub struct Sku { pub a: i64, pub b: i64 }
+// Not Copy: a struct of Copy fields without `Drop` is structurally Copy (DIVERGENCES A16).
+impl Drop for Sku { fn drop(&mut self) {} }
 impl PartialEq for Sku { fn eq(&self, o: &Sku) -> bool { return self.a == o.a && self.b == o.b; } }
 impl Eq for Sku {}
 pub struct Line { pub sku: Sku, pub qty: i64 }

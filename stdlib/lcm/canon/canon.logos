@@ -617,6 +617,47 @@ pub fn canon_z_lacks(facts: &Writ, ctr: &str) -> Vec<String> {
     return out;
 }
 
+// ADR 0020 §5 C3: a part named by its declaration, judged by the part's own
+// facts. A role is data: (role, owner kind, the capability its part needs) —
+// one row today, (log, queue, z_store). A refusal is a derivation: each
+// premise of the capability the part fails, as its reason. Verdict doc shape:
+// { ok, errors: [ { ctr, code, detail, reason } ] }, codes part_role |
+// part_missing.
+pub fn canon_part_verdicts(owner: &str, okind: &str, role: &str, part: &str, pfacts: &Writ) -> Writ {
+    let doc: Writ = writ_new(8192i64);
+    let root: &mut WMap<WString, WAny> = doc.map(2i64);
+    let errs: &mut WArray<WAny> = doc.array(4i64);
+    if !str_eq(role, ROLE_LOG) {
+        let mut m: String = String::new();
+        m.push_str("no part role `"); m.push_str(role); m.push_str("` (a `queue` takes `part log <map>;`)");
+        cv_err(&doc, errs, owner, "part_role", role, m.as_str());
+    } else if !str_eq(okind, KIND_QUEUE) {
+        let mut m: String = String::new();
+        m.push_str("a `log` part belongs to a `queue`, not to kind `"); m.push_str(okind); m.push_str("`");
+        cv_err(&doc, errs, owner, "part_role", role, m.as_str());
+    } else {
+        let mut why: Vec<String> = canon_z_lacks(pfacts, part);
+        if cv_has(pfacts, SEC_CONTAINERS) {
+            let cr: &WArray<WAny> = cv_rows(pfacts, SEC_CONTAINERS);
+            if cr.len() > 0i64 && cr.get(0i64).as_map().get("generics").as_wstr().len() > 0 {
+                why.push(String::from_str("it is generic; a part is one family"));
+            }
+        }
+        let mut i: usize = 0;
+        while i < why.len() {
+            let mut m: String = String::new();
+            m.push_str("`"); m.push_str(part); m.push_str("` cannot serve as the `log`: it has no `z_store` because ");
+            m.push_str(why.borrow(i).as_str());
+            cv_err(&doc, errs, owner, "part_missing", part, m.as_str());
+            i = i + 1;
+        }
+    }
+    root.set("ok", errs.len() == 0i64);
+    root.set(V_ERRORS, &*errs);
+    doc.set_root(WAny::from(&*root));
+    return doc;
+}
+
 // ADR 0048 R6: the vocabulary verdicts sema used to give (which kinds and
 // measures exist, each measure's arity), and the symbol sequence's shape:
 // σ declared and in 2..=256, one unsigned-integer symbol column. Returns

@@ -274,3 +274,11 @@ impl<K: Debug> Debug for BTreeSetIntoIter<K> {
         return f.debug_struct("IntoIter").field("iter", &SetPairs { it: &self.inner }).finish();
     }
 }
+
+// ── Default: an empty iterator (Rust's std iterators are Default) ──────────────
+impl<'a, K> Default for BTreeSetIter<'a, K> {
+    fn default() -> BTreeSetIter<'a, K> { let inner: BTreeMapIter<'a, K, u8> = BTreeMapIter::default(); return BTreeSetIter { inner: inner, _t: PhantomData {} }; }
+}
+impl<K> Default for BTreeSetIntoIter<K> {
+    fn default() -> BTreeSetIntoIter<K> { return BTreeSetIntoIter { inner: BTreeMapIntoIter::<K, u8>::default() }; }
+}

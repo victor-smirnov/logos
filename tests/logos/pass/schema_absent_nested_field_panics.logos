@@ -1,0 +1,23 @@
+// ADR 0065 V2: a required nested schema field that is absent (or holds another
+// kind of value) is not a document; reading it panics. Before V2 the null handle
+// was dereferenced as a map (SIGSEGV). An Option<In> field reads None.
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+use logos.std.fmt;
+
+schema In : code(0x0008000000000121) { k: i64 = 0 }
+schema Outer : code(0x0008000000000120) { sub: In = 0, opt: Option<In> = 1 }
+
+fn main() -> i32 {
+    let h: Writ = writ_new(256i64);
+    let o: Outer = h.make::<Outer>();
+    if o.opt.is_some() { return 1i32; }
+    println!("before");
+    let k: i64 = o.sub.k;
+    println!("after {}", k);
+    return 0i32;
+}

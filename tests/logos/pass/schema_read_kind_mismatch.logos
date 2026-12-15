@@ -1,0 +1,41 @@
+// ADR 0065 V2: a schema view is safe over any document. Two peers' versions of
+// one schema disagree on a field's kind; each read checks the stored kind, and a
+// mismatch reads as the field's empty value (Cap'n Proto checks each read), never
+// as another object (a nested schema, which has no empty value, panics:
+// pass/schema_absent_nested_field_panics). view_checked refuses a WAny that is not a schema document,
+// and a Writ binds its root.
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+
+schema In : code(0x0008000000000101) { k: i64 = 0 }
+schema Old : code(0x0008000000000100) { key: i64 = 0, s: &str = 1, n: i64 = 2 }
+schema New : code(0x0008000000000100) { key: i64 = 0, s: WDict<i64> = 1, n: WSeq<i64> = 2 }
+schema New2 : code(0x0008000000000100) { key: &str = 0, s: i64 = 1, n: &[u8] = 2 }
+
+fn main() -> i32 {
+    let h: Writ = writ_new(256i64);
+    let g: Old = h.make::<Old>();
+    g.key = 1i64; g.s = "a string, not a dictionary"; g.n = 123456789123i64;
+    let v: New = g.m.view::<New>();
+    if v.s.len() != 0i64 { return 1i32; }               // a string read as a dictionary
+    if v.n.len() != 0i64 { return 2i32; }               // a boxed integer read as a sequence
+    let w: New2 = g.m.view::<New2>();
+    if w.s != 0i64 { return 4i32; }                     // a string read as an integer
+    if w.n.len() != 0usize { return 5i32; }             // an integer read as bytes
+    if w.key.len() != 0usize { return 6i32; }           // an integer read as a string
+    // view_checked over a WAny that is not a schema document: None, not a read
+    if g.m.get(0u8).view_checked::<In>().is_some() { return 7i32; }   // a Pod
+    if g.m.get(1u8).view_checked::<In>().is_some() { return 8i32; }   // a string
+    // a Writ binds its root
+    let i: In = h.make::<In>(); i.k = 7i64;
+    h.set_root(WAny::from(i.m));
+    if h.view::<In>().k != 7i64 { return 9i32; }
+    match h.view_checked::<In>() { Option::Some(x) => { if x.k != 7i64 { return 10i32; } }, Option::None => { return 11i32; } }
+    let e: Writ = writ_new(64i64);                       // no root: not a document
+    if e.view_checked::<In>().is_some() { return 12i32; }
+    return 0i32;
+}

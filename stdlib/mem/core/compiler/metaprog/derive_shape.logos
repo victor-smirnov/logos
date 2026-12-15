@@ -83,7 +83,7 @@ fn ds_code(view: &OView, node: WAny) -> u64 {
 }
 
 fn ds_ident(sv: SView) -> Ident {
-    return Ident { ptr: sv.ptr, len: sv.len };
+    return Ident::from_view(sv);
 }
 
 // The payload list of a VARIANT_DEF / the FIELDS of a STRUCT hold only the

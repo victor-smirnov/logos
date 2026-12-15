@@ -54,7 +54,7 @@ impl Token {
     }
 }
 
-pub struct TrMemoCell { pub res: *const u8, pub endpos: i64, pub endline: i64 }
+pub struct TrMemoCell { pub(crate) res: *const u8, pub endpos: i64, pub endline: i64 }
 
 pub struct TrTokCell { pub tk: i32, pub tstart: i64, pub tlen: i64, pub tline: i64, pub endpos: i64, pub endline: i64, pub intag_after: bool }
 impl Copy for TrTokCell {}

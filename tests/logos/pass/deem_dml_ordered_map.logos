@@ -73,7 +73,7 @@ fn same(t: &<typeof(Stock) as CtrFamily>::Handle, m: &BTreeMap<i64, i64>) -> boo
 fn err_name(e: &DmlError) -> &'static str {
     // Every refusal here is found before the first write (ADR 0042 §1).
     if e.resolution.code() != 0u32 { return "not retry"; }
-    match &e.kind { DmlErrorKind::QueryFailed(_q) => "query", DmlErrorKind::KeyPresent => "key present", DmlErrorKind::KeyRepeated => "key repeated", DmlErrorKind::TooLarge => "too large", DmlErrorKind::Store(_s) => "store", DmlErrorKind::NoParent => "no parent", DmlErrorKind::HasChildren => "has children" }
+    match &e.kind { DmlErrorKind::QueryFailed(_q) => "query", DmlErrorKind::KeyPresent => "key present", DmlErrorKind::KeyRepeated => "key repeated", DmlErrorKind::TooLarge => "too large", DmlErrorKind::Store(_s) => "store", DmlErrorKind::NoParent => "no parent", DmlErrorKind::HasChildren => "has children", DmlErrorKind::Create(_c) => "create" }
 }
 
 fn run_all() -> i32 {

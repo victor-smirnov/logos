@@ -36,7 +36,7 @@ fn main() -> i32 {
         argv_buf[3 as i64] = 0 as *const u8;
     }
 
-    let mut child: Child = spawn(argv_buf as *const *const u8, false, true, false);
+    let mut child: Child = unsafe { spawn(argv_buf as *const *const u8, false, true, false) };
     if child.pid() < 0 { return 1; }
 
     let mut got: i32 = 0;

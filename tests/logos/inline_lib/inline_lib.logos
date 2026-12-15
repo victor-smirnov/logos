@@ -1,6 +1,7 @@
 // inline_lib — the fixture archive of ADR 0044 D2 (built at -O2 into libinline_lib.a, tests/logos/CMakeLists.txt).
-// `#[inline]` bodies reach the consumer and are emitted there available_externally; `add_far` has no hint and stays
-// a call into this archive. `Acc::get` is a method, `pick` a generic whose `i64` instance the archive defines
+// `#[inline]` bodies reach the consumer and are emitted there available_externally; `add_far` has no hint and,
+// calling `private_twice`, is not a leaf, so it stays a call into this archive. `add_leaf` has no hint either, but it is
+// a small leaf, so it is published as if hinted (D7, rustc's `cross_crate_inlinable`). `Acc::get` is a method, `pick` a generic whose `i64` instance the archive defines
 // (`pick_i64` instantiates it here), the case D5 covers. `scaled` names a private fn and a private static.
 package inline_lib;
 
@@ -11,7 +12,9 @@ fn private_twice(x: i64) -> i64 { return x * 2; }
 #[inline]
 pub fn add_near(x: i64) -> i64 { return x + 3; }
 
-pub fn add_far(x: i64) -> i64 { return x + 40; }
+pub fn add_far(x: i64) -> i64 { return private_twice(x) / 2 + 40; }
+
+pub fn add_leaf(x: i64) -> i64 { return x + 600; }
 
 #[inline]
 pub fn scaled(x: i64) -> i64 { return private_twice(x) * SCALE; }

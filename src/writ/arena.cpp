@@ -111,6 +111,7 @@ logos::expected<Arena> Arena::over_bytes(const void* data, size_t size, std::sha
     Chunk c;
     c.memory = std::unique_ptr<uint8_t[], ChunkFree>(static_cast<uint8_t*>(const_cast<void*>(data)), ChunkFree{});
     c.keep = std::move(keep);
+    c.borrowed = true;
     c.capacity = c.used = size;
     if (!push_chunk(arena.chunks_, std::move(c))) [[unlikely]]
         return std::unexpected(logos::err(ErrCode::out_of_memory));
@@ -139,7 +140,7 @@ void Arena::seal() noexcept {
 }
 
 logos::expected<void*>
-Arena::allocate_slow(size_t size, size_t alignment, TypeTag tag) noexcept {
+Arena::allocate_slow(size_t size, size_t alignment, TypeTag tag, bool zero) noexcept {
     LOGOS_ASSERT(!is_sealed(), "WRIT-ARENA-002",
         "Arena::allocate() called on a sealed arena");
     LOGOS_ASSERT(alignment >= 2, "WRIT-ARENA-001",
@@ -166,7 +167,7 @@ Arena::allocate_slow(size_t size, size_t alignment, TypeTag tag) noexcept {
     // Zero the freshly-claimed region (alignment padding + tag gap + object), then
     // write the tag (after the memset, which would clobber it). Chunk memory is no
     // longer pre-zeroed — this keeps a large pre-sized chunk lazy.
-    std::memset(chunk.data() + chunk.used, 0, end - chunk.used);
+    std::memset(chunk.data() + chunk.used, 0, (zero ? end : offset_in_chunk) - chunk.used);
     tag.write_before(addr);
     chunk.used = end;
 
@@ -174,7 +175,7 @@ Arena::allocate_slow(size_t size, size_t alignment, TypeTag tag) noexcept {
 }
 
 logos::expected<void*>
-Arena::allocate_raw_slow(size_t size, size_t alignment) noexcept {
+Arena::allocate_raw_slow(size_t size, size_t alignment, bool zero) noexcept {
     LOGOS_ASSERT(!is_sealed(), "WRIT-ARENA-002",
         "Arena::allocate_raw() called on a sealed arena");
     uint8_t* addr = try_allocate_in_tail(size, alignment, 0);
@@ -190,7 +191,7 @@ Arena::allocate_raw_slow(size_t size, size_t alignment) noexcept {
     Chunk& chunk = tail();
     size_t offset_in_chunk = static_cast<size_t>(addr - chunk.data());
     size_t end = offset_in_chunk + size;
-    std::memset(chunk.data() + chunk.used, 0, end - chunk.used);   // lazy zero (see allocate)
+    std::memset(chunk.data() + chunk.used, 0, (zero ? end : offset_in_chunk) - chunk.used);   // lazy zero (see allocate)
     chunk.used = end;
 
     return addr;
@@ -253,6 +254,7 @@ logos::expected<void> Arena::grow(size_t needed) noexcept {
 
         chunk.memory = std::unique_ptr<uint8_t[], ChunkFree>(new_mem, ChunkFree{res_, new_cap + chunk.front});
         chunk.keep.reset();
+        chunk.borrowed = false;
         chunk.capacity = new_cap;
     } else {
         // MultiChunk: append a new chunk (existing chunks never move). Size it to

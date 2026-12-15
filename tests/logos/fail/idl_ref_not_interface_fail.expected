@@ -1,0 +1,1 @@
+interface 'Snapshot': method 'plain': the result: `Ref<dyn Plain>` is not a reference to an object: write `Ref<dyn I>` with I an `#[interface]` trait

@@ -1,0 +1,15 @@
+package r5a_rc_covariant;
+use logos.std.fmt; use logos.lang.rc;
+// `Rc<T>` and its `Weak<T>` are covariant in `T` (rustc: `NonNull<RcInner<T>>`), as `Box<T>` is.
+fn rc<'a>(r: Rc<&'static i64>, _x: &'a i64) -> Rc<&'a i64> { return r; }
+fn bx<'a>(r: Box<&'static i64>, _x: &'a i64) -> Box<&'a i64> { return r; }
+fn rcw<'a>(w: Weak<&'static i64>, _x: &'a i64) -> Weak<&'a i64> { return w; }
+static K: i64 = 5;
+fn main() {
+    let z = 1i64;
+    let a = rc(Rc::new(&K), &z);
+    let s0 = Rc::new(&K);
+    let w = rcw(Rc::downgrade(&s0), &z);
+    let c = bx(Box::new(&K), &z);
+    println!("{} {} {}", **a, **c, w.upgrade().is_some());
+}

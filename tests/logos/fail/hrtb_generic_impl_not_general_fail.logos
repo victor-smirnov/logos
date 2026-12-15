@@ -1,0 +1,6 @@
+// `T: for<'a> Tr<'a>` met by `impl Tr<'static> for i64`, which holds for one region (rustc: not general enough).
+package hrtb_generic_impl_not_general_fail;
+trait Tr<'a> { fn k(&self) -> i32; }
+impl Tr<'static> for i64 { fn k(&self) -> i32 { return 1; } }
+fn need<T: for<'a> Tr<'a>>(t: T) -> i32 { return t.k(); }
+fn main() -> i32 { return need(5i64); }

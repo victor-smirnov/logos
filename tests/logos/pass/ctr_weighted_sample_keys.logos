@@ -39,7 +39,7 @@ fn skey(k: u64) -> String {
     let mut d: u64 = 1000u64;
     while d > 0u64 {
         let c: u8 = 48u8 + ((k / d) % 10u64) as u8;
-        s.push_bytes(&c as *const u8, 1usize);
+        unsafe { s.push_bytes(&c as *const u8, 1usize) };
         d = d / 10u64;
     }
     return s;

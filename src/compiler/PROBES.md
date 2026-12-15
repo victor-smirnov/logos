@@ -31160,8 +31160,9 @@ rc 1 — a FALSE RED, the blocked file simply unread. This is the `LOGOS_LIB_DIR
 lesson in a second instrument, and it cost one gate run here.
 
 ## 2026-09-09j-capret — THE CAPTURE-RETURN EXEMPTION WAS KEYED ON A NAME SET, AND A NAME SET CANNOT SAY WHICH REGION THE RETURNED REFERENCE CARRIES
-site: src/compiler/borrow_check.cpp::check_return_value (the cause-B exemption)
+was-site: src/compiler/borrow_check.cpp::check_return_value (the cause-B exemption)
       + ::walk_closure_body (the deposit) + ::returns_addr_of_capture (new)
+retired: — the subject is gone: ADR 0028 S7 (d5c221b9b) deleted the old borrow checker; the BIR checker is the only one. The last mention, a stale comment, left with ADR 0055 R5c.
 build: base 06f0c66be0400a1d 43 (READ) → armed 07b14ece6e01ce20 43 (READ)
 fires: ARRIVALS, not probe fires — this record is a LANDED FIX, not a ceiling
        probe. The population is the `LOGOS_DUMP_RETGATE` census below: 1 of the

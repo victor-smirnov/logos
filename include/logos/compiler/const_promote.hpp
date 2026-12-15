@@ -100,10 +100,14 @@ bool is_const_value(lir_view::ExprRef e, const TypePoolImpl* pool,
                 return op.kind() == EC::LitInt;
             case K::F32: case K::F64:
                 return op.kind() == EC::LitFloat;
+            // `seven as fn() -> i64`: a non-generic fn item's address, a link-time constant (rustc promotes it).
+            case K::FnPtr: {
+                TypeRef ot = op.type(pool);
+                return op.kind() == EC::VarRef && ot && ot.kind() == K::FnItem && ot.type_args().empty();
+            }
             // `&5i64` under `&dyn Tr`: a `{data, vtable}` pair over the promoted referent.
-            case K::TraitObject:
-                return t.handle_kind().owning_kind() == TypeRef::OwningKind::Borrow && !t.mut_ptr() &&
-                       !t.raw_fat() && op.kind() == EC::AddrOfTemp && is_const_value(op, pool, has_drop, depth + 1);
+            case K::Ref:
+                return dyn_pointee_of(t) && op.kind() == EC::AddrOfTemp && is_const_value(op, pool, has_drop, depth + 1);
             default:
                 return false;
             }
@@ -119,10 +123,24 @@ bool is_const_value(lir_view::ExprRef e, const TypePoolImpl* pool,
             TypeRef t = e.type(pool);
             lir_view::ESliceLitView v{e};
             auto b = v.base(), n = v.len();
-            return t && t.kind() == LogosType::Kind::Slice && !t.mut_ptr() &&
-                   t.slice_owning_kind() == TypeRef::OwningKind::Borrow && !t.raw_fat() &&
+            return t && t.kind() == LogosType::Kind::Ref && slice_pointee_of(t) &&
                    v.dst_field().empty() && b && b.kind() == EC::AddrOfTemp && n &&
                    n.kind() == EC::LitInt && is_const_value(b, pool, has_drop, depth + 1);
+        }
+        // A closure literal that captures nothing, as a fn pointer (`&[|x| x + 1]` under
+        // `&[fn(i64) -> i64]`): its function's address, a link-time constant (rustc promotes it).
+        case EC::ClosureBox: {
+            lir_view::EClosureBoxView v{e};
+            TypeRef t = e.type(pool);
+            return v.as_fn_ptr() && v.capture_count() == 0 && t && t.kind() == LogosType::Kind::FnPtr;
+        }
+        // `__vtable_of__::<T>("Tr")`: the address of `impl Tr for T`'s static vtable, a link-time
+        // constant (a frozen `&dyn Tr`'s vtable word); `__closure_fn_of__("<closure>")` is the
+        // address of a closure mono cloned into a generic instance (a frozen fn pointer).
+        case EC::Call: {
+            lir_view::ECallView v{e};
+            if (v.callee() == "__closure_fn_of__") return true;   // a closure of a generic instance, by symbol
+            return v.callee().starts_with("__vtable_of__") && v.has_type_args();   // mono suffixes the callee
         }
         case EC::ArrLit:     // an EMPTY array literal answers YES — `&[]`
             lir_view::EArrLitView{e}.each_elem(each);

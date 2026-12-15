@@ -1,0 +1,8 @@
+// A struct whose field is a lifetime GAT projection (`g: P::G<'a>`) is INVARIANT in `'a` (rustc: a projection's
+// arguments are invariant), so `S<'long, P>` is not an `S<'short, P>` (rustc 1.98.1: lifetime may not live long
+// enough). Before the projection's region argument counted for nothing: `'a` read as unused (E0392).
+package gat_lifetime_arg_invariant_fail;
+trait Tr { type G<'a>; }
+struct S<'a, P: Tr> { g: P::G<'a> }
+fn shrink<'long: 'short, 'short, P: Tr>(s: S<'long, P>) -> S<'short, P> { return s; }
+fn main() -> i32 { return 0; }

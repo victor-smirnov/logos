@@ -1,0 +1,24 @@
+// The escape iterators' Debug and size_hint at each state Rust distinguishes: char escapes partly consumed and drained
+// (`EscapeIterInner('')`), str::escape_debug's first char (its own Chain half) live, moved to the front, and gone, the
+// FlatMap halves of escape_default / escape_unicode, and Display of a partly consumed escape.
+// rustc 1.98.1 --edition 2021: the lines below, exit 0.
+package str_escape_iter_state_debug;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+use logos.mem.string;
+fn main() -> i32 {
+    let mut e = 'a'.escape_debug(); e.next();
+    println!("{:?} [{}] {}", e, e, e.len());
+    let mut e = 'a'.escape_debug(); e.next(); e.next();
+    println!("{:?} [{}] {}", e, e, e.len());
+    let mut d = "a\n".escape_debug();
+    for _ in 0..4 { println!("{:?}", d); d.next(); }
+    println!("{:?}", d);
+    let mut d = "ab".escape_default();
+    for _ in 0..3 { println!("{:?}", d); d.next(); }
+    println!("{:?}", "a\u{1}".escape_default().to_string());
+    println!("{} {}", "a\u{1}".escape_default(), "x\u{301}".escape_debug());
+    println!("{:?}", "\u{e9}\u{10ffff}".escape_unicode().size_hint());
+    println!("{:?}", "ab".escape_debug().size_hint());
+    return 0;
+}

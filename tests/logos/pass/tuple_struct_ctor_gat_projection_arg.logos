@@ -1,0 +1,13 @@
+// A tuple struct over a struct whose field is a GAT projection (`Inner<'a, P> { m: P::Srch<'a> }`,
+// `Outer<'a, P>(Inner<'a, P>)`), built in a generic body: `Outer(Inner { .. })`. The expected shape's
+// argument `P` is the body's own parameter — it binds the constructor's parameter like a concrete type
+// does; it was dropped as "not concrete" and `Inner<_>` reported E0282.
+// rustc 1.98.1: exit 9.
+package tuple_struct_ctor_gat_projection_arg;
+trait Pat { type Srch<'a>; fn into_srch<'a>(self, h: &'a str) -> Self::Srch<'a>; }
+struct CharSrch<'a> { h: &'a str, c: char }
+impl Pat for char { type Srch<'a> = CharSrch<'a>; fn into_srch<'a>(self, h: &'a str) -> CharSrch<'a> { return CharSrch { h: h, c: self }; } }
+struct Inner<'a, P: Pat> { m: P::Srch<'a>, n: usize }
+struct Outer<'a, P: Pat>(Inner<'a, P>);
+fn mk<'a, P: Pat>(h: &'a str, p: P) -> Outer<'a, P> { return Outer(Inner { m: p.into_srch(h), n: h.len() }); }
+fn main() -> i32 { let o = mk("abcd", 'b'); return (o.0.n + o.0.m.h.len()) as i32 + (o.0.m.c as i32 - 'a' as i32); }

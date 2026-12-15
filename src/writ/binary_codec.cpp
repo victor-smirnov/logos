@@ -9,6 +9,7 @@
 #include <logos/writ/arena_string.hpp>
 #include <logos/writ/object_array.hpp>
 #include <logos/writ/object_map.hpp>
+#include <logos/writ/ordered_map.hpp>
 #include <logos/writ/tiny_object_map.hpp>
 #include <logos/writ/typed_array.hpp>
 #include <logos/writ/map.hpp>
@@ -80,6 +81,14 @@ void enc_obj(const uint8_t* obj, std::vector<uint8_t>& o, EncodeState& st, int d
         }
         break;
     }
+    case tc::ORDMAP: {   // flags, then the entries in stored order (the order is the value)
+        auto* m = reinterpret_cast<const OrderedMap*>(obj);
+        w_varint(o, m->flags()); w_varint(o, m->size());
+        m->for_each([&](std::string_view k, AnyVal v) {
+            w_varint(o, k.size()); w_raw(o, k.data(), k.size()); enc_av(v, o, st, depth + 1);
+        });
+        break;
+    }
     case tc::TINYMAP: {
         auto* t = reinterpret_cast<const TinyObjectMap*>(obj);
         w_varint(o, t->capacity()); w_varint(o, t->size());
@@ -127,7 +136,12 @@ void enc_obj(const uint8_t* obj, std::vector<uint8_t>& o, EncodeState& st, int d
     // Anything else: no body in the format. Refused, never written as a tag with no body.
     default:
         // A registered user datatype: its bytes (ADR 0062 R11g).
-        if (const UserDatatype* dt = find_user_datatype(tag)) { w_raw(o, obj, dt->size); break; }
+        if (const UserDatatype* dt = find_user_datatype(tag)) {   // a fixed value's bytes; a variable one's length first
+            const UserValue uv = user_value_of(*dt, obj);
+            if (dt->size == 0) w_varint(o, uv.len);
+            w_raw(o, uv.data, uv.len);
+            break;
+        }
         st.ok = false; break;
     }
 }
@@ -222,6 +236,24 @@ void* dec_obj(Reader& r, Arena& a, int depth) {
         }
         return d;
     }
+    case tc::ORDMAP: {
+        const uint64_t fl = r.varint();
+        uint64_t n = r.count(2); if (!r.ok || (fl & ~OrderedMap::SORTED_PG)) { r.ok = false; return nullptr; }
+        // Appended as given (no flag yet), so a misordered SORTED_PG stream is refused, not re-sorted.
+        auto res = OrderedMap::create(a, n ? n : 1); if (!res) { r.ok = false; return nullptr; }
+        OrderedMap* d = *res;
+        for (uint64_t i = 0; i < n && r.ok; ++i) {
+            uint64_t kl = r.count(1); const uint8_t* kb = r.take(kl); if (!kb) return d;
+            std::string_view key{reinterpret_cast<const char*>(kb), kl};
+            if ((fl & OrderedMap::SORTED_PG) && i && !OrderedMap::pg_less(d->key_at(i - 1), key)) { r.ok = false; return d; }
+            AnyVal v = dec_av(r, a, depth + 1);
+            const uint64_t before = d->size();
+            (void)d->put(key, v, a);
+            if (d->size() != before + 1) r.ok = false;               // a key twice
+        }
+        if (r.ok && (fl & OrderedMap::SORTED_PG)) { auto k = d->adopt_sorted_pg(a); if (!k || !*k) r.ok = false; }
+        return d;
+    }
     case tc::TINYMAP: {
         uint64_t cap = r.varint(); uint64_t cnt = r.varint();
         uint64_t schema = r.varint();
@@ -297,9 +329,11 @@ void* dec_obj(Reader& r, Arena& a, int depth) {
     case tc::MAP_U64: return dec_typed_map<uint64_t>(r, a, depth);
     default:
         if (const UserDatatype* dt = find_user_datatype(tag)) {
-            const uint8_t* b = r.take(dt->size); if (!b) return nullptr;
-            auto res = a.allocate(dt->size, 8, TypeTag{tag}); if (!res) { r.ok = false; return nullptr; }
-            std::memcpy(*res, b, dt->size); return *res;
+            uint64_t len = dt->size;
+            if (len == 0) { len = r.varint(); if (!r.ok || len > USER_VALUE_MAX) { r.ok = false; return nullptr; } }
+            const uint8_t* b = r.take(len); if (!b) return nullptr;
+            auto res = new_user_value(a, tag, b, uint32_t(len)); if (!res) { r.ok = false; return nullptr; }
+            return const_cast<uint8_t*>(res->resolve());
         }
         r.ok = false; return nullptr;
     }

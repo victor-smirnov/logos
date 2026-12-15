@@ -1,0 +1,10 @@
+// The byte IO family takes slices (Rust's `&mut [u8]` / `&[u8]`): Read::read / Write::write, InStream::read_all /
+// OutStream::write_all, BlockDevice::read / write. A (pointer, length) pair from safe code — here an integer
+// address — is no longer an argument. squeue safe_fn_dereferences_caller_raw_pointer_admits.
+package io_stream_raw_pointer_and_length_fail;
+use logos.mem.bt.stream;
+fn main() -> i32 {
+    let mut s: MemStream = mem_stream_new();
+    let ok: bool = s.write_all(4096 as *const u8, 64i64);
+    return if ok { 1 } else { 0 };
+}

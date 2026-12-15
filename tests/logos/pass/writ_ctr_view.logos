@@ -22,7 +22,7 @@ fn main() -> i32 { unsafe {
     // stringify via the live root (open-addressing key order is hash-dependent).
     let text: String = stringify(root);
     if text.len() != 16 { return 3; }
-    let v0: WView2 = WView2 { base: 0 as *const u8 };
+    let v0: WView2 = unsafe { wview2_from_ptr(0 as *const u8) };
     if v0.get_int(v0.map_get(root, "x")) != 1i64 { return 31; }
     if v0.get_int(v0.map_get(root, "y")) != 2i64 { return 32; }
 

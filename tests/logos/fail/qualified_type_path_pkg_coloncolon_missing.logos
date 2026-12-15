@@ -1,0 +1,6 @@
+// `pkg::Nope<..>` naming no type of the package: E0412 in that package (rustc: cannot find type `Nope` in module `std::rc`),
+// not a cascade off a type `rc` of `logos.lang`.
+package qualified_type_path_pkg_coloncolon_missing;
+use logos.lang.rc;
+fn f(w: logos.lang.rc::Nope<i64>) {}
+fn main() {}

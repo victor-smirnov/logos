@@ -1,0 +1,5 @@
+// E0107: a struct declaring no lifetime takes no lifetime argument (rustc "struct takes 0 lifetime arguments").
+package test;
+struct Q { v: i64 }
+fn k<'a>(x: Q<'a>) -> i64 { return x.v; }
+fn main() -> i32 { return 0i32; }

@@ -1,0 +1,8 @@
+// A qualified path's trait lifetime binds the impl's: `<W<'a, i64> as Mk<'static>>::put(x)` asks 'a = 'static of `impl<'a> Mk<'a> for W<'a, i64>` (it was read past, and the program accepted).
+// rustc 1.98.1 --edition 2021: error: lifetime may not live long enough
+package lifetime_arg_qualified_trait_mismatch_fail;
+struct W<'a, T> { r: Option<&'a T> }
+trait Mk<'a> { fn put(x: &'a i64) -> Self; }
+impl<'a> Mk<'a> for W<'a, i64> { fn put(x: &'a i64) -> Self { return W { r: Option::Some(x) }; } }
+fn all<'a>(x: &'a i64) -> usize { let w = <W<'a, i64> as Mk<'static>>::put(x); if w.r.is_some() { return 1; } return 0; }
+fn main() -> i32 { let x = 1i64; return all(&x) as i32; }

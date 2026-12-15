@@ -1,0 +1,23 @@
+// Computed consts (A2) holding `&dyn G<A>` — a trait object with trait arguments: one type with two
+// impls (`G<i64>`, `G<u8>`: the read must rebuild the impl of the const's arguments), and a
+// `&[&dyn G<i64>]` whose second pointee holds a `&str` (walked by its type document's uid). A trait
+// object with arguments was refused; the rebuilt vtable is `__vtable_of__::<T, A…>`.
+// rustc 1.98.1 --edition 2021 (`const fn`): prints `42`, exit 42.
+package const_dyn_generic_trait_relocated;
+use logos.std.fmt;
+pub trait G<T> { fn g(&self, t: T) -> i64; }
+pub struct P { s: &'static str, k: i64 }
+impl G<i64> for i64 { fn g(&self, t: i64) -> i64 { return *self * t; } }
+impl G<u8> for i64 { fn g(&self, t: u8) -> i64 { return *self + t as i64; } }
+impl G<i64> for P { fn g(&self, t: i64) -> i64 { return self.s.len() as i64 * t + self.k; } }
+fn m1() -> &'static dyn G<i64> { return &3i64; }
+fn m2() -> &'static dyn G<u8> { return &3i64; }
+fn m3() -> &'static [&'static dyn G<i64>] { return &[&4i64, &P { s: "abcde", k: 1 }]; }
+const A: &dyn G<i64> = m1();
+const B: &dyn G<u8> = m2();
+const C: &[&dyn G<i64>] = m3();
+fn main() -> i32 {
+    let n = A.g(5) + B.g(5u8) + C[0].g(2) + C[1].g(2);
+    println!("{}", n);
+    return n as i32;
+}

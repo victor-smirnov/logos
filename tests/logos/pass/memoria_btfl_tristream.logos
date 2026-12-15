@@ -256,24 +256,24 @@ fn check_full(snap: &MemorySnapshot, t: &Btfl<3, CowProfile>, md: &Model) -> i32
         let pj: u64 = model_p(md, j);
         // seek law: found at global stream-0 rank j
         let sk: BtflSeek = btfl_seek::<3, CowProfile>(snap, t, k);
-        if !sk.found {
+        if !sk.found() {
             return 5i32;
         }
-        if sk.rank != (j as u64) {
+        if sk.rank() != (j as u64) {
             return 6i32;
         }
         // select(0, j) → P(j), same leaf as the seek
         let sel: BtflLoc = btfl_select::<3, CowProfile>(snap, t, 0u64, j as u64);
-        if !sel.found {
+        if !sel.found() {
             return 7i32;
         }
-        if sel.pos != pj {
+        if sel.pos() != pj {
             return 8i32;
         }
-        if sel.leaf as u64 != sk.leaf as u64 {
+        if sel.leaf() as u64 != sk.leaf() as u64 {
             return 9i32;
         }
-        if btfl_leaf_key_at::<CowProfile>(sk.leaf, sk.kidx) != k {
+        if unsafe { btfl_leaf_key_at::<CowProfile>(sk.leaf(), sk.kidx()) } != k {
             return 10i32;
         }
         // value/tag runs: position laws, access inverses, leaf rank
@@ -284,17 +284,17 @@ fn check_full(snap: &MemorySnapshot, t: &Btfl<3, CowProfile>, md: &Model) -> i32
         while l < mv {
             let r: u64 = md.voff.get(j) + l;
             let s1: BtflLoc = btfl_select::<3, CowProfile>(snap, t, 1u64, r);
-            if !s1.found {
+            if !s1.found() {
                 return 11i32;
             }
-            if s1.pos != pj + 1u64 + l {
+            if s1.pos() != pj + 1u64 + l {
                 return 12i32;
             }
-            if btfl_access::<3, CowProfile>(snap, t, s1.pos) != 1u64 {
+            if btfl_access::<3, CowProfile>(snap, t, s1.pos()) != 1u64 {
                 return 13i32;
             }
-            let row: u64 = btfl_leaf_rank::<3, CowProfile>(s1.leaf, s1.idx, 1u64);
-            if btfl_leaf_stream_at::<3, CowProfile>(s1.leaf, 1u32, row as u32)
+            let row: u64 = unsafe { btfl_leaf_rank::<3, CowProfile>(s1.leaf(), s1.idx(), 1u64) };
+            if unsafe { btfl_leaf_stream_at::<3, CowProfile>(s1.leaf(), 1u32, row as u32) }
                != md.mv.get(r as usize) {
                 return 14i32;
             }
@@ -304,17 +304,17 @@ fn check_full(snap: &MemorySnapshot, t: &Btfl<3, CowProfile>, md: &Model) -> i32
         while l2 < mt {
             let r2: u64 = md.toff.get(j) + l2;
             let s2: BtflLoc = btfl_select::<3, CowProfile>(snap, t, 2u64, r2);
-            if !s2.found {
+            if !s2.found() {
                 return 15i32;
             }
-            if s2.pos != pj + 1u64 + mv + l2 {
+            if s2.pos() != pj + 1u64 + mv + l2 {
                 return 16i32;
             }
-            if btfl_access::<3, CowProfile>(snap, t, s2.pos) != 2u64 {
+            if btfl_access::<3, CowProfile>(snap, t, s2.pos()) != 2u64 {
                 return 17i32;
             }
-            let row2: u64 = btfl_leaf_rank::<3, CowProfile>(s2.leaf, s2.idx, 2u64);
-            if btfl_leaf_stream_at::<3, CowProfile>(s2.leaf, 2u32, row2 as u32)
+            let row2: u64 = unsafe { btfl_leaf_rank::<3, CowProfile>(s2.leaf(), s2.idx(), 2u64) };
+            if unsafe { btfl_leaf_stream_at::<3, CowProfile>(s2.leaf(), 2u32, row2 as u32) }
                != md.mt.get(r2 as usize) {
                 return 18i32;
             }
@@ -328,18 +328,18 @@ fn check_full(snap: &MemorySnapshot, t: &Btfl<3, CowProfile>, md: &Model) -> i32
     }
     // negatives: select past the end of every stream
     let sx: BtflLoc = btfl_select::<3, CowProfile>(snap, t, 0u64, t0);
-    if sx.found {
+    if sx.found() {
         return 20i32;
     }
-    if sx.pos != total {
+    if sx.pos() != total {
         return 21i32;
     }
     let sy: BtflLoc = btfl_select::<3, CowProfile>(snap, t, 1u64, t1);
-    if sy.found {
+    if sy.found() {
         return 22i32;
     }
     let sz: BtflLoc = btfl_select::<3, CowProfile>(snap, t, 2u64, t2);
-    if sz.found {
+    if sz.found() {
         return 23i32;
     }
     return 0i32;
@@ -350,7 +350,7 @@ fn check_full(snap: &MemorySnapshot, t: &Btfl<3, CowProfile>, md: &Model) -> i32
 // Inserts `steps` random keys (even, so odd probes always miss) with random
 // value/tag runs of 0..vmax / 0..tmax, checking the FULL law set after every
 // mutation. Returns 0 or the failing law code.
-fn drive(snap: &mut MemorySnapshot, t: &mut Btfl<3, CowProfile>, md: &mut Model, lcg: &mut Lcg,
+fn drive(snap: &MemorySnapshot, t: &mut Btfl<3, CowProfile>, md: &mut Model, lcg: &mut Lcg,
          steps: i64, span: u64, vmax: u64, tmax: u64) -> i32 {
     let mut i: i64 = 0i64;
     while i < steps {
@@ -397,7 +397,7 @@ fn drive(snap: &mut MemorySnapshot, t: &mut Btfl<3, CowProfile>, md: &mut Model,
         }
         // negative probe: the odd neighbour must miss
         let miss: BtflSeek = btfl_seek::<3, CowProfile>(snap, t, k + 1u64);
-        if miss.found {
+        if miss.found() {
             return 92i32;
         }
         i = i + 1i64;
@@ -409,7 +409,7 @@ fn drive(snap: &mut MemorySnapshot, t: &mut Btfl<3, CowProfile>, md: &mut Model,
 // tag (btfl_remove_rows on stream 2 — the key and its values stay), then every
 // key goes in random order (btfl_remove), the FULL law set checked after every
 // mutation; an absent key refuses. The tree ends one empty leaf.
-fn drain(snap: &mut MemorySnapshot, t: &mut Btfl<3, CowProfile>, md: &mut Model, lcg: &mut Lcg) -> i32 {
+fn drain(snap: &MemorySnapshot, t: &mut Btfl<3, CowProfile>, md: &mut Model, lcg: &mut Lcg) -> i32 {
     let mut j: usize = 0;
     while j < md.mk.len() {
         let tc: u64 = md.toff.get(j + 1) - md.toff.get(j);
@@ -438,7 +438,7 @@ fn drain(snap: &mut MemorySnapshot, t: &mut Btfl<3, CowProfile>, md: &mut Model,
             return rc2;
         }
     }
-    if t.level != 0u32 {
+    if t.level() != 0u32 {
         return 95i32;   // the emptied tree kept a branch root
     }
     return 0i32;
@@ -452,34 +452,34 @@ fn section(code_base: i32, rc: i32) -> i32 {
 }
 
 fn run_all() -> i32 {
-    let mut snap: MemorySnapshot = MemorySnapshot::with_id(77u64);
+    let snap: MemorySnapshot = MemorySnapshot::with_id(77u64);
 
     // ── 10..19: empty tree ──────────────────────────────────────────────────
     {
-        let t: Btfl<3, CowProfile> = btfl_create::<3, CowProfile>(&mut snap, 896u32, 640u32);
+        let t: Btfl<3, CowProfile> = btfl_create::<3, CowProfile>(&snap, 896u32, 640u32);
         if btfl_count::<3, CowProfile>(&t, 0u64) != 0u64 { return 11i32; }
         if btfl_count::<3, CowProfile>(&t, 1u64) != 0u64 { return 12i32; }
         if btfl_count::<3, CowProfile>(&t, 2u64) != 0u64 { return 13i32; }
         if !btfl_check::<3, CowProfile>(&snap, &t) { return 14i32; }
         let s0: BtflLoc = btfl_select::<3, CowProfile>(&snap, &t, 0u64, 0u64);
-        if s0.found { return 15i32; }
+        if s0.found() { return 15i32; }
         let sk: BtflSeek = btfl_seek::<3, CowProfile>(&snap, &t, 42u64);
-        if sk.found { return 16i32; }
+        if sk.found() { return 16i32; }
         btfl_drop::<3, CowProfile>(&snap, &t);
     }
 
     // ── 20..49: config A — small leaves, leaf + branch splits ───────────────
     {
-        let mut t: Btfl<3, CowProfile> = btfl_create::<3, CowProfile>(&mut snap, 896u32, 640u32);
+        let mut t: Btfl<3, CowProfile> = btfl_create::<3, CowProfile>(&snap, 896u32, 640u32);
         let mut md: Model = model_new();
         let mut lcg: Lcg = Lcg { s: 0x8a22u64 };
-        let rc: i32 = drive(&mut snap, &mut t, &mut md, &mut lcg,
+        let rc: i32 = drive(&snap, &mut t, &mut md, &mut lcg,
                             120i64, 4000u64, 4u64, 3u64);
         if rc != 0i32 {
             btfl_drop::<3, CowProfile>(&snap, &t);
             return section(20i32, rc);
         }
-        if t.level == 0u32 {
+        if t.level() == 0u32 {
             btfl_drop::<3, CowProfile>(&snap, &t);
             return 48i32;   // the scenario never split — not a valid gate run
         }
@@ -488,20 +488,20 @@ fn run_all() -> i32 {
 
     // ── 50..79: config B — tiny branches, deeper trees ──────────────────────
     {
-        let mut t: Btfl<3, CowProfile> = btfl_create::<3, CowProfile>(&mut snap, 896u32, 576u32);
+        let mut t: Btfl<3, CowProfile> = btfl_create::<3, CowProfile>(&snap, 896u32, 576u32);
         let mut md: Model = model_new();
         let mut lcg: Lcg = Lcg { s: 0xb7f1u64 };
-        let rc: i32 = drive(&mut snap, &mut t, &mut md, &mut lcg,
+        let rc: i32 = drive(&snap, &mut t, &mut md, &mut lcg,
                             140i64, 900u64, 3u64, 2u64);
         if rc != 0i32 {
             btfl_drop::<3, CowProfile>(&snap, &t);
             return section(50i32, rc);
         }
-        if t.level < 2u32 {
+        if t.level() < 2u32 {
             btfl_drop::<3, CowProfile>(&snap, &t);
             return 78i32;   // wanted at least two branch levels
         }
-        let rd: i32 = drain(&mut snap, &mut t, &mut md, &mut lcg);
+        let rd: i32 = drain(&snap, &mut t, &mut md, &mut lcg);
         if rd != 0i32 {
             btfl_drop::<3, CowProfile>(&snap, &t);
             return section(100i32, rd);

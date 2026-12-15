@@ -23,12 +23,21 @@ namespace logos::writ {
 //   typed  := '<' T '>' '[' numbers ']' | '<' K [', AnyVal'] '>' '{' int ':' value .. '}'
 //           | '<Varchar[, AnyVal]>' map | '<Tiny' [schema] '>' '{' key<52 ':' value .. '}'
 //           | '<Row>' {..} | '<ExtRef>' '[' arena ',' object ']'
+//           | '<Ordered' ['pg'] '>' map   (an OrderedMap: the text's order, or jsonb's with pg)
 //   tvalue := '@' name ['(' values ')'] '=' value | string '@' name ['(' values ')']
 //   param  := '$' name ['=' value]
-// Nesting past 512 levels is an error.
+// Whitespace (where the grammar allows it) is space, tab, CR, LF, a `// ..` comment
+// to the end of the line, a `/* .. */` comment (not nested; unterminated is an error
+// at its `/*`). Nesting past 512 levels is an error.
 struct TextParseError { size_t pos = 0; const char* msg = ""; };
 
 [[nodiscard]] logos::expected<WritCtr> text_parse(std::string_view text) noexcept;
 [[nodiscard]] logos::expected<WritCtr> text_parse(std::string_view text, TextParseError* err) noexcept;
+
+// ordered_maps: a plain `{..}` builds an OrderedMap in the text's order (a key twice is an
+// error), not an ObjectMap. `<Ordered> {..}` / `<Ordered pg> {..}` build one either way.
+struct TextParseOptions { bool ordered_maps = false; };
+[[nodiscard]] logos::expected<WritCtr> text_parse(std::string_view text, const TextParseOptions& opts,
+                                                  TextParseError* err = nullptr) noexcept;
 
 } // namespace logos::writ

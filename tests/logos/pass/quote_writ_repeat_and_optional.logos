@@ -55,8 +55,8 @@ const OPT0_L: WritStatic = @{ "kind": "m" };
 const NAMES_L: WritStatic = @{ "names": [ "a", "b\"q", "c" ] };
 
 fn eq(x: WritStatic, y: WritStatic) -> bool {
-    let a: WView2 = wview2_from_ptr(x.ptr);
-    let b: WView2 = wview2_from_ptr(y.ptr);
+    let a: WView2 = unsafe { wview2_from_ptr(x.as_ptr()) };
+    let b: WView2 = unsafe { wview2_from_ptr(y.as_ptr()) };
     return writ_equal(a.root(), b.root());
 }
 

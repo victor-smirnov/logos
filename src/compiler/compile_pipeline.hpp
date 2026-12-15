@@ -62,8 +62,8 @@ struct LowerEmitOpts {
                                     // (`-C overflow-checks=off`, vectorizable arith)
     bool rtti              = true;  // `-C rtti=off` (ADR 0060 R9): the unit registers no type document and
                                     // its vtables carry none; explicit `<type:T>` / type_of values remain
-    std::string target_cpu = "generic"; // backend CPU (`-C target-cpu=`); "native"
-                                    // = host CPU (enables AVX/AVX2/AVX-512)
+    std::string target_cpu = "native"; // backend CPU (`-C target-cpu=`): the host CPU by
+                                    // default; "generic" = the portable x86-64 baseline
     // When set, the LLVM module is moved into *jit_module_out instead of
     // being emitted as an object file — caller (main.cpp --jit) takes
     // ownership and drives JIT compilation themselves. Bypasses the whole
@@ -84,14 +84,14 @@ struct LowerEmitOpts {
     std::vector<std::string>* discardable_out = nullptr;
 };
 
-// Resolve `-C target-cpu=` to the concrete backend CPU name: "" → "generic",
+// Resolve `-C target-cpu=` to the concrete backend CPU name: "" → the host,
 // "native" → the host CPU (llvm::sys::getHostCPUName). SINGLE SOURCE for both
 // the TargetMachine construction and codegen-time feature decisions — the two
 // must never diverge (mlir_gen emitting an instruction ISel then rejects).
 std::string resolve_target_cpu(const std::string& target_cpu);
 
 // Whether the resolved target CPU enables BMI2 (hardware pdep/pext).
-// "generic" (the default x86-64 SSE2 baseline) → false. Feeds mlir_gen's
+// "generic" (the portable x86-64 SSE2 baseline) → false. Feeds mlir_gen's
 // pdep_u64/pext_u64 lowering choice: inline llvm.x86.bmi.* vs rt-fallback call.
 bool target_cpu_has_bmi2(const std::string& target_cpu);
 

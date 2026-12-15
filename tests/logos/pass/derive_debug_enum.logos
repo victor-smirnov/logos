@@ -20,11 +20,11 @@ use logos.std.io;
 #[metaprog_handler("derive_debug_enum")]
 fn derive_debug_enum_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
 
     let item: WAny = view.node_at(target_offset);
     let name: SView = view.ast_node_name(item);
-    if name.len == (0 as u64) { return; }
+    if name.len() == (0 as u64) { return; }
 
     let nv: u64 = view.ast_enum_variant_count(item);
 
@@ -34,7 +34,7 @@ fn derive_debug_enum_hook(target_offset: u32) -> () {
     em.emit_raw("use logos.mem.string;\nuse logos.lang.str;\nuse logos.lang.result;");
 
     em.buf.push_str("impl Debug for ");
-    unsafe { em.buf.push_bytes(name.ptr, name.len as usize); }
+    unsafe { em.buf.push_bytes(name.ptr(), name.len() as usize); }
     em.buf.push_str(" {");
     em.buf.push_u8(10 as u8);
 
@@ -51,13 +51,13 @@ fn derive_debug_enum_hook(target_offset: u32) -> () {
         let arity: u64 = view.ast_variant_arity(v);
 
         em.buf.push_str("            ");
-        unsafe { em.buf.push_bytes(name.ptr, name.len as usize); }
+        unsafe { em.buf.push_bytes(name.ptr(), name.len() as usize); }
         em.buf.push_str("::");
-        unsafe { em.buf.push_bytes(vname.ptr, vname.len as usize); }
+        unsafe { em.buf.push_bytes(vname.ptr(), vname.len() as usize); }
 
         if arity == (0 as u64) {
             em.buf.push_str(" => { let _ = __f.write_str(\"");
-            unsafe { em.buf.push_bytes(vname.ptr, vname.len as usize); }
+            unsafe { em.buf.push_bytes(vname.ptr(), vname.len() as usize); }
             em.buf.push_str("\"); }");
         } else {
             em.buf.push_str("(");
@@ -69,7 +69,7 @@ fn derive_debug_enum_hook(target_offset: u32) -> () {
                 k = k + (1 as u64);
             }
             em.buf.push_str(") => { let _ = __f.write_str(\"");
-            unsafe { em.buf.push_bytes(vname.ptr, vname.len as usize); }
+            unsafe { em.buf.push_bytes(vname.ptr(), vname.len() as usize); }
             em.buf.push_str("(\"); ");
             let mut k2: u64 = 0 as u64;
             while k2 < arity {

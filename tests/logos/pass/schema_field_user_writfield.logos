@@ -8,8 +8,8 @@ use logos.lang.writ.wmap;
 use logos.lang.writ.allocator;
 struct Cnt { n: i64 }
 impl<'w> WritField<'w> for Cnt {
-    fn from_slot(s: WSlot<'w>) -> Cnt { return Cnt { n: s.v.as_i64() }; }
-    fn to_wany(self: Cnt, z: *mut WritZone) -> WAny { return WAny::from(self.n as i56); }
+    fn from_slot(s: WSlot<'w>) -> Cnt { return Cnt { n: s.value().as_i64() }; }
+    unsafe fn to_wany(self: Cnt, z: *mut WritZone) -> WAny { return WAny::from(self.n as i56); }
 }
 schema P : code(0x0044000000000201) { c: Cnt = 0, }
 fn main() -> i32 {

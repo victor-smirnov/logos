@@ -13,6 +13,13 @@ package logos.std.io.error;
 use logos.lang.error;
 use logos.lang.option;
 use logos.lang.clone;
+use logos.lang.cmp;     // PartialEq, Eq, Ord, PartialOrd, Ordering
+use logos.lang.hash;    // Hash, Hasher
+use logos.lang.result;
+use logos.mem.fmt.Formatter as Formatter;
+use logos.mem.fmt.Debug as Debug;
+use logos.mem.fmt.Error as FmtError;
+use logos.mem.fmt.FmtWrite as FmtWrite;   // write_str
 
 // ── ErrorKind ───────────────────────────────────────────────────────
 //
@@ -62,9 +69,49 @@ pub enum ErrorKind {
     /// Any I/O error not covered above; also the fallback for unmapped `errno` values.
     Other,
 }
-// Rust derives Clone, Copy for ErrorKind.
+// Rust derives Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug for ErrorKind:
+// equality and order are the declaration order's, the hash feeds the discriminant.
 impl Copy for ErrorKind {}
 impl Clone for ErrorKind { fn clone(&self) -> ErrorKind { return *self; } }
+impl PartialEq for ErrorKind {
+    fn eq(&self, other: &ErrorKind) -> bool { return (*self as i64) == (*other as i64); }
+}
+impl Eq for ErrorKind {}
+impl Ord for ErrorKind {
+    fn cmp(&self, other: &ErrorKind) -> Ordering { return (*self as i64).cmp(&(*other as i64)); }
+}
+impl PartialOrd for ErrorKind {
+    fn partial_cmp(&self, other: &ErrorKind) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
+}
+impl Hash for ErrorKind {
+    fn hash<H: Hasher>(&self, state: &mut H) { state.write_i64(*self as i64); }
+}
+impl Debug for ErrorKind {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), FmtError> {
+        match *self {
+            ErrorKind::NotFound => { return f.write_str("NotFound"); }
+            ErrorKind::PermissionDenied => { return f.write_str("PermissionDenied"); }
+            ErrorKind::ConnectionRefused => { return f.write_str("ConnectionRefused"); }
+            ErrorKind::ConnectionReset => { return f.write_str("ConnectionReset"); }
+            ErrorKind::ConnectionAborted => { return f.write_str("ConnectionAborted"); }
+            ErrorKind::NotConnected => { return f.write_str("NotConnected"); }
+            ErrorKind::AddrInUse => { return f.write_str("AddrInUse"); }
+            ErrorKind::AddrNotAvailable => { return f.write_str("AddrNotAvailable"); }
+            ErrorKind::BrokenPipe => { return f.write_str("BrokenPipe"); }
+            ErrorKind::AlreadyExists => { return f.write_str("AlreadyExists"); }
+            ErrorKind::WouldBlock => { return f.write_str("WouldBlock"); }
+            ErrorKind::InvalidInput => { return f.write_str("InvalidInput"); }
+            ErrorKind::InvalidData => { return f.write_str("InvalidData"); }
+            ErrorKind::TimedOut => { return f.write_str("TimedOut"); }
+            ErrorKind::WriteZero => { return f.write_str("WriteZero"); }
+            ErrorKind::Interrupted => { return f.write_str("Interrupted"); }
+            ErrorKind::Unsupported => { return f.write_str("Unsupported"); }
+            ErrorKind::UnexpectedEof => { return f.write_str("UnexpectedEof"); }
+            ErrorKind::OutOfMemory => { return f.write_str("OutOfMemory"); }
+            ErrorKind::Other => { return f.write_str("Other"); }
+        }
+    }
+}
 
 // ── IoError ─────────────────────────────────────────────────────────
 //
@@ -147,11 +194,11 @@ impl Error for IoError {
 /// Simplified port of Rust's `io::BorrowedBuf`: memory is assumed initialised (no uninit tracking).
 pub struct BorrowedBuf {
     /// Base pointer of the underlying writable buffer.
-    pub data:     *mut u8,
+    pub(crate) data:     *mut u8,
     /// Total buffer size in bytes.
-    pub capacity: usize,
+    pub(crate) capacity: usize,
     /// Count of valid bytes written so far, from the start of `data`.
-    pub filled:   usize,
+    pub(crate) filled:   usize,
 }
 
 /// Creates a `BorrowedBuf` over `capacity` writable bytes at `data`, with nothing filled.

@@ -227,3 +227,11 @@ impl<'a, K: Debug> Debug for HashSetIter<'a, K> {
 impl<K: Debug> Debug for HashSetIntoIter<K> {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return self.inner.fmt_keys(f); }
 }
+
+// ── Default: an empty iterator (Rust's std iterators are Default) ──────────────
+impl<'a, K> Default for HashSetIter<'a, K> {
+    fn default() -> HashSetIter<'a, K> { let inner: HashMapKeys<'a, K, u8> = HashMapKeys::default(); return HashSetIter { inner: inner, _t: PhantomData {} }; }
+}
+impl<K> Default for HashSetIntoIter<K> {
+    fn default() -> HashSetIntoIter<K> { return HashSetIntoIter { inner: HashMapIntoIter::<K, u8>::default() }; }
+}

@@ -14,13 +14,13 @@ use logos.mem.pkd.pdtbuf;
 use logos.mem.string;
 use logos.std.io;
 
-fn tree(snap: &mut MemorySnapshot, branch: u32) -> Btfl<2, CowProfile> {
+fn tree(snap: &MemorySnapshot, branch: u32) -> Btfl<2, CowProfile> {
     let mut codes: Vec<u64> = Vec::<u64>::new();
     codes.push(BTFL_KIND_FSE64);
     return btfl_create_keyed::<2, CowProfile>(snap, 2048u32, branch, BTFL_KIND_VLE, &codes);
 }
 
-fn run_all(snap: &mut MemorySnapshot) -> i32 {
+fn run_all(snap: &MemorySnapshot) -> i32 {
     let mut t: Btfl<2, CowProfile> = tree(snap, 1280u32);
     let mut i: u64 = 0u64;
     while i < 300u64 {
@@ -43,7 +43,7 @@ fn run_all(snap: &mut MemorySnapshot) -> i32 {
         return 2i32;
     }
     // 300 entries: a tree of fanout two or more is at most 9 levels deep
-    if t.level > 9u32 {
+    if t.level() > 9u32 {
         return 3i32;
     }
     btfl_drop::<2, CowProfile>(snap, &t);
@@ -51,8 +51,8 @@ fn run_all(snap: &mut MemorySnapshot) -> i32 {
 }
 
 fn main() -> i32 {
-    let mut snap: MemorySnapshot = MemorySnapshot::with_id(5u64);
-    let code: i32 = run_all(&mut snap);
+    let snap: MemorySnapshot = MemorySnapshot::with_id(5u64);
+    let code: i32 = run_all(&snap);
     if code != 0i32 {
         let mut msg: String = String::new();
         msg.push_str("FAIL btfl_branch_three_rows: diagnostic code ");
@@ -61,7 +61,7 @@ fn main() -> i32 {
         return 1i32;
     }
     println("admitted: 1280-byte branches, 300 keys, height bounded");
-    let r: Btfl<2, CowProfile> = tree(&mut snap, 1152u32);
+    let r: Btfl<2, CowProfile> = tree(&snap, 1152u32);
     btfl_drop::<2, CowProfile>(&snap, &r);
     println("unreachable: 1152-byte branches admitted");
     return 0i32;

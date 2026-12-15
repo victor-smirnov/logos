@@ -76,3 +76,7 @@ impl Tg for Tz { fn tg(&self) -> i64 { return self.v + 1000; } }
 pub fn beta_tg(z: &Tz) -> i64 { return z.tg(); }
 fn beta_tg_gen<T: Tg>(t: &T) -> i64 { return t.tg(); }
 pub fn beta_tg_via_gen(z: &Tz) -> i64 { return beta_tg_gen(z); }
+
+// `X` in both packages, named as a stdlib struct's type parameter (`Flatten<I, X>`):
+// homonym_import_renamed_impls.
+pub struct X<'s> { pub s: &'s str }

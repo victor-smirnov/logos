@@ -1,0 +1,83 @@
+// lex_ast_dfa.peg: the AST mode on the DFA lexer (`%meta lexer: "dfa"`), the token
+// shapes Memoria's sql.peg / datalog.peg need, against an independent tokenizer
+// (std::regex) in value_test. Each token becomes one TOK node: KIND is the
+// alternative's index, VALUE the token's text.
+
+%meta {
+    name:      "lexa"
+    version:   "1.0"
+    namespace: "peg_value_test"
+    output:    "lex_ast_dfa_parser"
+    prefix:    "Lexa"
+    quiet:     "true"
+    lexer:     "dfa"
+}
+
+%export { toks }
+
+%fields {
+    CODE        = 0
+    ITEMS       = 1
+    VALUE       = 2
+    KIND        = 3
+    SRC_LINE    = 4
+}
+
+%nodes {
+    TOKS        = 0     // ITEMS: the TOK nodes
+    TOK         = 1     // KIND: the alternative's index; VALUE: the text
+}
+
+%tokens {
+    KW_SELECT   = /[sS][eE][lL][eE][cC][tT]/
+    KW_FROM     = /[fF][rR][oO][mM]/
+    LOR         = "lor"
+    NOT_IMATCH  = "!~*"
+    IMATCH      = "~*"
+    TILDE       = "~"
+    CAST        = "::"
+    COLON       = ":"
+    CONCAT      = "||"
+    NE_SQL      = "<>"
+    NE          = "!="
+    LT          = "<"
+    MINUS       = "-"
+    STAR        = "*"
+    SLASH       = "/"
+    ESTRING     = /[eE]'([^'\\]|\\.|'')*'/
+    STRING      = /'([^']|'')*'/
+    QIDENT      = /"([^"]|"")*"/
+    PARAM       = /\$[0-9]+/
+    NUMBER      = /[0-9]+\.[0-9]*([eE][+-]?[0-9]+)?/
+    INT         = /[0-9]+/
+    IDENT       = /[_a-zA-Z][_a-zA-Z0-9]*/
+    %skip       = /[ \t\r\n]+/
+    %skip       = /--[^\n]*/
+    %skip       = /\/\*[\s\S]*?\*\//
+}
+
+%rules {
+    toks <- tok*                    => { CODE: TOKS, ITEMS: $... }
+    tok  <- KW_SELECT   => { CODE: TOK, KIND: 0,  VALUE: $1 }
+          / KW_FROM     => { CODE: TOK, KIND: 1,  VALUE: $1 }
+          / LOR         => { CODE: TOK, KIND: 2,  VALUE: $1 }
+          / NOT_IMATCH  => { CODE: TOK, KIND: 3,  VALUE: $1 }
+          / IMATCH      => { CODE: TOK, KIND: 4,  VALUE: $1 }
+          / TILDE       => { CODE: TOK, KIND: 5,  VALUE: $1 }
+          / CAST        => { CODE: TOK, KIND: 6,  VALUE: $1 }
+          / COLON       => { CODE: TOK, KIND: 7,  VALUE: $1 }
+          / CONCAT      => { CODE: TOK, KIND: 8,  VALUE: $1 }
+          / NE_SQL      => { CODE: TOK, KIND: 9,  VALUE: $1 }
+          / NE          => { CODE: TOK, KIND: 10, VALUE: $1 }
+          / LT          => { CODE: TOK, KIND: 11, VALUE: $1 }
+          / MINUS       => { CODE: TOK, KIND: 12, VALUE: $1 }
+          / STAR        => { CODE: TOK, KIND: 13, VALUE: $1 }
+          / SLASH       => { CODE: TOK, KIND: 14, VALUE: $1 }
+          / ESTRING     => { CODE: TOK, KIND: 15, VALUE: $1 }
+          / STRING      => { CODE: TOK, KIND: 16, VALUE: $1 }
+          / QIDENT      => { CODE: TOK, KIND: 17, VALUE: $1 }
+          / PARAM       => { CODE: TOK, KIND: 18, VALUE: $1 }
+          / NUMBER      => { CODE: TOK, KIND: 19, VALUE: $1 }
+          / INT         => { CODE: TOK, KIND: 20, VALUE: $1 }
+          / IDENT       => { CODE: TOK, KIND: 21, VALUE: $1 }
+}

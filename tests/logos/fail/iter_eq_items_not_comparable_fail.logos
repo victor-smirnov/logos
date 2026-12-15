@@ -1,0 +1,8 @@
+// `Iterator::eq` at items no impl compares is refused at the call (rustc 1.98.1: E0277 "can't compare `A` with `i64`"),
+// not instantiated: the where-clause `Self::Item: PartialEq<O::Item>` is judged at the call's O. Before, mono reported
+// an internal error (no impl of `&A: PartialEq<&i64>`). Found closing squeue row iter_trait_surface_gaps_refused.
+package iter_eq_items_not_comparable_fail;
+use logos.mem.collections.vec;
+use logos.lang.iter;
+struct A { v: i64 }
+fn main() -> i32 { let xs = vec![A { v: 1 }]; let ys = vec![1i64]; return if xs.iter().eq(ys.iter()) { 1 } else { 0 }; }

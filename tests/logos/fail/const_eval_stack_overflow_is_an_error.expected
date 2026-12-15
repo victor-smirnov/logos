@@ -1,0 +1,1 @@
+const_eval_stack_overflow_is_an_error.logos:6: error: the compile-time evaluation stopped on an invalid memory access or a stack overflow

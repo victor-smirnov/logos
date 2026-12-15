@@ -102,7 +102,7 @@ private:
 // ADR 0065 W6: a schema's declaration into a struct mirror (IS_SCHEMA,
 // SCHEMA_CODE, SCHEMA_FIELDS). One writer for sema's declaration and mono's
 // instance clone. `declared`: 0, or 1 = `#[default]`, 2 = `#[retired]`.
-struct LSchemaField { std::string name; uint8_t key = 0; TypeRef type = nullptr; int64_t declared = 0; };
+struct LSchemaField { std::string name; uint8_t key = 0; TypeRef type = nullptr; int64_t declared = 0; std::string dflt; };
 void lir_mirror_put_schema(DeclBuilder& sd, uint64_t code, const std::vector<LSchemaField>& fields);
 
 // Side table populated by lir_mirror_emit. Read-only after emit completes.
@@ -207,7 +207,8 @@ const uint8_t* lir_mirror_emit_type_alias(lir::LProgram& prog, std::string_view 
                                           TypeRef type, std::string_view doc, std::string_view pkg);
 const uint8_t* lir_mirror_emit_size_of      (lir::LProgram& prog, TypeRef ty, TypeRef elem);
 const uint8_t* lir_mirror_emit_align_of     (lir::LProgram& prog, TypeRef ty, TypeRef elem);
-const uint8_t* lir_mirror_emit_generic_ref  (lir::LProgram& prog, TypeRef ty, std::string_view name, const std::vector<TypeRef>& type_args);
+const uint8_t* lir_mirror_emit_generic_ref  (lir::LProgram& prog, TypeRef ty, std::string_view name, const std::vector<TypeRef>& type_args,
+                                             const lir::TraitItemRef* trait_item = nullptr);
 const uint8_t* lir_mirror_emit_type_code_of (lir::LProgram& prog, TypeRef ty, TypeRef elem);
 const uint8_t* lir_mirror_emit_reflect_of   (lir::LProgram& prog, TypeRef ty, TypeRef elem);
 

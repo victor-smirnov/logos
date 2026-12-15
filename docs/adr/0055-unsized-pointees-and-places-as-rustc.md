@@ -527,6 +527,49 @@ Battery (rustc 1.98.1 vs logosc, 45 programs written by hand; two of them, `&Box
 
 Left to R5c: `TraitObject` as a pointer, `DYN_MUT_BORROW_BIT`, `OwningKind`; a `Box<dyn Tr>` reached through `&T` with `T = dyn Tr` still takes the borrow's region as its bound (the `'static` of a written `Box<dyn Tr>` is not carried through a type argument), which can refuse, never admit.
 
+## R5c record
+
+Step 1 (7dc7c2b11): `*const dyn Tr` / `*mut dyn Tr` are `Ptr` of `dyn Tr`; `RAW_FAT_BIT` deleted. Step 2: `&dyn Tr` / `&mut dyn Tr` are `Ref` / `MutRef` of the object. The enumerator `TraitObject` keeps its number as `TraitObjectRetired`; `DYN_MUT_BORROW_BIT` and the borrow readers of `OwningKind` are gone. The `+ 'b` bound is the object's `lifetime()`, its default the reference's region; a `dyn` type argument is the object, so `Layout::for_value::<dyn Tr>(r)` binds as rustc does (squeue `layout_of_dyn_type_argument_refused` closed, the queue is empty).
+
+Rules the new shape made explicit, each checked against rustc 1.98.1:
+- `&mut (dyn Tr + 'o)` to `&mut (dyn Tr + 'a)` is the unsize coercion (`'o: 'a`): the bound is covariant through its own `&mut`, invariant under an outer `&mut`; the trait's lifetime arguments stay invariant (BIR walk_type, the synthesized autoref).
+- A call's lifetime instantiation reads the bound and the trait's lifetimes of a `dyn` parameter, not its type arguments (they may name the object's own `for<'a>` binders).
+- `&<literal>` at `&dyn Tr` is an unsizing: the object is no hint for the literal (the impl selects its type).
+- `&mut w.h` over a `&mut dyn` / `&mut [T]` field is a loan of the field. BIR had lowered it as the field itself (a move) whenever the two reference kinds matched; the slice half was open since R5b.
+- Calling a `&dyn FnMut` borrows the object mutably (E0596 behind `&`); `impl FnMut for &F` is for a sized `F: Fn`.
+- Sema now refuses three region shapes over `&dyn` that only BIR refused before, with the struct analogue's message (imported region-object-lifetime-2/4, regions-trait-object-subtyping; a47_r8_rule3, objlt_local_dyn_into_*).
+
+Fixtures: pass/layout_of_dyn_type_argument, pass/dyn_mut_ref_bound_shortens_and_fat_field_reborrow (base refuses it), fail/dyn_bound_invariant_under_outer_mut_refused, fail/dyn_fnmut_call_through_shared_ref_refused. Batteries: logos_27 smoke/refuse/full 315/81/2315 agree, logos_31 and logos_28 rcv_full match their ledgers. **Lint** owning 33 → 7, fat_kind 428 → 250, fat_ctor 41 → 28, fat_bits 10 → 3, box_pred 5 → 4, per_class 18 → 13; total 597 → 367. ABI preserved.
+
+## R5a detail
+
+Map of `Kind::DstRef` (an agent's read of src/compiler and include/logos/compiler): about 180 sites in 20 files — width/ABI 33, mut/raw/owning bits 13, the pointee struct's identity 22, minting 20, subtyping/unification 21, borrow checking and regions 45, metadata at codegen 9, other 17 (place projection, display, the type mirror, auto traits). Facts that shape the row:
+- The owning `DstRef` is dead: nothing mints one since R2b. `owning_dst` / `dst_owning_kind` answer `Borrow` everywhere.
+- Mono's two `DstRef` builders drop the reference region; sema's keep it.
+- A `#[self_describing]` `&D` is 16 bytes in `sema_abi_layout` / `mono_abi_layout` (by kind) and 8 in codegen (`ref_repr_of` → `ThinPtr`).
+- About 15 method-dispatch sites rebuild `Struct<args>` from a `DstRef`'s own name and arguments, because the struct is not its pointee.
+- Nothing derives the width of `Ref` / `MutRef` / `Ptr` from the pointee except `&mut` to a `#[zone_mut]` struct (`FatZoneMut`, 16 bytes).
+
+Method: the enumerator `DstRef` keeps its number (the type mirror stores kinds) under a retired name, so the C++ compiler lists every reader. `&D`, `&mut D`, `*const D`, `*mut D` are `Ref` / `MutRef` / `Ptr` (`mut_ptr` for `*mut`) of the struct instance `D<args>`, its region the pointer's. One engine query per engine, `dst_ptr_(t)`: a pointer whose pointee is a struct with `pointee_meta != Thin` (a raw pointer to a `#[self_describing]` struct stays a plain thin pointer). Width: `Len` / `VTable` → the 16-byte pair, `#[self_describing]` → 8 in every engine (codegen's answer; the by-kind 16 of sema and mono was never stored, there is no such field in the corpus). Each reader is rewritten to ask the pointer's kind for mut / raw / region and `pointee()` for the struct; a `DstRef` branch that sat after a `Ref` branch moves before it. The method-dispatch rebuilds of `Struct<args>` are deleted: the pointee is the struct. Mono substitutes the pointee and mints nothing.
+
+Outcome. Compiler +612 −869. `fat_kind_lint`: owning 95 → 77, fat_kind 799 → 665, fat_ctor 83 → 67, fat_bits 152 → 111. `logos_31` closes 28 rows (the `sdyn_*` / `sslice_*` `poke` / `usert` cells: an `impl Tr for S<dyn Tr>` method's `&mut self` is now the receiver's own type). The ABI breaks: the mangling `dstref_` / `dstmutref_` is `ref_` / `refmut_` (0.190). Found and fixed on the way, each with a fixture against rustc 1.98.1:
+- `Rc<T>`, `Arc<T>` and both `Weak<T>` were invariant in `T`: their `inner` was `*mut XInner<T>`. Rust's is `NonNull` (covariant). They now hold `*const`, as `Box` and `Vec` do, and write through `as *mut`. The `DstRef` field had hidden this for `T = dyn Tr` only (8 closure-return cells of `logos_27` went red without it).
+- `(*p).f` in a generic body whose `p` an instance makes a pointer to a custom DST: mono's re-lowering missed the `Deref` receiver and read the fat pair as a thin struct.
+- The borrow checker relates `&'r S<X>` unsized to `&'r S<dyn Tr + 'o>` as it does `&'r X` to `&'r (dyn Tr + 'o)`: the borrow stays the borrow, what `X` holds goes behind `'o`.
+- A raw pointer to a custom DST carries no regions of its pointee, as `*mut dyn Tr` does. The four Ptr arms of the borrow checker share one predicate, `bir_raw_unsized_pointee`.
+
+`&S<dyn Tr>` has two regions now (the borrow and the object bound) where the `DstRef` had one, and each site that related origin lists all-to-all tied the borrow to the object's default `'static`. Each was a defect at HEAD too, reproducible with `Box<dyn Tr>`. All are fixed:
+- A closure capture's inferred region that the body hands to a `'static` one is a requirement the parent checks (`TyReq` with `kStaticTv`), as rustc propagates `'1: 'static`. `|| rdb(&q)` over `q: Box<dyn Tr>` was refused.
+- A closure call's result takes each capture region only into the result positions the body reaches (`ClosureRetPos`, location-insensitive over the body's subset edges). An `FnOnce` literal call goes through the same receiver arm. `|| -> &Box<dyn Tr> { wq }` made the borrow of `wd` outlive `'static`.
+- An inferred region of a closure's result may flow back into a capture or the result (`&mut` invariance, `'d: 'r`): it is the parent's.
+- `(*r)[i]` of a slice reference keeps its origins exact.
+- An out-parameter's `'static` slot takes no written `'a`.
+- The flow summary: `p = o` (or `let q = o`) rebinding a `&mut` local to places does not deposit `o`'s loans into `p`'s earlier referent, and a parameter's out channel reads its own slot.
+- A pattern binding's `ref` depth counts a reference to a custom DST as the value (`Some(x)` of `Option<&&S<dyn Tr>>` bound the payload's address).
+- A closure that stores into a narrowly captured reference or raw-pointer field (`h.f = &s2`) holds a `&mut` to the field. It held a copy, and the store was lost: a miscompile at HEAD.
+
+Budget: compiler +350 −550. Gate: the full list, logos_27, logos_31 ×3, `a52_*`; valgrind on the `a52_*` runs. fat_kind_lint: `fat_kind`, `fat_ctor`, `fat_bits` fall by the DstRef readers.
+
 ## Gate and deletions
 
 - `logos_31_box_exhaustive_{smoke,full,refuse}` (tests/box_exhaustive): T × op × context × wrap, rustc 1.98.1 as oracle, stdout plus exit code, three-direction ledger drift (NEW, CLOSED, CHANGED, ORPHAN), digest per tier, canary. Run ×3 at every merge, as logos_27–30.

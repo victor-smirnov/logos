@@ -1,1 +1,1 @@
-lifetime may not live long enough: the region of 'buf' must outlive 'static
+struct literal 'Bytes' field 'b': variance mismatch — expected &'static [u8], got &[u8]

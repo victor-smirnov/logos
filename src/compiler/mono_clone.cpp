@@ -107,7 +107,7 @@ uint64_t Mono::compute_type_hash(TypeRef t, StrSet& seen) noexcept {
         case K::MutRef:
             h = th_mix_u64(h, TH_TAG_MUTREF);
             return th_mix_u64(h, compute_type_hash(t.pointee(), seen));
-        case K::Slice:
+        case K::UnsizedSlice:
             h = th_mix_u64(h, TH_TAG_SLICE);
             return th_mix_u64(h, compute_type_hash(t.elem(), seen));
         case K::Array: {
@@ -228,22 +228,11 @@ bool Mono::is_auto_satisfied(TypeRef tv, std::string_view trait_name, StrSet& vi
         ask_send = ask_send || (!send_id.empty() && id == send_id);
         ask_sync = ask_sync || (!sync_id.empty() && id == sync_id);
     }
-    // Send / Sync of a fat pointer over its pointee (sema's fat_ptr_auto).
-    auto fat_ptr_auto = [&](TypeRef pointee, TypeRef ptr, TypeRef::OwningKind own) -> bool {
-        using O = TypeRef::OwningKind;
-        if (ptr.raw_fat()) return false;
-        switch (own) {
-        case O::Borrow: return is_auto_satisfied(pointee, ptr.mut_ptr() && ask_send ? "Send" : "Sync", visited);
-        case O::Box:    return is_auto_satisfied(pointee, trait_name, visited);
-        case O::Arc:    return is_auto_satisfied(pointee, "Send", visited) && is_auto_satisfied(pointee, "Sync", visited);
-        default:        return false;
-        }
-    };
     // `trait Tr: Sync` makes `dyn Tr` Sync (sema's rule, through the same env).
     bool sup_send = false, sup_sync = false;
-    if (tv.kind() == Kind::TraitObject || tv.kind() == Kind::UnsizedDyn) {
+    if (tv.kind() == Kind::UnsizedDyn) {
         const obl::Env& e = obl_env_();
-        TypeRef ud = tv.kind() == Kind::UnsizedDyn ? tv : e.unsized_dyn_of(tv);
+        TypeRef ud = tv;
         sup_send = !send_id.empty() && e.object_implements(ud, send_id);
         sup_sync = !sync_id.empty() && e.object_implements(ud, sync_id);
     }
@@ -288,20 +277,6 @@ bool Mono::is_auto_satisfied(TypeRef tv, std::string_view trait_name, StrSet& vi
 
     case Kind::Array:
         return tv.elem() ? is_auto_satisfied(tv.elem(), trait_name, visited) : true;
-    case Kind::Slice:
-        if (trait_name == "Fst") return false;    // a fat reference — never
-        if (tv.elem() && (ask_send || ask_sync))
-            return fat_ptr_auto(tv.elem(), tv, tv.slice_owning_kind());   // `[T]` is T's answer
-        return tv.elem() ? is_auto_satisfied(tv.elem(), "Sync", visited) : true;
-
-    // `&S<dyn Tr>` / `Box<S<[T]>>`: the pointer form's rule over the struct (sema's rule).
-    case Kind::DstRef: {
-        if (!ask_send && !ask_sync) return false;
-        LogosTypeBuilder sb; sb.kind = Kind::Struct; sb.struct_name = std::string(tv.struct_name());
-        sb.pkg_name = std::string(tv.pkg_name()); sb.type_args = tv.type_args();
-        return fat_ptr_auto(out_.type_pool.alloc(std::move(sb)), tv, tv.dst_owning_kind());
-    }
-
     case Kind::Tuple:
         for (auto e : tv.tuple_elems())
             if (!is_auto_satisfied(e, trait_name, visited)) return false;
@@ -379,6 +354,62 @@ bool Mono::is_auto_satisfied(TypeRef tv, std::string_view trait_name, StrSet& vi
     default:
         return false;
     }
+}
+
+// A16: a struct or enum with no `impl Copy` of its own is Copy when it is plain data with no
+// `Drop` impl and every field (payload), at the instance's arguments, is Copy: sema's verdict
+// (struct_is_move, compute_auto_copy_types) answered from LIR, so a `T: Copy` specialization
+// (ADR 0061) selects at a user's structural-Copy type in mono as in sema.
+bool Mono::nominal_copy_(TypeRef t, int depth) {
+    using Kind = LogosType::Kind;
+    if (!t || depth > 32) return false;
+    const obl::Env& e = obl_env_();
+    const std::string drop_id(lang_item_identity("drop"));
+    auto has_drop = [&](const std::string& name) { return !drop_id.empty() && has_concrete_impl_(drop_id, name); };
+    auto copy_holds = [&](TypeRef ft) {
+        if (!ft || ft == t) return false;
+        return obl::select(obl_table_now_(), e, e.lang.copy, ft, {}).holds();
+    };
+    if (t.kind() == Kind::Struct) {
+        std::string base{t.struct_name()};
+        std::string cn = concrete_struct_name(t);
+        lir_view::StructView sd;
+        for (auto& s : out_.structs) if (s.name() == cn) { sd = s; break; }
+        if (!sd.valid()) for (auto& s : in_.structs) if (s.name() == base) { sd = s; break; }
+        if (!sd.valid() || !sd.is_data_plain() || has_drop(cn) || has_drop(base)) return false;
+        SubstMap subst;
+        auto tps = sd.type_params();
+        auto args = t.type_args();
+        if (!tps.empty() && tps.size() != args.size()) return false;
+        for (size_t j = 0; j < tps.size(); ++j) subst[std::string(tps[j].name())] = args[j];
+        bool any = false;
+        for (auto f : sd.fields()) {
+            any = true;
+            TypeRef ft = f.type(out_.type_pool.impl());
+            if (!subst.empty()) ft = subst_type(ft, subst);
+            if (!copy_holds(ft)) return false;
+        }
+        return any;
+    }
+    if (t.kind() == Kind::Enum) {
+        auto ed = find_enum_view(t);
+        if (!ed || has_drop(std::string(t.enum_name()))) return false;
+        SubstMap subst;
+        auto args = t.type_args();
+        size_t j = 0;
+        ed->each_type_param([&](lir_view::EnumTParamView tp) {
+            if (j < args.size()) subst[std::string(tp.name())] = args[j];
+            ++j;
+        });
+        bool ok = true;
+        ed->each_variant([&](lir_view::EnumVariantView v) {
+            v.each_payload_type(out_.type_pool.impl(), [&](TypeRef pt) {
+                if (ok && !copy_holds(subst.empty() ? pt : subst_type(pt, subst))) ok = false;
+            });
+        });
+        return ok;
+    }
+    return false;
 }
 
 // Type-subst function used by the pattern walker.
@@ -472,6 +503,8 @@ Mono::AbiLayout Mono::mono_abi_layout(TypeRef t) {
         auto zsv = resolve_struct_layout(t.pointee(), zm);
         if (zsv.valid() && zsv.zone_mut()) return {16, 8};
     }
+    // ADR 0055 D1: a pointer to a custom DST carries its tail's metadata (a #[self_describing] reference: none).
+    if (dst_ptr_meta_(t) != lay::Meta::Thin) return {16, 8};
     // Leaf kinds: the ONE table, at the enum (LogosType::scalar_layout).
     if (auto sl = LogosType::scalar_layout(t.kind()); sl.align != 0)
         return {sl.size, sl.align};
@@ -631,7 +664,8 @@ lay::ArmDesc Mono::mono_niche_arm(TypeRef t) {
     using K = LogosType::Kind;
     auto k = TypeRef(t).kind();
     uint64_t pointee_align = 0;
-    if ((k == K::Ref || k == K::MutRef) && TypeRef(t).pointee()) {
+    const lay::Meta dst = dst_ptr_meta_(t);
+    if ((k == K::Ref || k == K::MutRef) && TypeRef(t).pointee() && dst == lay::Meta::Thin) {
         // A pointee already being laid out is on a cycle THROUGH this
         // reference (`struct Node<'a> { next: Option<&'a Node<'a>> }`): it
         // holds a pointer, so its alignment is at least a pointer's — all the
@@ -650,8 +684,7 @@ lay::ArmDesc Mono::mono_niche_arm(TypeRef t) {
         auto sv = resolve_struct_layout(t, m);
         if (sv.valid() && sv.non_null()) nonnull_wrapper = lay::nonnull_wrapper_size(mono_abi_layout(t).size);
     }
-    const bool raw_dst = k == K::DstRef && TypeRef(t).raw_fat();
-    auto a = lay::arm_desc_of_kind(t, pointee_align, nonnull_wrapper, raw_dst && pointee_meta_(struct_tail_(t)) == lay::Meta::VTable);
+    auto a = lay::arm_desc_of_kind(t, pointee_align, nonnull_wrapper, dst);
     return lay::nonnull_word_arm(a, a.kind == lay::ArmKind::Other ? mono_nonnull_word_(t) : -1);
 }
 
@@ -670,13 +703,38 @@ int Mono::mono_nonnull_word_(TypeRef t) {
             return true;
         }
         bool non_null(TypeRef x) { SubstMap sm; auto sv = m.resolve_struct_layout(x, sm); return sv.valid() && sv.non_null(); }
-        bool dyn_tail(TypeRef x) { return m.pointee_meta_(m.struct_tail_(x)) == lay::Meta::VTable; }
+        lay::Meta dst_meta(TypeRef x) { return m.dst_ptr_meta_(x); }
     } e{*this};
     return lay::nonnull_word(t, e);
 }
 
 lay::Meta Mono::pointee_meta_(TypeRef t) {
     return lay::pointee_meta(t, [this](TypeRef s) { return struct_tail_(s); });
+}
+
+// ADR 0055 D1, as SemaChecker::dst_ptr_: a pointer to a custom DST (a raw one to a #[self_describing]
+// struct is a plain thin pointer), and the metadata its second word carries (Thin: the #[self_describing]
+// reference, one word).
+bool Mono::dst_ptr_(TypeRef t) {
+    using K = LogosType::Kind;
+    if (!t) return false;
+    const K k = t.kind();
+    if (k != K::Ref && k != K::MutRef && k != K::Ptr) return false;
+    TypeRef p = t.pointee();
+    if (slice_pointee_of(t) || dyn_pointee_of(t)) return true;   // R5b: `&[T]`, `*const str`; R5c: `*const dyn Tr`
+    if (!p || (p.kind() != K::Struct && p.kind() != K::ZonedStruct)) return false;
+    if (pointee_meta_(p) == lay::Meta::Thin) return false;
+    return k != K::Ptr || !dst_self_describing_(p);
+}
+bool Mono::dst_self_describing_(TypeRef s) {
+    auto a = find_struct_template_bare_first(s.pkg_name(), std::string(s.struct_name()));
+    if (a.valid() && a.self_describing()) return true;
+    auto b = find_any_struct(s.pkg_name(), std::string(s.struct_name()));
+    return b.valid() && b.self_describing();
+}
+lay::Meta Mono::dst_ptr_meta_(TypeRef t) {
+    if (!dst_ptr_(t) || dst_self_describing_(t.pointee())) return lay::Meta::Thin;
+    return pointee_meta_(t.pointee());
 }
 
 TypeRef Mono::struct_tail_(TypeRef t) {
@@ -695,6 +753,7 @@ TypeRef Mono::struct_tail_(TypeRef t) {
 bool Mono::mono_dst_prefix_field(TypeRef dstref, std::string_view field,
                                  uint64_t& off_out, TypeRef& ftype_out) {
     using K = LogosType::Kind;
+    if (dst_ptr_(dstref)) dstref = TypeRef(dstref).pointee();   // the custom DST behind the pointer
     SubstMap m;
     auto sit = resolve_struct_layout(dstref, m);
     if (!sit.valid() || sit.fields().empty()) return false;
@@ -734,9 +793,7 @@ bool Mono::mono_dst_prefix_field(TypeRef dstref, std::string_view field,
             // the vtable's at run time: rounding to two powers of two in turn is rounding to the larger.
             const bool nested = ft && (ft.kind() == K::Struct || ft.kind() == K::ZonedStruct) &&
                                 pointee_meta_(ft) != lay::Meta::Thin;
-            if (ft && (ft.kind() == K::UnsizedDyn || nested ||
-                       (ft.kind() == K::TraitObject &&
-                        ft.handle_kind().owning_kind() == TypeRef::OwningKind::Borrow)))
+            if (ft && (ft.kind() == K::UnsizedDyn || nested))
                 off = lay::member_offset_after(
                     lay::agg_shape(sit.repr_transparent(), sit.is_union(), ml.size()),
                     std::span<const lay::L>(ml.data(), fi - 1), {0, nested ? dst_static_align_(ft) : 1});
@@ -756,8 +813,8 @@ uint64_t Mono::dst_static_align_(TypeRef dst, int depth) {
         TypeRef ft = fields[i].type(out_.type_pool.impl());
         if (!m.empty()) ft = subst_type(ft, m);
         if (!ft) continue;
-        if (i + 1 == fields.size() && ft.kind() == LogosType::Kind::UnsizedSlice)
-            a = std::max<uint64_t>(a, mono_abi_layout(ft.elem()).align);
+        if (i + 1 == fields.size() && is_len_pointee(ft))
+            a = std::max<uint64_t>(a, mono_abi_layout(seq_elem_of(ft)).align);
         else if (i + 1 == fields.size() && (ft.kind() == LogosType::Kind::Struct || ft.kind() == LogosType::Kind::ZonedStruct) &&
                  pointee_meta_(ft) != lay::Meta::Thin)
             a = std::max(a, dst_static_align_(ft, depth + 1));
@@ -941,6 +998,26 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
             std::vector<TypeRef> sargs;
             sargs.reserve(raw_args.size());
             for (auto t : raw_args) sargs.push_back(subst_type(t, s));
+            // `T::m` / `<T as Tr>::m` as a fn value: the method of the impl of
+            // that trait for Self, once Self is concrete — read off the impl,
+            // as the call `T::m(..)` is (ADR 0030 S8 row 6), never re-spelled.
+            if (std::string_view ti_trait = v.trait_item_trait(); !ti_trait.empty()) {
+                TypeRef self_c = v.trait_item_self(out_.type_pool.impl());
+                if (self_c) self_c = subst_type(self_c, s);
+                std::vector<TypeRef> ti_args;
+                for (auto a : v.trait_item_args(out_.type_pool.impl()))
+                    ti_args.push_back(a ? subst_type(a, s) : TypeRef{});
+                std::string sym;
+                if (self_c && !contains_typevar(self_c))
+                    sym = trait_item_symbol_(std::string(ti_trait), self_c, v.trait_item_method(), -1,
+                                             nullptr, &ti_args, &sargs, nullptr);
+                if (sym.empty())
+                    trait_item_misses_.push_back(std::format(
+                        "the trait item `{}::{}` named as a fn value resolves to no impl at Self `{}` (ADR 0030 S8 row 6)",
+                        ti_trait, v.trait_item_method(), self_c ? type_str(self_c) : std::string("<none>")));
+                mp_ = lir_mirror_emit_var_ref(out_, rt_, sym.empty() ? base : sym);
+                break;
+            }
             std::string mangled = mangle(base, sargs);
             // Enqueue the instantiation if not already scheduled.
             enqueue_if_needed(mangled, sargs);
@@ -978,8 +1055,17 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
             // → fat-pair {data+off, carried metadata} reusing the DstRef's own
             // len (slice tail) or vtable (dyn tail).
             TypeRef rcv_type = rcv ? rcv.type(out_.type_pool.impl()) : TypeRef{};
+            // `(*p).f` with `p` a pointer THIS instance made a custom DST's: the place `*p` is spelled by
+            // the pointer itself, as sema's `*p` of a DST pointer is (the field projects off its pair).
+            if (rcv && rcv.kind() == C::Deref) {
+                auto dop = lir_view::EDerefView{rcv}.operand();
+                if (TypeRef dt = dop ? dop.type(out_.type_pool.impl()) : TypeRef{}; dt && dst_ptr_(dt)) {
+                    rcv = dop;
+                    rcv_type = dt;
+                }
+            }
             if (rcv && rcv_type &&
-                TypeRef(rcv_type).kind() == LogosType::Kind::DstRef) {
+                dst_ptr_(rcv_type)) {
                 uint64_t off = 0; TypeRef ftype;
                 if (mono_dst_prefix_field(rcv_type, field, off, ftype) && ftype) {
                     auto fk = TypeRef(ftype).kind();
@@ -1002,26 +1088,10 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
                     auto offl = mk_node(i64t, lir_mirror_emit_lit_int(out_, i64t, (int64_t)off));
                     auto fpu8 = mk_node(u8p, lir_mirror_emit_ptr_arith(
                         out_, u8p, (uint8_t)lir::EPtrArith::Op::ByteAdd, data, offl));
-                    if (fk == LogosType::Kind::UnsizedDyn ||
-                        (fk == LogosType::Kind::TraitObject &&
-                         TypeRef(ftype).handle_kind().owning_kind() == TypeRef::OwningKind::Borrow)) {
-                        // dyn tail → `&dyn Tr` {data+off, vtable=DstRef's field1}.
-                        // The tail field substitutes to UnsizedDyn (bare) or
-                        // TraitObject (a `dyn Trait` arg canonicalised to the
-                        // uniform fat form — the common cross-module case); both
-                        // denote the unsized dyn tail, so recover the vtable.
-                        // Built via a slice_lit typed as TraitObject (metadata slot
-                        // = vtable), mirroring sema's dyn-tail projection.
-                        LogosTypeBuilder tb; tb.kind = LogosType::Kind::TraitObject;
-                        tb.trait_name = std::string(TypeRef(ftype).trait_name());
-                        tb.pkg_name   = std::string(TypeRef(ftype).pkg_name());   // #438
-                        // Materialise the type-args ONCE: `type_args()` returns a
-                        // fresh std::vector each call, so begin()/end() across two
-                        // calls are iterators into DIFFERENT temporaries — a garbage
-                        // range that blows up vector's length check for any
-                        // non-empty list (`dyn Trait<CFG>`). Move the vector wholesale.
-                        tb.type_args = TypeRef(ftype).type_args();
-                        TypeRef to_t = out_.type_pool.alloc(std::move(tb));
+                    if (fk == LogosType::Kind::UnsizedDyn) {
+                        // dyn tail → `&dyn Tr` {data+off, vtable=DstRef's field1}, built via a
+                        // slice_lit (metadata slot = vtable), mirroring sema's dyn-tail projection.
+                        TypeRef to_t = ref_to(out_.type_pool, false, ftype);
                         auto vtbl = mk_node(i64t, lir_mirror_emit_slice_len(out_, i64t, rcv));
                         auto tail = LirBuilder(out_).dyn_tail_addr(rcv, off, u8p);
                         rt_ = to_t;
@@ -1033,11 +1103,11 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
                         (fk == LogosType::Kind::Struct || fk == LogosType::Kind::ZonedStruct) && tm != lay::Meta::Thin) {
                         // ADR 0052 R3b: an unsized struct tail → its own fat reference {data+off, the same
                         // metadata}; a `dyn` leaf's offset is rounded by the vtable's align at run time.
-                        LogosTypeBuilder db; db.kind = LogosType::Kind::DstRef;
-                        db.struct_name = std::string(TypeRef(ftype).struct_name());
-                        db.pkg_name = std::string(TypeRef(ftype).pkg_name());
-                        db.mut_ptr = TypeRef(rcv_type).mut_ptr();
-                        db.type_args = TypeRef(ftype).type_args();
+                        LogosTypeBuilder db;
+                        db.kind = TypeRef(rcv_type).kind() == LogosType::Kind::MutRef ||
+                                  (TypeRef(rcv_type).kind() == LogosType::Kind::Ptr && TypeRef(rcv_type).mut_ptr())
+                                ? LogosType::Kind::MutRef : LogosType::Kind::Ref;
+                        db.pointee = ftype;
                         TypeRef dt = out_.type_pool.alloc(std::move(db));
                         auto meta = mk_node(i64t, lir_mirror_emit_slice_len(out_, i64t, rcv));
                         auto tail = tm == lay::Meta::VTable ? LirBuilder(out_).dyn_tail_addr(rcv, off, u8p) : fpu8;
@@ -1045,11 +1115,12 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
                         mp_ = lir_mirror_emit_slice_lit(out_, dt, tail, meta, field);
                         break;
                     }
-                    if (fk == LogosType::Kind::UnsizedSlice) {
-                        // slice tail → `&[U]` {data+off, len=DstRef's field1}.
-                        TypeRef elem = TypeRef(ftype).elem();
-                        LogosTypeBuilder sb; sb.kind = LogosType::Kind::Slice; sb.elem = elem;
-                        TypeRef sl_t = out_.type_pool.alloc(std::move(sb));
+                    if (is_len_pointee(ftype)) {
+                        // slice / str tail → `&[U]` / `&str` {data+off, len=DstRef's field1}.
+                        TypeRef elem = seq_elem_of(ftype);
+                        TypeRef sl_t = ref_to(out_.type_pool,
+                            TypeRef(rcv_type).kind() == LogosType::Kind::MutRef ||
+                            (TypeRef(rcv_type).kind() == LogosType::Kind::Ptr && TypeRef(rcv_type).mut_ptr()), ftype);
                         auto fpe = mk_node(mk_ptr(elem),
                             lir_mirror_emit_cast(out_, mk_ptr(elem), fpu8, ""));
                         auto len = mk_node(i64t, lir_mirror_emit_slice_len(out_, i64t, rcv));
@@ -1405,7 +1476,7 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
                 using K = LogosType::Kind;
                 switch (TypeRef(t).kind()) {
                     case K::Struct: case K::ZonedStruct: case K::Enum: case K::Tuple: case K::Array:
-                    case K::Slice: case K::Ref: case K::MutRef: case K::TraitObject: case K::DstRef:
+                    case K::Ref: case K::MutRef:
                         return true;
                     default: return false;
                 }
@@ -1590,8 +1661,14 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
                     out_, rt_, resolved);
             } else {
                 uint64_t code = 0;
-                if (TypeRef(resolved).kind() == LogosType::Kind::Struct ||
-                    TypeRef(resolved).kind() == LogosType::Kind::ZonedStruct) {
+                // A schema's type code is its wire code: an instance's own, as
+                // sema folds it for a concrete `make::<S<..>>()` (ADR 0065 W5/W6).
+                if (TypeRef(resolved).kind() == LogosType::Kind::Struct && !TypeRef(resolved).type_args().empty())
+                    if (auto t = find_struct_template_pkg_first(TypeRef(resolved).pkg_name(), TypeRef(resolved).struct_name());
+                        t.valid() && t.is_schema())
+                        code = schema_instance_code_of(resolved, t.schema_code(), t.pkg());
+                if (code == 0 && (TypeRef(resolved).kind() == LogosType::Kind::Struct ||
+                    TypeRef(resolved).kind() == LogosType::Kind::ZonedStruct)) {
                     std::string mangled = TypeRef(resolved).type_args().empty()
                         ? std::string(TypeRef(resolved).struct_name())
                         : concrete_struct_name(resolved);
@@ -1920,7 +1997,7 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
                 else if (nc.callee == "__is_zoned__")     { bool_of(tk == K::ZonedStruct); break; }
                 else if (nc.callee == "__is_enum__")      { bool_of(tk == K::Enum); break; }
                 else if (nc.callee == "__is_tuple__")     { bool_of(tk == K::Tuple); break; }
-                else if (nc.callee == "__is_slice__")     { bool_of(tk == K::Slice); break; }
+                else if (nc.callee == "__is_slice__")     { bool_of(!nc.type_args.empty() && slice_ref_pointee_of(nc.type_args[0])); break; }
                 else if (nc.callee == "__is_array__")     { bool_of(tk == K::Array); break; }
                 else if (nc.callee == "__is_bool__")      { bool_of(tk == K::Bool); break; }
                 else if (nc.callee == "__is_float__")     { bool_of(floating); break; }
@@ -2391,7 +2468,7 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
                     mp_ = lit.addr();
                     break;
                 }
-                TypeRef elem_t = rt_ ? rt_.elem() : nullptr;
+                TypeRef elem_t = seq_elem_of(rt_);
                 std::vector<lir_view::ExprRef> elems;
                 if (nc.callee == "__variant_names_of__") {
                     if (edef)
@@ -2497,8 +2574,11 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
                             // No declaration with that signature: the element's
                             // `Eq` impl (`&T`'s at `&i32`, a generic one) —
                             // called with both sides borrowed, its `&self` exactly.
-                            if (callee_sym.empty() && et.kind() != LogosType::Kind::Slice)
-                                callee_sym = trait_item_symbol_("logos.lang.cmp::PartialEq", et, "eq", 2);
+                            if (callee_sym.empty() && !slice_ref_pointee_of(et)) {
+                                // `PartialEq<Rhs = Self>`: both sides are the element type.
+                                const std::vector<TypeRef> rhs{et};
+                                callee_sym = trait_item_symbol_("logos.lang.cmp::PartialEq", et, "eq", 2, nullptr, &rhs);
+                            }
                             if (callee_sym.empty()) {
                                 in_.diags.diags.push_back({Diag::Level::Error, "mono",
                                     std::format("tuple equality: no `eq` implementation "
@@ -2510,7 +2590,7 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
                             // `(&str, &str)`. mlir-gen's primitive-receiver
                             // fast-path doesn't apply (slice receiver).
                             // Use a direct func call instead of method_call.
-                            if (et.kind() == LogosType::Kind::Slice) {
+                            if (slice_ref_pointee_of(et)) {
                                 std::vector<lir::LExprPtr> dargs;
                                 dargs.push_back(a_f);
                                 dargs.push_back(b_f);
@@ -2629,8 +2709,7 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
                             fld = build(et, inner);
                         } else {
                             std::string en = type_str(et);
-                            if (et.kind() == LogosType::Kind::Slice &&
-                                et.elem() && et.elem().kind() == LogosType::Kind::Str)
+                            if (is_str_type(slice_ref_pointee_of(et)))
                                 en = "str";
                             std::string sym = resolve_dbg(en);
                             if (et.kind() != LogosType::Kind::Array && sym != en + "__fmt") {
@@ -2740,7 +2819,7 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
                                 field_names.push_back(std::string(f.name()));
                     }
                 }
-                TypeRef elem_t = rt_ ? rt_.elem() : nullptr;
+                TypeRef elem_t = seq_elem_of(rt_);
                 LirBuilder b(out_);
                 std::vector<lir_view::ExprRef> elems;
                 for (auto& nm : field_names)
@@ -2816,7 +2895,7 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
                 } else {
                     elem_types = nc.type_args;
                 }
-                TypeRef elem_t = rt_ ? rt_.elem() : nullptr;
+                TypeRef elem_t = seq_elem_of(rt_);
                 std::vector<lir_view::ExprRef> elems;
                 for (auto& ti : elem_types) elems.push_back(type_value_expr_(ti, elem_t));
                 LogosTypeBuilder ab; ab.kind = LogosType::Kind::Array;
@@ -3238,29 +3317,15 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
                                TypeRef(nrt).kind() == LogosType::Kind::MutRef) &&
                        TypeRef(nrt).pointee())
                     peeled.push_back(nrt = TypeRef(nrt).pointee());
-                // ADR 0043 D1: a receiver `&&Box<dyn Tr>` (a bound's `&Self` at
-                // `Self = &Box<dyn Tr>`) is loaded down to the one reference that
-                // addresses the object (`&Box<dyn Tr>`, what an impl's `&self` takes).
-                const bool obj = nrt && (nrt.kind() == LogosType::Kind::TraitObject ||
-                                         nrt.kind() == LogosType::Kind::UnsizedDyn);
-                if (obj)
-                    for (size_t k = 0; k + 1 < peeled.size(); ++k)
-                        new_recv = lir_view::ExprRef(out_.type_pool.arena(), lir_mirror_emit_deref(out_, peeled[k], new_recv));
-                if (nrt && (TypeRef(nrt).kind() == LogosType::Kind::TraitObject ||
-                            TypeRef(nrt).kind() == LogosType::Kind::UnsizedDyn) &&
+                // The receiver reaches `dyn Tr` through n pointers: it is loaded down to the
+                // last, the `&dyn Tr` pair the vtable call reads (`&&dyn Tr`: one load).
+                if (nrt && TypeRef(nrt).kind() == LogosType::Kind::UnsizedDyn &&
                     !TypeRef(nrt).trait_name().empty()) {
-                    std::string tname(TypeRef(nrt).trait_name());
                     const int slot = vtable_slot_of_(out_.traits, nrt, method);
                     if (slot >= 0) {
-                        // The vtable call reads the pair itself when the reference was loaded.
-                        if (obj && peeled.size() > 1)
-                            new_recv = lir_view::ExprRef(out_.type_pool.arena(), lir_mirror_emit_deref(out_, peeled.back(), new_recv));
-                        LogosTypeBuilder tob;
-                        tob.kind = LogosType::Kind::TraitObject;
-                        tob.trait_name = tname;
-                        tob.pkg_name   = std::string(TypeRef(nrt).pkg_name());   // #438
-                        tob.type_args = TypeRef(nrt).type_args();
-                        LirBuilder(out_).retype_expr(new_recv, out_.type_pool.alloc(std::move(tob)));
+                        for (size_t k = 0; k + 1 < peeled.size(); ++k)
+                            new_recv = lir_view::ExprRef(out_.type_pool.arena(), lir_mirror_emit_deref(out_, peeled[k], new_recv));
+                        LirBuilder(out_).retype_expr(new_recv, ref_to(out_.type_pool, false, nrt));
                         std::vector<lir_view::ExprRef> mc_args;
                         v.each_arg([&](lir_view::ExprRef ar) {
                             mc_args.push_back(subst_child_expr(ar));
@@ -3424,12 +3489,16 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
             // did not answer above: a malfunction (an impl sema accepted and mono
             // cannot find), never a `<Concrete>__<method>` to compose.
             if (orig_retargetable && new_concrete && new_recv && new_recv.type(out_.type_pool.impl())) {
-                in_.diags.diags.push_back({Diag::Level::Error, "mono",
-                    std::format("internal: the method `{}` of bound `{}` resolves to no impl at the "
+                std::string miss = std::format("the method `{}` of bound `{}` resolves to no impl at the "
                                 "concrete receiver `{}` (ADR 0030 S8 row 6: a bound's method is the "
                                 "method of the impl for Self; nothing composes a name)",
                                 method, tag_trait.empty() ? std::string("<untagged>") : tag_trait,
-                                type_str(new_recv.type(out_.type_pool.impl()))), diag_file_, diag_line_});
+                                type_str(new_recv.type(out_.type_pool.impl())));
+                // Before the last round a deferred emission, as a trait item's miss: a metaprogram
+                // round's program has not got every impl's provided methods yet (`fold` of an
+                // `impl Iterator for Counter` beside a `#[derive_clone]`).
+                if (metaprog_round_ || defer_trait_item_misses_) trait_item_misses_.push_back(std::move(miss));
+                else in_.diags.diags.push_back({Diag::Level::Error, "mono", "internal: " + miss, diag_file_, diag_line_});
                 std::vector<lir_view::ExprRef> mc_args;
                 v.each_arg([&](lir_view::ExprRef ar) { mc_args.push_back(subst_child_expr(ar)); });
                 mp_ = lir_mirror_emit_method_call(out_, rt_, new_recv, method, resolved_symbol, {}, mc_args,
@@ -3666,7 +3735,13 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
             // clone, not an instantiation) leaves the id untouched, so no
             // existing symbol is re-spelled.
             std::string cid(v.closure_id());
-            if (!s.empty()) {
+            // In an instance: `__closure_<k>__in_<instance>`, its k-th closure. Stable across the
+            // compiler's rounds (a literal's id is its node's, which each round's AST copy re-mints), so a
+            // const's frozen fn pointer to it (A2, named in the compile-time run) names it in the program.
+            if (!s.empty() && !cur_instance_.empty()) {
+                cid = std::format("__closure_{}__in_{}", cur_closure_ord_++, cur_instance_);
+                closure_owners_.emplace(cid, cur_instance_);
+            } else if (!s.empty()) {
                 std::vector<std::string> ks;
                 ks.reserve(s.size());
                 // Inference solutions (`?iN`, `?lK`) are the template's own,
@@ -4249,22 +4324,47 @@ void Mono::write_fn_bound_rets_(DeclBuilder& nf, lir_view::FunctionView fn) {
     std::vector<lir::LParam> out;
     auto note = [&](lir_view::FnTParamView tp) {
         tp.each_bound([&](lir_view::FnTraitBoundView b) {
+            // `~T:'b`, no type: `T: Tr<'b>` (not higher-ranked) — the borrow checker hands what an
+            // argument holds in T's positions out at `'b` (relate_call), as the template's bound does.
+            if (!b.is_fn_family() && b.hrtb_binders().empty())
+                for (auto l : b.lifetime_args()) {
+                    lir::LParam q;
+                    q.name = "~" + std::string(tp.name()) + ":" + (l.starts_with("'") ? std::string(l) : "'" + std::string(l));
+                    out.push_back(std::move(q));
+                }
             TypeRef r = b.is_fn_family() ? b.fn_ret(pool) : TypeRef{};
             if (!r) return;
             lir::LParam p;
             p.name = std::string(tp.name());
             for (auto h : b.hrtb_binders()) { p.name += ':'; p.name += h; }
-            p.type = localize_type(r);
+            // The bound's whole signature, `fn(A, B) -> R` as written: the borrow checker
+            // relates an instance's call of F by it, as it relates the template's.
+            LogosTypeBuilder sig;
+            sig.kind = LogosType::Kind::FnPtr;
+            for (auto a : b.fn_params(pool)) sig.closure_params.push_back(localize_type(a));
+            sig.closure_ret = localize_type(r);
+            p.type = out_.type_pool.alloc(std::move(sig));
             out.push_back(std::move(p));
         });
     };
     fn.each_type_param(note);
     for (auto tp : fn.impl_type_params()) note(tp);
     for (auto tp : fn.where_param_bounds()) note(tp);
+    // `!T`, no type: a type parameter no bound relates (lir_view::bounds_relate_type_param),
+    // whose result positions the borrow checker relates to no argument.
+    auto unrelated = [&](lir_view::FnTParamView tp) {
+        if (!lir_view::bounds_relate_type_param(fn, tp.name(), pool)) {
+            lir::LParam p;
+            p.name = "!" + std::string(tp.name());
+            out.push_back(std::move(p));
+        }
+    };
+    fn.each_type_param(unrelated);
+    for (auto tp : fn.impl_type_params()) unrelated(tp);
     fn.each_infer_subst([&](lir_view::LParamView pv) {
         lir::LParam p;
         p.name = std::string(pv.name());
-        p.type = localize_type(pv.type(pool));
+        if (TypeRef t = pv.type(pool)) p.type = localize_type(t);
         out.push_back(std::move(p));
     }, lir_schema::decl_keys::FN_BOUND_RETS);
     if (out.empty()) return;
@@ -4273,7 +4373,7 @@ void Mono::write_fn_bound_rets_(DeclBuilder& nf, lir_view::FunctionView fn) {
 }
 
 DeclBuilder Mono::clone_fn(lir_view::FunctionView fn, const SubstMap& s_in,
-                         const PackMap& packs) {
+                         const PackMap& packs, std::string_view inst) {
     namespace dk = lir_schema::decl_keys;
     // Diagnostics raised while cloning this body name its file (restored for
     // the instance that was being cloned when this one was requested).
@@ -4286,6 +4386,12 @@ DeclBuilder Mono::clone_fn(lir_view::FunctionView fn, const SubstMap& s_in,
     diag_line_ = 0;
     clone_fn_name_ = std::string(fn.name());
     clone_fn_pkg_ = std::string(fn.package());
+    // Its closures are numbered and named by the instance (`__closure_<k>__in_<inst>`), whichever path
+    // clones it: a fn instance, a struct's or an enum's method, a deferred one.
+    struct InstGuard {
+        Mono& m; std::string inst; uint64_t ord;
+        ~InstGuard() { m.cur_instance_ = std::move(inst); m.cur_closure_ord_ = ord; }
+    } inst_guard{*this, std::exchange(cur_instance_, std::string(inst)), std::exchange(cur_closure_ord_, 0)};
     // Local type inference: the body's solved inference variables (`?iN`) join
     // the substitution, each read through the instance's own (a solution may
     // name the template's parameters).
@@ -4776,28 +4882,25 @@ const obl::ImplTable& Mono::obl_table_now_() {
             if (tp.is_variadic()) f.pack = std::string(tp.name());
             tp.each_bound([&](lir_view::FnTraitBoundView b) {
                 std::string id(b.identity_trait().empty() ? b.trait_name() : b.identity_trait());
-                f.bounds.push_back({std::string(tp.name()), std::move(id), b.type_args(pool)});
+                f.bounds.push_back({std::string(tp.name()), std::move(id), obl_bound_args(b, pool)});
             });
         });
         f.negative = impl.is_negative();
         impl.each_assoc_type([&](lir_view::AssocEntryView ae) {
             obl::AssocItem item{std::string(ae.name()), ae.type(pool), {}, {}};
             for (auto p : ae.params()) item.params.emplace_back(p);
+            for (auto l : ae.lt_params()) item.lt_params.emplace_back(l);
             f.assoc_types.push_back(std::move(item));
         });
         // Logos's `impl Tr for str` (Self unsized `str`): also a fact about the
         // `&str` value, which answers only when nothing else does
         // (impl_candidates_); Copy / Clone need `Sized`, so for them only that
         // one (see sema's obl_str_facts_).
-        if (f.generics.empty() && TypeRef(f.self).kind() == LogosType::Kind::UnsizedSlice &&
-            TypeRef(f.self).elem() && TypeRef(TypeRef(f.self).elem()).kind() == LogosType::Kind::Str) {
+        if (f.generics.empty() && TypeRef(f.self).kind() == LogosType::Kind::Str) {
             const auto& env = obl_env_();
             obl::ImplFact by_ref = f;
             by_ref.fallback = true;
-            LogosTypeBuilder sl;
-            sl.kind = LogosType::Kind::Slice;
-            sl.elem = TypeRef(f.self).elem();
-            by_ref.self = out_.type_pool.alloc(sl);
+            by_ref.self = ref_to(out_.type_pool, false, f.self);
             // A trait argument that IS the impl's Self (`impl PartialEq for str`,
             // `Rhs = Self`) is the `&str` value too.
             for (auto& a : by_ref.trait_args) if (a && types_equal(a, f.self)) a = by_ref.self;
@@ -4824,18 +4927,45 @@ const obl::Env& Mono::obl_env_() {
         }
         return std::nullopt;
     };
+    e.nominal_copy = [this](TypeRef self) { return nominal_copy_(self); };
     e.subst = [this](TypeRef t, const obl::Subst& s) {
         SubstMap m;
         for (auto& [k, v] : s) m[k] = v;
         return subst_type(t, m);
     };
+    // A generic associated type's own lifetime parameters take the projection's
+    // arguments (`DT::View<'static>` at `type View<'s> = &'s str` is
+    // `&'static str`), as sema's rename_lts: without it the instantiated
+    // signature kept `'s`, which names nothing in the caller, and the borrow
+    // checker read an elided result tied to every borrowed argument.
+    e.rename_lts = [this](TypeRef t, const std::vector<std::pair<std::string, std::string>>& lts) {
+        auto norm = [](const std::string& l) { return (!l.empty() && l[0] == '\'') ? l.substr(1) : l; };
+        auto map_lt = [&](std::string_view l, bool& ch) -> std::string {
+            for (auto& [from, to] : lts)
+                if (!l.empty() && norm(std::string(l)) == norm(from)) { ch = true; return to; }
+            return std::string(l);
+        };
+        std::function<TypeRef(TypeRef, int)> go = [&](TypeRef x, int d) -> TypeRef {
+            if (!x || d > 32) return x;
+            bool ch = false;
+            LogosTypeBuilder nb = x.to_builder();
+            if (x.pointee()) { nb.pointee = go(x.pointee(), d + 1); ch |= nb.pointee != x.pointee(); }
+            if (x.elem()) { nb.elem = go(x.elem(), d + 1); ch |= nb.elem != x.elem(); }
+            if (x.closure_ret()) { nb.closure_ret = go(x.closure_ret(), d + 1); ch |= nb.closure_ret != x.closure_ret(); }
+            for (auto& a : nb.type_args) { TypeRef n = go(a, d + 1); ch |= n != a; a = n; }
+            for (auto& a : nb.tuple_elems) { TypeRef n = go(a, d + 1); ch |= n != a; a = n; }
+            for (auto& a : nb.closure_params) { TypeRef n = go(a, d + 1); ch |= n != a; a = n; }
+            nb.lifetime = map_lt(nb.lifetime, ch);
+            for (auto& l : nb.lifetime_args) l = map_lt(l, ch);
+            return ch ? out_.type_pool.alloc(std::move(nb)) : x;
+        };
+        return go(t, 0);
+    };
     e.is_open = [](TypeRef t) { return contains_typevar(t); };
     e.mentions_tv = [](TypeRef t) { return contains_typevar(t); };
-    e.unsized_of = [this](TypeRef s) { return unsized_slice_of(out_.type_pool, TypeRef(s).elem()); };
-    e.unsized_dyn_of = [this](TypeRef o) { return out_.type_pool.alloc(unsized_dyn_builder(o)); };
     // `dyn Tr: Tr` and its supertraits, for the unsized object and a borrowed one (sema's rule).
     e.object_implements = [this, &e](TypeRef obj, std::string_view trait) {
-        if (TypeRef(obj).handle_kind().owning_object() || TypeRef(obj).trait_name().empty()) return false;
+        if (TypeRef(obj).kind() != LogosType::Kind::UnsizedDyn || TypeRef(obj).trait_name().empty()) return false;
         std::set<std::string> seen;
         std::function<bool(const std::string&)> reaches = [&](const std::string& t) {
             if (!seen.insert(t).second) return false;
@@ -4872,29 +5002,30 @@ const obl::Env& Mono::obl_env_() {
 // The impls C-OBL selects for `self: trait<trait_args>`. A bare spelling asks
 // every trait of that name. Logos's nominal `impl … for str` facts answer
 // only when no other impl does (ImplFact::fallback).
-std::unordered_set<uint32_t> Mono::impl_candidates_(std::string_view trait, TypeRef self,
-                                                    const std::vector<TypeRef>* trait_args) {
-    std::unordered_set<uint32_t> out;
+std::unordered_map<uint32_t, int> Mono::impl_candidates_(std::string_view trait, TypeRef self,
+                                                         const std::vector<TypeRef>* trait_args) {
+    std::unordered_map<uint32_t, int> out;
     if (!self) return out;
     std::vector<std::string> ids;
     if (trait.find("::") != std::string_view::npos) ids.emplace_back(trait);
     else ids = bare_trait_identities_(std::string(trait));
     const std::vector<TypeRef> args = trait_args ? *trait_args : std::vector<TypeRef>{};
     for (auto& id : ids)
-        for (auto& s : obl::candidates(obl_table_now_(), obl_env_(), id, self, args)) out.insert(s.impl->source);
+        for (auto& [s, rank] : obl::chain_candidates(obl_table_now_(), obl_env_(), id, self, args)) out.emplace(s.impl->source, rank);
     return out;
 }
 
 // `<self as trait<args>>::name` by C-OBL (a bare spelling asks every trait of
 // that name); null when no impl answers or two answer differently.
 TypeRef Mono::project_assoc_(std::string_view trait, TypeRef self, const std::vector<TypeRef>& args,
-                             std::string_view name, const std::vector<TypeRef>& item_args) {
+                             std::string_view name, const std::vector<TypeRef>& item_args,
+                             const std::vector<std::string>& item_lts) {
     if (!self || contains_typevar(self)) return {};
     std::vector<std::string> ids;
     if (trait.find("::") != std::string_view::npos) ids.emplace_back(trait);
     else ids = bare_trait_identities_(std::string(trait));
     for (auto& id : ids)
-        if (auto r = obl::project(obl_table_now_(), obl_env_(), id, self, args, name, item_args)) return *r;
+        if (auto r = obl::project(obl_table_now_(), obl_env_(), id, self, args, name, item_args, item_lts)) return *r;
     return {};
 }
 
@@ -4928,7 +5059,7 @@ bool Mono::bound_holds_(lir_view::FnTraitBoundView b, TypeRef concrete, const Su
     if (!concrete || contains_typevar(concrete)) return true;
     const TypePoolImpl* pool = out_.type_pool.impl();
     std::vector<TypeRef> args;
-    for (auto a : b.type_args(pool)) args.push_back(a ? subst_type(a, s) : a);
+    for (auto a : obl_bound_args(b, pool)) args.push_back(a ? subst_type(a, s) : a);
     const std::string written(b.trait_name());
     if (!b.identity_trait().empty())
         return obl::select(obl_table_now_(), obl_env_(), b.identity_trait(), concrete, args).holds();
@@ -5010,7 +5141,8 @@ void Mono::complete_impl_subst_(lir_view::FunctionView m, SubstMap& s, bool asso
                 bool open = false;
                 for (auto a : targs) if (a && contains_typevar(a)) open = true;
                 if (!open) return;
-                for (uint32_t ii : impl_candidates_(id, self, nullptr)) {
+                for (auto& [ii, rank] : impl_candidates_(id, self, nullptr)) {
+                    if (rank) continue;   // the chain's minimum (ADR 0061 D5)
                     auto impl = out_.impls[ii];
                     SubstMap ib;
                     TypeRef pat = impl.target_typeref(pool);
@@ -5045,6 +5177,41 @@ bool Mono::method_bound_ok(lir_view::FunctionView m, const SubstMap& s) {
         if (sit == s.end() || !sit->second) continue;
         itp.each_bound([&](lir_view::FnTraitBoundView b) {
             if (ok) ok = bound_holds_(b, sit->second, s);
+        });
+    }
+    // A PROJECTION'S `where` (`impl<P: Pattern> Debug for Split<'a, P> where P::Searcher<'a>: Debug`): the
+    // item the instance's argument names must meet it, or the method is no method of the instance (Rust:
+    // the impl does not apply). Unchecked, every impl of a struct was instantiated at every argument
+    // (the dispatch pins, lazy_methods_), and a body calling the bound's method on an item without it
+    // died in mono ("resolves to no impl"). The subject is keyed `P::Item` (sema's where_scope_bounds);
+    // its trait is the one a bound of `P` declares the item in.
+    for (auto wp : m.where_param_bounds()) {
+        if (!ok) break;
+        const std::string key(wp.name());
+        const auto c = key.find("::");
+        if (c == std::string::npos || c == 0) continue;   // a parameter's own: gated above
+        const std::string base = key.substr(0, c);
+        std::string item = key.substr(c + 2);
+        if (auto lt = item.find('<'); lt != std::string::npos) item.resize(lt);
+        if (item.empty() || item.find("::") != std::string::npos) continue;
+        auto sit = s.find(base);
+        if (sit == s.end() || !sit->second || contains_typevar(sit->second)) continue;
+        TypeRef proj;
+        auto from = [&](lir_view::FnTParamView tp) {
+            if (proj || tp.name() != base) return;
+            tp.each_bound([&](lir_view::FnTraitBoundView b) {
+                if (proj || b.is_fn_family()) return;
+                std::vector<TypeRef> targs;
+                for (auto a : b.type_args(pool)) targs.push_back(a ? subst_type(a, s) : a);
+                proj = project_assoc_(b.identity_trait().empty() ? b.trait_name() : b.identity_trait(),
+                                      sit->second, targs, item, {});
+            });
+        };
+        for (auto tp : m.impl_type_params()) from(tp);
+        m.each_type_param(from);
+        if (!proj || contains_typevar(proj)) continue;
+        wp.each_bound([&](lir_view::FnTraitBoundView b) {
+            if (ok) ok = bound_holds_(b, proj, s);
         });
     }
     return ok;
@@ -5108,7 +5275,7 @@ DeclBuilder Mono::clone_struct_def(lir_view::StructView tmpl,
         std::vector<LSchemaField> sf;
         for (auto f : tmpl.schema_fields())
             sf.push_back({std::string(f.name()), f.key(), subst_type(f.type(pool), s),
-                          f.retired() ? 2 : f.has_default() ? 1 : 0});
+                          f.retired() ? 2 : f.has_default() ? 1 : 0, std::string(f.default_enc())});
         lir_mirror_put_schema(nd, tmpl.schema_code(), sf);
     }
     // is_data_plain defaults true on the (now-deleted) Draft → ALWAYS emitted.
@@ -5279,7 +5446,7 @@ DeclBuilder Mono::clone_struct_def(lir_view::StructView tmpl,
             continue;
         }
 
-        auto nm = clone_fn(m, *msel, packs);
+        auto nm = clone_fn(m, *msel, packs, final_name);
         nm.str_always(lir_schema::decl_keys::NAME, final_name);
         // Substitute struct type in params/ret as needed (already done by clone_fn).
         ma.push_ref(nm.view<lir_view::FunctionView>().self.addr());
@@ -5303,7 +5470,7 @@ lir_view::StructView Mono::find_best_struct_spec(
             c.generics.emplace_back(tp.name());
             tp.each_bound([&](lir_view::FnTraitBoundView b) {
                 std::string id(b.identity_trait().empty() ? b.trait_name() : b.identity_trait());
-                c.bounds.push_back({std::string(tp.name()), std::move(id), b.type_args(pool)});
+                c.bounds.push_back({std::string(tp.name()), std::move(id), obl_bound_args(b, pool)});
             });
         }
         cands.push_back(std::move(c));
@@ -5499,15 +5666,13 @@ void Mono::collect_struct_needs_from_expr(lir_view::ExprRef e) {
         if (c.callee().starts_with("__type_value_of__")) for (TypeRef t : c.type_args(pool)) collect_type_for_structs(t);
         if (c.callee() == "typeof_val")   // ADR 0060 R7: a sized pointee's document is emitted at the call
             c.each_arg([&](lir_view::ExprRef a) {
-                if (TypeRef t = a.type(pool); t && t.pointee() && t.kind() != LogosType::Kind::TraitObject) collect_type_for_structs(t.pointee());
+                if (TypeRef t = a.type(pool); t && t.pointee() && !dyn_pointee_of(t)) collect_type_for_structs(t.pointee());
             });
         c.each_arg([&](lir_view::ExprRef a) {
             collect_struct_needs_from_expr(a);
             TypeRef t = by_val ? a.type(pool) : TypeRef{};
-            if (!t || t.kind() != LogosType::Kind::DstRef || t.type_args().empty()) return;
-            auto ta = t.type_args();
-            collect_type_for_structs(build_generic_struct_typeref(std::string(t.struct_name()),
-                std::vector<TypeRef>(ta.begin(), ta.end()), std::string(t.pkg_name())));
+            if (!t || !dst_ptr_(t)) return;
+            collect_type_for_structs(t.pointee());
         });
         break;
     }
@@ -6224,7 +6389,7 @@ void Mono::instantiate_enum_templates() {
                 if (need_alias && !instance_keeps_body(fn) && binary_has_link(alias_name, fn.package())) { emit_stub(alias_name); need_alias = false; }
                 if (need_primary && !instance_keeps_body(fn) && binary_has_link(inst_name, fn.package())) { emit_stub(inst_name); need_primary = false; }
                 if (need_alias) {
-                    auto alias = clone_fn(fn, fn_subst, fn_packs);
+                    auto alias = clone_fn(fn, fn_subst, fn_packs, alias_name);
                     alias.str_always(lir_schema::decl_keys::NAME, alias_name);
                     done_.insert(alias_name);
                     auto alias_v = alias.view<lir_view::FunctionView>();
@@ -6238,7 +6403,7 @@ void Mono::instantiate_enum_templates() {
                     scan_fn(alias_v);
                 }
                 if (need_primary) {
-                    auto nm = clone_fn(fn, fn_subst, fn_packs);
+                    auto nm = clone_fn(fn, fn_subst, fn_packs, inst_name);
                     nm.str_always(lir_schema::decl_keys::NAME, inst_name);
                     done_.insert(inst_name);
                     auto nm_v = nm.view<lir_view::FunctionView>();

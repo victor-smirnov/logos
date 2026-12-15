@@ -1,3 +1,6 @@
+// (squeue cell_types_not_debug_refused): OnceCell is Rust's `UnsafeCell<Option<T>>` and LazyCell
+// Rust's `Uninit(F) | Init(T) | Poisoned` — an unset cell holds NO seed, so the seed's `DROP n=0` lines and
+// their k counts are gone; every value still dies exactly once. The history below describes the seeded design.
 // `OnceCell::get_or_init` destroys the SEEDED `T::default()` it overwrites —
 // exactly once — and runs `f` at most once.
 //
@@ -29,19 +32,19 @@ fn mk(n: i64) -> Inner { let mut v: Vec<i64> = Vec::<i64>::new(); v.push(n); ret
 fn init5() -> Inner { println!("init5 ran"); return mk(5i64); }
 fn init7() -> Inner { println!("init7 ran"); return mk(7i64); }
 
-// 4 values constructed below (2 seeds + init5's 5 + set's 6); 4 destructor lines pinned.
+// 2 values constructed below (init5's 5 + set's 6); 2 destructor lines pinned.
 fn main() -> i32 {
-    println!("-- A get_or_init on an UNSET cell runs f once. k=2");
+    println!("-- A get_or_init on an UNSET cell runs f once. k=1");
     {
-        let c: OnceCell<Inner> = once_cell_new::<Inner>();
+        let c: OnceCell<Inner> = OnceCell::<Inner>::new();
         let r = c.get_or_init(init5);
         println!("first={}", r.n);
         let r2 = c.get_or_init(init5);
         println!("second={}", r2.n);
     }
-    println!("-- B get_or_init on an ALREADY-SET cell: f never runs, nothing dies. k=2");
+    println!("-- B get_or_init on an ALREADY-SET cell: f never runs, nothing dies. k=1");
     {
-        let c: OnceCell<Inner> = once_cell_new::<Inner>();
+        let c: OnceCell<Inner> = OnceCell::<Inner>::new();
         let _r = c.set(mk(6i64));
         let g = c.get_or_init(init7);
         println!("kept={}", g.n);

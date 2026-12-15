@@ -70,7 +70,7 @@ impl Token {
     }
 }
 
-pub struct ElMemoCell { pub res: *const u8, pub endpos: i64, pub endline: i64 }
+pub struct ElMemoCell { pub(crate) res: *const u8, pub endpos: i64, pub endline: i64 }
 
 pub struct ElTokCell { pub tk: i32, pub tstart: i64, pub tlen: i64, pub tline: i64, pub endpos: i64, pub endline: i64 }
 impl Copy for ElTokCell {}

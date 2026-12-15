@@ -1,0 +1,18 @@
+// A struct literal's OWN region parameters are fresh at the literal, whatever the enclosing binders
+// are spelled. `struct D<'s>` built inside `impl<'s> D<'s>` (or `fn g<'s>`) as `D<'static>` is
+// admitted, as rustc does. sema typed the hint-only field (`_s: PhantomData`) by its declared type,
+// `PhantomData<&'s u64>`, with the struct's `'s` read as the enclosing binder of the same name.
+// TWIN: the same bodies returning `self` / a `&'s` field stay refused (fail/structlit_own_region_escape_refuse).
+package structlit_own_region_not_enclosing_binder_admit;
+use logos.lang.marker;
+pub struct D<'s> { x: u64, _s: PhantomData<&'s u64> }
+impl<'s> D<'s> {
+    pub fn owned(self: Self) -> D<'static> { return D { x: self.x + 1u64, _s: PhantomData }; }
+}
+fn g<'s>(a: &'s u64) -> D<'static> { return D { x: *a, _s: PhantomData }; }
+fn main() -> i32 {
+    let v: u64 = 2u64;
+    let d: D<'static> = g(&v);
+    let o: D<'static> = d.owned();
+    return o.x as i32;
+}

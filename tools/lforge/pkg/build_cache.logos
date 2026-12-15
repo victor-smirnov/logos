@@ -65,7 +65,7 @@ pub fn compute_key(project: &str, sha: &str, module: &str, profile: &str,
         i = i + 1;
     }
     let mut out: String = String::new();
-    sha256_hex(buf.as_ptr(), buf.len(), &mut out);
+    unsafe { sha256_hex(buf.as_ptr(), buf.len(), &mut out) };
     return out;
 }
 

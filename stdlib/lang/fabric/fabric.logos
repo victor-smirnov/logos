@@ -33,15 +33,15 @@ use logos.lang.alloc;
 pub trait Storage {
     type Elem;
     /// Returns the number of elements held by `s`.
-    fn storage_len(s: *const Self) -> u64;
+    unsafe fn storage_len(s: *const Self) -> u64;
     /// Returns the element at `idx`.
-    fn storage_get(s: *const Self, idx: u64) -> Self::Elem;
+    unsafe fn storage_get(s: *const Self, idx: u64) -> Self::Elem;
 }
 
 /// `Storage` that owns its backing memory and must be explicitly dropped.
 pub trait OwningStorage: Storage {
     /// Releases the backing memory of `s`.
-    fn storage_drop(s: *mut Self);
+    unsafe fn storage_drop(s: *mut Self);
 }
 
 /// `OwningStorage` that can grow and mutate in place.
@@ -49,15 +49,15 @@ pub trait DynamicStorage: OwningStorage {
     /// Creates a new empty store.
     fn storage_new()  -> Self;
     /// Appends `v` to the end of `s`.
-    fn storage_push(s: *mut Self, v: Self::Elem);
+    unsafe fn storage_push(s: *mut Self, v: Self::Elem);
     /// Removes all elements from `s`.
-    fn storage_clear(s: *mut Self);
+    unsafe fn storage_clear(s: *mut Self);
     /// Overwrites the element at `idx` with `v`.
-    fn storage_set(s: *mut Self, idx: u64, v: Self::Elem);
+    unsafe fn storage_set(s: *mut Self, idx: u64, v: Self::Elem);
     /// Inserts `v` at `idx`, shifting the tail right by one.
-    fn storage_insert_at(s: *mut Self, idx: u64, v: Self::Elem);
+    unsafe fn storage_insert_at(s: *mut Self, idx: u64, v: Self::Elem);
     /// Removes the element at `idx`, shifting the tail left by one.
-    fn storage_remove_at(s: *mut Self, idx: u64);
+    unsafe fn storage_remove_at(s: *mut Self, idx: u64);
 }
 
 /// Marker for read-only, non-owning storage views; no drop, no grow, safe to discard.
@@ -95,43 +95,43 @@ pub trait Datatype {
 /// A `Datatype` paired with its canonical `DynamicStorage`, as used by `Buffer<DT>`.
 pub trait Container: Datatype {
     // Container-Store's Elem matches View<Store>.  Thin bridge methods
-    // forward to the Store's DynamicStorage impl.  `ViewInStore` is the
-    // monomorphic view when this #[datatype] struct uses its canonical Store —
-    // declared explicitly to side-step the GAT-instantiation comparison
-    // inside generic code (Buffer<DT> sees a plain assoc type, not a GAT).
+    // forward to the Store's DynamicStorage impl.  `ViewInStore<'s>` is the
+    // element's view under a borrow `'s` of the store (Rust's GAT shape): a view
+    // read out of the store (`store_get(&'s store)`) cannot outlive it, and a
+    // view handed in (`store_push(v)`) is any borrow the store copies from.
     type Store: DynamicStorage;
-    type ViewInStore;
+    type ViewInStore<'s>;
     /// Creates a new empty canonical store.
     fn new_store() -> Self::Store;
     /// Releases the store's backing memory.
-    fn drop_store(s: *mut Self::Store);
+    fn drop_store(s: &mut Self::Store);
     /// Returns the number of elements in `s`.
-    fn store_len(s: *const Self::Store) -> u64;
+    fn store_len(s: &Self::Store) -> u64;
     /// Appends `v` to the end of `s`.
-    fn store_push(s: *mut Self::Store, v: Self::ViewInStore);
-    /// Returns the view of the element at `idx`.
-    fn store_get(s: *const Self::Store, idx: u64) -> Self::ViewInStore;
+    fn store_push(s: &mut Self::Store, v: Self::ViewInStore<'_>);
+    /// Returns the view of the element at `idx`, borrowing the store.
+    fn store_get<'s>(s: &'s Self::Store, idx: u64) -> Self::ViewInStore<'s>;
     /// Overwrites the element at `idx` with `v`.
-    fn store_set(s: *mut Self::Store, idx: u64, v: Self::ViewInStore);
+    fn store_set(s: &mut Self::Store, idx: u64, v: Self::ViewInStore<'_>);
     /// Inserts `v` at `idx`, shifting the tail right by one.
-    fn store_insert_at(s: *mut Self::Store, idx: u64, v: Self::ViewInStore);
+    fn store_insert_at(s: &mut Self::Store, idx: u64, v: Self::ViewInStore<'_>);
     /// Removes the element at `idx`, shifting the tail left by one.
-    fn store_remove_at(s: *mut Self::Store, idx: u64);
+    fn store_remove_at(s: &mut Self::Store, idx: u64);
     /// Returns whether the store would accept `v`, consistent with what it already holds.
     /// Default `true` — most stores have no per-element invariant. A store homogeneous in
     /// some runtime-discovered way (`DView`: one tag per buffer) overrides this so the
     /// checked insert path can reject with a recoverable error instead of mis-storing.
-    fn store_accepts(s: *const Self::Store, v: Self::ViewInStore) -> bool { return true; }
+    fn store_accepts(s: &Self::Store, v: Self::ViewInStore<'_>) -> bool { return true; }
 }
 
 // ---------------------------------------------------------------------------
 // Buffer<DT> — typed homogeneous container.
 //
-// Callers push/get the view form `DT::ViewInStore`.  Drop delegates to
-// the store's `storage_drop`.
+// Callers push/get the view form `DT::ViewInStore<'_>`; a view `get` returns
+// borrows the buffer.  Drop delegates to the store's `storage_drop`.
 // ---------------------------------------------------------------------------
 
-/// Typed homogeneous container backed by `DT::Store`; elements pass as `DT::ViewInStore`.
+/// Typed homogeneous container backed by `DT::Store`; elements pass as `DT::ViewInStore<'_>`.
 pub struct Buffer<DT: Container> {
     storage: DT::Store,
 }
@@ -144,63 +144,39 @@ impl<DT: Container> Buffer<DT> {
 
     /// Returns the number of elements.
     pub fn len(&self) -> u64 {
-        unsafe {
-            let sp: *const DT::Store = &self.storage as *const DT::Store;
-            return DT::store_len(sp);
-        }
+        return DT::store_len(&self.storage);
     }
 
     /// Appends `v` to the end of the buffer.
-    pub fn push(&mut self, v: DT::ViewInStore) {
-        unsafe {
-            let sp: *mut DT::Store =
-                (&self.storage as *const DT::Store) as *mut DT::Store;
-            DT::store_push(sp, v);
-        }
+    pub fn push(&mut self, v: DT::ViewInStore<'_>) {
+        DT::store_push(&mut self.storage, v);
     }
 
-    /// Returns the view of the element at `idx`. No bounds check.
-    pub fn get(&self, idx: u64) -> DT::ViewInStore {
-        unsafe {
-            let sp: *const DT::Store = &self.storage as *const DT::Store;
-            return DT::store_get(sp, idx);
-        }
+    /// Returns the view of the element at `idx`. PANICS when `idx` is out of bounds.
+    pub fn get(&self, idx: u64) -> DT::ViewInStore<'_> {
+        if idx >= self.len() { panic("Buffer::get: index out of bounds"); }
+        return DT::store_get(&self.storage, idx);
     }
 
     /// Returns whether pushing/inserting `v` would keep this buffer consistent. Read-only.
     /// Default `true`; `DView`'s homogeneous store says false on a tag/meta mismatch.
-    pub fn accepts(&self, v: DT::ViewInStore) -> bool {
-        unsafe {
-            let sp: *const DT::Store = &self.storage as *const DT::Store;
-            return DT::store_accepts(sp, v);
-        }
+    pub fn accepts(&self, v: DT::ViewInStore<'_>) -> bool {
+        return DT::store_accepts(&self.storage, v);
     }
 
     /// Overwrites the element at `idx` with `v`.
-    pub fn set(&mut self, idx: u64, v: DT::ViewInStore) {
-        unsafe {
-            let sp: *mut DT::Store =
-                (&self.storage as *const DT::Store) as *mut DT::Store;
-            DT::store_set(sp, idx, v);
-        }
+    pub fn set(&mut self, idx: u64, v: DT::ViewInStore<'_>) {
+        DT::store_set(&mut self.storage, idx, v);
     }
 
     /// Inserts `v` at `idx`, shifting subsequent elements right; `idx == len()` appends.
-    pub fn insert(&mut self, idx: u64, v: DT::ViewInStore) {
-        unsafe {
-            let sp: *mut DT::Store =
-                (&self.storage as *const DT::Store) as *mut DT::Store;
-            DT::store_insert_at(sp, idx, v);
-        }
+    pub fn insert(&mut self, idx: u64, v: DT::ViewInStore<'_>) {
+        DT::store_insert_at(&mut self.storage, idx, v);
     }
 
     /// Removes the element at `idx`, shifting subsequent elements left.
     pub fn erase(&mut self, idx: u64) {
-        unsafe {
-            let sp: *mut DT::Store =
-                (&self.storage as *const DT::Store) as *mut DT::Store;
-            DT::store_remove_at(sp, idx);
-        }
+        DT::store_remove_at(&mut self.storage, idx);
     }
 
     /// Splits off elements `[at, len)` into a new `Buffer`; `self` keeps `[0, at)`.
@@ -230,18 +206,13 @@ impl<DT: Container> Buffer<DT> {
     /// heap records deallocated through a raw pointer (by-value `Drop` can't be
     /// invoked through `*mut`). Afterwards the storage is moved-from; do not call again.
     pub unsafe fn drop_in_place(self: *mut Buffer<DT>) {
-        let sp: *mut DT::Store = &mut self.storage as *mut DT::Store;
-        DT::drop_store(sp);
+        DT::drop_store(&mut (*self).storage);
     }
 }
 
 impl<DT: Container> Drop for Buffer<DT> {
     fn drop(self: &mut Buffer<DT>) {
-        unsafe {
-            let sp: *mut DT::Store =
-                (&self.storage as *const DT::Store) as *mut DT::Store;
-            DT::drop_store(sp);
-        }
+        DT::drop_store(&mut self.storage);
     }
 }
 
@@ -318,14 +289,17 @@ pub struct ByRef<DT>(pub DT);
 /// Growable heap-backed vector of POD `T` — the generic `DynamicStorage` leaf.
 pub struct PrimVec<T> {
     /// Pointer to the heap buffer; null when nothing is allocated.
-    pub data: *mut T,
+    pub(crate) data: *mut T,
     /// Number of live elements.
-    pub len:  u64,
+    pub(crate) len:  u64,
     /// Allocated capacity, in elements.
-    pub cap:  u64,
+    pub(crate) cap:  u64,
 }
 
+
 impl<T> PrimVec<T> {
+    /// The number of live elements.
+    pub fn len(&self) -> u64 { return self.len; }
     /// Creates an empty `PrimVec` with no allocation.
     pub static fn empty() -> PrimVec<T> {
         return PrimVec { data: 0 as *mut T, len: 0 as u64, cap: 0 as u64 };
@@ -353,8 +327,9 @@ impl<T> PrimVec<T> {
         }
     }
 
-    /// Returns a copy of the element at `idx`. No bounds check.
+    /// Returns a copy of the element at `idx`. PANICS when `idx` is out of bounds.
     pub fn get(&self, idx: u64) -> T {
+        if idx >= self.len { panic("PrimVec::get: index out of bounds"); }
         unsafe {
             let slot: *const T = self.data.add(idx as usize);
             return logos.lang.ptr::read(slot);   // #463
@@ -441,12 +416,7 @@ impl<T> PrimVec<T> {
 // the Buffer-wrapped case: Buffer::drop's drop_store clears first, then this
 // field-drop sees a null buffer and no-ops — no double free.
 impl<T> Drop for PrimVec<T> {
-    fn drop(self: &mut PrimVec<T>) {
-        unsafe {
-            let sp: *mut PrimVec<T> = (self as *const PrimVec<T>) as *mut PrimVec<T>;
-            (*sp).clear();
-        }
-    }
+    fn drop(self: &mut PrimVec<T>) { self.clear(); }
 }
 
 // PrimVec<T> plugs into the Storage hierarchy as a DynamicStorage<Elem=T>.
@@ -455,16 +425,16 @@ impl<T> Drop for PrimVec<T> {
 
 impl<T> Storage for PrimVec<T> {
     type Elem = T;
-    fn storage_len(s: *const PrimVec<T>) -> u64 {
+    unsafe fn storage_len(s: *const PrimVec<T>) -> u64 {
         unsafe { return s.len; }
     }
-    fn storage_get(s: *const PrimVec<T>, idx: u64) -> T {
+    unsafe fn storage_get(s: *const PrimVec<T>, idx: u64) -> T {
         unsafe { return (*s).get(idx); }
     }
 }
 
 impl<T> OwningStorage for PrimVec<T> {
-    fn storage_drop(s: *mut PrimVec<T>) {
+    unsafe fn storage_drop(s: *mut PrimVec<T>) {
         unsafe { (*s).clear(); }
     }
 }
@@ -473,19 +443,19 @@ impl<T> DynamicStorage for PrimVec<T> {
     fn storage_new() -> PrimVec<T> {
         return PrimVec::<T>::empty();
     }
-    fn storage_push(s: *mut PrimVec<T>, v: T) {
+    unsafe fn storage_push(s: *mut PrimVec<T>, v: T) {
         unsafe { (*s).push(v); }
     }
-    fn storage_clear(s: *mut PrimVec<T>) {
+    unsafe fn storage_clear(s: *mut PrimVec<T>) {
         unsafe { (*s).clear(); }
     }
-    fn storage_set(s: *mut PrimVec<T>, idx: u64, v: T) {
+    unsafe fn storage_set(s: *mut PrimVec<T>, idx: u64, v: T) {
         unsafe { (*s).set(idx, v); }
     }
-    fn storage_insert_at(s: *mut PrimVec<T>, idx: u64, v: T) {
+    unsafe fn storage_insert_at(s: *mut PrimVec<T>, idx: u64, v: T) {
         unsafe { (*s).insert_at(idx, v); }
     }
-    fn storage_remove_at(s: *mut PrimVec<T>, idx: u64) {
+    unsafe fn storage_remove_at(s: *mut PrimVec<T>, idx: u64) {
         unsafe { (*s).remove_at(idx); }
     }
 }
@@ -501,16 +471,16 @@ impl<DT: Primitive> Datatype for DT {
 }
 
 impl<DT: Primitive> Container for DT {
-    type Store       = PrimVec<DT::Prim>;
-    type ViewInStore = DT::Prim;
+    type Store           = PrimVec<DT::Prim>;
+    type ViewInStore<'s> = DT::Prim;
     fn new_store() -> PrimVec<DT::Prim> { return PrimVec::<DT::Prim>::empty(); }
-    fn drop_store(s: *mut PrimVec<DT::Prim>) { unsafe { (*s).clear(); } }
-    fn store_len(s: *const PrimVec<DT::Prim>) -> u64 { unsafe { return s.len; } }
-    fn store_push(s: *mut PrimVec<DT::Prim>, v: DT::Prim) { unsafe { (*s).push(v); } }
-    fn store_get(s: *const PrimVec<DT::Prim>, idx: u64) -> DT::Prim { unsafe { return (*s).get(idx); } }
-    fn store_set(s: *mut PrimVec<DT::Prim>, idx: u64, v: DT::Prim) { unsafe { (*s).set(idx, v); } }
-    fn store_insert_at(s: *mut PrimVec<DT::Prim>, idx: u64, v: DT::Prim) { unsafe { (*s).insert_at(idx, v); } }
-    fn store_remove_at(s: *mut PrimVec<DT::Prim>, idx: u64) { unsafe { (*s).remove_at(idx); } }
+    fn drop_store(s: &mut PrimVec<DT::Prim>) { s.clear(); }
+    fn store_len(s: &PrimVec<DT::Prim>) -> u64 { return s.len; }
+    fn store_push(s: &mut PrimVec<DT::Prim>, v: DT::Prim) { s.push(v); }
+    fn store_get<'s>(s: &'s PrimVec<DT::Prim>, idx: u64) -> DT::Prim { return s.get(idx); }
+    fn store_set(s: &mut PrimVec<DT::Prim>, idx: u64, v: DT::Prim) { s.set(idx, v); }
+    fn store_insert_at(s: &mut PrimVec<DT::Prim>, idx: u64, v: DT::Prim) { s.insert_at(idx, v); }
+    fn store_remove_at(s: &mut PrimVec<DT::Prim>, idx: u64) { s.remove_at(idx); }
 }
 
 // ---------------------------------------------------------------------------
@@ -525,27 +495,26 @@ impl<DT: PodRef> Datatype for ByRef<DT> {
 }
 
 impl<DT: PodRef> Container for ByRef<DT> {
-    type Store       = PrimVec<DT>;
-    type ViewInStore = *const DT;
+    type Store           = PrimVec<DT>;
+    type ViewInStore<'s> = &'s DT;
     fn new_store() -> PrimVec<DT> { return PrimVec::<DT>::empty(); }
-    fn drop_store(s: *mut PrimVec<DT>) { unsafe { (*s).clear(); } }
-    fn store_len(s: *const PrimVec<DT>) -> u64 { unsafe { return s.len; } }
-    fn store_push(s: *mut PrimVec<DT>, v: *const DT) {
-        unsafe { (*s).push(logos.lang.ptr::read(v)); }   // #463: a read out of `*const DT`
+    fn drop_store(s: &mut PrimVec<DT>) { s.clear(); }
+    fn store_len(s: &PrimVec<DT>) -> u64 { return s.len; }
+    fn store_push(s: &mut PrimVec<DT>, v: &DT) {
+        s.push(unsafe { logos.lang.ptr::read(v as *const DT) });   // #463: a bitwise copy out of the borrow (PodRef: plain data)
     }
-    fn store_get(s: *const PrimVec<DT>, idx: u64) -> *const DT {
-        unsafe {
-            return s.data.add(idx as usize) as *const DT;
-        }
+    fn store_get<'s>(s: &'s PrimVec<DT>, idx: u64) -> &'s DT {
+        if idx >= s.len { panic("ByRef store_get: index out of bounds"); }
+        return unsafe { &*(s.data.add(idx as usize) as *const DT) };
     }
-    fn store_set(s: *mut PrimVec<DT>, idx: u64, v: *const DT) {
-        unsafe { (*s).set(idx, logos.lang.ptr::read(v)); }
+    fn store_set(s: &mut PrimVec<DT>, idx: u64, v: &DT) {
+        s.set(idx, unsafe { logos.lang.ptr::read(v as *const DT) });
     }
-    fn store_insert_at(s: *mut PrimVec<DT>, idx: u64, v: *const DT) {
-        unsafe { (*s).insert_at(idx, logos.lang.ptr::read(v)); }
+    fn store_insert_at(s: &mut PrimVec<DT>, idx: u64, v: &DT) {
+        s.insert_at(idx, unsafe { logos.lang.ptr::read(v as *const DT) });
     }
-    fn store_remove_at(s: *mut PrimVec<DT>, idx: u64) {
-        unsafe { (*s).remove_at(idx); }
+    fn store_remove_at(s: &mut PrimVec<DT>, idx: u64) {
+        s.remove_at(idx);
     }
 }
 
@@ -565,21 +534,18 @@ impl<DT: PodRef> Container for ByRef<DT> {
 // NOT a stored-view vs a `*const Self` query. This lets a BORROWED view (e.g.
 // the layout-free `DView` key) be both operands, and retires the `&key as
 // *const K` query-pointer trick (only valid for value-views, the source of two
-// prior miscompiles). `cmp_views` stays a self-method (phantom `*const Self`
-// receiver, never read) — the assoc-fn-on-type-param mono-gap workaround.
-// Callers do `let phantom: *const K = 0 as *const K; phantom.cmp_views(a, b)`.
+// prior miscompiles). An associated fn: callers write `K::cmp_views(a, b)`.
 // ---------------------------------------------------------------------------
 
 /// `Container` with 3-way comparison of stored views, for ordered collections (Map, Set).
 pub trait ContainerOrd: Container {
-    /// Compares two `ViewInStore` values 3-way. The receiver is a phantom `*const Self`,
-    /// never read: call as `let p: *const K = 0 as *const K; p.cmp_views(a, b)`.
-    unsafe fn cmp_views(self: *const Self, a: Self::ViewInStore, b: Self::ViewInStore) -> Ordering;
+    /// Compares two views 3-way (`K::cmp_views(a, b)`); each may borrow a different store.
+    fn cmp_views<'a, 'b>(a: Self::ViewInStore<'a>, b: Self::ViewInStore<'b>) -> Ordering;
 }
 
 impl<DT: PodRef + Ord> ContainerOrd for ByRef<DT> {
-    unsafe fn cmp_views(self: *const ByRef<DT>, a: *const DT, b: *const DT) -> Ordering {
-        return (&*a).cmp(&*b);
+    fn cmp_views<'a, 'b>(a: &'a DT, b: &'b DT) -> Ordering {
+        return a.cmp(b);
     }
 }
 
@@ -587,12 +553,12 @@ impl<DT: PodRef + Ord> ContainerOrd for ByRef<DT> {
 // byte-equivalent (Primitive POD wrapper contract), so each operand is placed
 // on the stack and reinterpreted as *const DT to dispatch through DT's `Ord`.
 impl<DT: Primitive + Ord> ContainerOrd for DT {
-    unsafe fn cmp_views(self: *const DT, a: DT::Prim, b: DT::Prim) -> Ordering {
+    fn cmp_views<'a, 'b>(a: DT::Prim, b: DT::Prim) -> Ordering {
         let sa: DT::Prim = a;
         let sb: DT::Prim = b;
         let pa: *const DT = (&sa) as *const DT::Prim as *const DT;
         let pb: *const DT = (&sb) as *const DT::Prim as *const DT;
-        return (&*pa).cmp(&*pb);
+        return unsafe { (&*pa).cmp(&*pb) };
     }
 }
 

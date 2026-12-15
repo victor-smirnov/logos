@@ -217,17 +217,17 @@ fn main() -> i64 {
     // @INT, @-INT, @"str", @{..}, @[..]. Confirm via SDN stringify.
     {
         let l_null: WritStatic = @null;
-        if !stringify(wview2_from_ptr(l_null.ptr).root()).eq_str("null") { return 26; }
+        if !stringify(unsafe { wview2_from_ptr(l_null.as_ptr()) }.root()).eq_str("null") { return 26; }
         let l_true: WritStatic = @true;
-        if !stringify(wview2_from_ptr(l_true.ptr).root()).eq_str("true") { return 27; }
+        if !stringify(unsafe { wview2_from_ptr(l_true.as_ptr()) }.root()).eq_str("true") { return 27; }
         let l_int: WritStatic = @42;
-        if !stringify(wview2_from_ptr(l_int.ptr).root()).eq_str("42") { return 28; }
+        if !stringify(unsafe { wview2_from_ptr(l_int.as_ptr()) }.root()).eq_str("42") { return 28; }
         let l_neg: WritStatic = @-1;
-        if !stringify(wview2_from_ptr(l_neg.ptr).root()).eq_str("-1") { return 29; }
+        if !stringify(unsafe { wview2_from_ptr(l_neg.as_ptr()) }.root()).eq_str("-1") { return 29; }
         let l_str: WritStatic = @"hi";
-        if !stringify(wview2_from_ptr(l_str.ptr).root()).eq_str("\"hi\"") { return 30; }
+        if !stringify(unsafe { wview2_from_ptr(l_str.as_ptr()) }.root()).eq_str("\"hi\"") { return 30; }
         let l_arr: WritStatic = @[1, 2, 3];
-        if !stringify(wview2_from_ptr(l_arr.ptr).root()).eq_str("[1, 2, 3]") { return 31; }
+        if !stringify(unsafe { wview2_from_ptr(l_arr.as_ptr()) }.root()).eq_str("[1, 2, 3]") { return 31; }
     }
 
     // @rule expr.writ.map-entry-colon
@@ -235,7 +235,7 @@ fn main() -> i64 {
     // nested scalar values omit the inner `@`.
     {
         let m: WritStatic = @{"k": 99};
-        if !stringify(wview2_from_ptr(m.ptr).root()).eq_str("{\"k\": 99}") { return 32; }
+        if !stringify(unsafe { wview2_from_ptr(m.as_ptr()) }.root()).eq_str("{\"k\": 99}") { return 32; }
     }
 
     // @rule expr.writ.embedded-type-lit
@@ -243,7 +243,7 @@ fn main() -> i64 {
     // a metaprog Type (kind != 0, uid != 0) — i32 -> kind 1.
     {
         let cfg: WritStatic = @{"t": <type:i32>};
-        let v: WView2 = wview2_from_ptr(cfg.ptr);
+        let v: WView2 = unsafe { wview2_from_ptr(cfg.as_ptr()) };
         let inner: WAny = v.map_get(v.root(), "t");
         if inner.is_null() { return 33; }
         let t: Type = type_from_anyval(inner);

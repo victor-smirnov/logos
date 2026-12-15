@@ -73,7 +73,7 @@ fn verify(snap: &MemorySnapshot, t: &SymSeq<CowProfile>, m: &Vec<u64>, sigma: u6
             let rank: u64 = if cnt == 0u64 { 0u64 } else { lcg.next() % (cnt + 1u64) };
             let l: SymLoc = symseq_select::<CowProfile>(snap, t, sym, rank);
             let want: u64 = m_select(m, sym, rank);
-            if l.found != (want < n) || l.pos != want { bad = bad + 1u64; }
+            if l.found() != (want < n) || l.pos() != want { bad = bad + 1u64; }
             j = j + 1u64;
         }
         k = k + 1u64;
@@ -82,8 +82,8 @@ fn verify(snap: &MemorySnapshot, t: &SymSeq<CowProfile>, m: &Vec<u64>, sigma: u6
 }
 
 fn run(sigma: u64, seed: u64, leaf: u32, branch: u32, ops: u64) -> i32 {
-    let mut snap: MemorySnapshot = MemorySnapshot::with_id(77u64);
-    let mut t: SymSeq<CowProfile> = symseq_create::<CowProfile>(&mut snap, leaf, branch, sigma as u32);
+    let snap: MemorySnapshot = MemorySnapshot::with_id(77u64);
+    let mut t: SymSeq<CowProfile> = symseq_create::<CowProfile>(&snap, leaf, branch, sigma as u32);
     let mut m: Vec<u64> = Vec::<u64>::new();
     let mut lcg: Lcg = Lcg { s: seed };
     let mut vlcg: Lcg = Lcg { s: seed + 1u64 };
@@ -131,7 +131,7 @@ fn run(sigma: u64, seed: u64, leaf: u32, branch: u32, ops: u64) -> i32 {
         }
         if symseq_size::<CowProfile>(&t) != (m.len() as u64) { bad = bad + 1u64; }
         if symseq_check::<CowProfile>(&snap, &t) { checks = checks + 1u64; }
-        if t.level > top { top = t.level; }
+        if t.level() > top { top = t.level(); }
         op = op + 1u64;
         if op % 100u64 == 0u64 || op == ops {
             bad = bad + verify(&snap, &t, &m, sigma, &mut vlcg);
@@ -147,7 +147,7 @@ fn run(sigma: u64, seed: u64, leaf: u32, branch: u32, ops: u64) -> i32 {
         symseq_remove::<CowProfile>(&snap, &mut t, 0u64, k);
         if !symseq_check::<CowProfile>(&snap, &t) { dbad = dbad + 1u64; }
     }
-    println!("sigma {}: drained, level {}, {} bad checks", sigma, t.level, dbad);
+    println!("sigma {}: drained, level {}, {} bad checks", sigma, t.level(), dbad);
     symseq_drop::<CowProfile>(&snap, &t);
     return if bad == 0u64 && dbad == 0u64 && checks == ops { 0i32 } else { 1i32 };
 }

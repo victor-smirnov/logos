@@ -50,9 +50,9 @@ Registered: `docs/DIVERGENCES.md` §A row **A1** (replaced). 15 rule(s).
 - **Rule**: In the block and parenthesized-expr forms, every VAR_REF must resolve to a name introduced inside the operand (LET/FOR/FOR_EACH binding, or a match-arm pattern binding), a module-level const, or a known function (concrete or generic). A reference to an enclosing-scope runtime local is a compile error, since the metacall is evaluated at compile time with no access to surrounding locals.
 - **Source**: `src/compiler/sema_expr.cpp#L17196-L17302`
 
-### `metaprog.metacall.return-type` — metacall result type must be a scalar, &str, a value without pointers, WritStatic, Writ, or ExprBlob
+### `metaprog.metacall.return-type` — metacall result type must be a scalar, &str, a value whose pointers are raw and unallocated, WritStatic, Writ, or ExprBlob
 - **Divergence**: A1/A6: WritStatic/Writ/ExprBlob returns are Logos additions.
-- **Rule**: The type produced by a metacall operand must be a primitive scalar (bool; integer kinds i8/i16/i24/i32/i56/i64 and u8/u16/u24/u32/u56/u64; f32/f64; integer/float literal types), a &str / Slice&lt;u8&gt;, a value with no pointer, reference, fn pointer or trait object in its own bytes (an array, tuple, struct or enum of scalars: frozen as its bytes, rebuilt at every read), WritStatic, Writ (incl. Rc&lt;Writ&gt;), or ExprBlob. Any other result type is a compile error.
+- **Rule**: The type produced by a metacall operand must be a primitive scalar (bool; integer kinds i8/i16/i24/i32/i56/i64 and u8/u16/u24/u32/u56/u64; f32/f64; integer/float literal types), a &str / Slice&lt;u8&gt;, a value frozen as its bytes and rebuilt at every read: an array, tuple, struct or enum of scalars (usize / isize / char included), or an array, tuple or struct whose raw-pointer words have no allocation behind them (below 64 KiB, the lowest address an allocation can have: `Vec::new()`'s dangling pointer, a null pointer; one above points into memory the compile-time run allocated and is refused). A shared reference to data that is not interior-mutable (aligned at most 8), a `&[T]` / `&str`, or a fn pointer to a fn item, a method, a generic fn's instance or a capture-free closure is relocated: the compile-time run's pointee is copied into read-only static storage and the fn is named by its symbol (an instance by its template and type arguments; a closure by its literal, which the read lowers; a closure of a generic instance by the symbol mono gives the instance's k-th closure, `__closure_<k>__in_<instance>`); a pointer inside an enum is read by the variant the value's bytes name. A `&dyn Tr` (no trait arguments) is relocated: the pointee is copied by its vtable's size, the concrete type is the vtable's type document's uid (slot -1; its methods' self under `-C rtti=off`), and the read rebuilds the vtable as that impl's. A pointee holding a reference, slice or fn pointer is walked by its type when the type is a non-generic impl's Self; otherwise it is refused. A `&mut`, a `&mut dyn` / `Box<dyn>`, any other trait object, a reference to interior-mutable or over-aligned data, or a pointer in a union is refused. The type may also be WritStatic, Writ (incl. Rc&lt;Writ&gt;), or ExprBlob. Any other result type is a compile error.
 - **Source**: `src/compiler/sema_expr.cpp#L17408-L17424`
 
 ### `metaprog.metacall.runtime-passthrough` — metacall lowers as a runtime pass-through until driver-side splice
@@ -91,7 +91,7 @@ Registered: `docs/DIVERGENCES.md` §A row **A2** (replaced). 1 rule(s).
 
 ### `const.def.initializer-const-evaluable` — A const initializer is a const context
 - **Divergence**: A2 — a plain `fn` plays `const fn`; compile-time evaluation is a metacall (Rust: `const fn` under the const evaluator). A compile-time value holding a pointer is not yet frozen (Rust: `const V: Vec<i64> = Vec::new();`).
-- **Rule**: A `const` initializer is evaluated at compile time. Literals and arithmetic over them, constructors (struct / tuple / array / enum literals, tuple-struct and variant constructors), names of consts and statics, `&X`, fn items and closure literals are values. An operand that runs code (a fn, method or static call) is evaluated once, at compile time, as `metacall (operand)`: the largest operand whose value a metacall returns (a scalar, a `&str`, or a value with no pointer in its own bytes), under the borrows and constructors written around it (`&mk(7)`, `Some(&f(1))`); every read builds the value anew from the frozen bytes (a `Cell`'s `set` on a read changes a temporary; a destructor runs per read). Refused: such an operand whose value holds a pointer (`Vec::new()`), and a call in a generic const. A `static`'s initializer runs once, at startup.
+- **Rule**: A `const` initializer is evaluated at compile time. Literals and arithmetic over them, constructors (struct / tuple / array / enum literals, tuple-struct and variant constructors), names of consts and statics, a field or tuple element read off one (`C.f`, `C.0`), `&X`, fn items and closure literals are values. An operand that runs code (a fn, method or static call, an index `C[i]`: its bounds check may fail) is evaluated once, at compile time, as `metacall (operand)`: the largest operand whose value a metacall returns (a scalar, a `&str`, or a value with no pointer in its own bytes), under the borrows and constructors written around it (`&mk(7)`, `Some(&f(1))`); every read builds the value anew from the frozen bytes (a `Cell`'s `set` on a read changes a temporary; a destructor runs per read). Refused: such an operand whose value holds a pointer (`Vec::new()`), and a call in a generic const. A compile-time run that traps (a panic, a failed bounds check, a stack overflow) is an error of the const's evaluation at the const (Rust E0080). A `static`'s initializer runs once, at startup; an index in it is refused.
 - **Source**: `src/compiler/sema_collect.cpp#L2218-L2327`
 
 ## A3 — `macro_rules!`/proc-macros/`#[derive]` → `metaprog` handlers + `quote_*!`
@@ -348,7 +348,7 @@ Registered: `docs/DIVERGENCES.md` §A row **A6** (addition). 84 rule(s).
 
 ### `item.fn.antiquot-name` — Function with antiquoted name
 - **Divergence**: A6
-- **Rule**: `[pub] [unsafe] fn #(expr) [<type-params>] ( [params] ) [-> T] block` carries an expr-TOM name (NAME_VAR), valid only inside a quote body; these alts omit the where-clause because NAME_VAR and WHERE share a slot.
+- **Rule**: `[pub] [unsafe] fn #(expr) [<type-params>] ( [params] ) [-> T] [where ...] block` carries an expr-TOM name (NAME_VAR), valid only inside a quote body.
 - **Source**: `tools/peg_gen_cpp/grammars/logos.peg#L1286-L1293`, `tools/peg_gen_cpp/grammars/logos.peg#L1312-L1319`
 
 ### `item.fn.param-variadic` — Variadic parameter
@@ -617,7 +617,7 @@ Registered: `docs/DIVERGENCES.md` §A row **A7** (design model). 2 rule(s).
 
 ### `generic.infer.never-fallback` — Unbound type-param falls back to ! for diverging callees
 - **Divergence**: A7 — abort-only panic; `!`-fallback for diverging bodies follows Rust-2024 inference.
-- **Rule**: If a non-variadic type-parameter remains unbound after inference, it is an error (ambiguous) UNLESS the callee's body is statically known to always diverge (panic/loop/never-returning tail), in which case the parameter falls back to the never type `!`. The discriminator is the callee body, not the surrounding callsite divergence: `fn f<T>()->T { return 0; }` errors as ambiguous while `fn f<T>()->T { panic(); }` resolves T = `!`.
+- **Rule**: If a non-variadic type-parameter remains unbound after inference (the arguments, the expectation, and any later use of the result — see `expr.call.generic-inference-from-args`), it is an error (E0282, ambiguous) UNLESS the callee's body is statically known to always diverge (panic/loop/never-returning tail), in which case the parameter falls back to the never type `!`. The discriminator is the callee body, not the surrounding callsite divergence: `fn f<T>()->T { return 0; }` errors as ambiguous while `fn f<T>()->T { panic(); }` resolves T = `!`.
 - **Source**: `src/compiler/sema_expr.cpp#L3946-L3966`
 
 ### `item.extern.abi-whitelist` — extern ABI string whitelist
@@ -2247,11 +2247,6 @@ Untagged behavioral differences from Rust that are neither marked as additions n
 - **Divergence**: Rust has no implicit integer widening on assignment. **Blessed: DIVERGENCES.md A18 (2026-09-30).**
 - **Rule**: On assignment to an integer variable, a non-literal non-enum integer RHS of a narrower integer kind that can widen safely to the LHS kind is implicitly widened.
 - **Source**: `src/compiler/sema_stmt.cpp#L2647-L2653`
-
-### `trait.bound.hrtb-erased` — HRTB binder is parsed and semantically discarded
-- **Divergence**: Rust's HRTB binder affects variance/soundness checking; Logos parses the syntax for source compatibility but erases it semantically (no lifetime-parametric trait-bound checking) — no existing DIVERGENCES.md tag covers this; noted here as a one-line divergence.
-- **Rule**: `for<'a, 'b, ...> Trait<...>` (HRTB) is accepted as a bound prefix on every trait_bound alternative, but Logos does not track lifetimes structurally: the binder is parsed into a disposable head and dropped, so `for<'a> Fn(&'a T)` is semantically identical to `Fn(&T)`.
-- **Source**: `tools/peg_gen_cpp/grammars/logos.peg#L3137-L3150`, `tools/peg_gen_cpp/grammars/logos.peg#L3157-L3168`
 
 ### `trait.impl.foreign-private-trait-error` — a trait named where it is not accessible is an error
 - **Divergence**: Note: §4 module/package visibility model; trait must be pub-accessible to be implemented across package boundaries.

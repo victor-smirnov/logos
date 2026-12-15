@@ -360,6 +360,39 @@ AnyVal Lowering::lower_map(AnyVal v, Ctx ctx) {
         std::string path = type_res_(text_of(n, la::NAME.code));
         if (!path.empty()) cur = with_res(cur, path);
     }
+    // `pkg::S(..)` / `pkg::S { .. }` (Rust's `std::cmp::Reverse(x)`) parse in the shape of the variant
+    // `pkg.E::V(..)`, the last package segment taken for the enum. When the path is a package holding
+    // the type, the pattern is the struct's, as `pkg.S(..)` / `pkg.S { .. }` parse.
+    if (c == la::PAT_VARIANT_DATA.code && qual_type_ && n.has_key(la::NAME) && n.has_key(la::QUAL_PARTS) &&
+        n.has_key(la::FIELD)) {
+        TinyMapView cm = map_of(cur);
+        writ::ArrayView parts(cm.get(la::QUAL_PARTS.code), nullptr);
+        std::string pkg(text_of(cm, la::NAME.code));
+        std::vector<AnyVal> segs;
+        for (uint64_t i = 0; i < parts.size(); ++i) {
+            segs.push_back(parts.get(i));
+            pkg += '.';
+            pkg += text_of(map_of(parts.get(i)), la::NAME.code);
+        }
+        if (qual_type_(pkg, text_of(cm, la::FIELD.code))) {
+            auto* seg = doc_.make_tiny_map(1).get();
+            seg->put(la::NAME.code, cm.get(la::FIELD.code), doc_.arena()).get();
+            AnyVal sv; sv.set_ref(seg);
+            segs.push_back(sv);
+            const bool braces = cm.has_key(la::variant::IS_STRUCT_SHAPE);
+            auto* m = doc_.make_tiny_map(cm.size() + 1).get();
+            auto& ar = doc_.arena();
+            const uint64_t cb = cm.bitmap();
+            for (uint8_t k = 0; k < writ::TinyObjectMap::MAX_KEYS; ++k)
+                if ((cb & (1ull << k)) && k != la::CODE.code && k != la::FIELD.code && k != la::QUAL_PARTS.code &&
+                    k != la::variant::IS_STRUCT_SHAPE.code)
+                    m->put(k, cm.get(k), ar).get();
+            m->put(la::CODE.code, AnyVal::from_value(braces ? la::PAT_STRUCT.code : la::PAT_VARIANT_DATA.code), ar).get();
+            m->put(la::QUAL_PARTS.code, array(segs), ar).get();
+            m->set_schema_type_code(cm.schema_type_code());
+            cur.set_ref(m);
+        }
+    }
     // Q1 row 3, values: a bare value name no binding of the body (or around
     // it) can shadow — a variable reference, a plain or turbofish call's callee.
     if (val_res_ && !item_depth_ && !n.has_key(la::RES) &&

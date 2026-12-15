@@ -88,7 +88,7 @@ fn main() -> i32 {
     // Alt form (#) applied via Formatter.alternate flag.
     let mut alt_buf: String = String::new();
     let mut alt_f: Formatter = formatter_for(&mut alt_buf);
-    alt_f.alternate = true;
+    alt_f.set_spec(32u8, 0u8, false, true, false, -1i64, -1i64);
     let _ = fmt_lower_hex(&255u32, &mut alt_f);
     if !str_eq(alt_buf.as_str(), "0xff") { return 14; }
 

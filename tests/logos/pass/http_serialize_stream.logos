@@ -1,6 +1,7 @@
 // serialize_response_stream + parse_response_stream round-trip.
 // Build a Response, serialize through a pipe writer, parse back, verify.
 package test;
+use logos.lang.slice;         // slice_from_raw[_mut] — (ptr, len) into the IO slice
 
 use logos.std.io.http;
 use logos.std.io.buffered;
@@ -60,7 +61,7 @@ fn main() -> i32 {
         let mut tot: i64 = 0 as i64;
         while tot < 5 as i64 {
             let dst: *mut u8 = (&mut out[0] as *mut u8 as i64 + tot) as *mut u8;
-            let got: i64 = clr.read(dst, 8 as i64 - tot);
+            let got: i64 = clr.read(unsafe { slice_from_raw_mut::<u8>((dst) as *mut u8, (8 as i64 - tot) as usize) });
             if got == 0 as i64 { break; }
             if got < 0 as i64 { return 9; }
             tot = tot + got;

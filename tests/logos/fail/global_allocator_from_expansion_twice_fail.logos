@@ -1,0 +1,28 @@
+// An expansion's `#[global_allocator]` static beside one written in the source: two global allocators, rustc's "cannot define multiple global allocators".
+package main;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.wstatic;
+use logos.lang.alloc;
+use logos.std.alloc;
+use logos.std.fmt;
+pub static mut N: usize = 0;
+pub struct C;
+unsafe impl GlobalAlloc for C {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { unsafe { N += 1; System.alloc(l) } }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { unsafe { System.dealloc(p, l) } }
+}
+fn emit_ga() -> QuoteItemBlob {
+    return quote_item! {
+        #[global_allocator]
+        static Q: C = C;
+    };
+}
+metacall emit_ga();
+#[global_allocator]
+static R: C = C;
+fn main() -> i32 {
+    let n = unsafe { N };
+    let b = Box::new(1i64);
+    println!("{}", unsafe { N } > n);
+    return 3;
+}

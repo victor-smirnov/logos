@@ -126,7 +126,7 @@ fn main() -> i32 { unsafe {
     // reflect::<T>() yields a WritStatic over T's type document; its kind (key 0)
     // is TYPE_KIND_ZONED_STRUCT for the datatype ZPlain.
     let info: WritStatic = reflect::<ZPlain>();
-    let wv: WView2 = wview2_from_ptr(info.ptr);
+    let wv: WView2 = wview2_from_ptr(info.as_ptr());
     let root: WAny = wv.root();
     if root.is_null() { return 9; }
     if !root.is_ref() { return 9; }

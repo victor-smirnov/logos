@@ -1,0 +1,12 @@
+// ADR 0064 I1: Ref<dyn I> names an object, so I is an #[interface] trait.
+package test;
+use logos.lang.idl;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+
+pub trait Plain { fn f(&self) -> i64; }
+#[interface]
+pub trait Snapshot { fn plain(&self) -> Ref<dyn Plain>; }
+fn main() -> i32 { return 0i32; }

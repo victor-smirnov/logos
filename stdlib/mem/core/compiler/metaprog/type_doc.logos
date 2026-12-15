@@ -79,12 +79,12 @@ fn doc_of(doc: &Writ, h: TypeH) -> WAny {
             m.set(8u8, WAny::from(&*a));
         }
         let img: &str = h.annotations_image();
-        if img.len() > 0usize { m.set(9u8, clone(doc, wview2_from_ptr(img.as_ptr()).root())); }
+        if img.len() > 0usize { m.set(9u8, clone(doc, unsafe { wview2_from_ptr(img.as_ptr()) }.root())); }
     }
     m.set(10u8, unsafe { make_int(z, (uid >> 64u32) as u64 as i64) });
     if h.kind() == TYPE_KIND_STRUCT {
         let simg: &str = h.schema_image();   // ADR 0065 W6: a schema's declaration
-        if simg.len() > 0usize { m.set(11u8, clone(doc, wview2_from_ptr(simg.as_ptr()).root())); }
+        if simg.len() > 0usize { m.set(11u8, clone(doc, unsafe { wview2_from_ptr(simg.as_ptr()) }.root())); }
     }
     return unsafe { WAny::ref_to(m as *const WMap<Wu6, WAny> as *const u8) };
 }

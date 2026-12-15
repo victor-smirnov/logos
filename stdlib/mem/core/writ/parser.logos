@@ -20,12 +20,14 @@
 //           | '<Varchar[, AnyVal]>' map
 //           | '<Tiny' [schema] '>' '{' key<52 ':' value .. '}'
 //           | '<Row>' '{' column ':' value .. '}' | '<ExtRef>' '[' arena ',' object ']'
+//           | '<Ordered' ['pg'] '>' map   (the text's order, or jsonb's with pg)
 //             elements and keys range-checked; a key twice is an error
 //   tvalue := '@' name ['(' [value (',' value)*] ')'] '=' value     name := ident | string
 //           | string '@' name ['(' .. ')']                (the older postfix form)
 //   param  := '$' name ['=' value]
-// The whole text is one value between whitespace (space, tab, CR, LF); nesting
-// past 512 levels is an error.
+// The whole text is one value between whitespace: space, tab, CR, LF, a `// ..`
+// comment to the end of the line, a `/* .. */` comment (not nested; unterminated
+// is an error at its `/*`). Nesting past 512 levels is an error.
 
 package logos.mem.writ.parser;
 
@@ -39,6 +41,7 @@ use logos.lang.writ.typed_value; // WTypedValue (@Type annotations)
 use logos.lang.writ.decimal;     // @Decimal validation, decimal objects
 use logos.lang.writ.parameter;   // parameters
 use logos.lang.writ.row;         // rows
+use logos.lang.writ.ordmap;      // ordered maps
 use logos.lang.str;                 // str
 use logos.lang.cell;
 use logos.lang.ptr;                 // byte_add
@@ -68,9 +71,26 @@ unsafe fn peek_at(p: *mut P, k: usize) -> u8 {
     return *(*p).data.byte_add((*p).pos + k);
 }
 unsafe fn advance(p: *mut P) -> u8 { let c: u8 = peek(p); (*p).pos = (*p).pos + 1; return c; }
+// Whitespace and comments (writ.peg %skip): `// ..` to the end of the line, `/* .. */`
+// (not nested). An unterminated block comment fails at its `/*`.
 unsafe fn skip_ws(p: *mut P) {
-    let mut c: u8 = peek(p);
-    while c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 { advance(p); c = peek(p); }
+    loop {
+        let mut c: u8 = peek(p);
+        while c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 { advance(p); c = peek(p); }
+        if c != 47u8 { return; }
+        let n: u8 = peek_at(p, 1usize);
+        if n == 47u8 {
+            while !at_end(p) && peek(p) != 10u8 { advance(p); }
+        } else if n == 42u8 {
+            let open: usize = (*p).pos;
+            (*p).pos = (*p).pos + 2;
+            while !at_end(p) && !(peek(p) == 42u8 && peek_at(p, 1usize) == 47u8) { advance(p); }
+            if at_end(p) { (*p).pos = open; let _ = fail(p, "an unterminated comment"); (*p).pos = (*p).len; return; }
+            (*p).pos = (*p).pos + 2;
+        } else {
+            return;
+        }
+    }
 }
 unsafe fn at_end(p: *mut P) -> bool { return (*p).pos >= (*p).len; }
 fn is_digit(c: u8) -> bool { return c >= 48u8 && c <= 57u8; }
@@ -482,6 +502,35 @@ unsafe fn parse_typed(h: &Writ, p: *mut P, depth: i64) -> WAny {
         let mut i: usize = 0;
         while i < keys.len() { t.set(keys.get(i) as u8, vals.get(i)); i = i + 1; }
         return WAny::from(&*t);
+    }
+    if kw(p, "Ordered") {                         // `<Ordered> {..}` / `<Ordered pg> {..}` (WOrdMap)
+        skip_ws(p);
+        let pg: bool = kw(p, "pg");
+        if !expect(p, 62u8, "a '>' after Ordered") { return WAny::null(); }
+        skip_ws(p);
+        if peek(p) != 123u8 { return fail(p, "a '{' after <Ordered>"); }
+        advance(p);
+        // The text's order, a key twice refused right after its value; with pg, jsonb's
+        // order (each key at its place, the last of a key wins).
+        let m: &mut WOrdMap = h.ordmap(4i64, pg);
+        skip_ws(p);
+        if peek(p) != 125u8 {
+            loop {
+                skip_ws(p);
+                let key: String = parse_name(p);
+                if (*p).err { return WAny::null(); }
+                if !expect(p, 58u8, "a ':' after the key") { return WAny::null(); }
+                let val: WAny = parse_value(h, p, depth + 1i64);
+                if (*p).err { return WAny::null(); }
+                if !pg && m.contains(key.as_str()) { return fail(p, "a key twice"); }
+                m.set(key.as_str(), val);
+                skip_ws(p);
+                if peek(p) == 44u8 { advance(p); continue; }
+                break;
+            }
+        }
+        if !expect(p, 125u8, "a ',' or '}' in a map") { return WAny::null(); }
+        return WAny::from(&*m);
     }
     if kw(p, "ExtRef") {                          // `<ExtRef> [arena, object]` (ADR 0062 U9)
         if !expect(p, 62u8, "a '>' after ExtRef") { return WAny::null(); }

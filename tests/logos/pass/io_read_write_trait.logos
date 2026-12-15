@@ -5,12 +5,12 @@ use logos.lcm.io.read;
 use logos.lcm.io.write;
 use logos.std.io.pipe;
 
-fn do_write<W: Write>(w: &mut W, buf: *const u8, len: i64) -> i64 {
-    return write_all::<W>(w, buf, len);
+fn do_write<W: Write>(w: &mut W, buf: &[u8]) -> i64 {
+    return write_all::<W>(w, buf);
 }
 
-fn do_read<R: Read>(r: &mut R, buf: *mut u8, len: i64) -> i64 {
-    return read_exact::<R>(r, buf, len);
+fn do_read<R: Read>(r: &mut R, buf: &mut [u8]) -> i64 {
+    return read_exact::<R>(r, buf);
 }
 
 fn main() -> i32 {
@@ -18,11 +18,11 @@ fn main() -> i32 {
     if !(&p).is_valid() { return 1; }
 
     let src: [u8; 4] = [72, 101, 108, 108];
-    let wrc: i64 = do_write::<Pipe>(&mut p, &src[0] as *const u8, 4 as i64);
+    let wrc: i64 = do_write::<Pipe>(&mut p, &src[..]);
     if wrc != 0 { return 10; }
 
     let mut buf: [u8; 4] = [0, 0, 0, 0];
-    let rrc: i64 = do_read::<Pipe>(&mut p, &mut buf[0] as *mut u8, 4 as i64);
+    let rrc: i64 = do_read::<Pipe>(&mut p, &mut buf[..]);
     if rrc != 0 { return 20; }
 
     if buf[0] != 72  { return 30; }

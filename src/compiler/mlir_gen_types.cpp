@@ -61,7 +61,7 @@ mlir::Type MLIRGenImpl::logos_to_mlir(TypeRef tv) {
     case LogosType::Kind::F32:    return cache_ret(builder_.getF32Type());
     case LogosType::Kind::Bool:   return cache_ret(builder_.getI1Type());
     case LogosType::Kind::U8:     return cache_ret(builder_.getIntegerType(8));
-    case LogosType::Kind::Str:    return cache_ret(builder_.getIntegerType(8));   // a str's byte unit
+    case LogosType::Kind::Str:    return cache_ret(ptr_type());   // unsized, as `[T]`
     case LogosType::Kind::I8:     return cache_ret(builder_.getIntegerType(8));
     case LogosType::Kind::I16:    return cache_ret(builder_.getIntegerType(16));
     case LogosType::Kind::U16:    return cache_ret(builder_.getIntegerType(16));
@@ -145,15 +145,13 @@ mlir::Type MLIRGenImpl::logos_to_mlir(TypeRef tv) {
         if (tuple_like_(elem_tv))
             if (auto tt = tuple_llvm_type(elem_tv))
                 return cache_ret(mlir::LLVM::LLVMArrayType::get(tt, tv.arr_size()));
-        if (elem_tv && elem_tv.kind() == LogosType::Kind::Slice)
-            return cache_ret(mlir::LLVM::LLVMArrayType::get(slice_llvm_type(), tv.arr_size()));
         // Bare `&dyn`/`*dyn`/`dyn` (TraitObject) ARRAY elements: inline 16-byte
         // {data,vtable} fat pairs (uniform fat model — matches layout_of=16 and
         // the slice/closure element inlining above). A collapsed 8-byte ptr would
         // mismatch sizeof, so vec_from_arr's memcpy would overflow / alias.
-        if (elem_tv && elem_tv.kind() == LogosType::Kind::TraitObject)
+        if (elem_tv && dyn_pointee_of(elem_tv))
             return cache_ret(mlir::LLVM::LLVMArrayType::get(dyn_llvm_type(), tv.arr_size()));
-        // A custom-DST reference element (`&S<dyn Tr>`, `*const S<[T]>`) that is not
+        // A slice / custom-DST reference element (`&str`, `&S<dyn Tr>`, `*const S<[T]>`) that is not
         // #[self_describing]: its 16-byte {data, meta} pair inline, as layout_of answers.
         if (elem_tv && ref_repr_of(elem_tv) == RefReprKind::FatCustomDst)
             return cache_ret(mlir::LLVM::LLVMArrayType::get(slice_llvm_type(), tv.arr_size()));
@@ -176,10 +174,8 @@ mlir::Type MLIRGenImpl::logos_to_mlir(TypeRef tv) {
     case LogosType::Kind::Closure:      return cache_ret(ptr_type());
     case LogosType::Kind::FnItem:       return cache_ret(fn_item_llvm_type_());
     case LogosType::Kind::FnPtr:        return cache_ret(ptr_type());
-    case LogosType::Kind::Slice:        return cache_ret(ptr_type());
     case LogosType::Kind::UnsizedSlice: return cache_ret(ptr_type());
     case LogosType::Kind::UnsizedDyn:   return cache_ret(ptr_type());
-    case LogosType::Kind::DstRef:       return cache_ret(ptr_type());
     case LogosType::Kind::Tuple: {
         // Tuples are anonymous LLVM struct types, passed by pointer.
         // We discard the literal struct type here (return ptr_type) but
@@ -195,7 +191,6 @@ mlir::Type MLIRGenImpl::logos_to_mlir(TypeRef tv) {
         return cache_ret(ptr_type());
     }
     case LogosType::Kind::TaggedPtr:    return cache_ret(ptr_type());
-    case LogosType::Kind::TraitObject:  return cache_ret(ptr_type());
     // ── NOT routed through the R2 sink, and the reason is measured ───────
     // `logos_to_mlir` is a TOTAL QUERY, not a lowering step: callers use its
     // nullptr as an ANSWER (`if (!val && logos_to_mlir(ety) && …)` at
@@ -321,6 +316,26 @@ bool MLIRGenImpl::register_struct(lir_view::StructView sd) {
             info.fields.push_back({f.name, ft, uint32_t(info.fields.size()), {}, {}, false});
             field_types.push_back(ft);
             continue;
+        } else if (TypeRef fo = dyn_pointee_of(fv)) {
+            // A `&dyn Trait` / `*const dyn Trait` field: stored INLINE as the 16-byte
+            // {data,vtable} pair (mirrors a slice field), its trait recorded.
+            ft = repr_storage_type(ref_repr_of(fv));  // = dyn_llvm_type()
+            info.fields.push_back({f.name, ft, uint32_t(info.fields.size()), {},
+                                   std::string(fo.trait_name()),
+                                   /*is_pointer=*/false,
+                                   std::string(fo.pkg_name())});
+            field_types.push_back(ft);
+            continue;
+        } else if (dst_ptr_(fv)) {   // ADR 0055 D1: a pointer to `[T]`, `str` or a custom DST
+            // Custom-DST fat-pointer field — 16-byte {data, len-or-vtable} pair,
+            // stored INLINE by value exactly like a Slice/TraitObject field (a
+            // DstRef value elsewhere is a pointer to this 16-byte storage).
+            // Inline is REQUIRED for an owning `Rc<dyn>` = {inner: fat} — an
+            // 8-byte ptr-to-fat would dangle when the Rc moves.
+            ft = repr_storage_type(ref_repr_of(fv));  // = slice_llvm_type() (RefRepr Phase 1)
+            info.fields.push_back({f.name, ft, uint32_t(info.fields.size()), {}, {}, false});
+            field_types.push_back(ft);
+            continue;
         } else if ((fv.kind() == LogosType::Kind::Ptr ||
                     fv.kind() == LogosType::Kind::Ref ||
                     fv.kind() == LogosType::Kind::MutRef) &&
@@ -339,32 +354,18 @@ bool MLIRGenImpl::register_struct(lir_view::StructView sd) {
             info.fields.push_back({f.name, ft, uint32_t(info.fields.size()), fsname, {}, /*is_pointer=*/true});
             field_types.push_back(ft);
             continue;
-        } else if (fv.kind() == LogosType::Kind::TraitObject) {
-            // Bare `&dyn Trait` field — sema may flatten `&dyn Trait` to a single
-            // TraitObject node (no Ref wrapper). Value-fat-pair model: stored
-            // INLINE as a 16-byte {data,vtable} pair (mirrors a slice field).
-            ft = repr_storage_type(ref_repr_of(fv));  // = dyn_llvm_type() (RefRepr Phase 1)
-            info.fields.push_back({f.name, ft, uint32_t(info.fields.size()), {},
-                                   std::string(fv.trait_name()),
-                                   /*is_pointer=*/false,
-                                   std::string(fv.pkg_name())});
-            field_types.push_back(ft);
-            continue;
         } else if ((fv.kind() == LogosType::Kind::Ptr ||
                     fv.kind() == LogosType::Kind::Ref ||
                     fv.kind() == LogosType::Kind::MutRef) &&
-                   fv.pointee() &&
-                   fv.pointee().kind() == LogosType::Kind::TraitObject) {
-            // `&(&dyn)` / `*const dyn` / `*mut dyn` field (Ref/MutRef/Ptr over a
-            // TraitObject) — these are genuine 8-byte THIN handles (a `&dyn`
-            // FLATTENS to a bare TraitObject and hits the inline-16 branch
-            // above; only an explicit pointer-to-trait-object lands here). The
-            // persistent/Zone NodeARC.p path also relies on the thin word.
+                   fv.pointee() && dyn_pointee_of(fv.pointee())) {
+            // `&&dyn` / `*const &dyn` field: a genuine 8-byte THIN handle to the pair.
+            // The persistent/Zone NodeARC.p path also relies on the thin word.
             ft = ptr_type();
+            TypeRef fo = dyn_pointee_of(fv.pointee());
             info.fields.push_back({f.name, ft, uint32_t(info.fields.size()), {},
-                                   std::string(fv.pointee().trait_name()),
+                                   std::string(fo.trait_name()),
                                    /*is_pointer=*/true,
-                                   std::string(fv.pointee().pkg_name())});
+                                   std::string(fo.pkg_name())});
             field_types.push_back(ft);
             continue;
         } else if (tuple_like_(fv)) {
@@ -387,24 +388,6 @@ bool MLIRGenImpl::register_struct(lir_view::StructView sd) {
                 // already declining to refuse here).
                 return struct_reg_fail("unknown tuple field type in '{}'", sd_name);
             }
-            info.fields.push_back({f.name, ft, uint32_t(info.fields.size()), {}, {}, false});
-            field_types.push_back(ft);
-            continue;
-        } else if (fv.kind() == LogosType::Kind::Slice) {
-            // Slice field — fixed-size 16-byte fat pointer {data,len} (like Rust
-            // `&[T]`). Stored INLINE by value, mirroring the TraitObject branch
-            // above (and a slice value elsewhere is a pointer to this storage).
-            ft = repr_storage_type(ref_repr_of(fv));  // = slice_llvm_type() (RefRepr Phase 1)
-            info.fields.push_back({f.name, ft, uint32_t(info.fields.size()), {}, {}, false});
-            field_types.push_back(ft);
-            continue;
-        } else if (fv.kind() == LogosType::Kind::DstRef) {
-            // Custom-DST fat-pointer field — 16-byte {data, len-or-vtable} pair,
-            // stored INLINE by value exactly like a Slice/TraitObject field (a
-            // DstRef value elsewhere is a pointer to this 16-byte storage).
-            // Inline is REQUIRED for an owning `Rc<dyn>` = {inner: fat} — an
-            // 8-byte ptr-to-fat would dangle when the Rc moves.
-            ft = repr_storage_type(ref_repr_of(fv));  // = slice_llvm_type() (RefRepr Phase 1)
             info.fields.push_back({f.name, ft, uint32_t(info.fields.size()), {}, {}, false});
             field_types.push_back(ft);
             continue;
@@ -817,7 +800,6 @@ bool MLIRGenImpl::type_is_freeze(TypeRef t,
     // Pointers/references STOP the recursion: interior mutability behind an
     // indirection does NOT infect the container (Arc/Rc/&Cell stay Freeze).
     case K::Ptr: case K::Ref: case K::MutRef: case K::FnPtr:
-    case K::Slice: case K::TraitObject: case K::DstRef:
     case K::TaggedPtr:
     case K::UnsizedSlice: case K::UnsizedDyn:
         return true;
@@ -885,16 +867,13 @@ bool MLIRGenImpl::type_is_freeze(TypeRef t,
 MLIRGenImpl::RefReprKind MLIRGenImpl::ref_repr_of(TypeRef t) {
     if (!t) return RefReprKind::NotARef;
     using K = LogosType::Kind;
+    if (dyn_pointee_of(t)) return RefReprKind::FatDyn;   // `&dyn Tr`, `&mut dyn Tr`, `*const dyn Tr`: {data, vtable}
     switch (TypeRef(t).kind()) {
-        // A raw/safe pointer is thin even when its pointee is unsized at the
-        // type level (e.g. `*const dyn` collapses to a TraitObject elsewhere);
-        // classification is by the OUTER kind, matching today's field layout
-        // (a Ptr-to-TraitObject field is an 8B thin slot; a bare TraitObject
-        // field is the 16B inline fat pair).
         // `&mut T` to a #[zone_mut] type is a FAT ref {data, zone=*mut WritZone}
         // carrying its Writ zone (the allocator rides the &mut → grow methods
         // reach it from &mut self). Shared `&T` / `*T` stay thin (read never grows).
         case K::MutRef: {
+            if (fat_dst_(t)) return RefReprKind::FatCustomDst;   // ADR 0055 D1
             TypeRef p = TypeRef(t).pointee();
             if (p && (p.kind() == K::Struct || p.kind() == K::ZonedStruct)) {
                 auto it = find_struct_def_it(p);  // pkg-qualified-first
@@ -904,16 +883,11 @@ MLIRGenImpl::RefReprKind MLIRGenImpl::ref_repr_of(TypeRef t) {
             return RefReprKind::ThinPtr;
         }
         case K::Ptr: case K::Ref:
+            // ADR 0055 D1: a pointer to a custom DST is the {data, meta} pair; a #[self_describing]
+            // one is THIN (8B ptr straight to the header; tail length in band via dst_len), which is
+            // what lets a `&Foo` to it be RETURNED safely (no stack-local metadata pair to dangle).
+            return fat_dst_(t) ? RefReprKind::FatCustomDst : RefReprKind::ThinPtr;
         case K::FnPtr:                           return RefReprKind::ThinPtr;
-        case K::Slice:                           return RefReprKind::FatSlice;
-        case K::TraitObject:                     return RefReprKind::FatDyn;
-        // A #[self_describing] DstRef is physically THIN (8B ptr straight to the
-        // header; tail length in-band via dst_len) — not a 16B {data,len} pair.
-        // This is what lets a `&Foo` to it be RETURNED safely (no stack-local
-        // metadata pair to dangle).
-        case K::DstRef:
-            return dstref_pointee_self_describing(t) ? RefReprKind::ThinPtr
-                                                     : RefReprKind::FatCustomDst;
         // `#[rel_ptr]` struct → self-relative pointer (8B i64 offset storage,
         // absolute thin ptr compute). Classify by the struct def's flag.
         case K::Struct: case K::ZonedStruct: {
@@ -951,7 +925,6 @@ mlir::Type MLIRGenImpl::repr_storage_type(RefReprKind k) {
     // The in-field/in-element slot type (mirrors register_struct's field branch).
     switch (k) {
         case RefReprKind::ThinPtr:      return ptr_type();
-        case RefReprKind::FatSlice:     return slice_llvm_type();
         case RefReprKind::FatDyn:       return dyn_llvm_type();
         case RefReprKind::FatCustomDst: return slice_llvm_type();
         case RefReprKind::FatZoneMut:   return slice_llvm_type();  // {data, zone} 16B
@@ -965,7 +938,6 @@ MLIRGenImpl::Layout MLIRGenImpl::repr_storage_layout(RefReprKind k) {
     // Mirrors layout_of: thin pointer {8,8}; fat pair {16,8}.
     switch (k) {
         case RefReprKind::ThinPtr:      return {8, 8};
-        case RefReprKind::FatSlice:
         case RefReprKind::FatDyn:
         case RefReprKind::FatCustomDst:
         case RefReprKind::FatZoneMut:   return {16, 8};
@@ -980,7 +952,6 @@ mlir::Type MLIRGenImpl::repr_return_type(RefReprKind k) {
     // thin repr as its 8B pointer. PROBES.md 2026-09-09h-fatret.
     switch (k) {
         case RefReprKind::FatDyn:
-        case RefReprKind::FatSlice:
         case RefReprKind::FatZoneMut:
         case RefReprKind::FatCustomDst: return repr_storage_type(k);  // 16B by value
         case RefReprKind::ThinPtr:
@@ -1083,7 +1054,8 @@ lay::ArmDesc MLIRGenImpl::niche_arm_desc(TypeRef t) {
     using K = LogosType::Kind;
     auto k = TypeRef(t).kind();
     uint64_t pointee_align = 0;
-    if ((k == K::Ref || k == K::MutRef) && TypeRef(t).pointee())
+    const lay::Meta dst = dst_ptr_meta_(t);
+    if ((k == K::Ref || k == K::MutRef) && TypeRef(t).pointee() && dst == lay::Meta::Thin)
         pointee_align = layout_of(TypeRef(t).pointee()).align;
     bool nonnull_wrapper = false;
     if (k == K::Struct || k == K::ZonedStruct) {
@@ -1093,8 +1065,7 @@ lay::ArmDesc MLIRGenImpl::niche_arm_desc(TypeRef t) {
             nonnull_wrapper = lay::nonnull_wrapper_size(logos_abi_byte_size(t, seen));
         }
     }
-    const bool raw_dst = k == K::DstRef && TypeRef(t).raw_fat();
-    auto a = lay::arm_desc_of_kind(t, pointee_align, nonnull_wrapper, raw_dst && pointee_meta_(struct_tail_(t)) == lay::Meta::VTable);
+    auto a = lay::arm_desc_of_kind(t, pointee_align, nonnull_wrapper, dst);
     return lay::nonnull_word_arm(a, a.kind == lay::ArmKind::Other ? nonnull_word_(t) : -1);
 }
 
@@ -1112,7 +1083,7 @@ int MLIRGenImpl::nonnull_word_(TypeRef t) {
             return true;
         }
         bool non_null(TypeRef x) { auto sv = g.struct_instance_(x); return sv.valid() && sv.non_null(); }
-        bool dyn_tail(TypeRef x) { return g.pointee_meta_(g.struct_tail_(x)) == lay::Meta::VTable; }
+        lay::Meta dst_meta(TypeRef x) { return g.dst_ptr_meta_(x); }
     } e{*this, {}};
     return lay::nonnull_word(t, e);
 }
@@ -1214,6 +1185,10 @@ void MLIRGenImpl::classify_enum_niche_(TaggedEnumInfo& info) {
 }
 lay::Meta MLIRGenImpl::pointee_meta_(TypeRef t) {
     return lay::pointee_meta(t, [this](TypeRef s) { return struct_tail_(s); });
+}
+// The metadata a pointer to a custom DST carries (Thin: any other pointer, a #[self_describing] reference).
+lay::Meta MLIRGenImpl::dst_ptr_meta_(TypeRef t) {
+    return fat_dst_(t) ? pointee_meta_(TypeRef(t).pointee()) : lay::Meta::Thin;
 }
 
 TypeRef MLIRGenImpl::struct_tail_(TypeRef t) {
@@ -1451,19 +1426,12 @@ mlir::Type MLIRGenImpl::tuple_llvm_type(TypeRef t) {
             // a struct element — its full {disc,payload} footprint, not a ptr.
             if (auto* te = resolve_tagged_enum(std::string(TypeRef(e).enum_name()), e))
                 if (te->llvm_type) ft = te->llvm_type;
-        } else if (e && TypeRef(e).kind() == LogosType::Kind::Slice) {
-            // Slice element (incl. `str` = Slice<u8>) — inline 16-byte {ptr,len}
-            // fat pair (Rust `&[T]`), matching layout_of / the slice-field
-            // convention, not an 8-byte ptr (which mismatched layout_of=16 and
-            // corrupted the trailing elements).
-            ft = slice_llvm_type();
-        } else if (e && TypeRef(e).kind() == LogosType::Kind::TraitObject) {
-            // Bare `&dyn` element — inline 16-byte {data,vtable} value fat-pair
-            // (matches the struct-field convention + layout_of=16). `*mut dyn`
-            // = Ptr<TraitObject> stays a thin 8-byte handle (logos_to_mlir).
+        } else if (e && dyn_pointee_of(e)) {
+            // A `&dyn` / `*const dyn` element — inline 16-byte {data,vtable} value fat-pair
+            // (matches the struct-field convention + layout_of=16).
             ft = dyn_llvm_type();
         } else if (e && ref_repr_of(e) == RefReprKind::FatCustomDst) {
-            ft = slice_llvm_type();  // a custom-DST reference: its {data, meta} pair, as the array element
+            ft = slice_llvm_type();  // `&[T]` / `&str` / a custom-DST reference: its {data, meta} pair, inline
         } else if (tuple_like_(e)) {
             // Nested tuple / closure element — embed its aggregate INLINE (Rust by-value
             // layout), like a nested struct element; logos_to_mlir would collapse

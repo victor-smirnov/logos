@@ -882,3 +882,23 @@ impl<K: Debug, V> HashMapIntoIter<K, V> {
         return debug_keys(f, self.states as *const u8, self.entries as *const Slot<K, V>, self.cap, self.idx);
     }
 }
+
+// ── Default: an empty iterator (Rust's std iterators are Default) ──────────────
+impl<'a, K, V> Default for HashMapIter<'a, K, V> {
+    fn default() -> HashMapIter<'a, K, V> { return HashMapIter { states: logos.lang.ptr::null::<u8>(), entries: logos.lang.ptr::null::<Slot<K, V>>(), cap: 0, idx: 0, _t: PhantomData {} }; }
+}
+impl<'a, K, V> Default for HashMapKeys<'a, K, V> {
+    fn default() -> HashMapKeys<'a, K, V> { return HashMapKeys { states: logos.lang.ptr::null::<u8>(), entries: logos.lang.ptr::null::<Slot<K, V>>(), cap: 0, idx: 0, _t: PhantomData {} }; }
+}
+impl<'a, K, V> Default for HashMapValues<'a, K, V> {
+    fn default() -> HashMapValues<'a, K, V> { return HashMapValues { states: logos.lang.ptr::null::<u8>(), entries: logos.lang.ptr::null::<Slot<K, V>>(), cap: 0, idx: 0, _t: PhantomData {} }; }
+}
+impl<'a, K, V> Default for HashMapIterMut<'a, K, V> {
+    fn default() -> HashMapIterMut<'a, K, V> { return HashMapIterMut { states: logos.lang.ptr::null::<u8>(), entries: logos.lang.ptr::null_mut::<Slot<K, V>>(), cap: 0, idx: 0, _inv: PhantomData {} }; }
+}
+impl<'a, K, V> Default for HashMapValuesMut<'a, K, V> {
+    fn default() -> HashMapValuesMut<'a, K, V> { return HashMapValuesMut { states: logos.lang.ptr::null::<u8>(), entries: logos.lang.ptr::null_mut::<Slot<K, V>>(), cap: 0, idx: 0, _inv: PhantomData {} }; }
+}
+impl<K, V> Default for HashMapIntoIter<K, V> {
+    fn default() -> HashMapIntoIter<K, V> { return HashMapIntoIter { states: logos.lang.ptr::null_mut::<u8>(), entries: logos.lang.ptr::null_mut::<Slot<K, V>>(), cap: 0, idx: 0 }; }
+}

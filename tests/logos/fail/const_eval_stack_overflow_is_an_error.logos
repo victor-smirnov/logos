@@ -1,0 +1,7 @@
+// A const's compile-time run that overflows its stack (unbounded recursion): an error of the const's
+// evaluation (rustc E0080 "reached the configured maximum number of stack frames"), at the const. The
+// signal killed the compiler (SIGSEGV) before; the trap's handler runs on its own stack.
+package const_eval_stack_overflow_is_an_error;
+fn r(n: i64) -> i64 { if n == 0 { return 0; } return 1 + r(n - 1); }
+const X: i64 = r(100000000);
+fn main() -> i32 { return X as i32; }

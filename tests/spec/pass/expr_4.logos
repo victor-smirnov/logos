@@ -230,10 +230,10 @@ fn main() -> i64 {
     // @-sigil structured-data literals; verify via stringify.
     {
         let m: WritStatic = @{"k": 99};
-        let s: String = stringify(wview2_from_ptr(m.ptr).root());
+        let s: String = stringify(unsafe { wview2_from_ptr(m.as_ptr()) }.root());
         if !s.eq_str("{\"k\": 99}") { return 16; }
         let a: WritStatic = @[1, 2, 3];
-        let sa: String = stringify(wview2_from_ptr(a.ptr).root());
+        let sa: String = stringify(unsafe { wview2_from_ptr(a.as_ptr()) }.root());
         if !sa.eq_str("[1, 2, 3]") { return 16; }
     }
 

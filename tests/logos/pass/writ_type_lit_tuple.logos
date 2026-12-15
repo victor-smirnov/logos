@@ -23,7 +23,7 @@ fn show(v: &WView2, root: WAny, key: &str) -> i32 {
         let sv: SView2 = v.get_str_view(nav);
         print(key);
         print(" = ");
-        print(str_from_raw(sv.ptr, sv.len as usize));
+        print(str_from_raw(sv.as_ptr(), sv.len() as usize));
         print("\n");
     }
     return 0i32;
@@ -37,7 +37,7 @@ fn main() -> i32 { unsafe {
         "vec": <type:Vec<(i64, u64)>>,
         "scalar": <type:u64>
     };
-    let v: WView2 = wview2_from_ptr(cfg.ptr);
+    let v: WView2 = wview2_from_ptr(cfg.as_ptr());
     let root: WAny = v.root();
     let mut rc: i32 = show(&v, root, "pair");
     if rc == 0i32 { rc = show(&v, root, "one"); }

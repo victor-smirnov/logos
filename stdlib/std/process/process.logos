@@ -76,7 +76,7 @@ impl Child {
 
     /// Writes up to `len` bytes from `buf` to the child's stdin pipe.
     /// Returns bytes written, or -1 if stdin was not piped at spawn time.
-    pub fn write_stdin(self: &Child, buf: *const u8, len: i64) -> i64 {
+    pub unsafe fn write_stdin(self: &Child, buf: *const u8, len: i64) -> i64 {
         unsafe {
             if self.stdin < 0 { return 0 - 1 as i64; }
             return write(self.stdin, buf, len);
@@ -85,7 +85,7 @@ impl Child {
 
     /// Reads up to `len` bytes from the child's stdout pipe into `buf`.
     /// Returns bytes read (0 at EOF), or -1 if stdout was not piped at spawn time.
-    pub fn read_stdout(self: &Child, buf: *mut u8, len: i64) -> i64 {
+    pub unsafe fn read_stdout(self: &Child, buf: *mut u8, len: i64) -> i64 {
         unsafe {
             if self.stdout < 0 { return 0 - 1 as i64; }
             return read(self.stdout, buf, len);
@@ -210,7 +210,7 @@ pub fn fd_close(fd: i32) {
 /// `argv` must be a null-terminated array of NUL-terminated C strings; `argv[0]` is the program.
 /// Each `pipe_*` flag redirects that child fd through a pipe held open on the returned `Child`.
 /// On fork failure returns a `Child` with pid -1; if exec fails the child exits with code 127.
-pub fn spawn(argv: *const *const u8,
+pub unsafe fn spawn(argv: *const *const u8,
              pipe_stdin: bool, pipe_stdout: bool, pipe_stderr: bool) -> Child {
     unsafe {
         // Create pipes as needed before fork.
@@ -266,7 +266,7 @@ pub fn spawn(argv: *const *const u8,
 }
 
 /// Spawns a child with no pipes; the child inherits the parent's stdio fds.
-pub fn spawn_simple(argv: *const *const u8) -> Child {
+pub unsafe fn spawn_simple(argv: *const *const u8) -> Child {
     return spawn(argv, false, false, false);
 }
 

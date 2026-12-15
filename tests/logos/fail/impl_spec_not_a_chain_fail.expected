@@ -1,0 +1,1 @@
+conflicting implementations of trait 'Desc' for type 'T' (E0119): neither impl specializes the other

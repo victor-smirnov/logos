@@ -1,0 +1,7 @@
+// ADR 0061 D1: an item without `default` is final — a more specific impl may not
+// redefine it (rustc E0520). Twin: pass/impl_spec_chain_dispatch.logos.
+package main;
+trait Desc { fn d(&self) -> i64; }
+impl<T> Desc for T { fn d(&self) -> i64 { 1 } }
+impl Desc for u8 { fn d(&self) -> i64 { 2 } }
+fn main() { let b: u8 = 3; let _ = b.d(); }

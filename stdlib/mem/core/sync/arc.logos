@@ -49,14 +49,14 @@ pub struct ArcInner<T: ?Sized> {
 #[non_null]
 #[lang = "arc"]
 pub struct Arc<T: ?Sized> {
-    inner: *mut ArcInner<T>,
+    inner: *const ArcInner<T>,
 }
 
 /// Non-owning, thread-safe handle to an `Arc` allocation; breaks `Arc` cycles.
 /// `upgrade()` yields `Some(Arc)` only while a strong reference survives.
 #[non_null]
 pub struct Weak<T: ?Sized> {
-    inner: *mut ArcInner<T>,
+    inner: *const ArcInner<T>,
 }
 impl<T: ?Sized, U: ?Sized> DispatchFromDyn<Arc<U>> for Arc<T> {}
 impl<T: ?Sized, U: ?Sized> DispatchFromDyn<Weak<U>> for Weak<T> {}
@@ -158,7 +158,7 @@ impl<T: ?Sized> Arc<T> {
     // handle afterward except to drop it.
     pub unsafe fn take_arc(self: *mut Arc<T>) -> Arc<T> {
         let out: Arc<T> = Arc { inner: self.inner };
-        *((&mut self.inner) as *mut *mut ArcInner<T> as *mut *mut u8) = 0 as *mut u8;
+        *((&mut self.inner) as *mut *const ArcInner<T> as *mut *mut u8) = 0 as *mut u8;
         return out;
     }
 
@@ -182,18 +182,18 @@ impl<T: ?Sized> Arc<T> {
     pub fn get_mut(this: &mut Arc<T>) -> Option<&mut T> {
         unsafe {
             if (&this.inner.strong).load() != 1 || (&this.inner.weak).load() != 1 { return Option::None; }
-            return Option::Some(&mut this.inner.val);
+            return Option::Some(&mut (*(this.inner as *mut ArcInner<T>)).val);
         }
     }
 
     /// Returns `true` for a moved-from (null) handle, e.g. after `take_arc`.
-    pub unsafe fn is_null(self: *mut Arc<T>) -> bool {
+    pub unsafe fn inner_is_null(self: *mut Arc<T>) -> bool {
         return (self.inner as *mut u8) == (0 as *mut u8);
     }
 
     /// Atomically increments the strong count and returns a second handle.
     pub unsafe fn clone_arc(self: *mut Arc<T>) -> Arc<T> {
-        (&mut self.inner.strong).fetch_add(1);
+        (&mut (*(self.inner as *mut ArcInner<T>)).strong).fetch_add(1);
         return Arc { inner: self.inner };
     }
 
@@ -218,20 +218,20 @@ impl<T: ?Sized> Arc<T> {
     pub unsafe fn drop_arc(self: *mut Arc<T>) {
         if (self.inner as *mut u8) == (0 as *mut u8) { return; }
         // fetch_sub returns the OLD value; old == 1 means we went 1 → 0.
-        let prev: usize = (&mut self.inner.strong).fetch_sub(1);
+        let prev: usize = (&mut (*(self.inner as *mut ArcInner<T>)).strong).fetch_sub(1);
         if prev == 1 {
-            logos.lang.ptr::drop_in_place((&mut self.inner.val) as *mut T);   // fires T's Drop; T may be unsized (#463)
-            let pw: usize = (&mut self.inner.weak).fetch_sub(1);
+            logos.lang.ptr::drop_in_place((&mut (*(self.inner as *mut ArcInner<T>)).val) as *mut T);   // fires T's Drop; T may be unsized (#463)
+            let pw: usize = (&mut (*(self.inner as *mut ArcInner<T>)).weak).fetch_sub(1);
             if pw == 1 {
                 dealloc(self.inner as *mut u8, Layout::for_value_raw::<ArcInner<T>>(self.inner as *const ArcInner<T>));
             }
         }
-        *((&mut self.inner) as *mut *mut ArcInner<T> as *mut *mut u8) = 0 as *mut u8;
+        *((&mut self.inner) as *mut *const ArcInner<T> as *mut *mut u8) = 0 as *mut u8;
     }
 
     /// Creates a non-owning `Weak` handle, atomically bumping the weak count.
     pub unsafe fn downgrade_arc(self: *mut Arc<T>) -> Weak<T> {
-        (&mut self.inner.weak).fetch_add(1);
+        (&mut (*(self.inner as *mut ArcInner<T>)).weak).fetch_add(1);
         return Weak { inner: self.inner };
     }
 
@@ -255,7 +255,7 @@ impl<T> Arc<T> {
     pub fn try_unwrap(this: Arc<T>) -> Result<T, Arc<T>> {
         unsafe {
             if (&this.inner.strong).load() != 1 { return Result::Err(this); }
-            let p: *mut ArcInner<T> = this.inner;
+            let p: *mut ArcInner<T> = this.inner as *mut ArcInner<T>;
             let v: T = logos.lang.ptr::read(&p.val as *const T);
             (&mut p.strong).fetch_sub(1);
             let pw: usize = (&mut p.weak).fetch_sub(1);
@@ -285,21 +285,21 @@ impl<T: Clone> Arc<T> {
                 let fresh: Arc<T> = arc_new::<T>((&this.inner.val).clone());
                 *this = fresh;
             } else if (&this.inner.weak).load() != 1 {
-                let p: *mut ArcInner<T> = this.inner;
+                let p: *mut ArcInner<T> = this.inner as *mut ArcInner<T>;
                 let v: T = logos.lang.ptr::read(&p.val as *const T);
                 (&mut p.strong).fetch_sub(1);
                 let pw: usize = (&mut p.weak).fetch_sub(1);
                 if pw == 1 { dealloc(p as *mut u8, Layout::new::<ArcInner<T>>()); }
                 logos.lang.ptr::write(this as *mut Arc<T>, arc_new::<T>(v));
             }
-            return &mut this.inner.val;
+            return &mut (*(this.inner as *mut ArcInner<T>)).val;
         }
     }
 }
 
 impl<T> Weak<T> {
     /// A `Weak` pointing at nothing: `upgrade` always returns `None` (Rust's `Weak::new`).
-    pub fn new() -> Weak<T> { return Weak { inner: usize::MAX as *mut ArcInner<T> }; }
+    pub fn new() -> Weak<T> { return Weak { inner: usize::MAX as *const ArcInner<T> }; }
 }
 
 impl<T: ?Sized> Weak<T> {
@@ -319,7 +319,7 @@ impl<T: ?Sized> Weak<T> {
             let p: *mut Weak<T> = self as *const Weak<T> as *mut Weak<T>;
             if (p.inner as *mut u8) as usize == usize::MAX { return Option::<Arc<T>>::None; }
             if (&p.inner.strong).load() == 0 { return Option::<Arc<T>>::None; }
-            (&mut p.inner.strong).fetch_add(1);
+            (&mut (*(p.inner as *mut ArcInner<T>)).strong).fetch_add(1);
             return Option::<Arc<T>>::Some(Arc { inner: p.inner });
         }
     }
@@ -328,11 +328,11 @@ impl<T: ?Sized> Weak<T> {
     /// No-op on a dangling handle; leaves this handle dangling.
     pub unsafe fn drop_weak(self: *mut Weak<T>) {
         if (self.inner as *mut u8) as usize == usize::MAX { return; }
-        let pw: usize = (&mut self.inner.weak).fetch_sub(1);
+        let pw: usize = (&mut (*(self.inner as *mut ArcInner<T>)).weak).fetch_sub(1);
         if pw == 1 {
             dealloc(self.inner as *mut u8, Layout::for_value_raw::<ArcInner<T>>(self.inner as *const ArcInner<T>));
         }
-        *((&mut self.inner) as *mut *mut ArcInner<T> as *mut *mut u8) = usize::MAX as *mut u8;
+        *((&mut self.inner) as *mut *const ArcInner<T> as *mut *mut u8) = usize::MAX as *mut u8;
     }
 }
 
@@ -350,7 +350,7 @@ impl<T: ?Sized> Clone for Weak<T> {
         unsafe {
             let p: *mut Weak<T> = self as *const Weak<T> as *mut Weak<T>;
             if (p.inner as *mut u8) as usize != usize::MAX {
-                (&mut p.inner.weak).fetch_add(1);
+                (&mut (*(p.inner as *mut ArcInner<T>)).weak).fetch_add(1);
             }
             return Weak { inner: p.inner };
         }

@@ -23,7 +23,7 @@ fn main() -> i32 {
     let s1: String = stringify(orig);
     let bytes: Vec<u8> = wbs_write(orig);
     let h2: Writ = writ_new(2048i64);
-    let doc2: WAny = wbs_read(&h2, bytes.as_slice().as_ptr(), bytes.len() as i64).unwrap();
+    let doc2: WAny = unsafe { wbs_read(&h2, bytes.as_slice().as_ptr(), bytes.len() as i64) }.unwrap();
     if !str_eq(s1.as_str(), stringify(doc2).as_str()) { return 1; }
 
     // map doc → round-trip → verify via lookups (order-independent)
@@ -33,7 +33,7 @@ fn main() -> i32 {
     m.set("xs", &*nested);
     let mb: Vec<u8> = wbs_write(WAny::from(&*m));
     let h3: Writ = writ_new(2048i64);
-    let md: WAny = wbs_read(&h3, mb.as_slice().as_ptr(), mb.len() as i64).unwrap();
+    let md: WAny = unsafe { wbs_read(&h3, mb.as_slice().as_ptr(), mb.len() as i64) }.unwrap();
     let m2: &WMap<WString, WAny> = unsafe { &*(md.resolve() as *const WMap<WString, WAny>) };
     if m2.len() != 4 { return 2; }
     if m2.get("n").as_i56() != 42i64 { return 3; }

@@ -30,8 +30,8 @@ fn check(t: TypeDoc, code: i32) -> i32 {
 
 fn main() -> i32 {
     let d: WritStatic = @{ "a": <type:u64>, "s": <type:str>, "t": <type:(u64, i32)>, "r": <type:[u8; 4]>, "f": <type:&P>, "rs": <type:&str> };
-    let v: WView2 = wview2_from_ptr(d.ptr);
-    let c: WView2 = wview2_from_ptr(C.ptr);
+    let v: WView2 = unsafe { wview2_from_ptr(d.as_ptr()) };
+    let c: WView2 = unsafe { wview2_from_ptr(C.as_ptr()) };
     let docs: [TypeDoc; 8] = [
         TypeDoc::of(v.map_get(v.root(), "a")), TypeDoc::of(v.map_get(v.root(), "s")),
         TypeDoc::of(c.map_get(c.root(), "p")), TypeDoc::of(v.map_get(v.root(), "t")),

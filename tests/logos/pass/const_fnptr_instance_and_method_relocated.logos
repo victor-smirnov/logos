@@ -1,0 +1,35 @@
+// A const whose initializer runs code (A2: evaluated at compile time, frozen as its bytes) holds fn
+// pointers to a generic fn's instances (`idt::<i64>`, `idt::<W>`, `pick::<i64>`, inside a tuple and a
+// `&[fn]`) and to methods (inherent `P::get`, `P::mk`; a trait impl's `<i64 as Show>::s`): each is
+// named by its symbol, an instance by its template and type arguments, and the read rebuilds it.
+// rustc 1.98.1 --edition 2021 (`const fn`): prints `13 25`, exit 38.
+package const_fnptr_instance_and_method_relocated;
+use logos.std.fmt;
+pub trait Show { fn s(&self) -> i64; }
+impl Show for i64 { fn s(&self) -> i64 { return *self; } }
+pub struct W { v: i64 }
+pub struct P { v: i64 }
+impl P { fn get(&self) -> i64 { return self.v; } fn mk(v: i64) -> P { return P { v: v }; } }
+fn idt<T>(x: T) -> T { return x; }
+fn pick<T: Show>(x: &T) -> i64 { return x.s() * 2; }
+fn g1() -> fn(i64) -> i64 { return idt::<i64>; }
+fn g2() -> (fn(i64) -> i64, fn(W) -> W) { return (idt::<i64>, idt::<W>); }
+fn g3() -> &'static [fn(u8) -> u8] { return &[idt::<u8>, idt::<u8>]; }
+fn h1() -> fn(&P) -> i64 { return P::get; }
+fn h2() -> fn(i64) -> P { return P::mk; }
+fn h3() -> fn(&i64) -> i64 { return <i64 as Show>::s; }
+fn h6() -> fn(&i64) -> i64 { return pick::<i64>; }
+const G1: fn(i64) -> i64 = g1();
+const G2: (fn(i64) -> i64, fn(W) -> W) = g2();
+const G3: &[fn(u8) -> u8] = g3();
+const H1: fn(&P) -> i64 = h1();
+const H2: fn(i64) -> P = h2();
+const H3: fn(&i64) -> i64 = h3();
+const H6: fn(&i64) -> i64 = h6();
+fn main() -> i32 {
+    let p = P { v: 2 };
+    let a = G1(5) + G2.0(1) + G2.1(W { v: 3 }).v + (G3[1](4) as i64);
+    let b = H1(&p) + H2(4).v + H3(&5) + H6(&7);
+    println!("{} {}", a, b);
+    return (a + b) as i32;
+}

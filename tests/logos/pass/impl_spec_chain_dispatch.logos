@@ -1,0 +1,64 @@
+// ADR 0061 R1 + R3: overlapping impls of one trait that form a chain (D2) are
+// accepted, and the most specific applicable impl answers everywhere (D5): a
+// direct call, a call in generic code (picked at the instance), a `dyn` call,
+// and a `default fn` calling a sibling the more specific impl overrides. An
+// item a more specific impl omits is inherited from the next impl up the chain
+// that writes it — before the trait's own default body, and whichever impl the
+// source writes first.
+package main;
+
+use logos.std.fmt;
+
+trait Desc {
+    fn d(&self) -> i64;
+    fn twice(&self) -> i64;
+}
+impl<T> Desc for T {
+    default fn d(&self) -> i64 { 1 }
+    default fn twice(&self) -> i64 { self.d() * 2 }
+}
+impl Desc for u8 { fn d(&self) -> i64 { 2 } }                  // inherits T's twice
+impl<T> Desc for Vec<T> {
+    default fn d(&self) -> i64 { 10 }
+    default fn twice(&self) -> i64 { self.d() * 3 }
+}
+impl Desc for Vec<u8> { fn d(&self) -> i64 { 100 } }           // inherits Vec<T>'s twice
+
+fn gen<T: Desc>(x: &T) -> i64 { x.d() + x.twice() * 1000 }
+
+// A bound distinguishes the impls: Copy implies Clone.
+trait Cp { fn c(&self) -> i64; }
+impl<T: Clone> Cp for T { default fn c(&self) -> i64 { 7 } }
+impl<T: Copy> Cp for T { fn c(&self) -> i64 { 8 } }
+struct Nc { s: String }
+impl Clone for Nc { fn clone(&self) -> Nc { Nc { s: self.s.clone() } } }
+fn genc<T: Clone>(x: &T) -> i64 { x.c() }
+
+// The trait has a default body; the less specific impl overrides it, and the more
+// specific one (written first) omits it: it takes the less specific impl's.
+trait Lab {
+    fn l(&self) -> i64;
+    fn m(&self) -> i64 { 5 }
+}
+impl Lab for Option<u8> { fn l(&self) -> i64 { 1 } }
+impl<T> Lab for Option<T> {
+    default fn l(&self) -> i64 { 2 }
+    default fn m(&self) -> i64 { self.l() * 10 }
+}
+
+fn main() {
+    let a: i64 = 5;
+    let b: u8 = 3;
+    let v: Vec<i64> = Vec::new();
+    let w: Vec<u8> = Vec::new();
+    println!("{} {} {} {}", gen(&a), gen(&b), gen(&v), gen(&w));
+    println!("{} {} {}", a.twice(), b.twice(), w.twice());
+    let dw: &dyn Desc = &w;
+    let db: &dyn Desc = &b;
+    println!("{} {} {}", dw.d(), dw.twice(), db.twice());
+    let n = Nc { s: String::new() };
+    println!("{} {} {} {}", a.c(), n.c(), genc(&a), genc(&n));
+    let x: Option<u8> = None;
+    let y: Option<i64> = None;
+    println!("{} {} {}", x.m(), y.m(), x.l());
+}

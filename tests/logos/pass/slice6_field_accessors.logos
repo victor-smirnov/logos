@@ -14,7 +14,7 @@ use logos.lang.writ.wstatic;
 #[metaprog_handler("slice6_smoke")]
 fn slice6_smoke_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
 
     let item: Item = Item { raw: view.node_at(target_offset) };
     if item.field_count(&view) == (0 as u64) { return; }

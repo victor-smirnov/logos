@@ -1,0 +1,6 @@
+// ADR 0061 D4: a `default fn` of the same impl may not rely on its `default type` either —
+// a more specific impl may redefine the type and inherit the fn.
+package impl_spec_default_type_own_body_fail;
+trait Tr { type Out; fn get(&self) -> Self::Out; }
+impl<T> Tr for T { default type Out = i32; default fn get(&self) -> Self::Out { 1 } }
+fn main() -> i32 { return 0; }

@@ -1,0 +1,47 @@
+// Debug of str's iterators in Rust's format, one probe per shape: every searcher (CharSearcher, StrSearcher's Two-Way and
+// EmptyNeedle, the MultiCharEq searchers over `[char; N]`, `&[char; N]`, `&[char]`, a char predicate), the split family,
+// SplitN / RSplitN, Matches / MatchIndices and their r-twins, Lines / LinesAny / SplitWhitespace / SplitAsciiWhitespace /
+// EncodeUtf16, and char's and str's escape iterators (consumed part-way: the state Rust prints). With the
+// grapheme-extend / printable rules of `escape_debug` (`\u{301}` escaped only first).
+// rustc 1.98.1 --edition 2021: the lines below, exit 0.
+package str_searcher_and_escape_debug;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+use logos.mem.string;
+fn main() -> i32 {
+    println!("{:?} {:?} {:?}", '\n'.escape_debug(), 'a'.escape_debug(), '\u{301}'.escape_debug());
+    println!("{:?} {:?} {:?}", 'a'.escape_default(), 'é'.escape_unicode(), '\x01'.escape_default());
+    let mut e = 'é'.escape_unicode(); e.next(); e.next();
+    println!("{:?} {} {}", e, e, e.len());
+    let mut d = '\n'.escape_debug(); d.next();
+    println!("{:?} {}", d, d.len());
+    println!("{:?}", "a\u{301}\u{301}\x01'\"".escape_debug().to_string());
+    println!("{:?}", "\u{301}x".escape_debug().to_string());
+    println!("{:?} {:?}", "a\u{301}\x01'\u{200b}", '\u{301}');
+    println!("{:?}", "ab".escape_default());
+    println!("{:?}", "ab".escape_unicode());
+    let mut ed = "ab".escape_debug(); ed.next();
+    println!("{:?}", ed);
+    println!("{:?}", "".escape_debug());
+    println!("{:?}", "ab".encode_utf16());
+    println!("{:?}", "a b".split_ascii_whitespace());
+    println!("{:?}", "a b".matches("b"));
+    println!("{:?}", "a b".match_indices(char::is_whitespace));
+    println!("{:?}", "a b".split(['a', 'b']));
+    println!("{:?}", "a b".split(&['a', 'b'][..]));
+    println!("{:?}", "a b".split(&['a', 'b']));
+    println!("{:?}", "a b".split(""));
+    println!("{:?}", "a b".rsplitn(2, ' '));
+    println!("{:?}", "a b".split_terminator(' '));
+    println!("{:?}", "a b".rsplit_terminator(' '));
+    println!("{:?}", "a b".rmatches(' '));
+    println!("{:?}", "a b".rmatch_indices(' '));
+    println!("{:?}", "a b".char_indices().rev().collect::<Vec<_>>());
+
+    { println!("{:?}", "a\nb".lines_any()); }
+    let mut sp = "a,b,c".split(','); sp.next();
+    println!("{:?}", sp);
+    let mut ws = " a  b ".split_whitespace(); ws.next();
+    println!("{:?} {:?}", ws, ws.clone().collect::<Vec<_>>());
+    return 0;
+}

@@ -113,6 +113,8 @@ add_executable(logosc
     sema_stmt.cpp
     sema_decl.cpp
     sema_persist.cpp
+    idl_describe.cpp
+    idl_cxx.cpp
     ctfe.cpp
     rule_ir.cpp
     ${LOGOS_PARSER_CPP}
@@ -120,6 +122,12 @@ add_executable(logosc
     ${EL_PARSER_CPP}
 )
 
+
+# ADR 0064 D1: `logos-idl` is logosc under another name (it emits the
+# description document of the program's interface exports).
+add_custom_command(TARGET logosc POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E create_symlink logosc $<TARGET_FILE_DIR:logosc>/logos-idl
+    VERBATIM)
 
 # ---------------------------------------------------------------------------
 # logos_dl — the Datalog engine of ADR 0028 (#419). No dependency on the rest

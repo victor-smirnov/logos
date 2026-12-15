@@ -14,6 +14,7 @@
 #include <logos/writ/map.hpp>
 #include <logos/writ/object_array.hpp>
 #include <logos/writ/object_map.hpp>
+#include <logos/writ/ordered_map.hpp>
 #include <logos/writ/tiny_object_map.hpp>
 #include <logos/writ/type_codes.hpp>
 #include <logos/writ/type_tag.hpp>
@@ -45,6 +46,7 @@ bool is_string(AnyVal v) noexcept { return ref_tag(v) == tc::STRING; }
 bool is_array(AnyVal v) noexcept { return ref_tag(v) == tc::ARRAY; }
 bool is_map(AnyVal v) noexcept { return ref_tag(v) == tc::MAP; }
 bool is_tinymap(AnyVal v) noexcept { return ref_tag(v) == tc::TINYMAP; }
+bool is_ordmap(AnyVal v) noexcept { return ref_tag(v) == tc::ORDMAP; }
 
 int64_t as_i64(AnyVal v) noexcept {
     if (v.is_pod()) return v.as_i56();
@@ -190,7 +192,14 @@ int num_cmp(const Num& a, const Num& b) {
 enum { CL_NULL, CL_BOOL, CL_NUM, CL_STR, CL_ARR, CL_USER, CL_OTHER };
 const UserDatatype* user_of(AnyVal v) noexcept { return v.is_ref() ? find_user_datatype(ref_tag(v)) : nullptr; }
 int user_cmp(const UserDatatype* dt, const uint8_t* a, const uint8_t* b) noexcept {
-    const int r = dt->compare ? dt->compare(a, b) : std::memcmp(a, b, dt->size);
+    const UserValue x = user_value_of(*dt, a), y = user_value_of(*dt, b);
+    int r;
+    if (dt->compare) r = dt->compare(x.data, x.len, y.data, y.len);
+    else {   // bytes, then the shorter first
+        const uint32_t n = x.len < y.len ? x.len : y.len;
+        r = n ? std::memcmp(x.data, y.data, n) : 0;
+        if (r == 0 && x.len != y.len) r = x.len < y.len ? -1 : 1;
+    }
     return r < 0 ? -1 : (r > 0 ? 1 : 0);
 }
 int class_of(AnyVal e) noexcept {
@@ -283,6 +292,16 @@ bool equal_v(AnyVal a, AnyVal b, int depth, const EqPath* path) noexcept {
         }
         return true;
     }
+    // Entrywise in stored order (a SORTED_PG map's order is its keys', so set equality).
+    if (is_ordmap(a) || is_ordmap(b)) {
+        if (!(is_ordmap(a) && is_ordmap(b))) return false;
+        const auto* oa = reinterpret_cast<const OrderedMap*>(a.resolve());
+        const auto* ob = reinterpret_cast<const OrderedMap*>(b.resolve());
+        if (oa->size() != ob->size()) return false;
+        for (uint64_t i = 0; i < oa->size(); ++i)
+            if (oa->key_at(i) != ob->key_at(i) || !equal_d(oa->val_at(i), ob->val_at(i), depth + 1, path)) return false;
+        return true;
+    }
     if (is_map(a) || is_map(b)) {
         if (!(is_map(a) && is_map(b))) return false;
         const auto* ma = reinterpret_cast<const ObjectMap*>(a.resolve());
@@ -336,8 +355,13 @@ bool equal_v(AnyVal a, AnyVal b, int depth, const EqPath* path) noexcept {
         }
         return true;
     }
-    // A registered user datatype: its bytes (ADR 0062 R11g).
-    if (const UserDatatype* dt = find_user_datatype(ta)) return std::memcmp(pa, pb, dt->size) == 0;
+    // A registered user datatype: compare == 0 when it has one (a value equality), else
+    // its bytes (ADR 0062 R11g).
+    if (const UserDatatype* dt = find_user_datatype(ta)) {
+        if (dt->compare) return user_cmp(dt, pa, pb) == 0;
+        const UserValue x = user_value_of(*dt, pa), y = user_value_of(*dt, pb);
+        return x.len == y.len && (x.len == 0 || std::memcmp(x.data, y.data, x.len) == 0);
+    }
     // An unknown tagged object: identity.
     return pa == pb;
 }
@@ -372,6 +396,12 @@ uint64_t hash_v(AnyVal v, int depth = 0) noexcept {
         const auto* a = reinterpret_cast<const ObjectArray*>(v.resolve());
         uint64_t h = mix(mix(kFnvInit, 6), a->size());
         for (uint64_t i = 0; i < a->size(); ++i) h = mix(h, hash_v(a->get(i), depth + 1));
+        return h;
+    }
+    if (is_ordmap(v)) {   // order-sensitive, as its equality
+        const auto* m = reinterpret_cast<const OrderedMap*>(v.resolve());
+        uint64_t h = mix(mix(kFnvInit, 8), m->size());
+        m->for_each([&](std::string_view k, AnyVal x) { h = mix(mix(h, hash_str(k)), hash_v(x, depth + 1)); });
         return h;
     }
     if (is_map(v)) {
@@ -425,9 +455,12 @@ uint64_t hash_v(AnyVal v, int depth = 0) noexcept {
             if (rw->contains(c)) h = mix(mix(h, static_cast<uint64_t>(c)), hash_v(rw->get(c), depth + 1));
         return h;
     }
-    if (const UserDatatype* dt = find_user_datatype(t)) {   // its bytes (ADR 0062 R11g)
+    if (const UserDatatype* dt = find_user_datatype(t)) {   // its hash, or its bytes (ADR 0062 R11g)
+        const UserValue uv = user_value_of(*dt, p);
+        if (dt->hash) return mix(mix(kFnvInit, t), dt->hash(uv.data, uv.len));
         uint64_t h = mix(kFnvInit, t);
-        for (uint32_t i = 0; i < dt->size; ++i) h = mix_byte(h, p[i]);
+        if (dt->size == 0) h = mix(h, uv.len);
+        for (uint32_t i = 0; i < uv.len; ++i) h = mix_byte(h, uv.data[i]);
         return h;
     }
     return mix(kFnvInit, t);
@@ -453,6 +486,15 @@ bool check_v(AnyVal v, std::unordered_set<const uint8_t*>& seen, int depth) noex
     if (t == tc::ARRAY) {
         const auto* a = reinterpret_cast<const ObjectArray*>(p);
         for (uint64_t i = 0; i < a->size(); ++i) if (!check_v(a->get(i), seen, depth + 1)) return false;
+        return true;
+    }
+    if (t == tc::ORDMAP) {
+        const auto* m = reinterpret_cast<const OrderedMap*>(p);
+        if (m->size() > m->capacity() || (m->flags() & ~OrderedMap::SORTED_PG)) return false;
+        for (uint64_t i = 0; i < m->size(); ++i) {
+            if (m->sorted_pg() && i && !OrderedMap::pg_less(m->key_at(i - 1), m->key_at(i))) return false;
+            if (!check_v(m->val_at(i), seen, depth + 1)) return false;
+        }
         return true;
     }
     if (t == tc::MAP) {
@@ -495,7 +537,10 @@ bool check_v(AnyVal v, std::unordered_set<const uint8_t*>& seen, int depth) noex
     }
     // A registered user datatype: its check (ADR 0062 R11g); other user datatype
     // tags (>= 129) are opaque but legal.
-    if (const UserDatatype* dt = find_user_datatype(t)) return !dt->check || !dt->check(p);
+    if (const UserDatatype* dt = find_user_datatype(t)) {
+        const UserValue uv = user_value_of(*dt, p);
+        return (dt->size || uv.len <= USER_VALUE_MAX) && (!dt->check || !dt->check(uv.data, uv.len));
+    }
     return t >= 129;
 }
 

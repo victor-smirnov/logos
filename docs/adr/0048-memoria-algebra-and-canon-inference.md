@@ -1,6 +1,6 @@
 # ADR 0048: Memoria as data-structure algebra, Canon as inference over it
 
-Status: DRAFT. User confirmed the basis the same day («да, верна в этом приближении») and chose the first acceptance structures (OQ6). R1, R2, R3 and R4 landed; R5 onward is not implemented. First committed as ADR 0047 (deem 39391d3e3, 205e23d7b); renumbered 0048 because main's 0047 is trait objects. It extends ADR 0020 §C (measures are monoids; find, rank, select, range and seek are one predicate descent) and does not restate it.
+Status: DRAFT. User confirmed the basis the same day («да, верна в этом приближении») and chose the first acceptance structures (OQ6). IMPLEMENTED through R25 (checked): every row R1–R25 is accepted and landed (R1–R4 … R25, each with an "as landed" section below). Open, each waiting for a use or recorded not to do: OQ42, OQ47 (DView half), OQ52, OQ55, OQ60 (`between` on the other ordered families); OQ48 falls under the float rule; `EQ_NLT` waits for a container that calls it. First committed as ADR 0047 (deem 39391d3e3, 205e23d7b); renumbered 0048 because main's 0047 is trait objects. It extends ADR 0020 §C (measures are monoids; find, rank, select, range and seek are one predicate descent) and does not restate it.
 
 ## Problem
 

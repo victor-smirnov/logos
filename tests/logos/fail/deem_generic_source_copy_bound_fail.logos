@@ -1,4 +1,6 @@
-// The bounded twin: `impl<'a, M: Copy> Copy for Row<'a, M>` does not cover `Row<'a, Fake>`.
+// A generic source's row type that is not Copy: `Row<'a, M>` has a `Drop` impl. (A bounded
+// `impl<'a, M: Copy> Copy for Row<'a, M>` no longer makes the twin: the fields `&'a M` and `u64` are
+// Copy, so `Row<'a, Fake>` is structurally Copy (DIVERGENCES A16) in sema and mono alike.)
 package test;
 use logos.std.wql.wql;
 use logos.std.wql.source;
@@ -16,21 +18,21 @@ pub trait Keyed<K> {
     fn val(self: &Self, k: K) -> i64;
 }
 
-pub struct FakeKeys { xs: Vec<u64>, i: i64 }
+pub struct FakeKeys { xs: Vec<u64>, i: usize }
 impl Iterator for FakeKeys {
     type Item = u64;
     fn next(self: &mut FakeKeys) -> Option<u64> {
         if self.i >= self.xs.len() { return Option::None; }
-        let k: u64 = self.xs.get(self.i); self.i = self.i + 1i64; return Option::Some(k);
+        let k: u64 = self.xs.get(self.i); self.i = self.i + 1usize; return Option::Some(k);
     }
 }
 pub struct Fake { xs: Vec<u64> }
 impl Keyed<u64> for Fake {
     type Keys = FakeKeys;
     fn keys_ge(self: &Fake, lo: u64) -> FakeKeys {
-        let mut v: Vec<u64> = Vec::new(); let mut i: i64 = 0i64;
-        while i < self.xs.len() { if self.xs.get(i) >= lo { v.push(self.xs.get(i)); } i = i + 1i64; }
-        return FakeKeys { xs: v, i: 0i64 };
+        let mut v: Vec<u64> = Vec::new(); let mut i: usize = 0usize;
+        while i < self.xs.len() { if self.xs.get(i) >= lo { v.push(self.xs.get(i)); } i = i + 1usize; }
+        return FakeKeys { xs: v, i: 0usize };
     }
     fn keys_all(self: &Fake) -> FakeKeys { return self.keys_ge(0u64); }
     fn val(self: &Fake, k: u64) -> i64 { return (k as i64) * 10i64; }
@@ -39,7 +41,7 @@ impl Keyed<u64> for Fake {
 pub struct Tbl<M> { m: M }
 pub struct Row<'a, M> { m: &'a M, k: u64 }
 impl<'a, M> Clone for Row<'a, M> { fn clone(self: &Row<'a, M>) -> Row<'a, M> { return Row { m: self.m, k: self.k }; } }
-impl<'a, M: Copy> Copy for Row<'a, M> { }
+impl<'a, M> Drop for Row<'a, M> { fn drop(&mut self) {} }
 impl<'a, M: Keyed<u64>> Row<'a, M> {
     pub fn v(self: &Row<'a, M>) -> i64 { return self.m.val(self.k); }
 }
@@ -69,7 +71,7 @@ fn main() -> i32 {
     while i <= 5u64 { xs.push(i); i = i + 1u64; }
     let t: Tbl<Fake> = Tbl { m: Fake { xs: xs } };
     let r = q(&t).unwrap();
-    let mut j: i64 = 0i64;
-    while j < r.len() { println!("{} {}", r.get(j).0, r.get(j).1.v()); j = j + 1i64; }
+    let mut j: usize = 0usize;
+    while j < r.len() { println!("{} {}", r.get(j).0, r.get(j).1.v()); j = j + 1usize; }
     return 0i32;
 }

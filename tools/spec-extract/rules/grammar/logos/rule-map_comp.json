@@ -209,13 +209,12 @@
     {
       "id": "trait.bound.hrtb-erased",
       "domain": "trait",
-      "title": "HRTB binder is parsed and semantically discarded",
-      "statement": "`for<'a, 'b, ...> Trait<...>` (HRTB) is accepted as a bound prefix on every trait_bound alternative, but Logos does not track lifetimes structurally: the binder is parsed into a disposable head and dropped, so `for<'a> Fn(&'a T)` is semantically identical to `Fn(&T)`.",
+      "title": "HRTB binders: instantiated per call; impls must be general",
+      "statement": "`for<'a, 'b, ...> Trait<...>` (HRTB) is accepted as a bound prefix on every trait_bound alternative, and its binders are kept (HRTB_BINDERS). An Fn-family bound's binders are instantiated at each call of the bounded value from its arguments, as rustc's: under `F: for<'b> Fn(&'b i64) -> &'b i64`, `f(a)` has `a`'s region. The borrow checker relates a call of a value bounded `Fn*(A, B) -> R` to the arguments whose regions R names (`for<'b, 'c> Fn(&'b i64, &'c i64) -> &'b i64` takes the first), in the generic body and in each instance. A higher-ranked bound or object holds only by an impl general in its binders, as rustc's: `T: for<'a> Tr<'a>` met by `impl Tr<'static> for i64`, and `S` unsized to `&dyn for<'a> Keep<'a>` / `Box<..>` / `*const dyn ..` (or `dyn for<'a> Tr<&'a i64>`) by `impl Keep<'static> for S`, are refused (\"implementation of `Keep` is not general enough\"). A trait object's binders are its own regions, instantiated at each method call from its arguments; a named `dyn Keep<'x>` call takes the trait's `'a` as 'x.",
       "evidence": [
         "tools/peg_gen_cpp/grammars/logos.peg#L3137-L3150",
         "tools/peg_gen_cpp/grammars/logos.peg#L3157-L3168"
-      ],
-      "divergence": "Rust's HRTB binder affects variance/soundness checking; Logos parses the syntax for source compatibility but erases it semantically (no lifetime-parametric trait-bound checking) — no existing DIVERGENCES.md tag covers this; noted here as a one-line divergence."
+      ]
     },
     {
       "id": "trait.bound.relaxed-sized",

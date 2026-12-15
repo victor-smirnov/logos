@@ -1,0 +1,13 @@
+package r5a_arc_covariant;
+use logos.std.fmt; use logos.mem.sync;
+// `Arc<T>` and its `Weak<T>` are covariant in `T` (rustc: `NonNull<ArcInner<T>>`).
+fn arc<'a>(r: Arc<&'static i64>, _x: &'a i64) -> Arc<&'a i64> { return r; }
+fn arcw<'a>(w: Weak<&'static i64>, _x: &'a i64) -> Weak<&'a i64> { return w; }
+static K: i64 = 5;
+fn main() {
+    let z = 1i64;
+    let b = arc(Arc::new(&K), &z);
+    let s0 = Arc::new(&K);
+    let w = arcw(Arc::downgrade(&s0), &z);
+    println!("{} {}", **b, w.upgrade().is_some());
+}

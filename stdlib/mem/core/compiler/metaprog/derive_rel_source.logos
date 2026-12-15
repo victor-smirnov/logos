@@ -1,0 +1,208 @@
+// logos.std.compiler.metaprog — #[derive_rel_source]: a native object's
+// collections as deem! relations (ADR 0020 §6, a MAPPED EXTERNAL: its shape is
+// owned by its own declaration, and the projection is generated from it).
+//
+//   #[derive_rel_source]
+//   pub struct Shop { pub orders: Vec<Order>, pub tags: Vec<str>, pub n: i64 }
+//
+// emits, per `Vec<E>` field `f` of `S`:
+//   pub trait __Rs_S_f { rel f(<E's fields, each typed as declared>); }   E a struct
+//   pub trait __Rs_S_f { rel f(value: E); }                               otherwise
+//   pub fn __rs_S_f(v: &S) -> Vec<row>      // the materializer: a clone per column, a String borrowed as &str
+//   pub fn __rs_S_f_n(v: &S) -> usize       // `size`: Vec::len, O(1)
+//   impl __Rs_S_f for S { rel f = __rs_S_f; size f = __rs_S_f_n; unique f = c; }
+//
+// `#[rel(unique(c))]` on the field declares column `c` unique (one `unique`
+// per call); the derive's helper attribute, as a Rust derive's `attributes(..)`.
+//
+// A generic S carries its type params into all four (`__Rs_S_f<T>`, `impl<T:
+// Clone> __Rs_S_f<T> for S<T>`); a lifetime or const param is refused.
+//
+// One trait per relation: a deem! param `s: &S` carries the union, so two or
+// more relations are param-prefixed (`from s_orders o …`) and a single one is
+// the param itself (`from s o …`) — the source-trait rule (docs/spec/deem.md
+// `deem.source.trait`). Fields that are not a Vec are not relations and are
+// passed over. A column type the relation cannot carry (not `Hash`) is refused
+// by sema's rel-column check, naming the trait and the column.
+
+package logos.std.compiler.metaprog;
+
+use logos.mem.collections.vec;
+use logos.lang.writ.anyval;
+use logos.mem.string;
+use logos.lang.str;
+
+fn rs_sv<'a>(s: SView) -> &'a str {
+    return unsafe { str_from_raw(s.ptr, s.len as usize) };
+}
+
+#[metaprog_handler("derive_rel_source", attributes(rel))]
+fn derive_rel_source_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let item: WAny = view.node_at(target_offset);
+    let nm_sv: SView = view.ast_node_name(item);
+    if nm_sv.len == (0 as u64) { return; }
+    let nm: &str = rs_sv(nm_sv);
+    let tnm: Ident = Ident::from_view(nm_sv);
+    let tt: TypeH = target_type();
+    // A generic S: each trait, materializer and impl takes S's type params
+    // (`impl<T: Clone> __Rs_S_f<T> for S<T>`), so a deem site over `&S<i64>`
+    // reads `T = i64` off the param. A lifetime or const param is not taken.
+    let sh: DeriveShape = derive_shape_of(&view, item);
+    let tps: Vec<Ident> = sh.tparams;
+    let gas: Vec<Ident> = sh.gargs;
+    if sh.lparams.len() > 0 || sh.cparams.len() > 0 {
+        error_at(target_offset, "#[derive_rel_source] on a struct with a lifetime or const parameter: not taken (only type parameters are carried)");
+        return;
+    }
+    let h_vec: TypeH = type_named("logos.mem.collections.vec.Vec", target_offset);
+    let h_string: TypeH = type_named("logos.mem.string.String", target_offset);
+    // A `String` column is BORROWED: declared `&str`, read `.as_str()` (the
+    // materializer's rows borrow `v`, lifetimes elided); any other is cloned.
+    let h_str: TypeH = type_named("&str", target_offset);
+    let m_clone: Ident = Ident::new("clone");
+    let m_str: Ident = Ident::new("as_str");
+    // The fields from the TYPE: the AST's FIELDS array also holds a field's doc
+    // comments and attributes, so its index is not the field's.
+    let nf: u64 = tt.field_count();
+    let mut rels: u64 = 0 as u64;
+    let mut i: u64 = 0 as u64;
+    while i < nf {
+        let ft: TypeH = tt.field_type(i);
+        let fk: u32 = ft.kind();
+        if (fk == TYPE_KIND_STRUCT || fk == TYPE_KIND_ENUM) && ft.arg_count() > (0 as u64)
+                && ft.generic_head().ix == h_vec.ix {
+            let fname: &str = tt.field_name(i);
+            let f: Ident = Ident::new(fname);
+            // The generated names. `Ident::new` BORROWS: the Strings live in
+            // this frame, which builds and emits the quote.
+            let mut tr_s: String = String::new();
+            tr_s.push_str("__Rs_"); tr_s.push_str(nm); tr_s.push_str("_"); tr_s.push_str(fname);
+            let mut mf_s: String = String::new();
+            mf_s.push_str("__rs_"); mf_s.push_str(nm); mf_s.push_str("_"); mf_s.push_str(fname);
+            let mut nf_s: String = String::new();
+            nf_s.push_str(mf_s.as_str()); nf_s.push_str("_n");
+            // `#[rel(unique(col), ..)]` on the field: `unique f = col;` per call
+            // (one column each), a declaration the source makes about its rows.
+            let mut uf: Vec<Ident> = Vec::<Ident>::new();
+            let mut uq: Vec<Ident> = Vec::<Ident>::new();
+            let ra: WAny = view.ast_field_attr(item, fname, "rel");
+            if !ra.is_null() {
+                let na: u64 = view.ast_attr_arg_count(ra);
+                if na == (0 as u64) { error_at(target_offset, "#[rel] takes `unique(<column>)`"); return; }
+                let mut k: u64 = 0 as u64;
+                while k < na {
+                    let a: WAny = view.ast_attr_arg(ra, k);
+                    let call: bool = (view.ast_node_code(a) & (0xFFFF as u64)) == (248 as u64);
+                    if !call || rs_sv(view.ast_node_name(a)) != "unique" || view.ast_attr_arg_count(a) != (1 as u64)
+                            || view.ast_node_name(view.ast_attr_arg(a, 0 as u64)).len == (0 as u64)
+                            || view.ast_attr_arg_count(view.ast_attr_arg(a, 0 as u64)) != (0 as u64) {
+                        error_at(target_offset, "#[rel(..)]: each argument is `unique(<column>)`, one column each");
+                        return;
+                    }
+                    let c: SView = view.ast_node_name(view.ast_attr_arg(a, 0 as u64));
+                    uf.push(f); uq.push(Ident::from_view(c));
+                    k = k + (1 as u64);
+                }
+            }
+            let tr: Ident = Ident::new(tr_s.as_str());
+            let mf: Ident = Ident::new(mf_s.as_str());
+            let nfn: Ident = Ident::new(nf_s.as_str());
+
+            // The columns: a non-generic struct element's fields in declaration
+            // order; any other element (a scalar, `String`, a generic) is one
+            // column, `value`.
+            let e0: TypeH = ft.arg(0 as u64);
+            let mut cn: Vec<Ident> = Vec::<Ident>::new();
+            let mut ct: Vec<TypeH> = Vec::<TypeH>::new();
+            let mut cm: Vec<Ident> = Vec::<Ident>::new();
+            let row_struct: bool = e0.kind() == TYPE_KIND_STRUCT && e0.arg_count() == (0 as u64)
+                && e0.ix != h_string.ix && e0.field_count() > (0 as u64);
+            if row_struct {
+                let mut j: u64 = 0 as u64;
+                while j < e0.field_count() {
+                    let jt: TypeH = e0.field_type(j);
+                    cn.push(Ident::new(e0.field_name(j)));
+                    if jt.ix == h_string.ix { ct.push(h_str); cm.push(m_str); } else { ct.push(jt); cm.push(m_clone); }
+                    j = j + (1 as u64);
+                }
+            }
+            // A `#[rel(unique(c))]` column the relation lacks: refused at the field.
+            let v_id: Ident = Ident::new("value");
+            let mut u: usize = 0;
+            while u < uq.len() {
+                let want: Ident = uq.get(u);
+                let mut ok: bool = !row_struct && want.eq(&v_id);
+                let mut j: usize = 0;
+                while row_struct && j < cn.len() { if cn.get(j).eq(&want) { ok = true; } j = j + 1; }
+                if !ok {
+                    let mut m: String = String::new();
+                    m.push_str("#[rel(unique(");
+                    m.push_str(unsafe { str_from_raw(want.ptr, want.len as usize) });
+                    m.push_str("))]: the relation `"); m.push_str(fname); m.push_str("` has no such column");
+                    error_at(target_offset, m.as_str());
+                    return;
+                }
+                u = u + 1;
+            }
+            let et: TypeH = if e0.ix == h_string.ix { h_str } else { e0 };
+            let em: Ident = if e0.ix == h_string.ix { m_str } else { m_clone };
+            if !row_struct {
+                let q: QuoteItemBlob = quote_item! {
+                    use logos.mem.collections.vec;
+                    pub trait #tr<#( #tps ),*> { rel #f(value: #et); }
+                    pub fn #mf<#( #tps: Clone ),*>(v: &#tnm<#( #gas ),*>) -> Vec<#et> {
+                        let mut out: Vec<#et> = Vec::<#et>::new();
+                        let s = v.#f.as_slice();
+                        let mut k: usize = 0;
+                        while k < s.len() { out.push(s[k].#em()); k = k + 1; }
+                        return out;
+                    }
+                    pub fn #nfn<#( #tps ),*>(v: &#tnm<#( #gas ),*>) -> usize { return v.#f.len(); }
+                    impl<#( #tps: Clone ),*> #tr<#( #tps ),*> for #tnm<#( #gas ),*> { rel #f = #mf; size #f = #nfn; #( unique #uf = #uq; )* }
+                };
+                unsafe { logos_emit_item_blob_subst(&q); }
+            } else if cn.len() == 1 {
+                let c0: Ident = cn.get(0);
+                let t0: TypeH = ct.get(0);
+                let m0: Ident = cm.get(0);
+                let q: QuoteItemBlob = quote_item! {
+                    use logos.mem.collections.vec;
+                    pub trait #tr<#( #tps ),*> { rel #f(#c0: #t0); }
+                    pub fn #mf<#( #tps: Clone ),*>(v: &#tnm<#( #gas ),*>) -> Vec<#t0> {
+                        let mut out: Vec<#t0> = Vec::<#t0>::new();
+                        let s = v.#f.as_slice();
+                        let mut k: usize = 0;
+                        while k < s.len() { out.push(s[k].#c0.#m0()); k = k + 1; }
+                        return out;
+                    }
+                    pub fn #nfn<#( #tps ),*>(v: &#tnm<#( #gas ),*>) -> usize { return v.#f.len(); }
+                    impl<#( #tps: Clone ),*> #tr<#( #tps ),*> for #tnm<#( #gas ),*> { rel #f = #mf; size #f = #nfn; #( unique #uf = #uq; )* }
+                };
+                unsafe { logos_emit_item_blob_subst(&q); }
+            } else {
+                let q: QuoteItemBlob = quote_item! {
+                    use logos.mem.collections.vec;
+                    pub trait #tr<#( #tps ),*> { rel #f(#( #cn: #ct ),*); }
+                    pub fn #mf<#( #tps: Clone ),*>(v: &#tnm<#( #gas ),*>) -> Vec<(#( #ct ),*)> {
+                        let mut out: Vec<(#( #ct ),*)> = Vec::<(#( #ct ),*)>::new();
+                        let s = v.#f.as_slice();
+                        let mut k: usize = 0;
+                        while k < s.len() { out.push((#( s[k].#cn.#cm() ),*)); k = k + 1; }
+                        return out;
+                    }
+                    pub fn #nfn<#( #tps ),*>(v: &#tnm<#( #gas ),*>) -> usize { return v.#f.len(); }
+                    impl<#( #tps: Clone ),*> #tr<#( #tps ),*> for #tnm<#( #gas ),*> { rel #f = #mf; size #f = #nfn; #( unique #uf = #uq; )* }
+                };
+                unsafe { logos_emit_item_blob_subst(&q); }
+            }
+            rels = rels + (1 as u64);
+        }
+        i = i + (1 as u64);
+    }
+    if rels == (0 as u64) {
+        error_at(target_offset, "#[derive_rel_source]: no field is a Vec — a relation is projected from a Vec field");
+    }
+    return;
+}

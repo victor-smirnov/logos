@@ -23,7 +23,7 @@ struct Key { a: i64 }
 impl Tag for Key { fn tag(&self) -> i64 { return 300; } }
 struct Tri<A, B, C> { a: A, b: B, c: C }
 
-fn id(s: &str) -> Ident { return Ident { ptr: s.as_ptr(), len: s.len() as u64 }; }
+fn id(s: &str) -> Ident { return Ident::new(s); }
 
 #[metaprog_handler("tys")]
 fn tys_hook(t: u32) -> () {

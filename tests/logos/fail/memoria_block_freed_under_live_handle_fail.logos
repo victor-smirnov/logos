@@ -1,0 +1,14 @@
+// Freeing, retiring, dropping or resizing a block through the store is `unsafe` (SAFETY: no live handle reads it
+// afterwards). Safe code that frees the block it still holds a handle to, then reads it, is refused.
+// squeue memoria_bt_block_handle_forged_from_integer_admits.
+package memoria_block_freed_under_live_handle_fail;
+use logos.mem.bt.memstore;
+use logos.mem.bt.blockptr;
+use logos.mem.sync;
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let snap: MemorySnapshot = store_fork(&mut st);
+    let b: MemBlockPtr = snap.alloc_block(256u32, 1u32);
+    snap.free_block(snap.id_of(b));
+    return b.block_size() as i32;
+}

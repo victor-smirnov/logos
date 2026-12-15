@@ -49,6 +49,16 @@ target_link_libraries(writ_exerciser_document PRIVATE logos_writ)
 # ADR 0062 R9: every container allocation through a pluggable std::pmr::memory_resource.
 add_executable(writ_exerciser_memory_resource exerciser_memory_resource.cpp)
 target_link_libraries(writ_exerciser_memory_resource PRIVATE logos_writ)
+# W1 / W2 (Memoria): bulk fill and uninitialised allocation under the image law.
+add_executable(writ_exerciser_bulk_fill exerciser_bulk_fill.cpp)
+target_link_libraries(writ_exerciser_bulk_fill PRIVATE logos_writ)
+add_executable(writ_exerciser_read_only exerciser_read_only.cpp)
+target_link_libraries(writ_exerciser_read_only PRIVATE logos_writ)
+add_executable(writ_exerciser_ordered_map exerciser_ordered_map.cpp)
+target_link_libraries(writ_exerciser_ordered_map PRIVATE logos_writ)
+# Memoria L2: ValueView — a value as "type code + raw body", no tag in the arena.
+add_executable(writ_exerciser_value_view exerciser_value_view.cpp)
+target_link_libraries(writ_exerciser_value_view PRIVATE logos_writ)
 add_executable(writ_exerciser_accessors exerciser_accessors.cpp)
 target_link_libraries(writ_exerciser_accessors PRIVATE logos_writ)
 add_executable(writ_exerciser_records exerciser_records.cpp)

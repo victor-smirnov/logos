@@ -1,0 +1,11 @@
+// A const's reference to a value the compile-time run leaked (`Box::leak`) freezes as a read-only copy
+// (the relocation of squeue const_value_relocation_refused): the pointee's bytes are copied,
+// so no compile-time allocation outlives the run. A Logos extension — rustc's const evaluation has no
+// heap — sound because a `&'static T` owns nothing; a pointee that owns heap memory is refused
+// (fail/const_ref_leaked_vec_fail). Expected by hand: 42.
+package const_ref_to_leaked_compile_time_value;
+use logos.std.fmt;
+use logos.mem.boxed;
+fn f() -> &'static i64 { return Box::leak(Box::new(41i64)); }
+const K: &i64 = f();
+fn main() -> i32 { println!("{}", *K + 1); return 0; }

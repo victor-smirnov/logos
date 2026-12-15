@@ -83,7 +83,7 @@ struct MemNode {
 impl SelfDescribing for MemNode {
     // The unsized tail spans everything past the fixed header — read straight
     // off block_size, no allocator access.
-    fn dst_len(self: *const MemNode) -> i64 {
+    unsafe fn dst_len(self: *const MemNode) -> i64 {
         return unsafe { ((*self).block_size as i64) - (sizeof::<MemNode>() as i64) };
     }
 }
@@ -280,28 +280,29 @@ pub unsafe fn node_copy_region(root: *mut u8, n: *mut u8, level: u32, cur: u64) 
 // `CowProfile` is the profile of THIS module's CoW node (MemNode): a zero-sized
 // marker whose methods are the node_* free functions above. It is the only
 // profile today; a second store's node form lands as a second impl.
+/// SAFETY of every `node`-taking item: `node` is a formatted node block of this profile, live for the call.
 pub trait NodeProfile {
     /// The PkdAlloc column region of a node block.
-    fn pkd(node: *mut u8) -> *mut PkdAlloc;
+    unsafe fn pkd(node: *mut u8) -> *mut PkdAlloc;
     /// How many COLUMN slots a node carries — what `alloc` was given, recovered
     /// from the node itself (the clone path's slot count).
-    fn ncols(node: *mut u8) -> u32;
+    unsafe fn ncols(node: *mut u8) -> u32;
     /// The CoW skip key (the creating snapshot).
-    fn snapshot(node: *mut u8) -> u64;
-    fn set_snapshot(node: *mut u8, snp: u64);
-    fn rc(node: *mut u8) -> u32;
-    fn inc_rc(node: *mut u8);
+    unsafe fn snapshot(node: *mut u8) -> u64;
+    unsafe fn set_snapshot(node: *mut u8, snp: u64);
+    unsafe fn rc(node: *mut u8) -> u32;
+    unsafe fn inc_rc(node: *mut u8);
     /// Decrement the refcount; returns the new value (0 = caller must free).
-    fn dec_rc(node: *mut u8) -> u32;
+    unsafe fn dec_rc(node: *mut u8) -> u32;
     /// Which slot holds this node's child refs (no_children() for a leaf).
-    fn child_slot(node: *mut u8) -> u32;
-    fn set_child_slot(node: *mut u8, slot: u32);
+    unsafe fn child_slot(node: *mut u8) -> u32;
+    unsafe fn set_child_slot(node: *mut u8, slot: u32);
     /// The child-slot sentinel meaning "this node is a leaf".
     fn no_children() -> u32;
     /// The TOTAL block size of a node (header + region) — what a split
     /// sibling allocation must reproduce (new_sibling reads it off the node
     /// it splits from).
-    fn block_size(node: *mut u8) -> u32;
+    unsafe fn block_size(node: *mut u8) -> u32;
 }
 
 /// The CoW node profile — MemNode. A zero-sized marker used only as a type
@@ -309,15 +310,15 @@ pub trait NodeProfile {
 pub struct CowProfile;
 
 impl NodeProfile for CowProfile {
-    fn pkd(node: *mut u8) -> *mut PkdAlloc { return unsafe { node_pkd(node) }; }
-    fn ncols(node: *mut u8) -> u32 { return unsafe { node_ncols(node) }; }
-    fn snapshot(node: *mut u8) -> u64 { return unsafe { node_snapshot(node) }; }
-    fn set_snapshot(node: *mut u8, snp: u64) { unsafe { node_set_snapshot(node, snp); } }
-    fn rc(node: *mut u8) -> u32 { return unsafe { node_rc(node) }; }
-    fn inc_rc(node: *mut u8) { unsafe { node_inc_rc(node); } }
-    fn dec_rc(node: *mut u8) -> u32 { return unsafe { node_dec_rc(node) }; }
-    fn child_slot(node: *mut u8) -> u32 { return unsafe { node_child_slot(node) }; }
-    fn set_child_slot(node: *mut u8, slot: u32) { unsafe { node_set_child_slot(node, slot); } }
+    unsafe fn pkd(node: *mut u8) -> *mut PkdAlloc { return unsafe { node_pkd(node) }; }
+    unsafe fn ncols(node: *mut u8) -> u32 { return unsafe { node_ncols(node) }; }
+    unsafe fn snapshot(node: *mut u8) -> u64 { return unsafe { node_snapshot(node) }; }
+    unsafe fn set_snapshot(node: *mut u8, snp: u64) { unsafe { node_set_snapshot(node, snp); } }
+    unsafe fn rc(node: *mut u8) -> u32 { return unsafe { node_rc(node) }; }
+    unsafe fn inc_rc(node: *mut u8) { unsafe { node_inc_rc(node); } }
+    unsafe fn dec_rc(node: *mut u8) -> u32 { return unsafe { node_dec_rc(node) }; }
+    unsafe fn child_slot(node: *mut u8) -> u32 { return unsafe { node_child_slot(node) }; }
+    unsafe fn set_child_slot(node: *mut u8, slot: u32) { unsafe { node_set_child_slot(node, slot); } }
     fn no_children() -> u32 { return NODE_NO_CHILDREN; }
-    fn block_size(node: *mut u8) -> u32 { return unsafe { node_block_size(node) }; }
+    unsafe fn block_size(node: *mut u8) -> u32 { return unsafe { node_block_size(node) }; }
 }

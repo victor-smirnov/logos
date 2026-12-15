@@ -82,8 +82,8 @@ FIELDS(TypeParam, F(name), F(bounds), F(is_variadic), F(is_const), F(const_type)
 FIELDS(Visibility, F(is_public), F(scope));
 FIELDS(DefEntry, F(kind), F(package), F(name), F(vis));
 FIELDS(Reexport, F(pkg), F(item), F(vis));
-FIELDS(obl::AssocItem, F(name), F(type), F(params), F(lt_params));
-FIELDS(MetaprogHandlerStage, F(trigger), F(hook_fn), F(def_ast_idx), F(def_source_file), F(implements));
+FIELDS(obl::AssocItem, F(name), F(type), F(params), F(lt_params), F(is_default));
+FIELDS(MetaprogHandlerStage, F(trigger), F(hook_fn), F(def_ast_idx), F(def_source_file), F(implements), F(helpers));
 FIELDS(MetaprogTargetStage, F(ast_idx), F(item_offset), F(trigger), F(target_name), F(home));
 FIELDS(A::FieldInfo, F(name), F(type), F(vis), F(is_variadic), F(doc));
 FIELDS(A::StructInfo, F(fields), F(type_params), F(lifetime_params), F(lifetime_outlives), F(vis),
@@ -98,10 +98,10 @@ FIELDS(A::FuncInfo, F(param_types), F(ret_type), F(owner_id), F(def), F(method_n
        F(owner_self), F(type_params), F(is_vararg), FK(decl_key, NK_STR), F(rpit_written),
        F(impl_target_pattern), F(written_ref_slice), F(impl_tparam_count), F(lifetime_params),
        F(lifetime_outlives), F(vis), F(is_unsafe), F(target_features), F(concrete_where),
-       F(is_extern), F(is_fn_macro), F(fn_hints), F(is_token_macro), F(base_name),
+       F(is_extern), F(abi), F(is_fn_macro), F(fn_hints), F(is_token_macro), F(base_name),
        F(owner_struct), F(is_method), F(signature_key), F(symbol_name), F(source_file), F(package),
        F(unit_key), F(module_id), F(doc), F(trait_name), F(trait_package), F(trait_type_args),
-       F(body_always_diverges));
+       F(trait_lifetime_args), F(body_always_diverges), F(spec_default));
 FIELDS(A::VariantInfo, F(name), F(value), F(payload_types), F(payload_field_names), F(is_variadic),
        F(is_struct_shape), F(doc));
 FIELDS(A::EnumInfo, F(variants), F(vis), F(package), F(def), F(module_id),
@@ -111,16 +111,16 @@ FIELDS(A::ParamBound, F(param_name), F(trait_name), F(canonical_trait), F(identi
 FIELDS(A::TraitMethodInfo, F(name), F(type_params), F(param_types), F(ret_type), F(has_default),
        F(is_unsafe), F(lifetime_params), F(lifetime_outlives), F(has_self_receiver),
        F(requires_sized_self), F(where_param_bounds), F(self_proj_bounds), F(default_ast),
-       F(default_holder), F(fn_hints), F(doc), F(tparam_outlives));
+       F(default_holder), F(fn_hints), F(doc), F(tparam_outlives), F(idl_param_names), F(idl_command));
 FIELDS(A::AssocTypeInfo, F(name), F(bounds), F(type_params), F(default_type), F(doc));
 FIELDS(A::AssocConstInfo, F(name), F(type), F(has_default), F(default_value_ast), F(type_ast), F(doc));
 FIELDS(A::TraitInfo, F(name), F(vis), F(package), F(type_params),
        F(lifetime_params), F(methods), F(assoc_types), F(assoc_consts), F(supertraits), F(is_unsafe),
-       F(is_auto), F(must_use), F(is_writ), F(doc), F(predeclared), F(def));
+       F(is_auto), F(must_use), F(is_writ), F(is_interface), F(doc), F(predeclared), F(def));
 FIELDS(A::ImplInfo, F(trait_name), F(target_type), F(is_unsafe), F(is_negative), F(target_typeref),
        F(impl_type_params), F(trait_type_args), F(trait_lifetime_args), F(impl_lifetime_params),
        F(impl_lifetime_outlives), F(doc), F(canonical_trait), F(trait_def), F(target_pkg), F(self_type),
-       F(written_ref_slice), F(assoc_types), F(proj_where), F(assoc_consts), FK(impl_node, NK_STR), F(file),
+       F(written_ref_slice), F(assoc_types), F(proj_where), F(assoc_consts), F(own_items), FK(impl_node, NK_STR), F(file),
        F(line), F(from_binary), F(module_id));
 FIELDS(A::ImplItems, F(types), F(consts), FK(methods, NK_VALS), F(trait_type_args), F(lifetime_params),
        F(lifetime_outlives));
@@ -929,7 +929,7 @@ namespace {
 // key -> [fragment index, record], with the indexes a consumer's sweeps would
 // build: name -> [fragment index, generic, key]*.
 enum SemaRootKey : uint8_t { SR_VERSION = 1, SR_DEPS, SR_FRAGS, SR_PKGS, SR_FUNCS, SR_GFUNCS, SR_INDEX, SR_DECLS };
-constexpr int64_t kSemaVersion = 15;  // 15: an fn's opaque result types (ADR 0054 R5); 14: a re-export carries its visibility (ADR 0054 R4); 13: field, alias and inherent const visibility (ADR 0054 R2); 12: one Visibility value per item (ADR 0054 R1); 11: a source rel's estimate (ADR 0048 R11.3); 10: a source rel's aggs (ADR 0048 R9.3); 9: a trait's must_use; 8: deps carry digests (ADR 0046 D4); 7: decl_symbols in place (R5o); 6: archive-wide function maps and index (R5l-c); 5: a Writ tree; 4: LEB128
+constexpr int64_t kSemaVersion = 17;  // 17: the AST key NAME_VAR moves to slot 26 (was WHERE's 38); 16: an fn's ABI (FuncInfo abi; fn item -> fn pointer compares it); 15: an fn's opaque result types (ADR 0054 R5); 14: a re-export carries its visibility (ADR 0054 R4); 13: field, alias and inherent const visibility (ADR 0054 R2); 12: one Visibility value per item (ADR 0054 R1); 11: a source rel's estimate (ADR 0048 R11.3); 10: a source rel's aggs (ADR 0048 R9.3); 9: a trait's must_use; 8: deps carry digests (ADR 0046 D4); 7: decl_symbols in place (R5o); 6: archive-wide function maps and index (R5l-c); 5: a Writ tree; 4: LEB128
 using FuncInfo = A::FuncInfo;
 
 [[noreturn]] void fn_ice(const std::string& why) {

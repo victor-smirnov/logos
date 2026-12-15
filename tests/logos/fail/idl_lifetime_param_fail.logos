@@ -1,0 +1,11 @@
+// ADR 0064 I1: method generics outside D5: a command document carries no borrows, so no lifetime parameters.
+package test;
+use logos.lang.idl;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+
+#[interface]
+pub trait Names { fn first<'a>(&self, s: &'a str) -> i64; }
+fn main() -> i32 { return 0i32; }

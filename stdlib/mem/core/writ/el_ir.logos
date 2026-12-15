@@ -64,8 +64,8 @@ impl<S> WRef<S> {
 
 // `WRef<S>` is a schema field: the at-rest value IS the WAny handle (identity).
 impl<'w, S> WritField<'w> for WRef<S> {
-    fn from_slot(s: WSlot<'w>) -> Self { return WRef::<S> { h: s.v, _t: PhantomData {} }; }
-    fn to_wany(self: Self, z: *mut WritZone) -> WAny { return self.h; }
+    fn from_slot(s: WSlot<'w>) -> Self { return WRef::<S> { h: s.value(), _t: PhantomData {} }; }
+    unsafe fn to_wany(self: Self, z: *mut WritZone) -> WAny { return self.h; }
 }
 
 // `n` empty names. A plain loop rather than `vec![""; n]`: instantiated for
@@ -94,7 +94,7 @@ pub fn list_get(items: WAny, i: i64) -> WAny {
     return unsafe { array_get_unchecked(items.resolve() as *const WArray<WAny>, i) };
 }
 
-pub fn list_set(items: WAny, z: *mut u8, i: i64, v: WAny) -> WAny {
+pub unsafe fn list_set(items: WAny, z: *mut u8, i: i64, v: WAny) -> WAny {
     if z == 0 as *mut u8 { logos.lang.panic::panic("a list field written through a view that carries no arena"); }
     let mut a: *mut WArray<WAny> = 0 as *mut WArray<WAny>;
     if items.is_null() || !items.is_array() {
@@ -137,8 +137,8 @@ impl SExprArr<'_> {
 
     // Store the i-th argument edge (0-based). The parser fills slots 0..count-1.
     pub fn set_arg(self: &mut Self, i: i64, h: WAny) {
-        let z: *mut u8 = unsafe { (*(self as *const SExprArr as *const WSchemaH)).z };
-        self.args = list_set(self.args, z, i, h);
+        let z: *mut u8 = unsafe { (*(self as *const SExprArr as *const WSchemaH)).zone() };
+        self.args = unsafe { list_set(self.args, z, i, h) };
     }
 
     pub fn set_len(self: &mut Self, n: i64) { self.count = n as i32; }
@@ -274,8 +274,8 @@ impl RAggArr<'_> {
     }
 
     pub fn set_agg(self: &mut Self, i: i64, h: WAny) {
-        let z: *mut u8 = unsafe { (*(self as *const RAggArr as *const WSchemaH)).z };
-        self.aggs = list_set(self.aggs, z, i, h);
+        let z: *mut u8 = unsafe { (*(self as *const RAggArr as *const WSchemaH)).zone() };
+        self.aggs = unsafe { list_set(self.aggs, z, i, h) };
     }
 
     pub fn set_len(self: &mut Self, n: i64) { self.count = n as i32; }

@@ -1,0 +1,12 @@
+// A fn value through a written lifetime is the pointer naming it: `let g = chk::<'static, i64>; g(&l)` needs `l` borrowed for 'static.
+// rustc 1.98.1 --edition 2021: error[E0597]: `l` does not live long enough
+package lifetime_arg_fn_value_local_fail;
+struct W<'a, T> { r: Option<&'a T> }
+impl<'a, T> W<'a, T> { fn from(x: &'a T) -> W<'a, T> { return W { r: Option::Some(x) }; } fn n(&self) -> usize { if self.r.is_some() { return 1; } return 0; } }
+enum E<'a, T> { A(&'a T), B }
+fn chk<'a, T: 'a>(x: &'a T) -> usize { let _u = x; return 1; }
+fn late<'a>(x: &'a i64) -> usize { let _u = x; return 1; }
+trait Mk<'a> { fn put(x: &'a i64) -> Self; }
+impl<'a> Mk<'a> for W<'a, i64> { fn put(x: &'a i64) -> Self { return W { r: Option::Some(x) }; } }
+fn f() -> usize { let l = 1i64; let g = chk::<'static, i64>; return g(&l); }
+fn main() -> i32 { return f() as i32; }

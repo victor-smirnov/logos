@@ -1,0 +1,6 @@
+exit: 0
+stdout:
+9 2
+20 10 10 10
+true 1 5 true 0
+1 4 3 4 6

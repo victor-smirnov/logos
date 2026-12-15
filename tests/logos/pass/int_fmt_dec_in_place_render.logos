@@ -1,0 +1,17 @@
+// The decimal integers render right-aligned in place and pad there (no copy):
+// every width, sign and boundary through both pad paths (plain and spec).
+package int_fmt_dec_in_place_render;
+use logos.std.fmt;
+use logos.mem.string;
+
+fn main() {
+    println!("{} {} {} {}", i64::MIN, i64::MAX, u64::MAX, 0i64);
+    println!("{} {} {} {}", -1i64, -9i32, -10i16, i8::MIN);
+    println!("{} {} {}", 9u8, 10u16, 99u32);
+    println!("[{:6}] [{:<6}] [{:^7}] [{:06}]", -42i64, -42i64, -42i64, -42i64);
+    println!("[{:+}] [{:+}] [{:+05}] [{:3}]", 7i32, -7i32, 7i32, 12345u64);
+    let s: String = (-1234567890123i64).to_string();
+    println!("{} {}", s, s.len());
+    let t: String = 18446744073709551615u64.to_string();
+    println!("{} {}", t, t.len());
+}

@@ -25,6 +25,10 @@ struct Bound {
     std::vector<TypeRef> args;       // may mention the impl's generics
     // `param: trait<Name = T>`: the projection must equal T (over the generics).
     std::vector<std::pair<std::string, TypeRef>> assoc_eqs;
+    // `where param::Name: Tr2<..>` (`param: trait<Name: Tr2>`): the projection must meet Tr2. Sema's facts
+    // only (the L-IR's bounds do not carry them; mono gates its instances by method_bound_ok).
+    struct AssocBound { std::string name; std::string trait; std::vector<TypeRef> args; };
+    std::vector<AssocBound> assoc_bounds;
 };
 
 struct AssocItem {
@@ -32,6 +36,8 @@ struct AssocItem {
     TypeRef type;
     std::vector<std::string> params;   // a generic associated type's own type parameters
     std::vector<std::string> lt_params;   // ... and its own lifetime parameters (`type Batch<'a>`)
+    // ADR 0061 D4: `default type`: opaque while a more specific impl may still apply.
+    bool is_default = false;
 };
 
 struct ImplFact {
@@ -113,12 +119,6 @@ struct Env {
     std::function<bool(TypeRef t)> mentions_tv;
     // A closure's Fn-family level (0 Fn, 1 FnMut, 2 FnOnce); unset = from its type.
     std::function<int(TypeRef closure)> closure_level;
-    // `[E]` for a `&[E]` (Slice): a `&T` pattern takes a slice with T = `[E]`,
-    // as Rust's `impl<T: ?Sized> Tr for &T` does (the phase's pool allocates).
-    std::function<TypeRef(TypeRef slice)> unsized_of;
-    // ADR 0043 D1: `dyn Tr` for a trait object, which meets `Box<T>` / `&T` /
-    // `&mut T` (its form) at T = `dyn Tr` (the phase's pool allocates).
-    std::function<TypeRef(TypeRef object)> unsized_dyn_of;
     // A trait's direct supertraits by identity: an item a supertrait declares
     // projects through it (`<I as DoubleEndedIterator>::Item` is Iterator's).
     std::function<std::vector<std::string>(std::string_view trait)> supertraits;
@@ -148,10 +148,6 @@ private:
     std::vector<ImplFact> facts_;
     std::unordered_map<std::string, OfTrait> by_trait_;
 };
-
-// ADR 0047: the pattern's `T` slot when `pattern` is the form of the borrowed trait
-// object `concrete` (`&T` / `&mut T`), which then binds T to `dyn Tr`; null otherwise.
-TypeRef object_form_slot(TypeRef concrete, TypeRef pattern);
 
 // Unify a concrete (or partly generic) type with an impl pattern, binding the
 // pattern's generics in `s`. Nominal types match by name AND package.
@@ -191,6 +187,11 @@ bool mentions_generic(TypeRef t, const std::vector<std::string>& generics);
 Selection select(const ImplTable& table, const Env& env, std::string_view trait, TypeRef self,
                  const std::vector<TypeRef>& args, const FnSig* sig = nullptr);
 
+// Some impl of `trait` takes `self` as its Self, at any trait arguments: what a bound
+// whose arguments are still open (`i64: PartialEq<O::Item>`, O a method's parameter)
+// can be told before they are known.
+bool some_impl_takes_self(const ImplTable& table, const Env& env, std::string_view trait, TypeRef self);
+
 // A type parameter bounded by `bounds` (identities) holds `trait`: a bound, a
 // supertrait of one (env.supertraits), or Clone through Copy (Rust's `trait
 // Copy: Clone`; the stdlib declaration names no supertrait).
@@ -201,6 +202,23 @@ bool bounds_imply(const Env& env, const std::vector<std::string>& bounds, std::s
 // Fallback facts answer only when nothing else does.
 std::vector<Selection> candidates(const ImplTable& table, const Env& env, std::string_view trait,
                                   TypeRef self, const std::vector<TypeRef>& args);
+
+// ADR 0061 D2: impl `b` applies only where impl `a` does — a's head matches
+// b's one-way (a substitution of a's generics alone), and a's bounds hold there
+// with b's generics bounded by b's own bounds. `*_args` are the trait arguments
+// each impl writes (empty: the trait's defaults, not compared).
+bool applies_within(const ImplTable& table, const Env& env, const ImplFact& b, const std::vector<TypeRef>& b_args,
+                    const ImplFact& a, const std::vector<TypeRef>& a_args);
+// b specializes a (b ≺ a): b applies within a, and not conversely.
+bool specializes(const ImplTable& table, const Env& env, const ImplFact& b, const std::vector<TypeRef>& b_args,
+                 const ImplFact& a, const std::vector<TypeRef>& a_args);
+
+// ADR 0061 D5: every impl that answers, each with its rank in the chain (0 the
+// most specific; an impl's rank is how many answering impls specialize it). An
+// item is the lowest-ranked answering impl's that defines it.
+std::vector<std::pair<Selection, int>> chain_candidates(const ImplTable& table, const Env& env,
+                                                       std::string_view trait, TypeRef self,
+                                                       const std::vector<TypeRef>& args);
 
 // `<self as trait<args>>::name`: the selected impl's item at its substitution;
 // nullopt when no impl answers, or two answer differently.

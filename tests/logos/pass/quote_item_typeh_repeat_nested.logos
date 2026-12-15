@@ -26,7 +26,7 @@ impl Tag for Key { fn tag(&self) -> i64 { return 300; } }
 impl Mk for Key { fn mk() -> Key { return Key { a: 0 }; } }
 fn zero<T: Mk>() -> T { return T::mk(); }
 
-fn id(s: &str) -> Ident { return Ident { ptr: s.as_ptr(), len: s.len() as u64 }; }
+fn id(s: &str) -> Ident { return Ident::new(s); }
 
 #[metaprog_handler("nest")]
 fn nest_hook(t: u32) -> () {

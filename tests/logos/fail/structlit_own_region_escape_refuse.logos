@@ -1,0 +1,12 @@
+// TWIN of pass/structlit_own_region_not_enclosing_binder_admit: a literal whose field VALUE carries
+// the enclosing `'s` still takes it, and `D<'static>` is refused (rustc E0521 / lifetime mismatch).
+package structlit_own_region_escape_refuse;
+pub struct R<'s> { r: &'s u64 }
+impl<'s> R<'s> {
+    pub fn re(self: Self) -> R<'static> { return R { r: self.r }; }
+}
+fn main() -> i32 {
+    let v: u64 = 1u64;
+    let o: R<'static> = R { r: &v }.re();
+    return *o.r as i32;
+}

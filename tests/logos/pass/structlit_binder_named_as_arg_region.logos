@@ -1,0 +1,25 @@
+// A struct literal whose OWN binder is spelled like a region its type ARGUMENT carries: `Shell<'a, D>
+// { v: &'a D }` at `D = In<'a>`, inside `impl<'a> .. for W<'a>`. The literal's binder is renamed in the
+// field's DECLARATION, before the argument goes in; renamed after, it also caught `In<'a>`'s `'a` (the
+// impl's) and the value was compared against `&In`, refused as a variance mismatch. `In` is invariant
+// in `'a` (a `Cell<&'a str>`), which is what makes the erased comparison fail.
+// rustc 1.98.1: prints the line, exit 3.
+package structlit_binder_named_as_arg_region;
+use logos.std.fmt;
+use logos.lang.cell;
+struct Shell<'a, D> { name: &'static str, field: &'static str, v: &'a D }
+impl<'a, D: Debug> Debug for Shell<'a, D> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_struct(self.name).field(self.field, self.v).finish(); }
+}
+struct In<'a> { c: Cell<&'a str> }
+impl<'a> Debug for In<'a> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_struct("In").field("c", &self.c.get()).finish(); }
+}
+struct W<'a>(In<'a>);
+impl<'a> W<'a> { fn inner(&self) -> &In<'a> { return &self.0; } }
+impl<'a> Debug for W<'a> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        return f.debug_tuple("W").field(&Shell { name: "Map", field: "iter", v: self.inner() }).finish();
+    }
+}
+fn main() -> i32 { let w = W(In { c: Cell::new("xyz") }); println!("{:?}", w); return 3; }

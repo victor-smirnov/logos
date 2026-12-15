@@ -136,7 +136,14 @@ public:
         return holder_ ? reinterpret_cast<DocumentHeader*>(holder_->base()) : nullptr;
     }
     AnyVal root()           const noexcept { auto* h = live_header(); return h ? h->root : AnyVal{}; }
-    void   set_root(AnyVal v) noexcept { if (auto* h = live_header()) h->root = v; }
+    // The header of a document over borrowed bytes (over_bytes / from_buffer) is not ours to write.
+    void   set_root(AnyVal v) noexcept {
+        if (auto* h = live_header()) {
+            LOGOS_ASSERT(!holder_->arena().is_borrowed(h), "WRIT-RO-002",
+                         "WritCtr::set_root: the document's bytes are borrowed (read-only)");
+            h->root = v;
+        }
+    }
     Object root_object()    const noexcept { auto* h = live_header(); return h ? Object(h->root, holder_) : Object{}; }
     // The root as Hermes HermesCtr::root(): nullopt when the document has none (a null
     // root word: Writ does not tell an unset root from a null one).
@@ -170,6 +177,8 @@ public:
     // A fresh tiny map made the document's root: a record's home (Hermes
     // `TinyObjectBase(HermesCtr&)`; `R rec(*ctr.make_root_tiny_map())`).
     [[nodiscard]] logos::expected<TinyMapView> make_root_tiny_map(uint64_t cap = 4) noexcept {
+        if (holder_->arena().is_borrowed(live_header())) [[unlikely]]
+            return std::unexpected(logos::err(ErrCode::read_only));
         LOGOS_TRY(auto* m, TinyObjectMap::create(arena(), cap));
         AnyVal a; a.set_ref(m); set_root(a);
         return TinyMapView(m, holder_);

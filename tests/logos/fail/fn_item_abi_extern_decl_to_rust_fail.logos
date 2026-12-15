@@ -1,0 +1,7 @@
+// An extern-block declaration has its block's ABI: no Rust-ABI fn pointer (rustc E0308).
+package fn_item_abi_extern_decl_to_rust_fail;
+extern "C" { fn abs(x: i32) -> i32; }
+fn main() -> i32 {
+    let p: unsafe fn(i32) -> i32 = abs;
+    return 0;
+}

@@ -965,16 +965,17 @@ impl PdtVals {
 /// Non-owning handle over a formatted PdtBuf block (the VecCtr idiom of
 /// sseq.logos: views are re-resolved through the allocator on every call —
 /// a nested buffer's payload shifts when sibling slots resize).
-pub struct PdtBuf {
+pub struct PdtBuf<'a> {
     mem: *mut u8,
+    /// The node region the buffer lives in (ADR 0066 R4): a view from
+    /// `ColRef::as_buf` lives no longer than that column view's borrow.
+    _a: PhantomData<&'a u8>,
 }
 
-impl Copy for PdtBuf {}
+impl Copy for PdtBuf<'_> {}
 
-impl Clone for PdtBuf {
-    fn clone(&self) -> PdtBuf {
-        return *self;
-    }
+impl<'a> Clone for PdtBuf<'a> {
+    fn clone(&self) -> PdtBuf<'a> { return PdtBuf { mem: self.mem, _a: PhantomData }; }
 }
 
 /// Formats `mem[0..block_size)` as an EMPTY buffer carrying `descr`
@@ -983,8 +984,10 @@ impl Clone for PdtBuf {
 /// the span threshold, so it has no index to carry (C++ has_index() is
 /// likewise `!is_empty(INDEX)` :253). reserve() stamps INDEX Allocatable and
 /// materializes the recursive self-type there once capacity exceeds the span.
-pub unsafe fn pdtbuf_format(mem: *mut u8, block_size: u32, descr: &PdtDescr)
-    -> Result<PdtBuf, PkdError> {
+/// SAFETY: `mem[0..block_size)` is writable and stays live (unmoved) for `'a`;
+/// the buffer lives in `mem`, not in `descr`.
+pub unsafe fn pdtbuf_format<'a>(mem: *mut u8, block_size: u32, descr: &PdtDescr)
+    -> Result<PdtBuf<'a>, PkdError> {
     pdt_assert_descr(descr);
     let slots: u32 = descr.slots();
     // PkdAlloc's bitmap is one u64 word — the substrate caps slot count at 64.
@@ -1027,7 +1030,7 @@ pub unsafe fn pdtbuf_format(mem: *mut u8, block_size: u32, descr: &PdtDescr)
     // therefore lands the buffer in the capacity-0 geometry, byte for byte
     // what pdtbuf_compute_block_size(descr, 0, zero) prices, so check() is
     // sound on a freshly formatted block.
-    let b: PdtBuf = PdtBuf { mem: mem };
+    let b: PdtBuf = PdtBuf { mem: mem, _a: PhantomData };
     let mut c: u32 = 0u32;
     while c < descr.columns {
         let mut i: u32 = 0u32;
@@ -1057,11 +1060,14 @@ unsafe fn pdt_dims_table(a: *mut PkdAlloc) -> *mut PdtDim {
 /// no index required). The branch max-key descent and the leaf key search of
 /// every u64-keyed tree share this.
 pub unsafe fn pdt_lower_bound_u64(b: &PdtBuf, column: u32, key: u64) -> u32 {
+    // The column resolved ONCE: `get` re-reads the metadata, the dimension
+    // table and the slot offset on every probe.
+    let v: &[u64] = b.values(column);
     let mut lo: u64 = 0u64;
     let mut hi: u64 = b.size();
     while lo < hi {
         let mid: u64 = lo + (hi - lo) / 2u64;
-        if b.get(column, mid) < key {
+        if v[mid as usize] < key {
             lo = mid + 1u64;
         } else {
             hi = mid;
@@ -1074,8 +1080,8 @@ pub unsafe fn pdt_lower_bound_u64(b: &PdtBuf, column: u32, key: u64) -> u32 {
 /// pkd_ssrle_adopt idiom: a consumer embedding a PdtBuf inside a larger
 /// PkdAlloc must re-resolve from the slot address after neighbouring slots
 /// resize, never cache the handle across a mutation).
-pub unsafe fn pdtbuf_adopt(mem: *mut u8) -> PdtBuf {
-    return PdtBuf { mem: mem };
+pub unsafe fn pdtbuf_adopt<'a>(mem: *mut u8) -> PdtBuf<'a> {
+    return PdtBuf { mem: mem, _a: PhantomData };
 }
 
 /// format + reserve + set_size in one step: a zero-filled buffer of `rows`
@@ -1120,59 +1126,59 @@ pub unsafe fn pdtbuf_create(mem: *mut u8, block_size: u32, descr: &PdtDescr, row
     return Result::Ok(b);
 }
 
-impl PdtBuf {
+impl<'a> PdtBuf<'a> {
     // ── views (re-resolved per call; never cached) ────────────────────────
 
-    fn alc(self: &PdtBuf) -> *mut PkdAlloc {
+    fn alc(self: &Self) -> *mut PkdAlloc {
         return self.mem as *mut PkdAlloc;
     }
 
-    unsafe fn meta(self: &PdtBuf) -> *mut PdtMeta {
+    unsafe fn meta(self: &Self) -> *mut PdtMeta {
         return (*self.alc()).get::<PdtMeta>(PDT_SLOT_METADATA);
     }
 
     // ── descriptor read-back (the block is self-describing) ───────────────
 
     /// Logical row count (C++ SO size() :467).
-    pub fn size(self: &PdtBuf) -> u64 {
+    pub fn size(self: &Self) -> u64 {
         unsafe {
             return (*self.meta()).size as u64;
         }
     }
 
     /// Rows the data blocks are sized for (see the PdtMeta capacity divergence).
-    pub fn capacity(self: &PdtBuf) -> u64 {
+    pub fn capacity(self: &Self) -> u64 {
         unsafe {
             return (*self.meta()).capacity as u64;
         }
     }
 
     /// C++ SO columns() :471 — a runtime field here, a template parameter there.
-    pub fn columns(self: &PdtBuf) -> u32 {
+    pub fn columns(self: &Self) -> u32 {
         unsafe {
             return (*self.meta()).columns;
         }
     }
 
-    pub fn ordering(self: &PdtBuf) -> u32 {
+    pub fn ordering(self: &Self) -> u32 {
         unsafe {
             return (*self.meta()).ordering;
         }
     }
 
-    pub fn dim_count(self: &PdtBuf) -> u32 {
+    pub fn dim_count(self: &Self) -> u32 {
         unsafe {
             return (*self.meta()).dim_count;
         }
     }
 
-    pub fn dim_blocks_total(self: &PdtBuf) -> u32 {
+    pub fn dim_blocks_total(self: &Self) -> u32 {
         unsafe {
             return (*self.meta()).dim_blocks_total;
         }
     }
 
-    pub fn dim_at(self: &PdtBuf, dim: u32) -> PdtDim {
+    pub fn dim_at(self: &Self, dim: u32) -> PdtDim {
         assert(dim < self.dim_count(), "PdtBuf::dim_at: dimension out of range");
         unsafe {
             return *pdt_dims_table(self.alc()).add(dim as usize);
@@ -1190,7 +1196,7 @@ impl PdtBuf {
     ///     asks;
     ///   * a NON-EMPTY index slot — the geometry half, exactly the C++
     ///     has_index() (`!is_empty(INDEX)`, :253), established by reserve().
-    pub fn has_index(self: &PdtBuf) -> bool {
+    pub fn has_index(self: &Self) -> bool {
         unsafe {
             let flagged: bool = ((*self.meta()).flags & PDT_FLAG_INDEXED) != 0u32;
             if !flagged {
@@ -1209,7 +1215,11 @@ impl PdtBuf {
     /// allocator's back-reference is healed at that moment by the allocator's
     /// bitmap walk. This is the pkd_ssrle_adopt idiom of sseq.logos, and the
     /// reason index() returns a fresh handle instead of storing one.
-    pub fn index(self: &PdtBuf) -> PdtBuf {
+    /// The same buffer, no longer tied to the region it lives in — for a holder that keeps the region alive by
+    /// itself (`PdtHolder` owns its block; `ColsBatch` is `#[borrow_carrying]` to its leaf).
+    /// SAFETY: the holder outlives every use and hands the buffer out only tied to a borrow of itself.
+    pub unsafe fn detach(self: Self) -> PdtBuf<'static> { return PdtBuf { mem: self.mem, _a: PhantomData }; }
+    pub fn index(self: &Self) -> PdtBuf<'a> {
         assert(self.has_index(), "PdtBuf::index: no index is materialized");
         unsafe {
             return pdtbuf_adopt((*self.alc()).get::<u8>(PDT_SLOT_INDEX));
@@ -1219,7 +1229,7 @@ impl PdtBuf {
     /// Index levels above this buffer (0 = index-free). Diagnostic: the gate
     /// asserts a genuinely MULTI-level tree gets built at deep sizes, so that
     /// "recursive" is a tested property and not a comment.
-    pub fn index_levels(self: &PdtBuf) -> u32 {
+    pub fn index_levels(self: &Self) -> u32 {
         if !self.has_index() {
             return 0u32;
         }
@@ -1227,7 +1237,7 @@ impl PdtBuf {
     }
 
     /// Reconstruct the out-of-block descriptor from the block itself.
-    pub fn descr(self: &PdtBuf) -> PdtDescr {
+    pub fn descr(self: &Self) -> PdtDescr {
         let mut indexed: bool = false;
         unsafe {
             indexed = ((*self.meta()).flags & PDT_FLAG_INDEXED) != 0u32;
@@ -1245,7 +1255,7 @@ impl PdtBuf {
     // ── slot geometry (C++ data_block_num — fse_tools.hpp:42-44) ──────────
 
     /// The first slot of dimension `dim` within a column group.
-    pub fn dim_block_offset(self: &PdtBuf, dim: u32) -> u32 {
+    pub fn dim_block_offset(self: &Self, dim: u32) -> u32 {
         let mut off: u32 = 0u32;
         let mut i: u32 = 0u32;
         while i < dim {
@@ -1261,7 +1271,7 @@ impl PdtBuf {
     /// General over columns and dimensions — there is no per-column special
     /// case anywhere in this module, and the ≥3-column canary in conuco
     /// exists to keep it that way.
-    pub fn block_of(self: &PdtBuf, column: u32, dim: u32, sub: u32) -> u32 {
+    pub fn block_of(self: &Self, column: u32, dim: u32, sub: u32) -> u32 {
         assert(column < self.columns(), "PdtBuf::block_of: column out of range");
         return PDT_LAST_HEADER_BLOCK
             + self.dim_blocks_total() * column
@@ -1297,7 +1307,7 @@ impl PdtBuf {
     // information (elem_size 3, capacity 1 → an 8-byte block → floor(8/3) = 2,
     // an over-estimate — C++ bug #25), whereas bytes from bytes is identity.
 
-    pub fn vle_dim_count(self: &PdtBuf) -> u32 {
+    pub fn vle_dim_count(self: &Self) -> u32 {
         let n: u32 = self.dim_count();
         let mut k: u32 = 0u32;
         let mut i: u32 = 0u32;
@@ -1313,7 +1323,7 @@ impl PdtBuf {
 
     /// Index of (column, dim) in a payload-geometry vector — the block-side
     /// twin of PdtDescr::payload_slot, so the two orders cannot drift.
-    pub fn payload_slot(self: &PdtBuf, column: u32, dim: u32) -> usize {
+    pub fn payload_slot(self: &Self, column: u32, dim: u32) -> usize {
         let mut ord: u32 = 0u32;
         let mut i: u32 = 0u32;
         while i < dim {
@@ -1326,20 +1336,20 @@ impl PdtBuf {
         return (column as usize) * (self.vle_dim_count() as usize) + (ord as usize);
     }
 
-    fn assert_vle(self: &PdtBuf, dim: u32) {
+    fn assert_vle(self: &Self, dim: u32) {
         let d: PdtDim = self.dim_at(dim);
         assert(d.kind == PDT_DIM_VLE, "PdtBuf: dimension is not variable-length");
     }
 
     /// The offsets table of (column, dim): capacity + 1 cells, of which
     /// [0, size] are live.
-    pub unsafe fn offsets(self: &PdtBuf, column: u32, dim: u32) -> *mut u32 {
+    pub unsafe fn offsets(self: &Self, column: u32, dim: u32) -> *mut u32 {
         self.assert_vle(dim);
         return (*self.alc()).get::<u32>(self.block_of(column, dim, 1u32));
     }
 
     /// The payload block of (column, dim).
-    pub unsafe fn payload(self: &PdtBuf, column: u32, dim: u32) -> *mut u8 {
+    pub unsafe fn payload(self: &Self, column: u32, dim: u32) -> *mut u8 {
         self.assert_vle(dim);
         return (*self.alc()).get::<u8>(self.block_of(column, dim, 0u32));
     }
@@ -1347,7 +1357,7 @@ impl PdtBuf {
     /// Payload byte CAPACITY of (column, dim) — DERIVED, byte for byte, from
     /// the allocator (see the verdict note above). Always a multiple of 8, so
     /// re-pricing at this value through pdt_dim_block_size is a fixed point.
-    pub fn payload_capacity(self: &PdtBuf, column: u32, dim: u32) -> u64 {
+    pub fn payload_capacity(self: &Self, column: u32, dim: u32) -> u64 {
         self.assert_vle(dim);
         unsafe {
             return (*self.alc()).element_size(self.block_of(column, dim, 0u32)) as u64;
@@ -1356,7 +1366,7 @@ impl PdtBuf {
 
     /// Payload bytes USED by the live rows of (column, dim) — the C++
     /// `data_size(meta) = offsets()[meta.size()]` (vle_tools.hpp:100-103).
-    pub fn payload_used(self: &PdtBuf, column: u32, dim: u32) -> u64 {
+    pub fn payload_used(self: &Self, column: u32, dim: u32) -> u64 {
         unsafe {
             return *self.offsets(column, dim).add(self.size() as usize) as u64;
         }
@@ -1364,7 +1374,7 @@ impl PdtBuf {
 
     /// The ACTUAL payload geometry, read back out of the block — the CONSUMED
     /// side of the exact-prepare law for variable-length dimensions.
-    pub fn payload_caps(self: &PdtBuf) -> Vec<u64> {
+    pub fn payload_caps(self: &Self) -> Vec<u64> {
         let mut v: Vec<u64> = Vec::<u64>::new();
         let cols: u32 = self.columns();
         let dims: u32 = self.dim_count();
@@ -1385,7 +1395,7 @@ impl PdtBuf {
 
     /// Byte offset of row `row` in (column, dim). Defined for row in
     /// [0, size]: offsets[size] is the terminator, i.e. payload_used.
-    pub fn row_offset(self: &PdtBuf, column: u32, dim: u32, row: u64) -> u64 {
+    pub fn row_offset(self: &Self, column: u32, dim: u32, row: u64) -> u64 {
         assert(row <= self.size(), "PdtBuf::row_offset: row past the offsets terminator");
         unsafe {
             return *self.offsets(column, dim).add(row as usize) as u64;
@@ -1393,7 +1403,7 @@ impl PdtBuf {
     }
 
     /// Byte length of row `row` (C++ `length(row)` — vle_tools.hpp:141-145).
-    pub fn row_len(self: &PdtBuf, column: u32, dim: u32, row: u64) -> u64 {
+    pub fn row_len(self: &Self, column: u32, dim: u32, row: u64) -> u64 {
         assert(row < self.size(), "PdtBuf::row_len: row out of range");
         return self.row_offset(column, dim, row + 1u64)
              - self.row_offset(column, dim, row);
@@ -1401,7 +1411,7 @@ impl PdtBuf {
 
     /// Row `row` as a byte span — the C++ `Span<const T>(data + offs[row],
     /// offs[row+1] - offs[row])` (vle_tools.hpp:126), in bytes.
-    pub fn row_span(self: &PdtBuf, column: u32, dim: u32, row: u64) -> &[u8] {
+    pub fn row_span(self: &Self, column: u32, dim: u32, row: u64) -> &[u8] {
         let off: u64 = self.row_offset(column, dim, row);
         let len: u64 = self.row_len(column, dim, row);
         unsafe {
@@ -1415,7 +1425,7 @@ impl PdtBuf {
     /// Bytes this buffer's allocator has handed out to its slots — the
     /// CONSUMED side of the exact-prepare law (the PREPARED side is
     /// pdtbuf_compute_block_size).
-    pub fn consumed_bytes(self: &PdtBuf) -> u32 {
+    pub fn consumed_bytes(self: &Self) -> u32 {
         unsafe {
             let a: *mut PkdAlloc = self.alc();
             return PkdAlloc::empty_size_for((*a).elements()) + (*a).allocated();
@@ -1432,11 +1442,11 @@ impl PdtBuf {
     /// SELF-RELATIVE (PkdAllocatable::alc_off), so a flat byte copy needs no
     /// pointer fixing. That is what makes the CoW clone free — and it is the
     /// same property the store layer will rely on at P7.
-    pub unsafe fn block_ptr(self: &PdtBuf) -> *mut u8 {
+    pub unsafe fn block_ptr(self: &Self) -> *mut u8 {
         return self.mem;
     }
 
-    pub fn block_bytes(self: &PdtBuf) -> u32 {
+    pub fn block_bytes(self: &Self) -> u32 {
         unsafe {
             return (*self.alc()).block_size();
         }
@@ -1462,7 +1472,7 @@ impl PdtBuf {
     /// forbid, and P3 budgets against this function. The probe is now
     /// CUMULATIVE: sum the wanted bytes, sum the held bytes, and ask the
     /// allocator chain once for the difference.
-    pub fn reserve(self: &mut PdtBuf, capacity: u64) -> Result<u32, PkdError> {
+    pub fn reserve(self: &mut Self, capacity: u64) -> Result<u32, PkdError> {
         assert(self.vle_dim_count() == 0u32,
                "PdtBuf::reserve: buffer carries VLE dimensions — use reserve_geom");
         // One FSE column, no index wanted or held (every BTSS leaf column):
@@ -1499,7 +1509,7 @@ impl PdtBuf {
     /// rows already use — shrinking a payload block below `offsets[size]`
     /// would drop bytes the offsets still describe, so it is a caller bug and
     /// asserted, never silently clamped.
-    pub fn reserve_geom(self: &mut PdtBuf, capacity: u64, payload: &Vec<u64>)
+    pub fn reserve_geom(self: &mut Self, capacity: u64, payload: &Vec<u64>)
         -> Result<u32, PkdError> {
         let cols: u32 = self.columns();
         let dims: u32 = self.dim_count();
@@ -1656,7 +1666,7 @@ impl PdtBuf {
     /// `_add`/`_sub` incremental updates; those belong with the P3 two-phase
     /// mutations that would drive them, and adding them here would be an
     /// untested path with no caller.
-    pub fn reindex(self: &mut PdtBuf) {
+    pub fn reindex(self: &mut Self) {
         if !self.has_index() {
             return;
         }
@@ -1691,7 +1701,7 @@ impl PdtBuf {
 
     /// Publishes `n` rows as live. INFALLIBLE by contract — the bytes were
     /// bought by reserve(); asking for more than capacity is a caller bug.
-    pub fn set_size(self: &mut PdtBuf, n: u64) {
+    pub fn set_size(self: &mut Self, n: u64) {
         assert(n <= self.capacity(), "PdtBuf::set_size: size exceeds reserved capacity");
         unsafe {
             (*self.meta()).size = n as u32;
@@ -1706,7 +1716,7 @@ impl PdtBuf {
     /// offsets[row], the row's payload start; its LENGTH is not implied by the
     /// pointer, so pair it with `cell_len` (or use `row_span`, which returns
     /// both). The u64 accessors below are the narrowed exercise.
-    pub unsafe fn cell_ptr(self: &PdtBuf, column: u32, dim: u32, row: u64) -> *mut u8 {
+    pub unsafe fn cell_ptr(self: &Self, column: u32, dim: u32, row: u64) -> *mut u8 {
         let d: PdtDim = self.dim_at(dim);
         let blk: u32 = self.block_of(column, dim, 0u32);
         let base: *mut u8 = (*self.alc()).get::<u8>(blk);
@@ -1718,7 +1728,7 @@ impl PdtBuf {
 
     /// Bytes cell (column, dim, row) occupies — the constant stride for FSE,
     /// the offsets difference for VLE.
-    pub fn cell_len(self: &PdtBuf, column: u32, dim: u32, row: u64) -> u64 {
+    pub fn cell_len(self: &Self, column: u32, dim: u32, row: u64) -> u64 {
         let d: PdtDim = self.dim_at(dim);
         if d.kind == PDT_DIM_VLE {
             return self.row_len(column, dim, row);
@@ -1735,7 +1745,7 @@ impl PdtBuf {
     /// the slot lookup. Block = LAST_HEADER + dim_blocks_total * column,
     /// dimension 0's offset being 0.
     #[inline]
-    pub fn values(self: &PdtBuf, column: u32) -> &[u64] {
+    pub fn values(self: &Self, column: u32) -> &[u64] {
         unsafe {
             let a: *mut PkdAlloc = self.alc();
             let m: *mut PdtMeta = (*a).get::<PdtMeta>(PDT_SLOT_METADATA);
@@ -1749,13 +1759,13 @@ impl PdtBuf {
     }
 
     /// Value at (column, row) (C++ SO access(column,row) :495).
-    pub fn get(self: &PdtBuf, column: u32, row: u64) -> u64 {
+    pub fn get(self: &Self, column: u32, row: u64) -> u64 {
         if row >= self.size() { panic("PdtBuf::get: row out of range"); }
         return self.values(column)[row as usize];
     }
 
     /// Writes (column, row). No resize, no reindex — the P0 fill path.
-    pub fn set(self: &mut PdtBuf, column: u32, row: u64, v: u64) {
+    pub fn set(self: &mut Self, column: u32, row: u64, v: u64) {
         // values()'s inline checks, with set's messages.
         if row >= self.size() { panic("PdtBuf::set: row out of range"); }
         unsafe {
@@ -1774,7 +1784,7 @@ impl PdtBuf {
     /// Overwrites every row of FSE `column` from `cells` (one cell per row,
     /// `cells.len() == size()`). No resize, no reindex — `set` over the whole
     /// column; the caller reindexes.
-    pub fn fill_cells(self: &mut PdtBuf, column: u32, cells: &[u64]) {
+    pub fn fill_cells(self: &mut Self, column: u32, cells: &[u64]) {
         if (cells.len() as u64) != self.size() { panic("PdtBuf::fill_cells: cell count != size"); }
         if cells.len() == 0usize { return; }
         self.set(column, 0u64, cells[0]);     // set's checks, once
@@ -1788,7 +1798,7 @@ impl PdtBuf {
 
     /// Fills row `row` across ALL columns from a per-column callback-free
     /// vector (the general shape: no per-column unrolling at any call site).
-    pub fn set_row(self: &mut PdtBuf, row: u64, vals: &Vec<u64>) {
+    pub fn set_row(self: &mut Self, row: u64, vals: &Vec<u64>) {
         let cols: u32 = self.columns();
         assert(vals.length() == (cols as usize), "PdtBuf::set_row: value count != columns");
         let mut c: u32 = 0u32;
@@ -1825,7 +1835,7 @@ impl PdtBuf {
     /// rows. Clamping `span` to the index size makes an under-covering index
     /// cost a longer scan instead of a wrong answer, and is what lets
     /// reserve() hand out an empty index safely.
-    pub fn sum_prefix(self: &PdtBuf, column: u32, row: u64) -> u64 {
+    pub fn sum_prefix(self: &Self, column: u32, row: u64) -> u64 {
         assert(row <= self.size(), "PdtBuf::sum_prefix: row past end");
         let mut base: u64 = 0u64;
         let mut acc: u64 = 0u64;
@@ -1846,7 +1856,7 @@ impl PdtBuf {
     // The index-FREE range sum: Σ column over [start, end). Ground truth for
     // both the index that is built from it and the check() that verifies it,
     // so it must never route through the fast path — that would be circular.
-    fn scan_range(self: &PdtBuf, column: u32, start: u64, end: u64) -> u64 {
+    fn scan_range(self: &Self, column: u32, start: u64, end: u64) -> u64 {
         let vals: &[u64] = self.values(column);
         let mut acc: u64 = 0u64;
         let mut i: u64 = start;
@@ -1858,14 +1868,14 @@ impl PdtBuf {
     }
 
     /// Σ of `column` over rows [start, end) (C++ SO sum(column,start,end) :889).
-    pub fn sum(self: &PdtBuf, column: u32, start: u64, end: u64) -> u64 {
+    pub fn sum(self: &Self, column: u32, start: u64, end: u64) -> u64 {
         assert(start <= end, "PdtBuf::sum: inverted range");
         assert(end <= self.size(), "PdtBuf::sum: range past end");
         return self.sum_prefix(column, end) - self.sum_prefix(column, start);
     }
 
     /// Σ of the whole column (C++ SO sum(column) :880).
-    pub fn sum_all(self: &PdtBuf, column: u32) -> u64 {
+    pub fn sum_all(self: &Self, column: u32) -> u64 {
         return self.sum_prefix(column, self.size());
     }
 
@@ -1900,7 +1910,7 @@ impl PdtBuf {
     // way the hit and miss arms COLLAPSE into one expression (on a hit
     // r.idx < index.size(), on a miss r.idx == index.size()), and an empty
     // index degrades to the plain P0 scan with no branch at all.
-    fn find_fw_sum(self: &PdtBuf, column: u32, val: u64, strict: bool) -> PdtFind {
+    fn find_fw_sum(self: &Self, column: u32, val: u64, strict: bool) -> PdtFind {
         let n: u64 = self.size();
         let mut start: u64 = 0u64;
         let mut prefix: u64 = 0u64;
@@ -1933,7 +1943,7 @@ impl PdtBuf {
     //   find_ge = lower_bound = min { i : col[i] >= val }
     //   find_gt = upper_bound = min { i : col[i] >  val }
     // `prefix` is meaningless for MAX and is reported as 0.
-    fn find_fw_max(self: &PdtBuf, column: u32, val: u64, strict: bool) -> PdtFind {
+    fn find_fw_max(self: &Self, column: u32, val: u64, strict: bool) -> PdtFind {
         let vals: &[u64] = self.values(column);
         let mut lo: u64 = 0u64;
         let mut hi: u64 = self.size();
@@ -1952,7 +1962,7 @@ impl PdtBuf {
 
     // The ordering dispatch (C++ PkdDTBufOrderingDispatcher, so.hpp:51-170 —
     // a partial-specialization lattice there, a runtime branch here).
-    fn find_fw(self: &PdtBuf, column: u32, val: u64, strict: bool) -> PdtFind {
+    fn find_fw(self: &Self, column: u32, val: u64, strict: bool) -> PdtFind {
         let ord: u32 = self.ordering();
         if ord == PDT_ORD_SUM {
             return self.find_fw_sum(column, val, strict);
@@ -1965,14 +1975,14 @@ impl PdtBuf {
     /// First row at which the column reaches `val`
     /// (SUM: cumulative >= val; MAX: cell >= val, i.e. lower_bound).
     /// C++ find_fw_ge :810 → find_ge_fw_sum :1496 / find_ge_fw_max :1483.
-    pub fn find_ge(self: &PdtBuf, column: u32, val: u64) -> PdtFind {
+    pub fn find_ge(self: &Self, column: u32, val: u64) -> PdtFind {
         return self.find_fw(column, val, false);
     }
 
     /// First row at which the column EXCEEDS `val`
     /// (SUM: cumulative > val; MAX: cell > val, i.e. upper_bound).
     /// C++ find_fw_gt :795 → find_gt_fw_sum :1536 / find_gt_fw_max :1469.
-    pub fn find_gt(self: &PdtBuf, column: u32, val: u64) -> PdtFind {
+    pub fn find_gt(self: &Self, column: u32, val: u64) -> PdtFind {
         return self.find_fw(column, val, true);
     }
 
@@ -1985,12 +1995,12 @@ impl PdtBuf {
     /// SUM ordering only — a relative prefix is meaningless otherwise, which
     /// is precisely why the C++ `start` overloads (:800, :815) hardcode the
     /// SUM implementations and are nonsense on a MAX buffer.
-    pub fn find_ge_from(self: &PdtBuf, column: u32, start: u64, val: u64) -> PdtFind {
+    pub fn find_ge_from(self: &Self, column: u32, start: u64, val: u64) -> PdtFind {
         return self.find_from(column, start, val, false);
     }
 
     /// find_gt from a starting row (see find_ge_from).
-    pub fn find_gt_from(self: &PdtBuf, column: u32, start: u64, val: u64) -> PdtFind {
+    pub fn find_gt_from(self: &Self, column: u32, start: u64, val: u64) -> PdtFind {
         return self.find_from(column, start, val, true);
     }
 
@@ -2037,7 +2047,7 @@ impl PdtBuf {
     // scan here, never a wrong answer. conuco section 141 constructs that
     // under-covering state explicitly and drives every from-index and
     // backward form through it.
-    fn find_from(self: &PdtBuf, column: u32, start: u64, val: u64, strict: bool) -> PdtFind {
+    fn find_from(self: &Self, column: u32, start: u64, val: u64, strict: bool) -> PdtFind {
         assert(self.ordering() == PDT_ORD_SUM,
                "PdtBuf::find_*_from: relative-prefix search is SUM-only");
         let n: u64 = self.size();
@@ -2121,7 +2131,7 @@ impl PdtBuf {
     // SUM only, same reason as the from-index forms (the C++ MAX arm's
     // findGT/GEBackward are recon bug #9: they call member functions that are
     // nowhere defined — the MAX backward path has never been instantiated).
-    fn find_bw_sum(self: &PdtBuf, column: u32, end: u64, val: u64, strict: bool) -> PdtFind {
+    fn find_bw_sum(self: &Self, column: u32, end: u64, val: u64, strict: bool) -> PdtFind {
         assert(self.ordering() == PDT_ORD_SUM,
                "PdtBuf::find_bw_*: backward search is SUM-only");
         assert(end <= self.size(), "PdtBuf::find_bw_*: end past end");
@@ -2164,13 +2174,13 @@ impl PdtBuf {
     /// (C++ findGEBackward :824 → find_ge_bw_sum :1440). Not found:
     /// (size, total) — the same convention as the forward family, which the
     /// derivation above shows is not a coincidence.
-    pub fn find_bw_ge(self: &PdtBuf, column: u32, val: u64) -> PdtFind {
+    pub fn find_bw_ge(self: &Self, column: u32, val: u64) -> PdtFind {
         return self.find_bw_sum(column, self.size(), val, false);
     }
 
     /// Last row at which the backward accumulation EXCEEDS `val`
     /// (C++ findGTBackward :814 → find_gt_bw_sum :1416).
-    pub fn find_bw_gt(self: &PdtBuf, column: u32, val: u64) -> PdtFind {
+    pub fn find_bw_gt(self: &Self, column: u32, val: u64) -> PdtFind {
         return self.find_bw_sum(column, self.size(), val, true);
     }
 
@@ -2178,13 +2188,13 @@ impl PdtBuf {
     /// findGEBackward(column, start, val) :829. Not found: (start + 1, Σ rows
     /// [0, start]). Degenerates to find_bw_ge at start = size - 1, which is
     /// the backward reading of the from-index consistency law.
-    pub fn find_bw_ge_from(self: &PdtBuf, column: u32, start: u64, val: u64) -> PdtFind {
+    pub fn find_bw_ge_from(self: &Self, column: u32, start: u64, val: u64) -> PdtFind {
         assert(start < self.size(), "PdtBuf::find_bw_ge_from: start past last row");
         return self.find_bw_sum(column, start + 1u64, val, false);
     }
 
     /// find_bw_gt over rows [0, start] — `start` INCLUSIVE (C++ :819).
-    pub fn find_bw_gt_from(self: &PdtBuf, column: u32, start: u64, val: u64) -> PdtFind {
+    pub fn find_bw_gt_from(self: &Self, column: u32, start: u64, val: u64) -> PdtFind {
         assert(start < self.size(), "PdtBuf::find_bw_gt_from: start past last row");
         return self.find_bw_sum(column, start + 1u64, val, true);
     }
@@ -2319,7 +2329,7 @@ impl PdtBuf {
     /// rows. Checked field by field off the BLOCKS (both are self-describing),
     /// so a merge across mismatched geometry is a loud assert, never a
     /// silently misaligned memcpy.
-    fn assert_compatible(self: &PdtBuf, other: &PdtBuf) {
+    fn assert_compatible(self: &Self, other: &PdtBuf) {
         assert(self.columns() == other.columns(),
                "PdtBuf: row exchange between buffers of different column counts");
         assert(self.ordering() == other.ordering(),
@@ -2338,7 +2348,7 @@ impl PdtBuf {
     }
 
     /// The capacity the policy asks for at `new_size` — see GAP (b) above.
-    pub fn target_capacity(self: &PdtBuf, new_size: u64, policy: u32) -> u64 {
+    pub fn target_capacity(self: &Self, new_size: u64, policy: u32) -> u64 {
         if policy == PDT_CAP_KEEP {
             let cap: u64 = self.capacity();
             if cap > new_size {
@@ -2355,7 +2365,7 @@ impl PdtBuf {
     /// readings: EXACT trims to what the rows actually use (bytes come back
     /// to the node on a shrink), KEEP honours whatever the block already
     /// holds, so a fill loop that reserved once pays nothing per row.
-    pub fn target_payload(self: &PdtBuf, used_after: &Vec<u64>, policy: u32) -> Vec<u64> {
+    pub fn target_payload(self: &Self, used_after: &Vec<u64>, policy: u32) -> Vec<u64> {
         let mut out: Vec<u64> = Vec::<u64>::new();
         let cols: u32 = self.columns();
         let dims: u32 = self.dim_count();
@@ -2386,7 +2396,7 @@ impl PdtBuf {
     }
 
     /// Payload bytes the live rows use today, entry by entry.
-    pub fn payload_used_all(self: &PdtBuf) -> Vec<u64> {
+    pub fn payload_used_all(self: &Self) -> Vec<u64> {
         let mut out: Vec<u64> = Vec::<u64>::new();
         let cols: u32 = self.columns();
         let dims: u32 = self.dim_count();
@@ -2408,7 +2418,7 @@ impl PdtBuf {
     /// Σ of the lengths `vals` carries for each (column, VLE dimension) — the
     /// bytes an insert or an update WRITES. Exact by construction: these are
     /// the very values the commit will copy, not a bound on them.
-    fn vals_bytes_per_slot(self: &PdtBuf, count: u64, vals: &PdtVals) -> Vec<u64> {
+    fn vals_bytes_per_slot(self: &Self, count: u64, vals: &PdtVals) -> Vec<u64> {
         let cols: u32 = self.columns();
         let vle: u32 = self.vle_dim_count();
         assert(vals.lens.length() == (count as usize) * (cols as usize) * (vle as usize),
@@ -2441,7 +2451,7 @@ impl PdtBuf {
     /// Payload bytes each (column, VLE dimension) covers over rows [a, b) —
     /// the C++ `length(row, size) = offs[row + size] - offs[row]`
     /// (vle_tools.hpp:135-139).
-    fn payload_range_all(self: &PdtBuf, a: u64, b: u64) -> Vec<u64> {
+    fn payload_range_all(self: &Self, a: u64, b: u64) -> Vec<u64> {
         let mut out: Vec<u64> = Vec::<u64>::new();
         let cols: u32 = self.columns();
         let dims: u32 = self.dim_count();
@@ -2472,7 +2482,7 @@ impl PdtBuf {
     // write, or the offsets difference of the rows it is about to drop — so
     // there is no margin anywhere in this path, and none may be added: a
     // margin is the copy-restore need coming back in disguise.
-    fn price(self: &PdtBuf, op: u32, policy: u32, at: u64, count: u64, new_size: u64,
+    fn price(self: &Self, op: u32, policy: u32, at: u64, count: u64, new_size: u64,
              used_after: &Vec<u64>)
         -> PdtUpdate {
         return self.price_geom(op, policy, at, count, new_size,
@@ -2487,7 +2497,7 @@ impl PdtBuf {
     // slack would price the trimmed row blocks and then not trim them, and
     // `prepared == consumed` would fail for a reason that has nothing to do
     // with variable-length content.
-    fn price_geom(self: &PdtBuf, op: u32, policy: u32, at: u64, count: u64,
+    fn price_geom(self: &Self, op: u32, policy: u32, at: u64, count: u64,
                   new_size: u64, new_cap: u64, used_after: &Vec<u64>)
         -> PdtUpdate {
         let d: PdtDescr = self.descr();
@@ -2515,7 +2525,7 @@ impl PdtBuf {
     /// This is sufficient because pdtbuf_reserve — the single fallible phase —
     /// releases before it acquires (shrinks pass, then grows pass), so its
     /// PEAK demand is exactly the priced total and never above it.
-    pub fn update_fits(self: &PdtBuf, us: &PdtUpdate) -> bool {
+    pub fn update_fits(self: &Self, us: &PdtUpdate) -> bool {
         unsafe {
             let a: *mut PkdAlloc = self.alc();
             let bs: u32 = (*a).block_size();
@@ -2573,7 +2583,7 @@ impl PdtBuf {
     // integers, but the +1 form wraps at rank = u64::MAX and the strict form
     // has no edge at all.
 
-    fn seq_class(self: &PdtBuf, sym: u32, op: u32) -> PdtColClass {
+    fn seq_class(self: &Self, sym: u32, op: u32) -> PdtColClass {
         let cols: u32 = self.columns();
         assert(sym < cols, "PdtBuf: symbol out of columns");
         if op == PDT_SEQ_EQ {
@@ -2597,7 +2607,7 @@ impl PdtBuf {
 
     // Class prefix: Σ over the class of each column's (index-accelerated)
     // exclusive prefix. The loop is over COLUMNS (≤ alphabet), not rows.
-    fn class_prefix(self: &PdtBuf, cl: &PdtColClass, row: u64) -> u64 {
+    fn class_prefix(self: &Self, cl: &PdtColClass, row: u64) -> u64 {
         let mut acc: u64 = 0u64;
         let mut c: u32 = cl.lo;
         while c < cl.hi {
@@ -2610,7 +2620,7 @@ impl PdtBuf {
     }
 
     // One row of the virtual column.
-    fn class_row_sum(self: &PdtBuf, cl: &PdtColClass, row: u64) -> u64 {
+    fn class_row_sum(self: &Self, cl: &PdtColClass, row: u64) -> u64 {
         let mut acc: u64 = 0u64;
         let mut c: u32 = cl.lo;
         while c < cl.hi {
@@ -2628,7 +2638,7 @@ impl PdtBuf {
     // index is the recursive self-type: same descriptor, same columns. The
     // span clamp is the P1/P2 discipline (an under-covering index costs a
     // longer scan, never a wrong answer).
-    fn find_fw_class(self: &PdtBuf, cl: &PdtColClass, val: u64, strict: bool) -> PdtFind {
+    fn find_fw_class(self: &Self, cl: &PdtColClass, val: u64, strict: bool) -> PdtFind {
         let n: u64 = self.size();
         let mut start: u64 = 0u64;
         let mut prefix: u64 = 0u64;
@@ -2656,7 +2666,7 @@ impl PdtBuf {
 
     /// Class-weighted rank: Σ of the weights of symbols ⟨op⟩ `sym` over rows
     /// [0, row). C++ sum_for_rank(0, row, sym, op).
-    pub fn rank_op(self: &PdtBuf, row: u64, sym: u32, op: u32) -> u64 {
+    pub fn rank_op(self: &Self, row: u64, sym: u32, op: u32) -> u64 {
         assert(self.ordering() == PDT_ORD_SUM,
                "PdtBuf::rank_op: the rank/select family is SUM-only");
         assert(row <= self.size(), "PdtBuf::rank_op: row past end");
@@ -2667,7 +2677,7 @@ impl PdtBuf {
     /// Class-weighted range sum over rows [start, end)
     /// (C++ sum_for_rank :1198-1250 — the FIXED forms; the deleted family's
     /// versions summed the wrong column, catalogued bug #1 of wave 1).
-    pub fn sum_for_rank(self: &PdtBuf, start: u64, end: u64, sym: u32, op: u32) -> u64 {
+    pub fn sum_for_rank(self: &Self, start: u64, end: u64, sym: u32, op: u32) -> u64 {
         assert(start <= end, "PdtBuf::sum_for_rank: inverted range");
         return self.rank_op(end, sym, op) - self.rank_op(start, sym, op);
     }
@@ -2675,7 +2685,7 @@ impl PdtBuf {
     /// Row containing the (rank+1)-th unit of class weight — the branch step
     /// of the select shuttle. Returns (idx, class prefix BEFORE idx);
     /// not-found = (size, class total).
-    pub fn select_fw_op(self: &PdtBuf, rank: u64, sym: u32, op: u32) -> PdtFind {
+    pub fn select_fw_op(self: &Self, rank: u64, sym: u32, op: u32) -> PdtFind {
         assert(self.ordering() == PDT_ORD_SUM,
                "PdtBuf::select_fw_op: the rank/select family is SUM-only");
         let cl: PdtColClass = self.seq_class(sym, op);
@@ -2684,7 +2694,7 @@ impl PdtBuf {
 
     /// select_fw_op over the residual rows [start, size), prefix rebased to
     /// `start` — the P2 rebase identity at the class prefix.
-    pub fn select_fw_op_from(self: &PdtBuf, start: u64, rank: u64, sym: u32,
+    pub fn select_fw_op_from(self: &Self, start: u64, rank: u64, sym: u32,
                              op: u32) -> PdtFind {
         assert(self.ordering() == PDT_ORD_SUM,
                "PdtBuf::select_fw_op_from: the rank/select family is SUM-only");
@@ -2701,7 +2711,7 @@ impl PdtBuf {
     /// rank_NEQ for gt/ge (copy-paste, catalogued bug #1 of wave 1) — here
     /// there is no per-op total to mis-copy. Not-found (rank >= total) =
     /// (size, total), the derived convention shared with the forward side.
-    pub fn select_bw_op(self: &PdtBuf, rank: u64, sym: u32, op: u32) -> PdtFind {
+    pub fn select_bw_op(self: &Self, rank: u64, sym: u32, op: u32) -> PdtFind {
         assert(self.ordering() == PDT_ORD_SUM,
                "PdtBuf::select_bw_op: the rank/select family is SUM-only");
         let cl: PdtColClass = self.seq_class(sym, op);
@@ -2716,7 +2726,7 @@ impl PdtBuf {
     /// symbol BELOW `sym` appears first, in which case that row. Returns
     /// (idx, EQ-count strictly before idx) either way; sym == 0 degenerates
     /// to plain EQ (nothing is below 0).
-    pub fn select_fw_eq_nlt(self: &PdtBuf, rank: u64, sym: u32) -> PdtFind {
+    pub fn select_fw_eq_nlt(self: &Self, rank: u64, sym: u32) -> PdtFind {
         let e: PdtFind = self.select_fw_op(rank, sym, PDT_SEQ_EQ);
         if sym == 0u32 {
             return e;
@@ -2729,7 +2739,7 @@ impl PdtBuf {
     }
 
     /// EQ_NLT over the residual rows [start, size): both arms rebased.
-    pub fn select_fw_eq_nlt_from(self: &PdtBuf, start: u64, rank: u64,
+    pub fn select_fw_eq_nlt_from(self: &Self, start: u64, rank: u64,
                                  sym: u32) -> PdtFind {
         let e: PdtFind = self.select_fw_op_from(start, rank, sym, PDT_SEQ_EQ);
         if sym == 0u32 {
@@ -2751,7 +2761,7 @@ impl PdtBuf {
     /// The payload the insert adds is `Σ lens` per (column, VLE dimension) —
     /// read off the very values the commit will copy, so the price is the
     /// truth and not a bound on it.
-    pub fn prepare_insert_vals(self: &PdtBuf, at: u64, count: u64, policy: u32,
+    pub fn prepare_insert_vals(self: &Self, at: u64, count: u64, policy: u32,
                                vals: &PdtVals)
         -> Result<PdtUpdate, PkdError> {
         let add: Vec<u64> = self.vals_bytes_per_slot(count, vals);
@@ -2763,7 +2773,7 @@ impl PdtBuf {
     /// the caller reads `add` off the SOURCE buffer's offsets as a range
     /// difference (payload_range_all), so probing "would k rows fit" needs no
     /// value materialization at all — only the final commit does.
-    pub fn prepare_insert_bytes(self: &PdtBuf, at: u64, count: u64, policy: u32,
+    pub fn prepare_insert_bytes(self: &Self, at: u64, count: u64, policy: u32,
                                 add: &Vec<u64>)
         -> Result<PdtUpdate, PkdError> {
         assert(at <= self.size(), "PdtBuf::prepare_insert: position past end");
@@ -2787,7 +2797,7 @@ impl PdtBuf {
     /// exactly the order write_rows_vals consumes: row-major cells (dim 0
     /// when FSE), then per-row (column, VLE-ordinal) spans. The single
     /// materialization point of the batch path.
-    pub fn vals_from_range(self: &PdtBuf, from: u64, count: u64) -> PdtVals {
+    pub fn vals_from_range(self: &Self, from: u64, count: u64) -> PdtVals {
         assert(from + count <= self.size(), "PdtBuf::vals_from_range: range past end");
         let cols: u32 = self.columns();
         let dims: u32 = self.dim_count();
@@ -2817,7 +2827,7 @@ impl PdtBuf {
 
     /// The all-FSE face (P0..P3 signature, unchanged): no variable-length
     /// dimension means no payload to price, so the values are not needed yet.
-    pub fn prepare_insert(self: &PdtBuf, at: u64, count: u64, policy: u32)
+    pub fn prepare_insert(self: &Self, at: u64, count: u64, policy: u32)
         -> Result<PdtUpdate, PkdError> {
         let none: PdtVals = pdt_vals_new();
         return self.prepare_insert_vals(at, count, policy, &none);
@@ -2835,7 +2845,7 @@ impl PdtBuf {
     /// so an update is the one operation whose prepare can genuinely fail on a
     /// buffer whose row count does not change. Both directions go through the
     /// same expression; neither is padded.
-    pub fn prepare_update_vals(self: &PdtBuf, at: u64, count: u64, policy: u32,
+    pub fn prepare_update_vals(self: &Self, at: u64, count: u64, policy: u32,
                                vals: &PdtVals)
         -> Result<PdtUpdate, PkdError> {
         assert(at + count <= self.size(), "PdtBuf::prepare_update: range past end");
@@ -2857,7 +2867,7 @@ impl PdtBuf {
 
     /// The all-FSE face. PDT_CAP_KEEP because a value replacement is not the
     /// moment to renegotiate a reservation the caller made deliberately.
-    pub fn prepare_update(self: &PdtBuf, at: u64, count: u64)
+    pub fn prepare_update(self: &Self, at: u64, count: u64)
         -> Result<PdtUpdate, PkdError> {
         let none: PdtVals = pdt_vals_new();
         return self.prepare_update_vals(at, count, PDT_CAP_KEEP, &none);
@@ -2872,7 +2882,7 @@ impl PdtBuf {
     /// C++ `compute_dimension_size_for_remove` (vle_tools.hpp:525) ADDS that
     /// quantity where it must subtract it; see the ORACLE note at
     /// commit_remove (upstream defect #28).
-    pub fn prepare_remove(self: &PdtBuf, start: u64, end: u64, policy: u32)
+    pub fn prepare_remove(self: &Self, start: u64, end: u64, policy: u32)
         -> Result<PdtUpdate, PkdError> {
         assert(start <= end, "PdtBuf::prepare_remove: inverted range");
         assert(end <= self.size(), "PdtBuf::prepare_remove: range past end");
@@ -2897,7 +2907,7 @@ impl PdtBuf {
     /// (plan_merge, sseq:1148) — is merge_from, self <- self ++ other. The
     /// concatenation is the same either way; the budget is asked of the
     /// buffer that GROWS, which is the one that can fail.
-    pub fn prepare_merge_with(self: &PdtBuf, other: &PdtBuf, policy: u32)
+    pub fn prepare_merge_with(self: &Self, other: &PdtBuf, policy: u32)
         -> Result<PdtUpdate, PkdError> {
         self.assert_compatible(other);
         let n: u64 = other.size();
@@ -2925,7 +2935,7 @@ impl PdtBuf {
     /// design. `other` GROWS and is the side that can fail; self only ever
     /// shrinks, and a shrink cannot OOM, which is exactly why the commit can
     /// fill the sibling first and give up the original's rows afterwards.
-    pub fn prepare_split_to(self: &PdtBuf, other: &PdtBuf, at: u64, policy: u32)
+    pub fn prepare_split_to(self: &Self, other: &PdtBuf, at: u64, policy: u32)
         -> Result<PdtSplit, PkdError> {
         self.assert_compatible(other);
         assert(at <= self.size(), "PdtBuf::prepare_split_to: position past end");
@@ -2958,7 +2968,7 @@ impl PdtBuf {
     // THE law, asserted at the end of every commit. Externally re-asserted by
     // conuco after every mutation, and both mis-pricing probes (+8 / -8) must
     // trip it.
-    fn assert_consumed(self: &PdtBuf, us: &PdtUpdate) {
+    fn assert_consumed(self: &Self, us: &PdtUpdate) {
         assert(self.consumed_bytes() == us.prepared_bytes,
                "PdtBuf: prepared_bytes != consumed_bytes — the exact-prepare law is broken");
     }
@@ -2968,7 +2978,7 @@ impl PdtBuf {
     // the allocator rather than in a metadata field (the derive-not-store
     // verdict), so the byte total is what pins it, and the KEEP policy reads
     // the current payload capacity when it prices.
-    fn assert_planned(self: &PdtBuf, us: &PdtUpdate) {
+    fn assert_planned(self: &Self, us: &PdtUpdate) {
         assert(us.old_size == self.size() && us.old_capacity == self.capacity(),
                "PdtBuf: the buffer changed between prepare and commit");
         assert(us.before_bytes == self.consumed_bytes(),
@@ -2982,7 +2992,7 @@ impl PdtBuf {
     // (assert_planned has just pinned it) through the SAME target_payload
     // function — so this is one expression evaluated twice, never a second
     // derivation of the arithmetic. assert_consumed is what proves it.
-    fn apply_geometry(self: &mut PdtBuf, cap: u64, used_after: &Vec<u64>, policy: u32) {
+    fn apply_geometry(self: &mut Self, cap: u64, used_after: &Vec<u64>, policy: u32) {
         let pay: Vec<u64> = self.target_payload(used_after, policy);
         match self.reserve_geom(cap, &pay) {
             Result::Ok(_) => {}
@@ -3009,7 +3019,7 @@ impl PdtBuf {
     /// Leaves offsets[at+1 .. at+count] undefined — they are the gap itself,
     /// filled by write_rows — while offsets[at] keeps its old value and
     /// offsets[at+count .. new_size] carry the rebased tail.
-    unsafe fn open_row_gap(self: &mut PdtBuf, at: u64, count: u64, old_size: u64,
+    unsafe fn open_row_gap(self: &mut Self, at: u64, count: u64, old_size: u64,
                            ins: &Vec<u64>) {
         let cols: u32 = self.columns();
         let dims: u32 = self.dim_count();
@@ -3058,7 +3068,7 @@ impl PdtBuf {
     /// Close the gap left by dropping rows [start, end): shift the survivors
     /// down INSIDE the old geometry, so the bytes released are released after
     /// nothing needs them. Called with the OLD size still published.
-    unsafe fn close_row_gap(self: &mut PdtBuf, start: u64, end: u64, old_size: u64) {
+    unsafe fn close_row_gap(self: &mut Self, start: u64, end: u64, old_size: u64) {
         let cols: u32 = self.columns();
         let dims: u32 = self.dim_count();
         let gap: u64 = end - start;
@@ -3111,7 +3121,7 @@ impl PdtBuf {
     /// (vle_tools.hpp:327-350) does the same rebase but writes only `count`
     /// offsets, leaving the range's TERMINATOR to whoever calls it; ours
     /// writes all n+1 so the destination is coherent on its own.
-    unsafe fn copy_rows_from(self: &mut PdtBuf, other: &PdtBuf,
+    unsafe fn copy_rows_from(self: &mut Self, other: &PdtBuf,
                              src_row: u64, dst_row: u64, n: u64) {
         if n == 0u64 {
             return;
@@ -3159,7 +3169,7 @@ impl PdtBuf {
     /// real check rather than a tautology: the gap that open_row_gap reserved
     /// (offsets[at+count], already rebased) and the gap the values actually
     /// fill must be the SAME number of bytes, or the price was wrong.
-    fn write_rows_vals(self: &mut PdtBuf, at: u64, count: u64, vals: &PdtVals) {
+    fn write_rows_vals(self: &mut Self, at: u64, count: u64, vals: &PdtVals) {
         let cols: u32 = self.columns();
         let dims: u32 = self.dim_count();
         let vle: u32 = self.vle_dim_count();
@@ -3253,7 +3263,7 @@ impl PdtBuf {
     /// then shift, then fill. Reindex is a FULL rebuild here BY NECESSITY —
     /// an insert shifts the row->span mapping of every row after `at`, so no
     /// bounded set of cells describes the change (contrast commit_update).
-    pub fn commit_insert_vals(self: &mut PdtBuf, us: &PdtUpdate, vals: &PdtVals) {
+    pub fn commit_insert_vals(self: &mut Self, us: &PdtUpdate, vals: &PdtVals) {
         assert(us.op == PDT_OP_INSERT, "PdtBuf::commit_insert: update state is not an insert");
         self.assert_planned(us);
         let add: Vec<u64> = self.vals_bytes_per_slot(us.count, vals);
@@ -3281,7 +3291,7 @@ impl PdtBuf {
     }
 
     /// The all-FSE face (P0..P3 signature, unchanged).
-    pub fn commit_insert(self: &mut PdtBuf, us: &PdtUpdate, vals: &Vec<u64>) {
+    pub fn commit_insert(self: &mut Self, us: &PdtUpdate, vals: &Vec<u64>) {
         let v: PdtVals = pdt_vals_fse(vals);
         self.commit_insert_vals(us, &v);
     }
@@ -3292,7 +3302,7 @@ impl PdtBuf {
     // The two sides are computed independently, so their agreement is a real
     // statement that the price matched the bytes — and it is the assertion a
     // mis-priced VLE insert trips FIRST, before assert_consumed even runs.
-    fn assert_span_written(self: &PdtBuf, at: u64, count: u64, add: &Vec<u64>) {
+    fn assert_span_written(self: &Self, at: u64, count: u64, add: &Vec<u64>) {
         let cols: u32 = self.columns();
         let dims: u32 = self.dim_count();
         let mut c: u32 = 0u32;
@@ -3359,7 +3369,7 @@ impl PdtBuf {
     /// the priced total, exactly as it is for reserve's shrink-then-grow pass —
     /// and the alternative ("grow everything, then trim") would have a peak
     /// ABOVE the price, which is a budget the prepare never asked for.
-    pub fn commit_update_vals(self: &mut PdtBuf, us: &PdtUpdate, vals: &PdtVals) {
+    pub fn commit_update_vals(self: &mut Self, us: &PdtUpdate, vals: &PdtVals) {
         assert(us.op == PDT_OP_UPDATE, "PdtBuf::commit_update: update state is not an update");
         self.assert_planned(us);
         let cols: u32 = self.columns();
@@ -3440,7 +3450,7 @@ impl PdtBuf {
     }
 
     /// The all-FSE face (P0..P3 signature, unchanged).
-    pub fn commit_update(self: &mut PdtBuf, us: &PdtUpdate, vals: &Vec<u64>) {
+    pub fn commit_update(self: &mut Self, us: &PdtUpdate, vals: &Vec<u64>) {
         let v: PdtVals = pdt_vals_fse(vals);
         self.commit_update_vals(us, &v);
     }
@@ -3448,7 +3458,7 @@ impl PdtBuf {
     // Resize ONE payload block. Infallible by contract for the same reason
     // apply_geometry is: the prepare already asked the chain for the priced
     // total, and this pass never exceeds it.
-    fn resize_payload(self: &mut PdtBuf, blk: u32, want: u32) {
+    fn resize_payload(self: &mut Self, blk: u32, want: u32) {
         unsafe {
             match (*self.alc()).resize_block_at(blk, want) {
                 Result::Ok(_) => {}
@@ -3465,7 +3475,7 @@ impl PdtBuf {
     // rebase every offset at or past the seam. The rows' own offsets are
     // rewritten afterwards by write_rows_vals; this only relocates what
     // FOLLOWS them and keeps the offsets consistent with the payload.
-    fn reflow_vle_row(self: &mut PdtBuf, column: u32, dim: u32, at: u64, count: u64,
+    fn reflow_vle_row(self: &mut Self, column: u32, dim: u32, at: u64, count: u64,
                       old_len: u64, add: u64) {
         if old_len == add {
             return;
@@ -3506,7 +3516,7 @@ impl PdtBuf {
     // set of rows it does not cover. So the correction stops exactly where
     // the coverage stops, and the state stays coherent under the invariant
     // that matters.
-    fn index_delta(self: &mut PdtBuf, column: u32, row: u64, delta: u64) {
+    fn index_delta(self: &mut Self, column: u32, row: u64, delta: u64) {
         if !self.has_index() {
             return;
         }
@@ -3538,7 +3548,7 @@ impl PdtBuf {
     /// place. The Logos price subtracts (prepare_remove above), and conuco
     /// carries a probe that transcribes the C++ form and must FAIL the
     /// exact-prepare law.
-    pub fn commit_remove(self: &mut PdtBuf, us: &PdtUpdate) {
+    pub fn commit_remove(self: &mut Self, us: &PdtUpdate) {
         assert(us.op == PDT_OP_REMOVE, "PdtBuf::commit_remove: update state is not a remove");
         self.assert_planned(us);
         let end: u64 = us.at + us.count;
@@ -3559,7 +3569,7 @@ impl PdtBuf {
 
     /// COMMIT self <- self ++ other (C++ commit_merge_with :591). `other` is
     /// left untouched; disposing of it is the node's move, as in sseq.
-    pub fn commit_merge_with(self: &mut PdtBuf, us: &PdtUpdate, other: &PdtBuf) {
+    pub fn commit_merge_with(self: &mut Self, us: &PdtUpdate, other: &PdtBuf) {
         assert(us.op == PDT_OP_MERGE, "PdtBuf::commit_merge_with: update state is not a merge");
         self.assert_planned(us);
         self.assert_compatible(other);
@@ -3594,7 +3604,7 @@ impl PdtBuf {
     /// neither buffer. The left side is then a PURE SHRINK, which cannot fail
     /// — which is why no rollback path is needed on either side and no scratch
     /// copy of the node is taken anywhere.
-    pub fn commit_split_to(self: &mut PdtBuf, other: &mut PdtBuf, sp: &PdtSplit) {
+    pub fn commit_split_to(self: &mut Self, other: &mut PdtBuf, sp: &PdtSplit) {
         assert(sp.left.op == PDT_OP_SPLIT, "PdtBuf::commit_split_to: update state is not a split");
         self.assert_planned(&sp.left);
         other.assert_planned(&sp.right);
@@ -3645,7 +3655,7 @@ impl PdtBuf {
 
     /// Insert `count` rows of row-major values at `at`; Err leaves the buffer
     /// byte-identical.
-    pub fn insert_rows(self: &mut PdtBuf, at: u64, count: u64, vals: &Vec<u64>)
+    pub fn insert_rows(self: &mut Self, at: u64, count: u64, vals: &Vec<u64>)
         -> Result<(), PkdError> {
         let us: PdtUpdate = match self.prepare_insert(at, count, PDT_CAP_EXACT) {
             Result::Ok(u) => { u }
@@ -3658,7 +3668,7 @@ impl PdtBuf {
     }
 
     /// Insert `count` rows carrying variable-length values.
-    pub fn insert_rows_vals(self: &mut PdtBuf, at: u64, count: u64, vals: &PdtVals)
+    pub fn insert_rows_vals(self: &mut Self, at: u64, count: u64, vals: &PdtVals)
         -> Result<(), PkdError> {
         let us: PdtUpdate = match self.prepare_insert_vals(at, count, PDT_CAP_EXACT, vals) {
             Result::Ok(u) => { u }
@@ -3671,7 +3681,7 @@ impl PdtBuf {
     }
 
     /// Replace the values of rows [at, at+count).
-    pub fn update_rows(self: &mut PdtBuf, at: u64, count: u64, vals: &Vec<u64>)
+    pub fn update_rows(self: &mut Self, at: u64, count: u64, vals: &Vec<u64>)
         -> Result<(), PkdError> {
         let us: PdtUpdate = match self.prepare_update(at, count) {
             Result::Ok(u) => { u }
@@ -3686,7 +3696,7 @@ impl PdtBuf {
     /// Replace rows [at, at+count) with variable-length values — the payload
     /// may grow or shrink, and PDT_CAP_EXACT means the block follows it in
     /// both directions.
-    pub fn update_rows_vals(self: &mut PdtBuf, at: u64, count: u64, vals: &PdtVals)
+    pub fn update_rows_vals(self: &mut Self, at: u64, count: u64, vals: &PdtVals)
         -> Result<(), PkdError> {
         let us: PdtUpdate = match self.prepare_update_vals(at, count, PDT_CAP_EXACT, vals) {
             Result::Ok(u) => { u }
@@ -3699,7 +3709,7 @@ impl PdtBuf {
     }
 
     /// Remove rows [start, end).
-    pub fn remove_rows(self: &mut PdtBuf, start: u64, end: u64) -> Result<(), PkdError> {
+    pub fn remove_rows(self: &mut Self, start: u64, end: u64) -> Result<(), PkdError> {
         let us: PdtUpdate = match self.prepare_remove(start, end, PDT_CAP_EXACT) {
             Result::Ok(u) => { u }
             Result::Err(e) => {
@@ -3711,7 +3721,7 @@ impl PdtBuf {
     }
 
     /// self <- self ++ other.
-    pub fn merge_from(self: &mut PdtBuf, other: &PdtBuf) -> Result<(), PkdError> {
+    pub fn merge_from(self: &mut Self, other: &PdtBuf) -> Result<(), PkdError> {
         let us: PdtUpdate = match self.prepare_merge_with(other, PDT_CAP_EXACT) {
             Result::Ok(u) => { u }
             Result::Err(e) => {
@@ -3723,7 +3733,7 @@ impl PdtBuf {
     }
 
     /// Move rows [at, size) into the front of `other`.
-    pub fn split_to(self: &mut PdtBuf, other: &mut PdtBuf, at: u64) -> Result<(), PkdError> {
+    pub fn split_to(self: &mut Self, other: &mut PdtBuf, at: u64) -> Result<(), PkdError> {
         let sp: PdtSplit = match self.prepare_split_to(other, at, PDT_CAP_EXACT) {
             Result::Ok(s) => { s }
             Result::Err(e) => {
@@ -3741,7 +3751,7 @@ impl PdtBuf {
     /// (consumed == priced). Returns 0 when sound, else a code identifying
     /// the broken invariant — the conuco mutation probe relies on this
     /// biting when the slot formula is perturbed.
-    pub fn check(self: &PdtBuf) -> i32 {
+    pub fn check(self: &Self) -> i32 {
         let cols: u32 = self.columns();
         let dims: u32 = self.dim_count();
         if cols == 0u32 || dims == 0u32 {
@@ -3962,7 +3972,9 @@ pub fn pdtbuf_fill_from(dst: &mut PdtBuf, src: &PdtBuf, from: u64,
 pub struct PdtHolder {
     mem: *mut u8,
     block: u32,
-    pub buf: PdtBuf,
+    /// The buffer over `mem`: private, because a copy of it outliving the holder
+    /// read a freed block; `view()` hands it out borrowed (ADR 0066 R4).
+    buf: PdtBuf<'static>,
 }
 
 impl Drop for PdtHolder {
@@ -3985,7 +3997,7 @@ pub fn pdt_holder_create(descr: &PdtDescr, capacity: u64,
         // consumer uses, never as pre-sized zero rows.
         match pdtbuf_format(mem, bs, descr) {
             Result::Ok(b) => {
-                return PdtHolder { mem: mem, block: bs, buf: b };
+                return PdtHolder { mem: mem, block: bs, buf: b.detach() };   // the holder owns mem
             }
             Result::Err(_e) => {
                 dealloc(mem, pkd_block_layout(bs));
@@ -3997,6 +4009,8 @@ pub fn pdt_holder_create(descr: &PdtDescr, capacity: u64,
 }
 
 impl PdtHolder {
+    /// The holder's buffer, borrowed: it lives no longer than the holder that owns its block.
+    pub fn view(self: &PdtHolder) -> PdtBuf<'_> { return self.buf; }
     /// Append `count` rows. The stage never says OutOfMem to its caller: when
     /// the price does not fit, the holder REBUILDS itself bigger (rows and
     /// payload both doubled against the exact need) and retries — a realloc,

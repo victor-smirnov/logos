@@ -107,11 +107,10 @@ Satisfying `Concrete<A..>: Trait` for a Struct/ZonedStruct/Enum/Tuple concrete r
 
 *Source:* `src/compiler/mono_clone.cpp#L5200-L5253`, `src/compiler/mono_clone.cpp#L5130-L5199`
 
-### `trait.bound.hrtb-erased` — HRTB binder is parsed and semantically discarded
+### `trait.bound.hrtb-erased` — HRTB binders: instantiated per call; impls must be general
 
-`for<'a, 'b, ...> Trait<...>` (HRTB) is accepted as a bound prefix on every trait_bound alternative, but Logos does not track lifetimes structurally: the binder is parsed into a disposable head and dropped, so `for<'a> Fn(&'a T)` is semantically identical to `Fn(&T)`.
+`for<'a, 'b, ...> Trait<...>` (HRTB) is accepted as a bound prefix on every trait_bound alternative, and its binders are kept (HRTB_BINDERS). An Fn-family bound's binders are instantiated at each call of the bounded value from its arguments, as rustc's: under `F: for<'b> Fn(&'b i64) -> &'b i64`, `f(a)` has `a`'s region. The borrow checker relates a call of a value bounded `Fn*(A, B) -> R` to the arguments whose regions R names (`for<'b, 'c> Fn(&'b i64, &'c i64) -> &'b i64` takes the first), in the generic body and in each instance. A higher-ranked bound or object holds only by an impl general in its binders, as rustc's: `T: for<'a> Tr<'a>` met by `impl Tr<'static> for i64`, and `S` unsized to `&dyn for<'a> Keep<'a>` / `Box<..>` / `*const dyn ..` (or `dyn for<'a> Tr<&'a i64>`) by `impl Keep<'static> for S`, are refused ("implementation of `Keep` is not general enough"). A trait object's binders are its own regions, instantiated at each method call from its arguments; a named `dyn Keep<'x>` call takes the trait's `'a` as 'x.
 
-**Divergence.** Rust's HRTB binder affects variance/soundness checking; Logos parses the syntax for source compatibility but erases it semantically (no lifetime-parametric trait-bound checking) — no existing DIVERGENCES.md tag covers this; noted here as a one-line divergence.
 
 *Source:* `tools/peg_gen_cpp/grammars/logos.peg#L3137-L3150`, `tools/peg_gen_cpp/grammars/logos.peg#L3157-L3168`
 
@@ -833,11 +832,47 @@ A blanket impl `impl<S: B1 + ... + Bn> T for S` makes T hold for a type S iff S 
 
 *Source:* `src/compiler/obligation.cpp`
 
-### `trait.resolve.overlap-refused` — Two impls that may apply to one type are refused (E0119)
+### `trait.resolve.overlap-refused` — Two impls that may apply to one type are refused unless one specializes the other (E0119)
 
-After collection, every pair of impls of one trait is checked: they overlap when their heads (Self and the trait's arguments, omitted ones read as the trait's defaults) unify and no bound of either is provably false at that unifier — a bound on a concrete type that does not hold, a bound on a type no impl of the bound's trait can match, or an unsized type for a generic that is implicitly `Sized`. Two blankets whose bounds merely differ overlap, as in rustc (no specialization). The later impl is refused. Logos's `impl Tr for str` facts are exempt (Rust's `str` is a type of its own beside `[u8]`). Trait-qualified calls `Trait::<A>::m(x)` call the item of the impl selected for (x's type, A).
+After collection, every pair of impls of one trait is checked: they overlap when their heads (Self and the trait's arguments, omitted ones read as the trait's defaults) unify and no bound of either is provably false at that unifier — a bound on a concrete type that does not hold, a bound on a type no impl of the bound's trait can match, or an unsized type for a generic that is implicitly `Sized`. Two overlapping impls are admitted when one specializes the other (`trait.spec.order`); otherwise the later impl is refused with E0119, whose note says neither specializes the other. Logos's `impl Tr for str` facts about the `&str` value are exempt (`trait.spec.str-value-fact-last`). Trait-qualified calls `Trait::<A>::m(x)` call the item of the impl selected for (x's type, A).
 
 *Source:* `src/compiler/sema_collect.cpp`, `src/compiler/obligation.cpp`
+
+### `trait.spec.default-item` — `default` marks an impl item a more specific impl may override (E0520)
+
+In an impl, `default fn`, `default type` and `default const` are overridable; an item without `default` is final. An impl that specializes another (`trait.spec.order`) and defines an item the less specific impl has as final is refused with E0520, an item that impl inherits from the trait's own default body included. A specializing impl may omit an item: it takes it from the nearest less specific impl that defines it. `default` is a contextual keyword and stays usable as an identifier. ADR 0061 D1.
+
+*Source:* `src/compiler/sema_collect.cpp`
+
+### `trait.spec.order` — Specialization order: one-way head match, then the bounds
+
+Impl B specializes impl A when a substitution of A's generics alone makes A's head (Self and the trait's arguments) equal to B's, and under it every bound of A holds assuming B's bounds, and not conversely. The impls of one trait that apply to some type form a chain in this order. ADR 0061 D2.
+
+*Source:* `src/compiler/obligation.cpp`
+
+### `trait.spec.region-blind` — A specializing impl does not depend on regions (D3)
+
+Selection ignores regions, so impl B may specialize impl A only if B is region-blind relative to A: (1) B's head names no `'static` and no lifetime twice; (2) no type parameter of B appears twice in its head; (3) B adds no outlives bound; (4) every trait bound B adds is on a region-blind trait, one whose every impl meets 1–3, computed over the impl table. A refused B gets an error naming the clause: "`impl X for Y` cannot specialize `impl X for Z`: … (ADR 0061 D3: selection is region-blind)". ADR 0061 D3.
+
+*Source:* `src/compiler/sema_collect.cpp`
+
+### `trait.spec.default-type-opaque` — A `default type` projects only at a closed head
+
+`<S as Tr>::Out` taken from a `default type` normalizes only when S and the trait's arguments contain no type variable, projection or inference hole; at an open head it stays a projection, of which only the trait's declared bounds are known. This holds inside the same impl's own default bodies. A non-`default` associated type normalizes as any. ADR 0061 D4.
+
+*Source:* `src/compiler/obligation.cpp`, `src/compiler/sema_collect.cpp`
+
+### `trait.spec.most-specific-answers` — The most specific applicable impl answers
+
+At a concrete Self and trait arguments, selection takes the chain's most specific applicable impl; an item comes from the most specific impl that defines it. A call made in generic code, or from a `default fn` body to a sibling item, resolves through the trait item and is retargeted at mono to the instance's most specific impl; `dyn Tr` vtables take the same items. ADR 0061 D5.
+
+*Source:* `src/compiler/obligation.cpp`, `src/compiler/mono_clone.cpp`
+
+### `trait.spec.str-value-fact-last` — `impl Tr for str` answers for the `&str` value last
+
+`impl Tr for str` is two facts: one about the unsized `str` (through which `impl<T: Tr + ?Sized> Tr for &T` reaches `&str`, as in Rust), and one about the `&str` value that Logos's bare `str` names, which answers only when no other impl does. The second is not a specialization: it never enters a chain and is skipped by the overlap check. For `Copy` and `Clone`, which need `Sized`, only the `&str` value fact exists. ADR 0061 R5.
+
+*Source:* `src/compiler/obligation.cpp`, `src/compiler/sema_collect.cpp`, `src/compiler/mono_clone.cpp`
 
 ### `trait.resolve.orphan-rule` — An impl's trait or a type of its header is the impl's module's (E0117 / E0210)
 
@@ -2227,7 +2262,7 @@ During unification an actual operand of type IntLit defaults to i32 and FloatLit
 
 ### `generic.infer.never-fallback` — Unbound type-param falls back to ! for diverging callees
 
-If a non-variadic type-parameter remains unbound after inference, it is an error (ambiguous) UNLESS the callee's body is statically known to always diverge (panic/loop/never-returning tail), in which case the parameter falls back to the never type `!`. The discriminator is the callee body, not the surrounding callsite divergence: `fn f<T>()->T { return 0; }` errors as ambiguous while `fn f<T>()->T { panic(); }` resolves T = `!`.
+If a non-variadic type-parameter remains unbound after inference (the arguments, the expectation, and any later use of the result — see `expr.call.generic-inference-from-args`), it is an error (E0282, ambiguous) UNLESS the callee's body is statically known to always diverge (panic/loop/never-returning tail), in which case the parameter falls back to the never type `!`. The discriminator is the callee body, not the surrounding callsite divergence: `fn f<T>()->T { return 0; }` errors as ambiguous while `fn f<T>()->T { panic(); }` resolves T = `!`.
 
 **Divergence.** A7 — abort-only panic; `!`-fallback for diverging bodies follows Rust-2024 inference.
 
@@ -2297,7 +2332,7 @@ If any argument is a pack expansion or has a TypeVar/AssocType type (partially-s
 
 ### `expr.call.generic-inference-from-args` — Type arguments of a generic call are inferred from argument types
 
-When a callee is generic and the call is not in a generic/pack-expansion context, type arguments are inferred from the actual argument types; if not all can be inferred it is an error directing the user to explicit `f::<T>(...)` syntax.
+When a callee is generic and the call is not in a generic/pack-expansion context, type arguments are inferred from the actual argument types and the expected type. Inside a fn body, a type argument neither fixes and no parameter type mentions (only the return type does) is an inference variable that a later use fixes, as rustc's (`let o = mk(); return o;` under `-> Vec<T>`; the callee's bounds are checked on the type it is fixed to); one still unsolved at the body's end is E0282 "type annotations needed: cannot infer the type argument `T` of `f`". Outside a fn body (a const or static initializer) nothing fixes it later: an error directing the user to explicit `f::<T>(...)` syntax.
 
 *Source:* `src/compiler/sema_expr.cpp#L3413-L3457`
 

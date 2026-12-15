@@ -16,24 +16,24 @@ use logos.lang.alloc;
 /// Owns `bytes` and `ends`; call `storage_drop` to free them before dropping the struct.
 pub struct WritStringStorage {
     /// Packed string bytes, back-to-back with no separators.
-    pub bytes: *mut u8,
+    pub(crate) bytes: *mut u8,
     /// Bytes currently used in `bytes`.
-    pub b_len: u64,
+    pub(crate) b_len: u64,
     /// Allocated capacity of `bytes`, in bytes.
-    pub b_cap: u64,
+    pub(crate) b_cap: u64,
     /// Exclusive end offset of each stored string within `bytes`.
-    pub ends:  *mut u32,
+    pub(crate) ends:  *mut u32,
     /// Number of strings stored (length of `ends`).
-    pub o_len: u64,
+    pub(crate) o_len: u64,
     /// Allocated capacity of `ends`, in elements.
-    pub o_cap: u64,
+    pub(crate) o_cap: u64,
 }
 impl Storage for WritStringStorage {
     type Elem = StringView;
-    fn storage_len(s: *const WritStringStorage) -> u64 {
+    unsafe fn storage_len(s: *const WritStringStorage) -> u64 {
         unsafe { return s.o_len; }
     }
-    fn storage_get(s: *const WritStringStorage, idx: u64) -> StringView {
+    unsafe fn storage_get(s: *const WritStringStorage, idx: u64) -> StringView {
         unsafe {
             let end_p: *mut u32 = s.ends.add(idx as usize);
             let end_off: u64 = *end_p as u64;
@@ -52,7 +52,7 @@ impl Storage for WritStringStorage {
 }
 
 impl OwningStorage for WritStringStorage {
-    fn storage_drop(s: *mut WritStringStorage) {
+    unsafe fn storage_drop(s: *mut WritStringStorage) {
         unsafe {
             if s.bytes != 0 as *mut u8 {
                 dealloc(s.bytes, Layout::from_size_align_unchecked(s.b_cap as usize, 1));
@@ -79,7 +79,7 @@ impl DynamicStorage for WritStringStorage {
             o_cap: 0,
         };
     }
-    fn storage_clear(s: *mut WritStringStorage) {
+    unsafe fn storage_clear(s: *mut WritStringStorage) {
         unsafe {
             if s.bytes != 0 as *mut u8 {
                 dealloc(s.bytes, Layout::from_size_align_unchecked(s.b_cap as usize, 1));
@@ -93,7 +93,7 @@ impl DynamicStorage for WritStringStorage {
             s.o_len = 0; s.o_cap = 0;
         }
     }
-    fn storage_push(s: *mut WritStringStorage, v: StringView) {
+    unsafe fn storage_push(s: *mut WritStringStorage, v: StringView) {
         unsafe {
             // Grow bytes buffer to fit the new string.
             let need_b: u64 = s.b_len + v.len;
@@ -143,34 +143,41 @@ impl DynamicStorage for WritStringStorage {
     // here so the trait stays whole.
     /// No-op stub — packed SoA storage can't overwrite a string in place; call silently
     /// leaves the store unchanged.
-    fn storage_set(s: *mut WritStringStorage, idx: u64, v: StringView) { }
+    unsafe fn storage_set(s: *mut WritStringStorage, idx: u64, v: StringView) { }
     /// No-op stub — packed SoA storage can't insert mid-sequence; call silently leaves
     /// the store unchanged.
-    fn storage_insert_at(s: *mut WritStringStorage, idx: u64, v: StringView) { }
+    unsafe fn storage_insert_at(s: *mut WritStringStorage, idx: u64, v: StringView) { }
     /// No-op stub — packed SoA storage can't remove an element; call silently leaves
     /// the store unchanged.
-    fn storage_remove_at(s: *mut WritStringStorage, idx: u64) { }
+    unsafe fn storage_remove_at(s: *mut WritStringStorage, idx: u64) { }
 }
 
 impl Datatype for WritString {
     type View<S: Storage> = StringView;
 }
 
-/// Marker datatype: `Buffer<StrDt>` stores `StringView`s in the SoA string store.
+/// Marker datatype: `Buffer<StrDt>` stores strings in the SoA string store; an element reads
+/// back as a `&str` borrowing the buffer.
 pub struct StrDt {}
 
 impl Datatype for StrDt {
     type View<S: Storage> = StringView;
 }
 impl Container for StrDt {
-    type Store       = WritStringStorage;
-    type ViewInStore = StringView;
-    fn new_store()                                        -> WritStringStorage { return WritStringStorage::storage_new(); }
-    fn drop_store(s: *mut WritStringStorage)                                   { unsafe { WritStringStorage::storage_drop(s); } }
-    fn store_len(s: *const WritStringStorage)           -> u64                 { unsafe { return WritStringStorage::storage_len(s); } }
-    fn store_push(s: *mut WritStringStorage, v: StringView)                    { unsafe { WritStringStorage::storage_push(s, v); } }
-    fn store_get(s: *const WritStringStorage, idx: u64) -> StringView          { unsafe { return WritStringStorage::storage_get(s, idx); } }
-    fn store_set(s: *mut WritStringStorage, idx: u64, v: StringView)           { unsafe { WritStringStorage::storage_set(s, idx, v); } }
-    fn store_insert_at(s: *mut WritStringStorage, idx: u64, v: StringView)     { unsafe { WritStringStorage::storage_insert_at(s, idx, v); } }
-    fn store_remove_at(s: *mut WritStringStorage, idx: u64)                    { unsafe { WritStringStorage::storage_remove_at(s, idx); } }
+    type Store           = WritStringStorage;
+    type ViewInStore<'s> = &'s str;
+    fn new_store()                                           -> WritStringStorage { return WritStringStorage::storage_new(); }
+    fn drop_store(s: &mut WritStringStorage)                                     { unsafe { WritStringStorage::storage_drop(s as *mut WritStringStorage); } }
+    fn store_len(s: &WritStringStorage)                    -> u64                 { unsafe { return WritStringStorage::storage_len(s as *const WritStringStorage); } }
+    fn store_push(s: &mut WritStringStorage, v: &str)                            { unsafe { WritStringStorage::storage_push(s as *mut WritStringStorage, StringView::from_raw(v.as_ptr(), v.len() as u64)); } }
+    fn store_get<'s>(s: &'s WritStringStorage, idx: u64)   -> &'s str {
+        if idx >= StrDt::store_len(s) { panic("StrDt store_get: index out of bounds"); }
+        unsafe {
+            let v: StringView = WritStringStorage::storage_get(s as *const WritStringStorage, idx);
+            return str_from_raw(v.as_ptr(), v.len() as usize);
+        }
+    }
+    fn store_set(s: &mut WritStringStorage, idx: u64, v: &str)                   { unsafe { WritStringStorage::storage_set(s as *mut WritStringStorage, idx, StringView::from_raw(v.as_ptr(), v.len() as u64)); } }
+    fn store_insert_at(s: &mut WritStringStorage, idx: u64, v: &str)             { unsafe { WritStringStorage::storage_insert_at(s as *mut WritStringStorage, idx, StringView::from_raw(v.as_ptr(), v.len() as u64)); } }
+    fn store_remove_at(s: &mut WritStringStorage, idx: u64)                      { unsafe { WritStringStorage::storage_remove_at(s as *mut WritStringStorage, idx); } }
 }

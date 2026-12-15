@@ -99,10 +99,10 @@ fn test_repeat_take_collect() {
         let r = iter_repeat::<i32>(42i32);
         let it = iter_take::<RepeatIter<i32>, i32>(r, 3, 0i32);
         let v: Vec<i32> = it.collect::<Vec<i32>>();
-        assert_eq!(v.len, 3);
-        assert_eq!(v.ptr[0], 42i32);
-        assert_eq!(v.ptr[1], 42i32);
-        assert_eq!(v.ptr[2], 42i32);
+        assert_eq!(v.len(), 3);
+        assert_eq!(v[0], 42i32);
+        assert_eq!(v[1], 42i32);
+        assert_eq!(v[2], 42i32);
     }
 }
 

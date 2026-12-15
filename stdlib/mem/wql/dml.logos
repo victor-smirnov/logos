@@ -35,6 +35,9 @@ pub enum DmlErrorKind {
     NoParent,
     /// A tree delete finds a node and not every child of it (ADR 0048 R25).
     HasChildren,
+    /// `ctas` could not create its container (`CtrError::Exists`: the id is
+    /// held; the statement never appends to a container it did not make).
+    Create(CtrError),
 }
 
 /// A refused statement: what went wrong, and what the caller does about it

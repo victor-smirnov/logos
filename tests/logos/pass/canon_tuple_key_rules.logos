@@ -18,7 +18,7 @@ use logos.std.io;
 
 
 // ADR 0060 D4: a spec literal's document.
-fn sd(d: WritStatic) -> WAny { return wview2_from_ptr(d.ptr).root(); }
+fn sd(d: WritStatic) -> WAny { return unsafe { wview2_from_ptr(d.as_ptr()) }.root(); }
 
 fn show(name: &str, spec: WAny) {
     let facts: Writ = container_facts(name, spec);

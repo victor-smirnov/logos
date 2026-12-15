@@ -29,7 +29,7 @@ pub struct FileOut {
 }
 
 pub fn file_out_create(path: &str) -> Option<FileOut> {
-    match create(path.as_ptr()) {
+    match unsafe { create(path.as_ptr()) } {
         Result::Ok(f) => {
             return Option::Some(FileOut {
                 f: f, buf: unsafe { alloc(Layout::from_size_align_unchecked(FIO_BUF as usize, 8)) }, fill: 0i64, off: 0i64, ok: true,
@@ -42,7 +42,7 @@ pub fn file_out_create(path: &str) -> Option<FileOut> {
 impl FileOut {
     fn flush_buf(self: &mut FileOut) -> bool {
         if self.fill == 0i64 { return true; }
-        let n: i32 = self.f.write_at(self.buf as *const u8, self.fill, self.off);
+        let n: i32 = unsafe { self.f.write_at(self.buf as *const u8, self.fill, self.off) };
         if (n as i64) != self.fill { self.ok = false; return false; }
         self.off = self.off + self.fill;
         self.fill = 0i64;
@@ -58,12 +58,12 @@ impl FileOut {
 }
 
 impl OutStream for FileOut {
-    fn write_all(self: &mut FileOut, buf: *const u8, len: i64) -> bool {
+    fn write_all(self: &mut FileOut, buf_s: &[u8]) -> bool { let buf: *const u8 = buf_s.as_ptr(); let len: i64 = buf_s.len() as i64;
         if !self.ok { return false; }
         if len >= FIO_BUF {
             // big payload (a block image): flush, then write it straight through
             if !self.flush_buf() { return false; }
-            let n: i32 = self.f.write_at(buf, len, self.off);
+            let n: i32 = unsafe { self.f.write_at(buf, len, self.off) };
             if (n as i64) != len { self.ok = false; return false; }
             self.off = self.off + len;
             return true;
@@ -97,7 +97,7 @@ pub struct FileIn {
 }
 
 pub fn file_in_open(path: &str) -> Option<FileIn> {
-    match open(path.as_ptr()) {
+    match unsafe { open(path.as_ptr()) } {
         Result::Ok(f) => {
             return Option::Some(FileIn {
                 f: f, buf: unsafe { alloc(Layout::from_size_align_unchecked(FIO_BUF as usize, 8)) },
@@ -114,7 +114,7 @@ impl FileIn {
     fn refill(self: &mut FileIn) -> bool {
         self.fill = 0i64;
         self.pos = 0i64;
-        let n: i32 = self.f.read_at(self.buf, FIO_BUF, self.off);
+        let n: i32 = unsafe { self.f.read_at(self.buf, FIO_BUF, self.off) };
         if n <= 0i32 { self.eof = true; return false; }
         self.fill = n as i64;
         self.off = self.off + self.fill;
@@ -123,14 +123,14 @@ impl FileIn {
 }
 
 impl InStream for FileIn {
-    fn read_all(self: &mut FileIn, buf: *mut u8, len: i64) -> bool {
+    fn read_all(self: &mut FileIn, buf_s: &mut [u8]) -> bool { let buf: *mut u8 = buf_s.as_mut_ptr(); let len: i64 = buf_s.len() as i64;
         let mut want: i64 = len;
         let mut dst: *mut u8 = buf;
         while want > 0i64 {
             if self.pos == self.fill {
                 // a large read bypasses the buffer entirely
                 if want >= FIO_BUF {
-                    let n: i32 = self.f.read_at(dst, want, self.off);
+                    let n: i32 = unsafe { self.f.read_at(dst, want, self.off) };
                     if (n as i64) != want { return false; }
                     self.off = self.off + want;
                     return true;

@@ -35,7 +35,7 @@ impl CStr {
     pub fn as_ptr(&self) -> *const u8 { return self as *const CStr as *const u8; }
 
     /// The length in bytes, excluding the terminator (Rust `CStr::count_bytes`).
-    pub fn count_bytes(&self) -> usize { return str_len(self.as_ptr()) as usize; }
+    pub fn count_bytes(&self) -> usize { return unsafe { str_len(self.as_ptr()) } as usize; }
 
     /// `true` if the string has no bytes before the terminator.
     pub fn is_empty(&self) -> bool { unsafe { return *self.as_ptr() == 0u8; } }

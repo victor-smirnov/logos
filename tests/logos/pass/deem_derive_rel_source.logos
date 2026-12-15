@@ -1,0 +1,112 @@
+// deem_derive_rel_source — #[derive_rel_source] (ADR 0020 §6, a mapped
+// external): a native struct's Vec fields become deem! relations, one per
+// field, with no source trait written by hand.
+//   * Shop has three Vec fields → three relations, param-prefixed:
+//     s_orders (a struct element: its fields are the columns, a &str and a
+//     String among them), s_custs, s_tags (a String element: one column,
+//     `value`); the scalar field `n` is no relation.
+//     `#[rel(unique(name))]` on custs declares its `name` column unique.
+//   * Log has one Vec field → a single relation, addressed as the param.
+//   * Bag<T> is generic: its relation's column is `value: T`, and a deem over
+//     `&Bag<i64>` reads T = i64 off the param; Two<K> mixes a K-typed and a
+//     K-free relation (the K-free trait still takes K, inferred from Self).
+// Expected, by hand: orders (1,ann,10) (2,bob,5) (3,ann,7) (4,cy,3); custs ann
+// and cy are vip, bob is not → totals ann 10+7 = 17, cy 3 (printed by total
+// ascending); tags x, y → 2; log levels 0,2,3,1 → two above 1; bag 1,5,7 →
+// two above 1; pts (3,1) (4,1) against keys {3} → one.
+package test;
+
+use logos.std.compiler.metaprog;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.mem.fmt;
+use logos.lang.str;
+use logos.std.io;
+
+struct Order { pub id: i64, pub cust: &'static str, pub amt: i64 }
+struct Cust { pub name: String, pub vip: bool }
+
+#[derive_rel_source]
+struct Shop {
+    /// A doc comment shares the AST's field array: the derive reads fields off
+    /// the type, so it does not shift `custs`/`tags` onto the wrong index.
+    pub orders: Vec<Order>,
+    /// No two customers share a name: the join on it probes a map of one row per key.
+    #[rel(unique(name))] pub custs: Vec<Cust>, pub tags: Vec<String>, pub n: i64 }
+
+struct Line { pub at: i64, pub lvl: i64 }
+
+#[derive_rel_source]
+struct Log { pub lines: Vec<Line> }
+
+#[derive_rel_source]
+struct Bag<T> { pub items: Vec<T> }
+
+#[derive_rel_source]
+struct Two<K> { pub keys: Vec<K>, pub pts: Vec<Line> }
+
+pub deem vip_total(s: &Shop) {
+    from s_orders o join s_custs c on c.name == o.cust where c.vip
+    group by o.cust aggregate t = sum(o.amt) select (o.cust, t)
+}
+
+pub deem tag_names(s: &Shop) {
+    from s_tags t select t.value
+}
+
+pub deem loud(l: &Log) {
+    from l x where x.lvl > 1 select x.at
+}
+
+pub deem big(b: &Bag<i64>) { from b x where x.value > 1 select x.value }
+
+pub deem keyed(t: &Two<i64>) { from t_pts p join t_keys k on k.value == p.at select p.at }
+
+fn main() -> i32 {
+    let mut s = Shop { orders: Vec::<Order>::new(), custs: Vec::<Cust>::new(), tags: Vec::<String>::new(), n: 0 };
+    s.orders.push(Order { id: 1, cust: "ann", amt: 10 });
+    s.orders.push(Order { id: 2, cust: "bob", amt: 5 });
+    s.orders.push(Order { id: 3, cust: "ann", amt: 7 });
+    s.orders.push(Order { id: 4, cust: "cy", amt: 3 });
+    s.custs.push(Cust { name: String::from("ann"), vip: true });
+    s.custs.push(Cust { name: String::from("bob"), vip: false });
+    s.custs.push(Cust { name: String::from("cy"), vip: true });
+    s.tags.push(String::from("x"));
+    s.tags.push(String::from("y"));
+
+    let mut r: Vec<(&str, i64)> = match vip_total(&s) { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
+    // by total ascending (insertion sort; deem promises no row order here)
+    let mut i: usize = 1;
+    while i < r.len() {
+        let mut j: usize = i;
+        while j > 0 && r.get(j - 1).1 > r.get(j).1 { let a = r.get(j - 1); let b = r.get(j); r.set(j - 1, b); r.set(j, a); j = j - 1; }
+        i = i + 1;
+    }
+    i = 0;
+    while i < r.len() {
+        let (c, t) = r.get(i);
+        let mut l = String::new(); l.push_str(c); l.push_str(" "); l.push_i64(t); println_string(&l);
+        i = i + 1;
+    }
+
+    let tg: Vec<&str> = match tag_names(&s) { Result::Ok(v) => { v } Result::Err(_e) => { return 2i32; } };
+    let mut l = String::new(); l.push_str("tags "); l.push_i64(tg.len() as i64); println_string(&l);
+
+    let mut lg = Log { lines: Vec::<Line>::new() };
+    lg.lines.push(Line { at: 1, lvl: 0 });
+    lg.lines.push(Line { at: 2, lvl: 2 });
+    lg.lines.push(Line { at: 3, lvl: 3 });
+    lg.lines.push(Line { at: 4, lvl: 1 });
+    let ld: Vec<i64> = match loud(&lg) { Result::Ok(v) => { v } Result::Err(_e) => { return 3i32; } };
+    let mut m = String::new(); m.push_str("loud "); m.push_i64(ld.len() as i64); println_string(&m);
+
+    let mut bg = Bag::<i64> { items: Vec::<i64>::new() };
+    bg.items.push(1); bg.items.push(5); bg.items.push(7);
+    let bb: Vec<i64> = match big(&bg) { Result::Ok(v) => { v } Result::Err(_e) => { return 4i32; } };
+    let mut tw = Two::<i64> { keys: Vec::<i64>::new(), pts: Vec::<Line>::new() };
+    tw.keys.push(3); tw.pts.push(Line { at: 3, lvl: 1 }); tw.pts.push(Line { at: 4, lvl: 1 });
+    let kk: Vec<i64> = match keyed(&tw) { Result::Ok(v) => { v } Result::Err(_e) => { return 5i32; } };
+    let mut g = String::new(); g.push_str("bag "); g.push_i64(bb.len() as i64); g.push_str(" keyed "); g.push_i64(kk.len() as i64); println_string(&g);
+    return 0;
+}

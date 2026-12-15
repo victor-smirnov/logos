@@ -1,0 +1,11 @@
+// A const's value may hold a `&dyn Tr` (relocated: pass/const_dyn_value_relocated) but not a `&mut dyn Tr`
+// (rustc E0764: mutable references are not allowed in the final value of a constant) nor an owning
+// `Box<dyn Tr>`: the relocation copies the pointee into read-only storage, which a `&mut` would write
+// and a Box would free.
+package const_mut_dyn_value_refused;
+pub trait Sh { fn s(&self) -> i64; }
+impl Sh for i64 { fn s(&self) -> i64 { return *self; } }
+static mut X: i64 = 3;
+fn m1() -> &'static mut dyn Sh { unsafe { return &mut X; } }
+const M1: &mut dyn Sh = m1();
+fn main() -> i32 { return 0; }

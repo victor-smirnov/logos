@@ -1,0 +1,1 @@
+expected extern "system" fn(i64) -> i64, got extern "C" fn(i64) -> i64 {f}

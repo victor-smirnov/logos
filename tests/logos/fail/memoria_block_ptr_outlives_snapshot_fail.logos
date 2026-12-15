@@ -1,0 +1,17 @@
+// ADR 0066 R5: a block handle borrows the snapshot it came from (`MemBlockPtr<'s>`). The snapshot's drop frees the
+// blocks it allocated (valgrind before: an invalid write into a freed 4 KiB block through `set_level`), so a
+// handle returned past it is refused — rustc E0515 on the same shape.
+package memoria_block_ptr_outlives_snapshot_fail;
+use logos.mem.bt.memstore;
+use logos.mem.bt.blockptr;
+use logos.mem.sync;
+fn mk(st: &mut Arc<MemoryStore>) -> MemBlockPtr<'static> {
+    let snap: MemorySnapshot = store_fork(st);
+    return snap.alloc_block(4096u32, 2u32);
+}
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let b: MemBlockPtr = mk(&mut st);
+    b.set_level(7u32);
+    return b.level() as i32;
+}

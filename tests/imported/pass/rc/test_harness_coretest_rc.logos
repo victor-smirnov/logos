@@ -65,10 +65,10 @@ fn test_drop_sequence() {
         assert!((*pa).strong_count() == 3);
         pc.drop_rc();
         assert!((*pa).strong_count() == 2);
-        assert!(pc.is_null());
+        assert!(pc.inner_is_null());
         pb.drop_rc();
         assert!((*pa).strong_count() == 1);
         pa.drop_rc();
-        assert!(pa.is_null());
+        assert!(pa.inner_is_null());
     }
 }

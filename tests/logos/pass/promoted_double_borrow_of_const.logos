@@ -1,0 +1,21 @@
+// `&&C` (the lexer's one `&&` token) of a const is promoted as `&(&C)` is: an `i64` const, a `&i64`
+// const, a `&[i64]` const (indexed through the `&&&[i64]` result), a literal, and a let's `&&f()`
+// whose temporaries are extended. `&&C` was a copy of the single `&`'s lowering that knew a static
+// and nothing else: the inner borrow of a const was a frame temporary, refused as a dangle.
+// rustc 1.98.1 --edition 2021: prints `97565`, exit 29.
+package promoted_double_borrow_of_const;
+use logos.std.fmt;
+const S0: i64 = 5;
+const R0: &i64 = &6;
+const SL: &[i64] = &[3, 5];
+fn mk() -> i64 { return 9; }
+fn a() -> &'static &'static i64 { return &&S0; }
+fn b() -> &'static &'static i64 { return &&R0; }
+fn c() -> &'static &'static &'static [i64] { return &&SL; }
+fn d() -> &'static &'static i64 { return &&7; }
+fn main() -> i32 {
+    let r = &&mk();
+    let n = **a() + **b() * 10 + c()[1] * 100 + **d() * 1000 + **r * 10000;
+    println!("{}", n);
+    return (n % 256) as i32;
+}

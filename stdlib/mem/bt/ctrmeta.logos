@@ -43,7 +43,7 @@ const SPILL_LEAF_SLACK: u64 = 1024u64;
 /// root block, otherwise in a nested container. `doc` is the blob pointer
 /// (`[u64 size]` before it), as `set_ctr_user_meta` takes. Refused, with
 /// nothing written, when the snapshot takes no writes (ADR 0042 E7).
-pub fn ctr_meta_set(ms: &MemorySnapshot, ctr_id: u64, doc: *const u8) -> Result<(), StoreError> {
+pub unsafe fn ctr_meta_set(ms: &MemorySnapshot, ctr_id: u64, doc: *const u8) -> Result<(), StoreError> {
     ms.write_entry(ctr_id)?;
     let len: u64 = unsafe { writ_static_size(doc) };
     if ms.ctr_user_meta_fits(ctr_id, len) {
@@ -71,29 +71,35 @@ pub fn ctr_meta_set(ms: &MemorySnapshot, ctr_id: u64, doc: *const u8) -> Result<
 
 
 /// A client document as read: in place (modes 1 and 2) or assembled (mode 3).
-pub struct CtrMetaDoc {
+/// `'s` is the snapshot whose blocks an in-place document lies in (ADR 0066 D4);
+/// an assembled or `owned()` one answers `'static`.
+pub struct CtrMetaDoc<'s> {
     owned: Vec<u64>,
     ptr: *const u8,
     len: u64,
     mode: u32,
+    _s: PhantomData<&'s MemorySnapshot>,
 }
 
-impl CtrMetaDoc {
+impl<'s> CtrMetaDoc<'s> {
     /// The document's first byte.
-    pub fn ptr(self: &CtrMetaDoc) -> *const u8 {
+    pub fn ptr(self: &Self) -> *const u8 {
         if self.ptr == (0 as *const u8) { return self.owned.as_ptr() as *const u8; }
         return self.ptr;
     }
     /// Its length in bytes.
-    pub fn len(self: &CtrMetaDoc) -> u64 { return self.len; }
+    pub fn len(self: &Self) -> u64 { return self.len; }
     /// Where it was read from: 1 the root block, 2 one nested leaf, 3 several.
-    pub fn mode(self: &CtrMetaDoc) -> u32 { return self.mode; }
-    /// The document as a Writ reader; valid while this value lives.
-    pub fn view(self: &CtrMetaDoc) -> WView2 { return wview2_from_ptr(self.ptr()); }
+    pub fn mode(self: &Self) -> u32 { return self.mode; }
+    /// The document as a Writ reader; it borrows this value (an assembled
+    /// document's bytes are its own).
+    pub fn view(self: &Self) -> WView2<'_> { return unsafe { wview2_from_ptr(self.ptr()) }; }
 
     /// This document with its bytes copied out of the blocks (mode kept).
-    pub fn owned(self: CtrMetaDoc) -> CtrMetaDoc {
-        if self.mode == 3u32 { return self; }
+    pub fn owned(self: Self) -> CtrMetaDoc<'static> {
+        if self.mode == 3u32 {
+            return CtrMetaDoc { owned: self.owned, ptr: self.ptr, len: self.len, mode: self.mode, _s: PhantomData };
+        }
         let words: u64 = (self.len + 7u64) / 8u64;
         let mut out: Vec<u64> = Vec::<u64>::new();
         let mut i: u64 = 0u64;
@@ -104,7 +110,7 @@ impl CtrMetaDoc {
             out.push(w);
             i = i + 1u64;
         }
-        return CtrMetaDoc { owned: out, ptr: 0 as *const u8, len: self.len, mode: self.mode };
+        return CtrMetaDoc { owned: out, ptr: 0 as *const u8, len: self.len, mode: self.mode, _s: PhantomData };
     }
 }
 
@@ -114,23 +120,23 @@ pub fn ctr_meta_has(ms: &MemorySnapshot, ctr_id: u64) -> bool {
 }
 
 /// Container `ctr_id`'s client document (`ctr_meta_set`'s peer).
-pub fn ctr_meta_get(ms: &MemorySnapshot, ctr_id: u64) -> CtrMetaDoc {
+pub fn ctr_meta_get(ms: &MemorySnapshot, ctr_id: u64) -> CtrMetaDoc<'_> {
     let e: DirEntry = ms.root_of(ctr_id);
-    assert(user_meta_present(e.root), "container metadata: this container carries no user document");
-    let nid: u64 = user_meta_spill(e.root);
+    assert(unsafe { user_meta_present(e.root) }, "container metadata: this container carries no user document");
+    let nid: u64 = unsafe { user_meta_spill(e.root) };
     if nid == 0u64 {
-        return CtrMetaDoc { owned: Vec::<u64>::new(), ptr: user_meta_ptr(e.root),
-                            len: user_meta_size(e.root), mode: 1u32 };
+        return CtrMetaDoc { owned: Vec::<u64>::new(), ptr: unsafe { user_meta_ptr(e.root) },
+                            len: unsafe { user_meta_size(e.root) }, mode: 1u32, _s: PhantomData };
     }
-    let len: u64 = user_meta_spill_len(e.root);
+    let len: u64 = unsafe { user_meta_spill_len(e.root) };
     let n: DirEntry = ms.root_of(nid);
     if n.level == 0u32 {
         let p: *const u8 = unsafe { node_view_at(n.root).col(0u32).as_buf().cell_ptr(0u32, 0u32, 0u64) as *const u8 };
-        return CtrMetaDoc { owned: Vec::<u64>::new(), ptr: p, len: len, mode: 2u32 };
+        return CtrMetaDoc { owned: Vec::<u64>::new(), ptr: p, len: len, mode: 2u32, _s: PhantomData };
     }
     let t: Btvec<CowProfile> = Btvec::<CowProfile> { root: n.root, level: n.level,
     _t: PhantomData {},
-                                                     leaf_bytes: 0u32, branch_bytes: 0u32 };
+                                                     leaf_bytes: 0u32, branch_bytes: 0u32, _s: PhantomData };
     let words: u64 = (len + 7u64) / 8u64;
     let mut out: Vec<u64> = Vec::<u64>::new();
     let mut c: BtvecCur = btvec_seek::<CowProfile>(ms, &t, 0u64);
@@ -139,15 +145,15 @@ pub fn ctr_meta_get(ms: &MemorySnapshot, ctr_id: u64) -> CtrMetaDoc {
         c = btvec_cur_next::<CowProfile>(ms, &t, c);
     }
     assert(out.len() as u64 == words, "container metadata: the nested document is shorter than its reference");
-    return CtrMetaDoc { owned: out, ptr: 0 as *const u8, len: len, mode: 3u32 };
+    return CtrMetaDoc { owned: out, ptr: 0 as *const u8, len: len, mode: 3u32, _s: PhantomData };
 }
 
 /// A cached client document: shared by every reader in one snapshot wrapper.
 pub struct CtrMetaRef { r: Rc<dyn Any> }
 
 impl CtrMetaRef {
-    pub fn doc(self: &CtrMetaRef) -> &CtrMetaDoc {
-        return match downcast_ref::<CtrMetaDoc>(&*self.r) {
+    pub fn doc(self: &CtrMetaRef) -> &CtrMetaDoc<'static> {
+        return match downcast_ref::<CtrMetaDoc<'static>>(&*self.r) {
             Option::Some(d) => d,
             Option::None => { panic("container metadata: the instance slot holds another type") }
         };
@@ -162,12 +168,12 @@ impl CtrMetaRef {
 /// are owned, so the cache does not depend on where the root block keeps them.
 pub fn ctr_meta_cached(ms: &MemorySnapshot, ctr_id: u64) -> CtrMetaRef {
     let inst: Rc<CtrInstance> = ms.ctr_instance(ctr_id);
-    match inst.slot::<CtrMetaDoc>() {
+    match inst.slot::<CtrMetaDoc<'static>>() {
         Option::Some(r) => { return CtrMetaRef { r: r }; }
         Option::None => {}
     }
-    let d: CtrMetaDoc = ctr_meta_get(ms, ctr_id).owned();
-    let r: Rc<dyn Any> = rc_new::<CtrMetaDoc>(d) as Rc<dyn Any>;
-    inst.put_slot::<CtrMetaDoc>(r.clone_ref());
+    let d: CtrMetaDoc<'static> = ctr_meta_get(ms, ctr_id).owned();
+    let r: Rc<dyn Any> = rc_new::<CtrMetaDoc<'static>>(d) as Rc<dyn Any>;
+    inst.put_slot::<CtrMetaDoc<'static>>(r.clone_ref());
     return CtrMetaRef { r: r };
 }

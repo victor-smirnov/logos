@@ -1,0 +1,71 @@
+// A const whose initializer runs code (A2, frozen as its bytes) may hold references and fn pointers
+// (squeue const_value_relocation_refused, narrowed): the host walks the live value by its
+// type (sema frozen_ptr_words_'s plan), appends each pointee's bytes and each fn pointer's symbol, and
+// sema rebuilds the pointee as a promoted read-only image and the fn pointer as the fn item's address.
+// Shapes: `&str`, `&[&str]`, `&[[i64; 2]]`, `Option<&str>` (niche), `&[Option<&str>]`, a struct with
+// `&str` / fn / `&[P]` fields, a tuple, a tagged enum with a `&str` and a fn payload, a `#[repr(u8)]`
+// enum with a `&[i64]`, `&[]`, `&[fn(i64) -> i64]`, `&&i64`, `Option<fn() -> i64>`, `&P`.
+// Expected output is rustc 1.98.1's (the initializers `const fn`), exit 8.
+package const_ref_fnptr_value_relocated;
+use logos.std.fmt;
+use logos.lang.option;
+use logos.lang.str;
+struct P { a: i64, b: u8 }
+struct N { name: &'static str, f: fn(i64) -> i64, pts: &'static [P] }
+enum E { A(&'static str), B(fn() -> i64), C }
+#[repr(u8)] enum R { X(&'static [i64]) = 3, Y = 9 }
+fn seven() -> i64 { return 7; }
+fn dbl(x: i64) -> i64 { return x * 2; }
+fn s1() -> &'static str { return "hello"; }
+fn n1() -> &'static [&'static str] { return &["ab", "cde", ""]; }
+fn m1() -> &'static [[i64; 2]] { return &[[1, 2], [3, 4], [5, 6]]; }
+fn o1() -> Option<&'static str> { return Some("opt"); }
+fn o2() -> Option<&'static str> { return None; }
+fn so() -> &'static [Option<&'static str>] { return &[None, Some("x"), Some("yz")]; }
+fn st() -> N { return N { name: "nn", f: dbl, pts: &[P { a: 1, b: 2 }, P { a: 3, b: 4 }] }; }
+fn tu() -> (&'static str, fn(i64) -> i64) { return ("tu", dbl); }
+fn ea() -> E { return E::A("ea"); }
+fn eb() -> E { return E::B(seven); }
+fn ec() -> E { return E::C; }
+fn rx() -> R { return R::X(&[10, 20]); }
+fn ry() -> R { return R::Y; }
+fn em() -> &'static [i64] { return &[]; }
+fn fs() -> &'static [fn(i64) -> i64] { return &[dbl, dbl]; }
+fn rr() -> &'static &'static i64 { return &&42; }
+fn of() -> Option<fn() -> i64> { return Some(seven); }
+fn sp() -> &'static P { return &P { a: -5, b: 6 }; }
+const S1: &str = s1();
+const N1: &[&str] = n1();
+const M1: &[[i64; 2]] = m1();
+const O1: Option<&str> = o1();
+const O2: Option<&str> = o2();
+const SO: &[Option<&str>] = so();
+const ST: N = st();
+const TU: (&str, fn(i64) -> i64) = tu();
+const EA: E = ea();
+const EB: E = eb();
+const EC: E = ec();
+const RX: R = rx();
+const RY: R = ry();
+const EM: &[i64] = em();
+const FS: &[fn(i64) -> i64] = fs();
+const RR: &&i64 = rr();
+const OF: Option<fn() -> i64> = of();
+const SP: &P = sp();
+fn show(e: &E) -> i64 { return match e { E::A(s) => s.len() as i64, E::B(f) => f(), E::C => -1 }; }
+fn showr(r: &R) -> i64 { return match r { R::X(v) => v[0] + v[1], R::Y => -9 }; }
+fn main() -> i32 {
+    println!("{} {}", S1, S1.len());
+    println!("{} {} {} {}", N1.len(), N1[0], N1[1], N1[2].len());
+    println!("{} {}", M1.len(), M1[2][1] + M1[1][0]);
+    println!("{} {}", O1.unwrap_or("-"), O2.unwrap_or("-"));
+    println!("{} {} {}", SO.len(), SO[1].unwrap_or("-"), SO[0].unwrap_or("-"));
+    println!("{} {} {} {}", ST.name, (ST.f)(21), ST.pts.len(), ST.pts[1].a + ST.pts[1].b as i64);
+    println!("{} {}", TU.0, (TU.1)(4));
+    println!("{} {} {}", show(&EA), show(&EB), show(&EC));
+    println!("{} {}", showr(&RX), showr(&RY));
+    println!("{} {} {}", EM.len(), FS.len(), (FS[1])(8));
+    println!("{} {} {} {}", **RR, (OF.unwrap())(), SP.a, SP.b);
+    let s: &'static str = S1;
+    return (s.len() + N1.len()) as i32;
+}

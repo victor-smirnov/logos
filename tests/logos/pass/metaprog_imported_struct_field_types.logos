@@ -13,7 +13,7 @@ fn probe() -> i64 {
     if str_eq(struct_field_name("DynEdge", 0), "parent") { code = code + 8; }
     // A missing field is a compile error (fail/metaprog_query_missing_field_fail).
     if str_eq(field_type_name("DynEdge", "parent"), "i64") { code = code + 16; }
-    if str_eq(value_type_name("TAGX"), "&str") { code = code + 32; }
+    if str_eq(value_type_name("TAGX"), "&'static str") { code = code + 32; }   // a const's elided region is 'static
     return code;
 }
 

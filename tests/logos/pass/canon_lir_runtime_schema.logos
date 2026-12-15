@@ -25,13 +25,13 @@ use logos.std.io;
 
 
 // ADR 0060 D4: a spec literal's document.
-fn sd(d: WritStatic) -> WAny { return wview2_from_ptr(d.ptr).root(); }
+fn sd(d: WritStatic) -> WAny { return unsafe { wview2_from_ptr(d.as_ptr()) }.root(); }
 
 // ADR 0060 D4: a codec as its type's document ("" = none).
 fn codec_doc(k: &str) -> WAny {
     if k.len() == 0 { return WAny::null(); }
     let d: WritStatic = @{ "OrdU64": <type:logos.mem.bt.keycodec.OrdU64>, "OrdRow": <type:logos.mem.bt.keycodec.OrdRow> };
-    let v: WView2 = wview2_from_ptr(d.ptr);
+    let v: WView2 = unsafe { wview2_from_ptr(d.as_ptr()) };
     return v.map_get(v.root(), k);
 }
 
@@ -54,7 +54,7 @@ fn check(snap: &mut MemorySnapshot, name: &str, spec: WAny, codec: WAny) {
     let mut lens: Vec<u64> = Vec::<u64>::new();
     lens.push(0u64);
     let _ok: bool = btfl_insert_entry_k::<2, CowProfile>(snap, &mut t, &key, &none, &lens, &pdt_vals_new());
-    let got: String = btfl_leaf_spec::<2>(t.root);
+    let got: String = unsafe { btfl_leaf_spec::<2>(t.root()) };
     let mut m: String = String::new();
     m.push_str(name);
     m.push_str(": lir ");

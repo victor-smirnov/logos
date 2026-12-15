@@ -353,21 +353,21 @@ pub fn writ_order(a: &DView, b: &DView) -> i32 {
 
 /// A Writ value under the Writ order: the `Ord` key of a DView column and of
 /// `Max<WritKey>` (ADR 0048 R5a).
-pub struct WritKey { pub v: DView }
+pub struct WritKey<'a> { pub v: DView<'a> }
 
-impl Copy for WritKey {}
-impl Clone for WritKey {
-    fn clone(&self) -> WritKey { return WritKey { v: self.v }; }
+impl Copy for WritKey<'_> {}
+impl<'a> Clone for WritKey<'a> {
+    fn clone(&self) -> WritKey<'a> { return WritKey { v: self.v }; }
 }
-impl PartialEq for WritKey {
-    fn eq(&self, o: &WritKey) -> bool { return writ_order(&self.v, &o.v) == 0; }
+impl PartialEq for WritKey<'_> {
+    fn eq(&self, o: &WritKey<'_>) -> bool { return writ_order(&self.v, &o.v) == 0; }
 }
-impl Eq for WritKey {}
-impl PartialOrd for WritKey {
-    fn partial_cmp(&self, o: &WritKey) -> Option<Ordering> { return Option::Some(self.cmp(o)); }
+impl Eq for WritKey<'_> {}
+impl PartialOrd for WritKey<'_> {
+    fn partial_cmp(&self, o: &WritKey<'_>) -> Option<Ordering> { return Option::Some(self.cmp(o)); }
 }
-impl Ord for WritKey {
-    fn cmp(&self, o: &WritKey) -> Ordering {
+impl Ord for WritKey<'_> {
+    fn cmp(&self, o: &WritKey<'_>) -> Ordering {
         let r: i32 = writ_order(&self.v, &o.v);
         if r < 0 { return Ordering::Less; }
         if r > 0 { return Ordering::Greater; }

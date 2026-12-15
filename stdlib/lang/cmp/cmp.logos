@@ -124,12 +124,12 @@ impl Eq for str {}
 // By-reference Eq, Rust's `impl<A: ?Sized + PartialEq<B>, B: ?Sized> PartialEq<&B> for &A`:
 // a reference compares as its referent does (`&str`, the elements of a by-ref
 // iterator), as `Ord for &T` and `Debug for &T` already do.
-impl<T: PartialEq + ?Sized> PartialEq for &T {
-    fn eq(&self, other: &&T) -> bool { return (**self).eq(*other); }
+impl<'b, A: PartialEq<B> + ?Sized, B: ?Sized> PartialEq<&'b B> for &A {
+    fn eq(&self, other: &&'b B) -> bool { return (**self).eq(*other); }
 }
 impl<T: Eq + ?Sized> Eq for &T {}
-impl<T: PartialEq + ?Sized> PartialEq for &mut T {
-    fn eq(&self, other: &&mut T) -> bool { return (**self).eq(&**other); }
+impl<'b, A: PartialEq<B> + ?Sized, B: ?Sized> PartialEq<&'b mut B> for &mut A {
+    fn eq(&self, other: &&'b mut B) -> bool { return (**self).eq(&**other); }
 }
 impl<T: Eq + ?Sized> Eq for &mut T {}
 
@@ -194,25 +194,55 @@ pub fn slice_eq_by<T: PartialEq<U>, U>(a: &[T], b: &[U]) -> bool {
     }
     return true;
 }
-// A slice against an array, by value or by reference (Rust's `impl<T: PartialEq<U>, U, const N: usize>
-// PartialEq<[U; N]> for [T]` and its `&[T]` / `&[U; N]` forms).
+// A slice against an array (Rust's `impl<T: PartialEq<U>, U, const N: usize> PartialEq<[U; N]> for [T]`;
+// Logos keys an impl for `&[T]` as the one for `[T]`, so Rust's `&[T]` form is this impl too, and
+// `&[T] == &[U; N]` is the by-reference blanket's, through it).
 impl<T: PartialEq<U>, U, const N: usize> PartialEq<[U; N]> for [T] {
     fn eq(&self, other: &[U; N]) -> bool { let o: &[U] = other; return slice_eq_by(self, o); }
-}
-impl<'a, T: PartialEq<U>, U, const N: usize> PartialEq<[U; N]> for &'a [T] {
-    fn eq(&self, other: &[U; N]) -> bool { let o: &[U] = other; return slice_eq_by(*self, o); }
-}
-impl<'a, 'b, T: PartialEq<U>, U, const N: usize> PartialEq<&'b [U; N]> for &'a [T] {
-    fn eq(&self, other: &&'b [U; N]) -> bool { let o: &[U] = *other; return slice_eq_by(*self, o); }
 }
 
 /// Element-wise equality of two slices (Rust's `impl PartialEq for [T]`): equal
 /// lengths and `a[i] == b[i]` for every `i`. The lowering of `==` / `!=` over
 /// slices whose elements are not primitives.
 pub fn slice_eq<T: PartialEq>(a: &[T], b: &[T]) -> bool {
-    let n: i64 = a.len() as i64;
-    if n != b.len() as i64 { return false; }
-    unsafe { return slice_eq_raw::<T>(a.as_ptr() as *const T, b.as_ptr() as *const T, n); }
+    if a.len() != b.len() { return false; }
+    return a.spec_eq_(b);
+}
+
+/// Equality is equality of the bytes (Rust's `BytewiseEq`): integers, `bool`, `char`. Not the
+/// floats (`NaN != NaN`, `0.0 == -0.0`), not a type with padding.
+trait BytewiseEq: PartialEq {}
+impl BytewiseEq for u8 {}
+impl BytewiseEq for u16 {}
+impl BytewiseEq for u32 {}
+impl BytewiseEq for u64 {}
+impl BytewiseEq for u128 {}
+impl BytewiseEq for usize {}
+impl BytewiseEq for i8 {}
+impl BytewiseEq for i16 {}
+impl BytewiseEq for i32 {}
+impl BytewiseEq for i64 {}
+impl BytewiseEq for i128 {}
+impl BytewiseEq for isize {}
+impl BytewiseEq for bool {}
+impl BytewiseEq for char {}
+
+// Rust's `SlicePartialEq`: two equally long slices compare element by element, or, for a
+// `BytewiseEq` element, as one `memcmp` (ADR 0061).
+trait SliceEqSpec<T> {
+    fn spec_eq_(&self, other: &[T]) -> bool;
+}
+impl<T: PartialEq> SliceEqSpec<T> for [T] {
+    default fn spec_eq_(&self, other: &[T]) -> bool {
+        unsafe { return slice_eq_raw::<T>(self.as_ptr() as *const T, other.as_ptr() as *const T, self.len() as i64); }
+    }
+}
+impl<T: PartialEq + BytewiseEq> SliceEqSpec<T> for [T] {
+    fn spec_eq_(&self, other: &[T]) -> bool {
+        let n: usize = self.len() * sizeof::<T>();
+        if n == 0 { return true; }
+        unsafe { return logos.lang.mem::compare_bytes(self.as_ptr() as *const u8, other.as_ptr() as *const u8, n) == 0i32; }
+    }
 }
 
 /// `n` elements at `pa` equal `n` elements at `pb`, compared through

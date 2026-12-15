@@ -1,0 +1,19 @@
+// ADR 0061 in stdlib: `ToString::to_string` takes `&self` (as Rust's), so `r.to_string()` at
+// `r: &String` answers with `Self = String` and `rx.to_string()` at `rx: &u64` with the integer
+// specialization. `String`, `char` and `bool` specialize the `Display` blanket (no Formatter).
+// Output is rustc 1.98's.
+package impl_spec_to_string_ref_char_bool;
+use logos.std.fmt;
+
+fn gen<T: ToString + ?Sized>(t: &T) -> String { return t.to_string(); }
+
+fn main() {
+    let s: String = String::from("abc"); let r: &String = &s; let x: u64 = 42u64; let rx: &u64 = &x;
+    let mut v: Vec<String> = Vec::<String>::new(); v.push(String::from("p")); v.push(String::from("q"));
+    let mut joined: String = String::new();
+    for e in v.iter() { joined.push_str(e.to_string().as_str()); }
+    println!("{} {} {} {} {}", s.to_string(), r.to_string(), rx.to_string(), joined, s.len());
+    println!("{} {} {} {} {}", 'a'.to_string(), 'ж'.to_string(), '€'.to_string(), '😀'.to_string(), '😀'.to_string().len());
+    println!("{} {} {} {}", true.to_string(), false.to_string(), gen("xy"), gen(&s));
+    println!("{} {} {}", gen(&'ж'), gen(&true), gen(&-7i32));
+}

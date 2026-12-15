@@ -41,7 +41,7 @@ fn nibble_of(c: u8) -> i32 {
 
 /// Percent-encodes bytes `[src, src+len)`, appending to `out`.
 /// Bytes outside the RFC 3986 unreserved set (`A-Za-z0-9-._~`) become uppercase `%XX`.
-pub fn url_encode_component(src: *const u8, len: usize, out: &mut String) {
+pub unsafe fn url_encode_component(src: *const u8, len: usize, out: &mut String) {
     unsafe {
         let mut i: usize = 0;
         while i < len {
@@ -65,7 +65,7 @@ pub fn url_encode_component_str(src: &str, out: &mut String) {
 
 /// Encodes bytes `[src, src+len)` as `application/x-www-form-urlencoded`, appending to `out`.
 /// Same as `url_encode_component` except space (0x20) becomes `+`.
-pub fn url_encode_query_form(src: *const u8, len: usize, out: &mut String) {
+pub unsafe fn url_encode_query_form(src: *const u8, len: usize, out: &mut String) {
     unsafe {
         let mut i: usize = 0;
         while i < len {
@@ -93,7 +93,7 @@ pub fn url_encode_query_form_str(src: &str, out: &mut String) {
 /// If `plus_is_space` is true, `+` decodes to a space (form-urlencoded mode).
 /// Returns the number of bytes appended, or -1 on malformed input (truncated `%`
 /// escape, non-hex digit); on error `out` may already hold partially decoded bytes.
-pub fn url_decode(src: *const u8, len: usize, out: &mut String, plus_is_space: bool) -> i64 {
+pub unsafe fn url_decode(src: *const u8, len: usize, out: &mut String, plus_is_space: bool) -> i64 {
     unsafe {
         let mut i: usize = 0;
         let mut produced: i64 = 0 as i64;
@@ -329,19 +329,19 @@ pub fn url_default_port_s(scheme: &String) -> i32 {
 /// Port is omitted when -1 or equal to the scheme's default; `?` appears only when
 /// `query` is non-empty.  Path is emitted verbatim — caller supplies the leading `/`.
 pub fn url_format(u: &Url, out: &mut String) {
-    out.push_bytes(u.scheme.as_ptr(), u.scheme.len());
+    unsafe { out.push_bytes(u.scheme.as_ptr(), u.scheme.len()) };
     out.push_str("://");
-    out.push_bytes(u.host.as_ptr(), u.host.len());
+    unsafe { out.push_bytes(u.host.as_ptr(), u.host.len()) };
     let default_port: i32 = url_default_port_s(&u.scheme);
     if u.port >= 0 && u.port != default_port {
         out.push_u8(58 as u8);                     // ':'
         out.push_i64(u.port as i64);
     }
     if u.path.len() > 0 {
-        out.push_bytes(u.path.as_ptr(), u.path.len());
+        unsafe { out.push_bytes(u.path.as_ptr(), u.path.len()) };
     }
     if u.query.len() > 0 {
         out.push_u8(63 as u8);                     // '?'
-        out.push_bytes(u.query.as_ptr(), u.query.len());
+        unsafe { out.push_bytes(u.query.as_ptr(), u.query.len()) };
     }
 }

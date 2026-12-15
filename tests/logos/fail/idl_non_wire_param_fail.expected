@@ -1,0 +1,1 @@
+interface 'Sink': method 'put': parameter 'p': `P` does not cross the wire: an interface takes and returns WritField types (scalars, `&str`, schemas, sequences), `Option`/`Result` of them, and `Ref<dyn I>`

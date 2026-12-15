@@ -9,7 +9,7 @@ package main;
 use logos.std.compiler.metaprog;
 use logos.mem.collections.vec;
 
-fn id(s: &str) -> Ident { return Ident { ptr: s.as_ptr(), len: s.len() as u64 }; }
+fn id(s: &str) -> Ident { return Ident::new(s); }
 
 #[metaprog_handler("gen")]
 fn gen_hook(t: u32) -> () {

@@ -9,6 +9,8 @@ use logos.lang.hash;
 use logos.lang.cmp;
 
 struct W<T> { pub v: T }
+// Not Copy: a struct of Copy fields without `Drop` is structurally Copy (DIVERGENCES A16).
+impl<T> Drop for W<T> { fn drop(&mut self) {} }
 impl<T: Hash> Hash for W<T> { fn hash<H: Hasher>(&self, state: &mut H) { self.v.hash(state); } }
 impl<T: PartialEq> PartialEq for W<T> { fn eq(self: &Self, other: &Self) -> bool { return self.v == other.v; } }
 impl<T: Eq> Eq for W<T> {}

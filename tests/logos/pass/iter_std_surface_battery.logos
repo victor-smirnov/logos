@@ -1,0 +1,33 @@
+// Rust's iterator surface: `iter::empty::<T>()` (no phantom value), `once`, `repeat`, `repeat_n`, `Iterator::fuse`,
+// `Iterator::cycle`, `Option::iter` (by reference, from either end); and a trait's default method under
+// `where Self: Clone`, which exists for the impls whose Self meets it (A) and not for the others (B, whose
+// impl still compiles). Closed squeue iter_std_surface_missing_refused.
+// rustc 1.98.1 --edition 2021: prints `0 true 3 6 6 3 6 4 0 5 6 15`, exit 51.
+package iter_std_surface_battery;
+use logos.std.fmt;
+use logos.lang.iter;
+use logos.mem.collections.vec;
+trait Dup { fn tag(&self) -> i64; fn dup(&self) -> i64 where Self: Sized + Clone { let c = self.clone(); c.tag() * 2 } }
+struct A { v: i64 }
+impl Clone for A { fn clone(&self) -> A { A { v: self.v } } }
+struct B { v: i64 }
+impl Dup for A { fn tag(&self) -> i64 { self.v } }
+impl Dup for B { fn tag(&self) -> i64 { self.v } }
+fn main() -> i32 {
+    let e = empty::<i64>().count();
+    let mut e2 = empty::<i64>();
+    let eb = e2.next_back().is_none();
+    let o: i64 = once(1i64).chain(once(2i64)).sum();
+    let r: i64 = repeat(3i64).take(2).sum();
+    let rn: i64 = repeat_n(2i64, 3).sum();
+    let f = vec![1i64, 2, 3].into_iter().fuse().count();
+    let c: i64 = (0i64..3).cycle().take(7).sum();
+    let p: i64 = Option::Some(4i64).iter().sum();
+    let n = Option::<i64>::None.iter().count();
+    let mut q = 0i64;
+    for x in Option::Some(5i64).iter() { q += *x; }
+    let rv: i64 = Option::Some(6i64).iter().rev().copied().sum();
+    let d = A { v: 7 }.dup() + B { v: 1 }.tag();
+    println!("{} {} {} {} {} {} {} {} {} {} {} {}", e, eb, o, r, rn, f, c, p, n, q, rv, d);
+    return ((o + r + rn + c + p + q + rv + d) % 100) as i32;
+}

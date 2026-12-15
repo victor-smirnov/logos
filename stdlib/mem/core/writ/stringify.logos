@@ -25,6 +25,7 @@ package logos.mem.writ.stringify;
 use logos.lang.writ.anyval;     // WAny, type-tag dispatch
 use logos.lang.writ.array;      // WArray<WAny>
 use logos.lang.writ.wmap;       // WMap<WString, WAny>
+use logos.lang.writ.ordmap;     // WOrdMap
 use logos.lang.writ.wstring;    // WString
 use logos.lang.str;                // str, str_cmp
 use logos.lang.ptr;                // byte_add
@@ -173,6 +174,21 @@ unsafe fn write_val(out: &mut String, v: WAny, depth: i64, rf: &mut i64) {
             out.push_u8(58u8); out.push_u8(32u8);          // ": "
             write_val(out, m.val_at(s), depth + 1i64, rf);
             j = j + 1;
+        }
+        out.push_u8(125u8);                // }
+        return;
+    }
+    // An ordered map, in stored order (the order is the value); C++ tc::ORDMAP.
+    if v.is_ordmap() {
+        let m: &WOrdMap = &*(v.resolve() as *const WOrdMap);
+        if m.sorted_pg() { out.push_str("<Ordered pg> {"); } else { out.push_str("<Ordered> {"); }
+        let mut i: i64 = 0i64;
+        while i < m.len() {
+            if i > 0i64 { out.push_str(", "); }
+            quote_into(out, m.key_str(i));
+            out.push_u8(58u8); out.push_u8(32u8);          // ": "
+            write_val(out, m.val_at(i), depth + 1i64, rf);
+            i = i + 1i64;
         }
         out.push_u8(125u8);                // }
         return;

@@ -1,0 +1,27 @@
+// Rust 2024: a block's tail expression is a temporary scope — its temporaries drop before the
+// block's locals. A block-like tail (`match D(2).get() {..}`, `if D(4).get() > 0 {..}`, `unsafe {..}`,
+// `loop { break .. }`, a nested block) was lowered outside that scope (`drop 1` before `drop 2`).
+// rustc 1.98.1 --edition 2024 output.
+package tail_blocklike_temps_drop_before_locals;
+use logos.std.fmt;
+pub struct D(i64);
+impl Drop for D { fn drop(&mut self) { println!("drop {}", self.0); } }
+impl D { fn get(&self) -> i64 { return self.0; } }
+fn f() -> i64 { let _l = D(1); match D(2).get() { n => n } }
+fn main() -> i32 {
+    let a = f();
+    println!("a {}", a);
+    let b = { let _l = D(3); if D(4).get() > 0 { 1 } else { 2 } };
+    println!("b {}", b);
+    let c = { let _l = D(5); unsafe { D(6).get() } };
+    println!("c {}", c);
+    let d = { let _l = D(7); loop { break D(8).get(); } };
+    println!("d {}", d);
+    let h = || -> i64 { let _l = D(9); match D(10).get() { n => n + 1 } };
+    println!("h {}", h());
+    let e = { let _l = D(11); { D(12).get() } };
+    println!("e {}", e);
+    let g = { let _l = D(13); match D(14).get() { n => n } };
+    println!("g {}", g);
+    return 0;
+}

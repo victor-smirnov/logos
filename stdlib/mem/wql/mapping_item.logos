@@ -40,7 +40,7 @@ use logos.std.wql.params;                // MacroParams / parse_macro_params
 /// points at the RQRelArr the compiler already parsed, `pubs` carries the
 /// per-rel visibility the query grammar cannot express. Not a user-facing macro.
 #[token_macro]
-pub fn __mapping_item<'d>(name: &'d str, params: &'d str, pubs: &'d str, rules: &'d str, ir: *const u8,
+pub unsafe fn __mapping_item<'d>(name: &'d str, params: &'d str, pubs: &'d str, rules: &'d str, ir: *const u8,
                           param_uids: &'d str, param_srcs: &'d str) -> ItemList {
     // The params keep names read off the module AST: the view outlives them.
     let view: OView = oview_module_ast();

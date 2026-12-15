@@ -9,6 +9,7 @@ package logos.lang.hash;
 
 use logos.lang.arith;
 use logos.lang.cmp;     // Ordering, ordering_rank
+use logos.lang.marker;  // Infallible
 use logos.lang.ptr;     // byte_add — for fnv1a_bytes
 
 /// Computes 64-bit FNV-1a over the byte range `[ptr, ptr + len)`.
@@ -119,6 +120,9 @@ impl Hash for bool {
 // Rust's `#[derive(Hash)]` on Ordering: the discriminant (-1, 0, 1).
 impl Hash for Ordering {
     fn hash<H: Hasher>(&self, state: &mut H) { state.write_i64(ordering_rank(*self) as i64); }
+}
+impl Hash for Infallible {
+    fn hash<H: Hasher>(&self, _state: &mut H) { match *self {} }
 }
 // `()` feeds the hasher nothing, as Rust's `impl Hash for ()` does.
 impl Hash for () {

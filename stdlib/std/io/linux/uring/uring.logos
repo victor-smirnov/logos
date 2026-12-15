@@ -110,7 +110,7 @@ impl IoRing {
 
     /// Reads up to `len` bytes from `fd` into `buf` at file offset `offset`; returns bytes read.
     /// Pass `offset = -1` to use the file's current position.
-    pub fn read(self: &mut IoRing, fd: i32, buf: *mut u8, len: i64, offset: i64)
+    pub unsafe fn read(self: &mut IoRing, fd: i32, buf: *mut u8, len: i64, offset: i64)
         -> Result<i64, IoUringError>
     {
         unsafe {
@@ -124,7 +124,7 @@ impl IoRing {
 
     /// Writes up to `len` bytes from `buf` to `fd` at file offset `offset`.
     /// Returns the number of bytes written.
-    pub fn write(self: &mut IoRing, fd: i32, buf: *const u8, len: i64, offset: i64)
+    pub unsafe fn write(self: &mut IoRing, fd: i32, buf: *const u8, len: i64, offset: i64)
         -> Result<i64, IoUringError>
     {
         unsafe {
@@ -140,7 +140,7 @@ impl IoRing {
     /// relative to the cwd.
     /// Common `flags` (fcntl.h, Linux x86-64): `O_RDONLY`=0, `O_WRONLY`=1, `O_RDWR`=2,
     /// `O_CREAT`=64, `O_TRUNC`=512, `O_APPEND`=1024.
-    pub fn openat(self: &mut IoRing, dirfd: i32, path: *const u8, flags: i32, mode: i32)
+    pub unsafe fn openat(self: &mut IoRing, dirfd: i32, path: *const u8, flags: i32, mode: i32)
         -> Result<i32, IoUringError>
     {
         unsafe {

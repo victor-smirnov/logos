@@ -69,6 +69,7 @@ stdlib/lang/atomic/atomic.logos	AtomicU64	-
 stdlib/lang/atomic/atomic.logos	AtomicU8	-
 stdlib/lang/atomic/atomic.logos	AtomicUsize	-
 stdlib/lang/cell/cell.logos	Cell	axis_cell
+stdlib/lang/cell/cell.logos	LazyCell	axis_lazycell
 stdlib/lang/cell/cell.logos	OnceCell	axis_oncecell
 stdlib/lang/cell/cell.logos	RefCell	axis_refcell
 stdlib/lang/cell/cell.logos	UnsafeCell	axis_unsafecell
@@ -78,9 +79,11 @@ stdlib/lcm/rt/sync/sync.logos	RwLock	axis_rwlock
 #
 # ── SECTION `TRANSITIVE` ─────────────────────────────────────────────────────
 # Types that are non-Freeze ONLY because the field recursion reaches a root
-# above. `LazyCell<T>` is the reason this section exists: it is
-# `{ cell: OnceCell<T>, init: fn() -> T }` and has no UnsafeCell of its own, so a
-# root census alone never names it — and `axis_lazycell` in
+# above. `LazyCell<T>` was the reason this section exists (it
+# was `{ cell: OnceCell<T>, init: fn() -> T }`; Rust's shape keeps its state in its
+# own UnsafeCell, an INTERIOR root now). `AnyBox` carries the axis since: it owns
+# a `Writ` by value and has no UnsafeCell of its own, so a root census alone
+# never names it — and `axis_anybox` in
 # param_attrs_freeze_interior.check is what goes red if the recursion ever stops
 # one level early, which is exactly the shape of the tuple-arm defect that WAS
 # measured to hand out a wrong noalias.
@@ -160,24 +163,32 @@ stdlib/lcm/rt/sync/sync.logos	RwLock	axis_rwlock
 # (spellings, parameters), and not earning noalias+readonly costs nothing here.
 # FORMAT: `<repo-relative path>\t<Name>\t<axis id | ->`  (TAB-separated)
 TRANSITIVE
-stdlib/lang/cell/cell.logos	LazyCell	axis_lazycell
-stdlib/lang/cell/cell.logos	OnceCellTakeGuard	-
 stdlib/lang/writ/compactify.logos	CopyMemo	-
 stdlib/lang/writ/objdata.logos	WritImage	-
 stdlib/lang/writ/objdata.logos	WritObjectData	-
 stdlib/lang/writ/row.logos	RowBuf	-
+stdlib/lcm/canon/idl.logos	Served	-
 stdlib/mem/bt/memstore.logos	CtrInstance	-
 stdlib/mem/bt/memstore.logos	MemorySnapshot	-
 stdlib/mem/bt/memstore.logos	SnapDesc	-
 stdlib/mem/bt/version/reference.logos	RefStore	-
 stdlib/mem/bt/version/reference.logos	RefWs	-
-stdlib/mem/core/any/anybox.logos	AnyBox	-
+stdlib/mem/core/any/anybox.logos	AnyBox	axis_anybox
 stdlib/mem/core/sync/arc.logos	ArcInner	-
 stdlib/mem/core/writ/datatype.logos	Datatype	-
 stdlib/mem/wql/deem/tpl.logos	Tpl	-
 stdlib/mem/wql/params.logos	MacroParams	-
 stdlib/std/io/bytes/bytes.logos	BytesInner	-
 #
+# — `Served<H>` (logos.lcm.canon.idl, ADR 0064 I5) APPEARS here.
+# REVIEWED and intended. It is the object a container handle is served as: an
+# interface method takes `&self` (a command; every holder of a reference shares
+# the object), while the handle writes through `&mut self`, so the handle sits in
+# a `RefCell<H>` and each write command borrows it exclusively for its duration.
+# Written through `&self` by design, so non-Freeze is the sound answer: a
+# `&Served<H>` earning noalias+readonly would be wrong across `upsert`. No axis:
+# every `&Served` parameter is a generated interface method or its dispatch.
+
 # — `MacroParams` (logos.mem.wql.params, ADR 0042 E3) APPEARS here.
 # REVIEWED and intended. Its `dx_door: Cell<i32>` is the channel by which the
 # query walk reports, through the `&MacroParams` it already receives, whether
@@ -272,10 +283,11 @@ LAUNDER
 # 2026-09-26: set.logos (HashSet::has) casts &self -> *mut only to reach the *mut-receiver `contains` for a READ (the probe does not mutate).
 stdlib/lang/atomic/atomic.logos	2
 stdlib/lang/cell/cell.logos	2
-stdlib/lang/fabric/fabric.logos	6
+# — `stdlib/lang/fabric/fabric.logos` 6 -> 0. Buffer's five `&self.storage as *const as *mut` sites went with the Container GAT (its store methods take `&mut Self::Store`, reached as `&mut self.storage`), and PrimVec's Drop calls `self.clear()` on its own `&mut self`.
 stdlib/lang/ptr/ptr.logos	1
 stdlib/lang/rc/rc.logos	7
-stdlib/lang/writ/array.logos	2
+# — `stdlib/lang/writ/array.logos` 2 -> 3. `Writ::tarray_from` (W1) casts `&Writ` to `*mut Writ` exactly as `tarray` does: only to reach `warr_new`, which allocates through the allocator's UnsafeCell (`allocator.get()`); no field of the Writ itself is written.
+stdlib/lang/writ/array.logos	3
 stdlib/lang/writ/compactify.logos	1
 stdlib/lang/writ/decimal.logos	1
 # — `stdlib/lang/writ/objdata.logos` 2 -> 3. The new site is the
@@ -284,6 +296,10 @@ stdlib/lang/writ/decimal.logos	1
 # REVIEWED, same reason as the two above: `Writ` is non-Freeze (UnsafeCell),
 # and `d` is the function's own local, moved into the returned value.
 stdlib/lang/writ/objdata.logos	3
+# — `stdlib/lang/writ/ordmap.logos 1` APPEARS (the ordered map, WOrdMap). The site is
+# `Writ::ordmap`: `od_new(self as *const Writ as *mut Writ, ..)`, the shape and reason of `Writ::map` —
+# REVIEWED: `Writ` is non-Freeze (UnsafeCell allocator); the allocation through `&self` is its interior mutability.
+stdlib/lang/writ/ordmap.logos	1
 stdlib/lang/writ/parameter.logos	1
 stdlib/lang/writ/tmpl.logos	1
 stdlib/lang/writ/typed_arr.logos	2

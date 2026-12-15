@@ -1,0 +1,23 @@
+// `&(seven as fn() -> i64)`, `&(1u64, eight)`, `&[seven, eight, P::nine]`, `&[dbl, dbl]` and a generic
+// instance `&(idt::<i64> as fn(i64) -> i64)` are promoted to 'static (rustc promotes a fn item's
+// address, a link-time constant): const_promote takes a fn item under a fn-pointer type, and the emitter
+// writes its address into the promoted global. Refused as a dangling borrow (found
+// building squeue const_value_relocation_refused's images). Expected output is rustc 1.98.1's.
+package fn_item_cast_promoted;
+use logos.std.fmt;
+fn seven() -> i64 { return 7; }
+fn eight() -> i64 { return 8; }
+fn dbl(x: i64) -> i64 { return x * 2; }
+fn idt<T>(x: T) -> T { return x; }
+struct P;
+impl P { fn nine() -> i64 { return 9; } }
+fn a() -> &'static fn() -> i64 { return &(seven as fn() -> i64); }
+fn b() -> &'static (u64, fn() -> i64) { return &(1u64, eight); }
+fn c() -> &'static [fn() -> i64; 3] { return &[seven, eight, P::nine]; }
+fn d() -> &'static [fn(i64) -> i64] { return &[dbl, dbl]; }
+fn e() -> &'static fn(i64) -> i64 { return &(idt::<i64> as fn(i64) -> i64); }
+fn main() -> i32 {
+    let cc = c();
+    println!("{} {} {} {} {} {} {}", (a())(), (b().1)(), (cc[0])() + (cc[1])() + (cc[2])(), (d()[1])(5), d().len(), (e())(3), b().0);
+    return 0;
+}

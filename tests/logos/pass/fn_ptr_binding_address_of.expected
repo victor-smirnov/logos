@@ -1,0 +1,4 @@
+exit: 0
+stdout:
+true true true
+7 8 7 15 7 8 true

@@ -1,0 +1,7 @@
+// The named spelling of sview_outlives_its_string_fail: `fn mk<'a>() -> SView<'a>` over a local String.
+// rustc 1.98.1: E0515.
+package sview_named_outlives_its_string_fail;
+use logos.std.compiler.metaprog;
+use logos.mem.string;
+fn mk<'a>() -> SView<'a> { let mut s: String = String::new(); s.push_str("dropped"); return view_of_string(&s); }
+fn main() -> i32 { let v = mk(); return v.len() as i32; }

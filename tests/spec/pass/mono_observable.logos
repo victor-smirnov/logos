@@ -65,7 +65,7 @@ impl<T: Copy> W<T> {
 // re-resolving to the concrete type-arg per use-site (i32 vs i64 distinct).
 const TY<T>: WritStatic = @{ "t": <type:T> };
 unsafe fn slot_uid<const W: WritStatic>() -> u128 {
-    let v: WView2 = wview2_from_ptr(W.ptr);
+    let v: WView2 = wview2_from_ptr(W.as_ptr());
     let inner: WAny = v.map_get(v.root(), "t");
     let t: Type = type_from_anyval(inner);
     return t.uid();

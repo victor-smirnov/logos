@@ -1,6 +1,0 @@
-// SOUNDNESS QUEUE row fn_bound_hrtb_call_result_region_refused (tier 3, `refuses`). A call of `f: F` with `F: for<'b> Fn(&'b i64) -> &'b i64` returns the bound's binder region itself: `fn hrtb<'x, F: for<'b> Fn(&'b i64) -> &'b i64>(f: F, a: &'x i64) -> &'x i64 { f(a) }` is refused by sema, "variance mismatch — expected &'x i64, got &'b i64".
-// rustc 1.98.1 --edition 2021: compiles clean, exit 0 ('b is instantiated per call, here to 'x from `a`).
-// Found writing the HRTB admit twin of closure_loan_through_fn_bound_result_admitted. The elided spelling `F: Fn(&i64) -> &i64` is admitted. Fixed: sema instantiates a higher-ranked bound's binders at each call of F.
-package fn_bound_hrtb_call_result_region_refused;
-fn hrtb<'x, F: for<'b> Fn(&'b i64) -> &'b i64>(f: F, a: &'x i64) -> &'x i64 { f(a) }
-fn main() -> i32 { let p = 5i64; let r = hrtb(|z: &i64| -> &i64 { z }, &p); if *r == 5 { 0 } else { 1 } }

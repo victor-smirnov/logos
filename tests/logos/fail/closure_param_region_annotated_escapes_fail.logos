@@ -1,0 +1,7 @@
+// An ANNOTATED closure parameter `|y: &i64|` has a region of its own (rustc: higher-ranked), so pushing
+// `y` into `out: &mut Vec<&i64>` is refused (rustc 1.98.1: borrowed data escapes outside of closure). The
+// inference region closure_param_region_inferred_from_call gives an unannotated one does not reach here.
+package closure_param_region_annotated_escapes_fail;
+use logos.mem.collections.vec;
+fn g(out: &mut Vec<&i64>) { let x: i64 = 3; let mut c = |y: &i64| { out.push(y); }; c(&x); }
+fn main() -> i32 { return 0; }

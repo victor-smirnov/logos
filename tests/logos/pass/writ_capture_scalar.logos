@@ -7,7 +7,7 @@ use logos.lang.writ.static_view;
 use logos.lang.rc;
 
 fn main() -> i32 { unsafe {
-    let v0: WView2 = WView2 { base: 0 as *const u8 };
+    let v0: WView2 = unsafe { wview2_from_ptr(0 as *const u8) };
     let id: i32 = 42;
 
     // Capture i32 scalar into untyped map.

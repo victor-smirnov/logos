@@ -1,0 +1,6 @@
+// `T::mk` as a fn value where two bounds of T declare `mk`: rustc E0034 (`<T as B>::mk` names one and admits).
+package trait_item_fn_value_ambiguous_fail;
+trait A { fn mk() -> Self; }
+trait B { fn mk() -> Self; }
+fn f<T: A + B>() -> T { let g: fn() -> T = T::mk; return g(); }
+fn main() -> i32 { return 0; }

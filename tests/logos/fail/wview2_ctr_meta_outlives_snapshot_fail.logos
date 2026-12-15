@@ -1,0 +1,16 @@
+// A schema document's reader borrows the snapshot whose root block holds it:
+// `MemorySnapshot::ctr_meta(&self, id) -> WView2<'_>` (ADR 0066 D4; `ctr_user_meta` alike). Returning one
+// past the snapshot is refused: `root()` / `map_get` read the block. Rust: E0515.
+package wview2_ctr_meta_outlives_snapshot_fail;
+use logos.mem.bt.memstore;
+use logos.lang.writ.static_view;
+use logos.mem.sync;
+fn mk(st: &mut Arc<MemoryStore>) -> WView2 {
+    let snap: MemorySnapshot = store_fork(st);
+    return snap.ctr_meta(1u64);
+}
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let v: WView2 = mk(&mut st);
+    return v.root().raw() as i32;
+}

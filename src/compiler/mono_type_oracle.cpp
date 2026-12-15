@@ -88,13 +88,14 @@ bool MonoTypeOracle::is_unsized(lir::LProgram& prog, TypeRef t) {
     return m_->pointee_meta_(t) != layout::Meta::Thin;
 }
 
-TypeRef MonoTypeOracle::fat_pointee(lir::LProgram& prog, TypeRef ref) {
-    Lend lend(m_->out_, prog);
-    LangItemsScope lis(&m_->out_.lang_items);
-    if (ref.elem()) return m_->obl_env_().unsized_of(ref);
-    auto as = ref.type_args();
-    return m_->build_generic_struct_typeref(std::string(ref.struct_name()), std::vector<TypeRef>(as.begin(), as.end()),
-                                            std::string(ref.pkg_name()));
+const std::pair<std::string, std::vector<TypeRef>>* MonoTypeOracle::fn_instance_origin(std::string_view symbol) const {
+    auto it = m_->fn_origins_.find(std::string(symbol));
+    return it == m_->fn_origins_.end() ? nullptr : &it->second;
+}
+
+const std::string* MonoTypeOracle::closure_instance_owner(std::string_view symbol) const {
+    auto it = m_->closure_owners_.find(std::string(symbol));
+    return it == m_->closure_owners_.end() ? nullptr : &it->second;
 }
 
 static std::string decl_key(std::string_view pkg, std::string_view name) {

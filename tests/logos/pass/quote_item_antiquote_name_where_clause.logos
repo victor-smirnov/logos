@@ -1,0 +1,28 @@
+// A `where` clause on an item whose name is an antiquote: fn, struct, enum,
+// trait and impl. The antiquote alternatives of those rules omitted the where
+// clause because NAME_VAR and WHERE shared one AST slot; NAME_VAR has its own
+// now. `enum #e` (a bare-ident name antiquote) parses as `struct #s` does; enum
+// had only the `#(expr)` form. pick(3) + twice = 5.
+package quote_item_antiquote_name_where_clause;
+use logos.std.compiler.metaprog;
+use logos.lang.clone;
+fn gen() -> QuoteItemBlob {
+    let f: Ident = Ident::new("pick");
+    let s: Ident = Ident::new("Boxed");
+    let e: Ident = Ident::new("Either");
+    let t: Ident = Ident::new("Doubled");
+    return quote_item! {
+        fn #f<A>(x: A) -> A where A: Clone { return x.clone(); }
+        struct #s<T> where T: Copy { v: T }
+        enum #e<T> where T: Copy { L(T), R }
+        trait #t<T> where T: Copy { fn twice(&self, v: T) -> i64; }
+        impl<T> #t<T> for Boxed<T> where T: Copy { fn twice(&self, _v: T) -> i64 { return 2i64; } }
+    };
+}
+metacall gen();
+fn main() -> i32 {
+    let b: Boxed<i64> = Boxed { v: 3i64 };
+    let n: i64 = pick(b.v) + b.twice(1i64);
+    let x: Either<i64> = Either::L(n);
+    match x { Either::L(v) => { return v as i32; } Either::R => { return 0; } }
+}

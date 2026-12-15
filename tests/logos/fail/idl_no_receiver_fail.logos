@@ -1,0 +1,11 @@
+// ADR 0064 I1: an interface method is a command sent to an object: it takes &self (no associated functions).
+package test;
+use logos.lang.idl;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+
+#[interface]
+pub trait Factory { fn make() -> i64; }
+fn main() -> i32 { return 0i32; }

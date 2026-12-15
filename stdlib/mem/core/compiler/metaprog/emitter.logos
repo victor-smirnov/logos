@@ -16,6 +16,7 @@
 
 package logos.std.compiler.metaprog;
 
+use logos.lang.marker;        // PhantomData (SView<'a>)
 use logos.mem.string;
 use logos.lang.str;
 use logos.mem.collections.vec;
@@ -103,13 +104,18 @@ pub extern fn logos_qib_pack_values(arr: *const *const u8, tags: *const u8, n: u
 pub struct IdentSpan {
     /// Pointer to an `Ident` slot array (kind 0) or to `ExprBlob` data past its 8-byte
     /// size prefix (kind 1).
-    pub ptr: *const Ident,
+    pub(crate) ptr: *const Ident,
     /// Slot count at `ptr` for kind 0 (1 = scalar, M = cursor); unused for kind 1.
-    pub count: u64,
+    pub(crate) count: u64,
     /// Substitution mode: 0 = `Ident` (scalar or cursor), 1 = `ExprBlob` splice,
     /// 3 = a value (ADR 0059 R2: `ptr` is its address, `count` its tag).
-    pub kind: u64,
+    pub(crate) kind: u64,
 }
+impl IdentSpan {
+    /// Reads `ptr` (the field is not writable outside its module).
+    pub fn ptr(&self) -> *const Ident { return self.ptr; }
+}
+
 
 pub extern fn logos_quote_expr_subst(tpl: *const u8, tpl_size: u64,
                                  idents_ptr: *const IdentSpan,
@@ -385,7 +391,7 @@ impl Emitter {
 // Wrap a str as a SView for use as a tpl* binding value.
 /// Wraps a `str` as an `SView`, e.g. to bind a literal as a `tpl*` value.
 pub fn view_of_str(s: &str) -> SView {
-    return SView { ptr: s.as_ptr(), len: s.len() as u64 };
+    return SView { ptr: s.as_ptr(), len: s.len() as u64, _b: PhantomData };
 }
 
 // Wrap a String as a SView (borrows the string's buffer; valid only
@@ -393,11 +399,11 @@ pub fn view_of_str(s: &str) -> SView {
 /// Wraps a `String`'s buffer as an `SView`.
 /// Borrows: the view is valid only while the source `String` is alive and unmodified.
 pub fn view_of_string(s: &String) -> SView {
-    return SView { ptr: s.as_ptr(), len: s.len() as u64 };
+    return SView { ptr: s.as_ptr(), len: s.len() as u64, _b: PhantomData };
 }
 
-fn view_empty() -> SView {
-    return SView { ptr: 0 as *const u8, len: 0 };
+fn view_empty() -> SView<'static> {
+    return SView { ptr: 0 as *const u8, len: 0, _b: PhantomData };
 }
 
 fn str_empty() -> &'static str {

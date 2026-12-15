@@ -131,7 +131,7 @@ pub fn parse_spec_doc<'d>(spec: WAny, out: &mut ContainerSpec<'d>) -> bool {
        && out.cols.as_array().len() <= 1i64 {
         if out.cols.as_array().len() == 1i64 { out.labelc = out.cols.as_array().get(0i64); }
         let louds: WritStatic = @[ { "name": "louds", "type": <type:u8> } ];
-        out.cols = wview2_from_ptr(louds.ptr).root();
+        out.cols = unsafe { wview2_from_ptr(louds.as_ptr()) }.root();
         out.alphabet = "2";
         out.encoding = ENCODING_LOUDS;
     }
@@ -261,15 +261,15 @@ pub fn decl_col_types(dk: &Writ) -> Vec<TypeH> {
     return v;
 }
 
-fn sd_s<'d>(m: &WMap<WString, WAny>, k: &str) -> &'d str {
+fn sd_s<'d>(m: &'d WMap<WString, WAny>, k: &str) -> &'d str {
     let v: WAny = m.get(k);
     return if v.is_string() { v.as_wstr() } else { "" };
 }
 
 /// Column `c`'s name (a row of a spec document's `entry`).
-pub fn col_name<'d>(c: WAny) -> &'d str { return sd_s(c.as_map(), K_NAME); }
+pub fn col_name<'d>(c: WAny<'d>) -> &'d str { return sd_s(c.as_map(), K_NAME); }
 /// Column `c`'s stream, "" for the anonymous one.
-pub fn col_stream<'d>(c: WAny) -> &'d str { return sd_s(c.as_map(), K_STREAM); }
+pub fn col_stream<'d>(c: WAny<'d>) -> &'d str { return sd_s(c.as_map(), K_STREAM); }
 /// Column `c`'s type: its document, or a parameter marker {"param": i}.
 pub fn col_type(c: WAny) -> WAny { return c.as_map().get("type"); }
 /// Column `c` is typed by one of the container's parameters.

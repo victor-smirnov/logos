@@ -1,0 +1,34 @@
+// `&v` of a binding holding a fn pointer is the binding's address, never the code's. A fn-pointer
+// PARAMETER arrives as the code address in an SSA value, and `&v` returned that value (`(*p)()` jumped
+// into code read as data: SIGSEGV; `&v as *const T as *const u8` equalled the fn) — the emitter spills
+// it as it spills a pointer-family parameter (found: a metacall's freeze thunk read a frozen
+// fn pointer's code as its bytes). Let / `&mut` / pattern / loop / closure capture shapes alongside.
+// Expected output is rustc 1.98.1's.
+package fn_ptr_binding_address_of;
+use logos.std.fmt;
+use logos.lang.option;
+fn seven() -> i64 { return 7; }
+fn eight() -> i64 { return 8; }
+fn via(p: &fn() -> i64) -> i64 { return (*p)(); }
+fn param_mut(mut v: fn() -> i64) -> i64 { let r = &mut v; *r = eight; return v(); }
+fn g<T>(v: T) -> bool { let p = &v as *const T as *const u8; return p as usize != seven as fn() -> i64 as usize; }
+fn h(v: fn() -> i64) -> bool { let p = &v as *const fn() -> i64 as *const u8; return p as usize != seven as fn() -> i64 as usize; }
+fn k(v: fn() -> i64) -> bool { let p = &v as *const fn() -> i64; unsafe { return (*p)() == 7; } }
+fn main() -> i32 {
+    println!("{} {} {}", g(seven as fn() -> i64), h(seven), k(seven));
+    let f: fn() -> i64 = seven;
+    let a = via(&f);
+    let mut g: fn() -> i64 = seven;
+    { let r = &mut g; *r = eight; }
+    let b = g();
+    let o: Option<fn() -> i64> = Some(seven);
+    let c = match o { Some(h) => via(&h), None => 0 };
+    let arr: [fn() -> i64; 2] = [seven, eight];
+    let mut d = 0;
+    for h in arr { d += via(&h); }
+    let cl = || via(&f);
+    let e = cl();
+    let pp = &f as *const fn() -> i64 as usize != seven as fn() -> i64 as usize;
+    println!("{} {} {} {} {} {} {}", a, b, c, d, e, param_mut(seven), pp);
+    return 0;
+}

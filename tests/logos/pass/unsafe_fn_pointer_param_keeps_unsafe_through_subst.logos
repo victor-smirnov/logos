@@ -1,0 +1,10 @@
+// A generic fn's `step: unsafe fn(*mut u8, K) -> K` parameter, instantiated at K = u32: the substitution rebuilt
+// the fn-pointer type from scratch and dropped its `unsafe` (and ABI tag, C-variadic mark), so passing an
+// `unsafe fn` item was refused ("expected fn(*mut u8, u32) -> u32, got unsafe fn(..)"). A safe fn item coerces
+// to the unsafe pointer, as Rust's does. Met converting Memoria's bt_ins_rec callbacks.
+// rustc 1.98.1: exit 11.
+package unsafe_fn_pointer_param_keeps_unsafe_through_subst;
+unsafe fn leaf(p: *mut u8, k: u32) -> u32 { return k + 1u32; }
+fn safe_leaf(p: *mut u8, k: u32) -> u32 { return k + 2u32; }
+unsafe fn rec<K: Copy>(p: *mut u8, k: K, step: unsafe fn(*mut u8, K) -> K) -> K { return step(p, k); }
+fn main() -> i32 { let a: u32 = unsafe { rec::<u32>(0 as *mut u8, 4u32, leaf) }; let b: u32 = unsafe { rec::<u32>(0 as *mut u8, 4u32, safe_leaf) }; return (a + b) as i32; }

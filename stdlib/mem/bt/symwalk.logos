@@ -13,6 +13,7 @@
 
 package logos.mem.bt.symwalk;
 
+use logos.lang.marker;            // PhantomData — cursors borrow their snapshot
 use logos.mem.pkd.sseq;          // PkdSsrle, SsrleSelect
 use logos.mem.pkd.pdtbuf;        // PdtFind
 use logos.mem.bt.node;           // NodeProfile
@@ -99,15 +100,23 @@ fn rows(a: &NodeView, g: SymGeom) -> u64 { return a.col(g.br_cnt).size(); }
 /// Where a select landed: the leaf, the LOCAL symbol index in its sequence,
 /// and the GLOBAL position (skipped subtrees + local). Not found ⇒ found =
 /// false, pos = the total symbol count.
-pub struct SymLoc {
-    pub found: bool,
-    pub leaf: *mut u8,
-    pub idx: u64,
-    pub pos: u64,
+pub struct SymLoc<'s> {
+    pub(crate) found: bool,
+    pub(crate) leaf: *mut u8,
+    pub(crate) idx: u64,
+    pub(crate) pos: u64,
+    pub(crate) _s: PhantomData<&'s u8>,   // the snapshot it was sought in (ADR 0066 R3)
+}
+impl<'s> SymLoc<'s> {
+    /// Reads `pos` (the field is not writable outside its module).
+    pub fn pos(&self) -> u64 { return self.pos; }
+    /// Reads `found` (the field is not writable outside its module).
+    pub fn found(&self) -> bool { return self.found; }
 }
 
+
 /// The entries satisfying (op, sym) in the whole tree.
-pub fn sw_count_op(root: *mut u8, level: u32, g: SymGeom, sym: u64, op: SeqOp) -> u64 {
+pub unsafe fn sw_count_op(root: *mut u8, level: u32, g: SymGeom, sym: u64, op: SeqOp) -> u64 {
     let a: NodeView = node_view_at(root);
     if level == 0u32 {
         return a.ssrle(g.leaf_seq).rank_op_all(sym, seq_op_code(op));
@@ -116,7 +125,7 @@ pub fn sw_count_op(root: *mut u8, level: u32, g: SymGeom, sym: u64, op: SeqOp) -
 }
 
 /// The `sym` entries of the tree: the root branch's SUM index, or the leaf.
-pub fn sw_count(root: *mut u8, level: u32, g: SymGeom, sym: u64) -> u64 {
+pub unsafe fn sw_count(root: *mut u8, level: u32, g: SymGeom, sym: u64) -> u64 {
     let a: NodeView = node_view_at(root);
     if level == 0u32 {
         return a.ssrle(g.leaf_seq).rank_eq_all(sym);
@@ -125,7 +134,7 @@ pub fn sw_count(root: *mut u8, level: u32, g: SymGeom, sym: u64) -> u64 {
 }
 
 /// All symbols of the tree.
-pub fn sw_size(root: *mut u8, level: u32, g: SymGeom) -> u64 {
+pub unsafe fn sw_size(root: *mut u8, level: u32, g: SymGeom) -> u64 {
     let a: NodeView = node_view_at(root);
     if level == 0u32 {
         return a.ssrle(g.leaf_seq).size();
@@ -153,7 +162,7 @@ pub fn sw_row_total(a: &NodeView, g: SymGeom, i: u64) -> u64 {
 /// Position of the (rank+1)-th `sym` — the SelectForwardShuttle walk: each
 /// branch consumes the rank remainder against its `sym` count column, the
 /// leaf finishes with select_fw_eq.
-pub fn sw_select<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32, g: SymGeom,
+pub unsafe fn sw_select<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32, g: SymGeom,
                                   sym: u64, rank: u64) -> SymLoc {
     let mut node: *mut u8 = root;
     let mut lvl: u32 = level;
@@ -169,7 +178,7 @@ pub fn sw_select<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32, g:
                 tot = tot + cnt_all(&a, g, s);
                 s = s + 1u32;
             }
-            return SymLoc { found: false, leaf: node, idx: 0u64, pos: tot };
+            return SymLoc { found: false, leaf: node, idx: 0u64, pos: tot, _s: PhantomData };
         }
         rem = rem - f.prefix;
         let mut s: u32 = 0u32;
@@ -183,13 +192,13 @@ pub fn sw_select<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32, g:
     let a: NodeView = node_view_at(node);
     let seq: PkdSsrle = a.ssrle(g.leaf_seq);
     let res: SsrleSelect = seq.select_fw_eq(rem, sym);
-    return SymLoc { found: res.idx < seq.size(), leaf: node, idx: res.idx, pos: prefix + res.idx };
+    return SymLoc { found: res.idx < seq.size(), leaf: node, idx: res.idx, pos: prefix + res.idx, _s: PhantomData };
 }
 
 /// Position of the (rank+1)-th entry satisfying (op, sym): each branch
 /// subtracts whole children that hold fewer, the leaf finishes with
 /// select_fw_op. Eq takes the SUM-index walk above.
-pub fn sw_select_op<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32, g: SymGeom,
+pub unsafe fn sw_select_op<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32, g: SymGeom,
                                      sym: u64, rank: u64, op: SeqOp) -> SymLoc {
     if match op { SeqOp::Eq => true, _ => false } {
         return sw_select::<P>(snap, root, level, g, sym, rank);
@@ -214,21 +223,22 @@ pub fn sw_select_op<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32,
             }
         }
         if !found {
-            return SymLoc { found: false, leaf: node, idx: 0u64, pos: prefix };
+            return SymLoc { found: false, leaf: node, idx: 0u64, pos: prefix, _s: PhantomData };
         }
         node = snap.resolve_at(a.col(g.br_child).get(0u32, i)).ptr();
         lvl = lvl - 1u32;
     }
-    let seq: PkdSsrle = node_view_at(node).ssrle(g.leaf_seq);
+    let nv_229: NodeView = node_view_at(node);
+    let seq: PkdSsrle = nv_229.ssrle(g.leaf_seq);
     let res: SsrleSelect = seq.select_fw_op(rem, sym, seq_op_code(op));
     let hit: bool = res.idx < seq.size();
     return SymLoc { found: hit, leaf: node, idx: res.idx,
-                    pos: prefix + if hit { res.idx } else { seq.size() } };
+                    pos: prefix + if hit { res.idx } else { seq.size() }, _s: PhantomData };
 }
 
 /// The leaf holding GLOBAL position `pos` and the local index there; pos =
 /// the total lands past the last leaf's end.
-pub fn sw_locate<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32, g: SymGeom, pos: u64) -> SymLoc {
+pub unsafe fn sw_locate<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32, g: SymGeom, pos: u64) -> SymLoc {
     let mut node: *mut u8 = root;
     let mut lvl: u32 = level;
     let mut rem: u64 = pos;
@@ -246,11 +256,11 @@ pub fn sw_locate<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32, g:
         lvl = lvl - 1u32;
     }
     let size: u64 = node_view_at(node).ssrle(g.leaf_seq).size();
-    return SymLoc { found: rem < size, leaf: node, idx: rem, pos: pos };
+    return SymLoc { found: rem < size, leaf: node, idx: rem, pos: pos, _s: PhantomData };
 }
 
 /// The symbol at GLOBAL position `pos`.
-pub fn sw_access<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32, g: SymGeom, pos: u64) -> u64 {
+pub unsafe fn sw_access<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32, g: SymGeom, pos: u64) -> u64 {
     let mut node: *mut u8 = root;
     let mut lvl: u32 = level;
     let mut rem: u64 = pos;
@@ -276,13 +286,13 @@ pub fn sw_access<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32, g:
 }
 
 /// The `sym` entries before GLOBAL position `pos` (pos may be the total).
-pub fn sw_rank_at<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32, g: SymGeom,
+pub unsafe fn sw_rank_at<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32, g: SymGeom,
                                    pos: u64, sym: u64) -> u64 {
     return sw_rank_op::<P>(snap, root, level, g, pos, sym, SeqOp::Eq);
 }
 
 /// The entries satisfying (op, sym) before GLOBAL position `pos`.
-pub fn sw_rank_op<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32, g: SymGeom,
+pub unsafe fn sw_rank_op<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32, g: SymGeom,
                                    pos: u64, sym: u64, op: SeqOp) -> u64 {
     let mut node: *mut u8 = root;
     let mut lvl: u32 = level;
@@ -305,6 +315,7 @@ pub fn sw_rank_op<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32, g
         node = snap.resolve_at(a.col(g.br_child).get(0u32, i)).ptr();
         lvl = lvl - 1u32;
     }
-    let seq: PkdSsrle = node_view_at(node).ssrle(g.leaf_seq);
+    let nv_315: NodeView = node_view_at(node);
+    let seq: PkdSsrle = nv_315.ssrle(g.leaf_seq);
     return acc + match op { SeqOp::Eq => seq.rank_eq(rem, sym), _ => seq.rank_op(rem, sym, seq_op_code(op)) };
 }

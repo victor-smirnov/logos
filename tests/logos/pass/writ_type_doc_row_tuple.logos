@@ -12,7 +12,7 @@ use logos.lang.str;
 
 fn main() -> i32 {
     let d: WritStatic = @{ "a": <type:(str, i64)>, "b": <type:(str, i32)>, "c": <type:(u64, str)>, "s": <type:(u64, i32)> };
-    let v: WView2 = wview2_from_ptr(d.ptr);
+    let v: WView2 = unsafe { wview2_from_ptr(d.as_ptr()) };
     let a: TypeDoc = TypeDoc::of(v.map_get(v.root(), "a"));
     let b: TypeDoc = TypeDoc::of(v.map_get(v.root(), "b"));
     let c: TypeDoc = TypeDoc::of(v.map_get(v.root(), "c"));

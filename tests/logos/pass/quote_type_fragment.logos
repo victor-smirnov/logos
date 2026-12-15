@@ -16,7 +16,7 @@ fn key_form(by_ref: bool, kh: TypeH) -> ExprBlob {
 #[metaprog_handler("pk")]
 fn pk_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let kh: TypeH = type_named("i16", 0u32);
     let r: ExprBlob = key_form(true, kh);
     let v: ExprBlob = key_form(false, kh);

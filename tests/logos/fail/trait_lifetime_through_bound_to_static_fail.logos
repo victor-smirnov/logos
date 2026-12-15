@@ -1,0 +1,9 @@
+// `T: Srch<'b>` binds the trait's `'a` to `'b`: `t.haystack()` is `'b` data, and returning it as `&'static str` needs
+// `'b: 'static` (rustc 1.98.1: "lifetime may not live long enough"). Before the trait's `'a` was matched to the
+// caller's region of the same NAME, the caller had none, and the result borrowed from nothing: admitted.
+package trait_lifetime_through_bound_to_static_fail;
+pub trait Srch<'a> { fn haystack(&self) -> &'a str; }
+pub struct X<'a> { h: &'a str }
+impl<'a> Srch<'a> for X<'a> { fn haystack(&self) -> &'a str { return self.h; } }
+fn h<'b, T: Srch<'b>>(t: &T) -> &'static str { return t.haystack(); }
+fn main() -> i32 { let s = String::from("abc"); let r = h(&X { h: s.as_str() }); return r.len() as i32; }

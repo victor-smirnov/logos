@@ -60,12 +60,24 @@ Deferred items elsewhere that this layer closes: WQL D4 (0012-writ-query-languag
   - 4 structs take a region parameter.
 - **Residual (W1b).** A view bound from a `WAny` (`w.view::<S>()`) still has an unbounded region: the `WAny`'s region has no name, so no signature can transfer it (rustc E0106 for `fn(WAny) -> S<'_>`). Closing it needs `WAny<'w>`, a nameable region on the erased handle. That is a separate row, because `WAny` is used throughout stdlib.
 
+**W1b as built.**
+
+- **`WAny<'w>` names the hidden region.** A `#[borrow_carrying]` type that declares no lifetime carries one region, and one written lifetime argument names it. `WAny` stays an enum with no declared parameter, so a bare `WAny` keeps its meaning everywhere: a region the borrow checker infers from the body.
+  - `fn as_p<'w>(a: WAny<'w>) -> P<'w>` passes the region on, and `fn get<'w>(h: &'w Writ, o: &Writ) -> WAny<'w>` ties the result to `h` alone (pass/schema_view_wany_region).
+  - **Measured before deciding.** A strict Rust `enum WAny<'w>` (E0106 on every bare `WAny` in a field, E0726 on every `impl WAny`) failed the stdlib's first module with 54 errors: the 52 stdlib ADTs with a `WAny` field and their users would all have needed a region. Naming the region one already carries closes the hole without that cascade. Region-generic structs write it where it is the struct's region: WQL's `CClause<'d>` has `head: WAny<'d>`, so a view of it is `SExpr<'d>` whatever the borrow of the clause.
+  - **Divergence:** a bare `WAny` is not an elision slot. `fn f(a: WAny) -> P<'_>` is still E0106; write `WAny<'w>`.
+- **A view bound from a `WAny` takes its region.** `a.view::<S>()`, `view_checked` and `child` build the view's `m` from `WAny::schema_map<'w>(self: WAny<'w>) -> &'w WMap<Wu6, WAny>`, not from a raw-pointer cast.
+  - Before W1b, a `&str` read through such a view outlived the `Writ` the `WAny` came from (fail/schema_view_wany_outlives_writ_fail, fail/schema_view_checked_wany_outlives_writ_fail).
+  - Control: building `m` from the raw-pointer cast again admits the escape. Making `schema_map`'s output region unbounded does not, because the borrow checker gives a call's unbounded output region every argument's loans; that is stricter than rustc, which lets the caller choose.
+- **The same class in the stdlib.** 22 accessors resolved a `WAny` to a reference with an unbounded region (`as_map<'a>(self: WAny) -> &'a WMap`, `as_wstr`, `as_array`, WQL's `tom_at`, …), each with a comment that the `WAny`'s region had no name. They now take `WAny<'a>`. `WAnyMut` holds raw pointers and is not `#[borrow_carrying]`, so its two accessors are unchanged.
+- **E0107 for lifetime arguments, as rustc.** The arity check skipped every type declaring no lifetime, so `Q<'a>` for `struct Q { v: i64 }`, `Option<'a, i64>` and `WAny<'a, 'b>` were accepted. They are refused once declarations are collected (the prepass stub and a type declaring none look alike when the reference is resolved): fail/lifetime_args_on_plain_type_fail, fail/borrow_carrying_two_lifetime_args_fail.
+
 ### W2. Presence and defaults
 
 - `f: Option<T> = N`: absent ⇔ `None`. A write of `None` removes the key. This is WQL D4's STRICT decision.
 - A non-`Option` field is required. `view_checked` refuses a document missing a required field without a default; the trusted `view` assumes well-formed input, as today.
 - A default: `#[default(expr)] f: T = N`, a const expression of `T` (as serde's `#[serde(default = …)]`; an attribute keeps the grammar unchanged). An absent field reads as the default. Defaults are never written: `make` does not store them (Cap'n Proto, protobuf 3).
-- Reading an absent required field as zero stays only under the trusted `view`, documented as unchecked.
+- Reading an absent required field as zero stays only under the trusted `view`, documented as unchecked. (V2: an absent nested schema field panics instead; it has no zero.)
 
 **As built.**
 
@@ -82,7 +94,7 @@ Deferred items elsewhere that this layer closes: WQL D4 (0012-writ-query-languag
 - **Required.** A field is required unless it is an `Option`, has a default, or is a dynamic `WAny` (null is its absence).
   - `view_checked::<S>()` checks the schema code and then `m.contains_all(mask)` over the required keys.
   - The mask is computed for the instance (`Box<Option<i64>>`'s `val` is not required).
-  - The trusted `view` checks nothing, and reads an absent required field as the type's zero.
+  - The trusted `view` checks neither, and reads an absent required field as the type's zero. Each read still checks the stored kind (V2).
 
 ### W3. Field types: nested schemas, arrays, maps, bytes
 
@@ -169,7 +181,8 @@ Deferred items elsewhere that this layer closes: WQL D4 (0012-writ-query-languag
 
 **As built.**
 
-- **The declaration is type document key 11.** `{0 code, 1 fields: [{0 name, 1 key, 2 presence, 3 type name, 4/5 type uid}]}`.
+- **The declaration is type document key 11.** `{0 code, 1 fields: [{0 name, 1 key, 2 presence, 3 type name, 4/5 type uid, 6 default}]}`.
+  - Key 6 is a `#[default]`'s value, typed: i64 for an integer field, f64, bool, or a string. It is absent when the field has no default. Readers that never read it are unaffected. `logos-idl --cxx` reads it, so a generated accessor of an absent field answers the default, as the Logos reader does.
   - Presence is 0 required, 1 `Option`, 2 `#[default]`, 3 `WAny`, 4 retired. It is computed on the instance's field type, so `Box<Option<i64>>`'s `val` is optional and `Box<i64>`'s is required.
   - A generic instance carries its own code, the one `make` writes.
   - One C++ builder (`type_doc_schema`) makes the image for mlir-gen and for the metaprog host query `TypeH::schema_image`. The compile-time and run-time documents are identical (ADR 0060 D2, pass/schema_type_doc).
@@ -209,7 +222,7 @@ More than 52 fields: the `WritMap` store trait and a non-TOM backing (ADR 0011 �
 | Row | What | Test |
 |---|---|---|
 | W1 | `S<'w>`: views borrow their `Writ` | DONE: fail/schema_str_field_outlives_writ_fail, fail/schema_str_field_writ_dropped_fail, fail/schema_view_outlives_writ_fail, fail/schema_view_elided_return_e0106_fail; pass/schema_view_region |
-| W1b | `WAny<'w>`: a view bound from an erased handle takes its region | — |
+| W1b | `WAny<'w>`: a view bound from an erased handle takes its region | DONE: pass/schema_view_wany_region; fail/schema_view_wany_outlives_writ_fail, fail/schema_view_checked_wany_outlives_writ_fail, fail/lifetime_args_on_plain_type_fail, fail/borrow_carrying_two_lifetime_args_fail |
 | W2 | `Option<T>` fields, required fields under `view_checked`, `#[default]` | DONE: pass/schema_option_field, pass/schema_default_field, pass/schema_checked_required (a runtime refusal, so a pass test), pass/schema_default_pkg; fail/schema_default_mistyped_fail, fail/schema_option_default_fail, fail/schema_field_unknown_attr_fail |
 | W3 | nested schema fields, `WSeq<T>` / `WDict<V>` fields, `&[u8]` | DONE: pass/schema_nested_field, pass/schema_array_of_schema, pass/schema_nested_foreign_doc_panics; fail/schema_seq_elem_outlives_writ_fail, fail/schema_nested_view_outlives_writ_fail |
 | W4 | `@S{…}` typed literal | DONE: pass/schema_typed_literal; fail/schema_lit_{missing_field,unknown_field,mistyped_field,returned,stmt_temp,into_view}_fail |
@@ -219,4 +232,33 @@ More than 52 fields: the `WritMap` store trait and a non-TOM backing (ADR 0011 �
 ## Open questions
 
 - **V1.** RESOLVED (W4): `@S{…}`. `S @{…}` would put a postfix `@` after an expression, so `Box<i64> @{…}` would parse as a comparison, and `x @ …` is a pattern's binding form.
-- **V2.** Whether the trusted `view` stays public, or becomes `unsafe` once `view_checked` checks presence.
+- **V2.** RESOLVED: `view` stays public and safe, because every read checks the stored kind (Cap'n Proto's model, not FlatBuffers' `root_unchecked`). See "V2 as built".
+
+**V2 as built.**
+
+- **The question had a hole under it.** Both `view` and `view_checked` read a document of another schema as other objects, from safe code:
+  - two peers' versions of one schema disagreeing on a field's kind (a string where the reader has a nested schema, an integer where it has a `WSeq`): `view_checked` returned `Some`, and the read dereferenced the string's bytes or the integer's bits (SIGSEGV);
+  - an absent required nested field under `view` (a null handle read as a map);
+  - `view_checked` over a `WAny` that is a Pod;
+  - `view` accepted any receiver and reinterpreted it as a map: `5i64.view::<S>()`, `(&p).view::<S>()` for any struct, a raw pointer outside `unsafe`, and a `Writ` itself rather than its root.
+- **Two Rust precedents.**
+  - FlatBuffers: `root::<T>()` runs a `Verifier` over the whole buffer, so accessors read unchecked; `root_unchecked` is `unsafe fn`.
+  - Cap'n Proto: `get_root` is safe because every accessor checks the pointer it follows.
+  - **Chose Cap'n Proto.** A document reaches safe code only through Writ's own constructors: an image from bytes is adopted by `unsafe fn writ_from_bytes`, which states that it is not validated. So every handle in safe code points at a well-formed object with its type tag, and a read needs one tag compare, on the paths that already dereference.
+  - **FlatBuffers was priced and not taken.** It needs a verifier that mirrors each field-read lowering (scalar, `&str`, nested schema, `Option`, default, `WSeq`, `WDict`, `&[u8]`, type parameter), and an `unsafe` block at about 420 `view` sites (368 in stdlib, most of them WQL reading its own IR through `WRef<S>`).
+- **Reads check the kind.** A mismatch reads as the field's empty value, the convention `as_wstr` and `as_f64` already had:
+  - `WSeq<T>` that is not an array, and `WDict<V>` that is not a string-keyed map: empty;
+  - `&[u8]` that is not a `u8[]` typed array: empty;
+  - an integer that is neither a Pod nor a boxed `W_I64`/`W_U64` (`as_i64`, `as_u64`): 0.
+- **A nested schema has no empty value, so reading one that is not a schema document panics.** This covers an absent required nested field, and `Option<S>` holding another kind of value (absence is `None`). `WAny::schema_map`, which every view from a `WAny` binds through, panics likewise. A panic is safe; `view_checked` is the way to get `None` instead.
+- **The receivers.**
+  - A view is bound over a `WAny` (or `&WAny`), a `&WMap<Wu6, WAny>`, or a `Writ`, whose root it binds (`get_root`). A named `Writ` is borrowed in place.
+  - A raw `*const WMap` is dereferenced, so the bind is an unsafe operation (E0133).
+  - Anything else is refused at compile time.
+  - `view_checked` over a `WAny` tests it first (`is_tinymap`) and gives `None`, before `schema_map` could panic.
+- **What `view_checked` adds is the schema's identity:** the code and the required fields. It does not check field kinds ahead of the read; a field of the wrong kind reads as above.
+- **Tests.**
+  - pass/schema_read_kind_mismatch: two versions of one schema; `view_checked` over a Pod and over a string; a `Writ` root.
+  - pass/schema_view_over_non_document_panics, pass/schema_absent_nested_field_panics: both SIGSEGV before V2.
+  - fail/schema_view_non_document_receiver_fail, fail/schema_view_raw_pointer_needs_unsafe_fail.
+  - Control: the stdlib readers at their previous revision fail all three pass tests (exit 1, 139, 139).

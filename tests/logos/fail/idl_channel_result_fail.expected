@@ -1,0 +1,1 @@
+interface 'Feed': method 'rows': the result: `Out<i64>` is a call's channel: it is a parameter, never a result or part of one

@@ -291,11 +291,18 @@
 # name with "0" in note_metaprog_impl_facts: a struct's first field named `0` is a TUPLE struct (sema names
 # positional fields by index; StructView carries no tuple flag). Not an entity name: a field index spelling.
 #SCAN main.cpp 5 a1322329
+#: const_promote.hpp enters at 1, roster d356c663 — is_promotable_ admits `__closure_fn_of__` by its
+# callee, the same intrinsic as build_promoted_value_ (mlir_gen_expr.cpp, below): reserved, sema-synthesized.
+#SCAN const_promote.hpp 1 d356c663
 #SCAN mlir_gen_debug.cpp 2 c5f7c386
 #SCAN mlir_gen_dyn.cpp 1 fad58de7
 # 2026-09-28, ADR 0030 S3.4a: 3 -> 2, roster 86ae8aa2 -> 077ff06b — the expression match door is gone
 # (one mlir door, gen_match_door); a wildcard-name test of its private binders left with it.
-#SCAN mlir_gen_expr.cpp 2 077ff06b
+#: 2 -> 3, roster 077ff06b -> 418051be — build_promoted_value_ admits a promoted constant's
+# `__closure_fn_of__` call (a computed const's fn pointer to a closure of a generic instance, A2) by its callee.
+# Not an entity name: a compiler intrinsic sema synthesizes (reserved `__…__`, as `__vtable_of__` beside it);
+# no user item reaches build_promoted_value_ under that spelling.
+#SCAN mlir_gen_expr.cpp 3 418051be
 # 2026-09-18, ADR 0028 S4 (#423): borrow_bir.inc enters the roster at 1 and
 # the literal is `_` (b14a7b80, the same roster as mlir_gen_stmt.cpp's), the
 # wildcard token: BirBuilder::bind_to does not create a binding for a pattern
@@ -379,7 +386,9 @@
 #   ECalls sema's own intrinsic lowering builds (bare names, as `sizeof_val`'s).
 #, ADR 0060 R7 (`type_of_val`): 76 -> 77, roster 83b4229d -> 8629ae0e — `typeof_val`, the
 #   intrinsic `type_of_val`'s stdlib body calls (as sizeof_val), asks its sized pointee's layout.
-#SCAN mono_clone.cpp 77 8629ae0e
+#, ADR 0055 R5b step 2 (Kind::Slice retired): 77 -> 76, roster 8629ae0e -> ca3ee053 — the deleted
+#   `Kind::Slice` arm of is_auto_satisfied asked `"Fst"`; a `&[T]` is a Ref of `[T]` now and takes the Ref arm.
+#SCAN mono_clone.cpp 76 ca3ee053
 # 2026-09-27, ADR 0030 L0 slice 2a: UnsafeCell / PhantomPinned / Box / Rc / Arc / the atomic Ordering
 # are asked by lang identity (type_is_lang_item[_exact]); the bare-name tests leave: mono_impl.hpp 15 -> 14
 # (is_stdlib_box).
@@ -483,7 +492,12 @@
 #   name (rustc's marker for dangerous_implicit_autorefs), beside `must_use`; no user item is looked up by it.
 # 46 -> 47, roster 88484bd5 -> 8b8d2802, ADR 0056 R2a: `nm == "linkage"` in fn_hint_of_ — an ATTRIBUTE name (rustc's
 #   `#[linkage = "weak"]`, the global allocator's shims), beside `rustc_no_implicit_autorefs`; no user item is looked up by it.
-#SCAN sema_collect.cpp 47 8b8d2802
+# 47 -> 48, roster 8b8d2802 -> b51737cb, ADR 0044 D7: `nm == "rustc_intrinsic"` in fn_hint_of_ — an ATTRIBUTE
+#   name (rustc's `#[rustc_intrinsic]`, the wrapping arithmetic's), beside `linkage`; no user item is looked up by it.
+#   The D7 leaf rule asks the callee's resolved candidates for the bit, not the callee's spelling.
+# 48 -> 50, roster b51737cb -> ec4d20fc: `nm == "inline"`, `nm == "cold"` in note_deem_attrs_ — ATTRIBUTE
+#   names (a deem item's code-generation hints, carried to its query fn), beside fn_hint_of_; no user item is looked up by them.
+#SCAN sema_collect.cpp 50 ec4d20fc
 #: +1 `nm != "_"` — the wildcard pattern name in the E0415 parameter-list check, not an entity name.
 #SCAN sema_decl.cpp 3 2def26da
 # sema_expr.cpp 162 -> 160, 2026-09-10h. The Deref/DerefMut bound-autoderef
@@ -635,7 +649,9 @@
 #   ATTRIBUTE name, beside `fn_macro`.
 # 58 -> 59, roster 44cf3db2 -> 4305c41c, ADR 0056 R2c: `name == "global_allocator"` in attr_builtin_targets — an
 #   ATTRIBUTE name, beside `used` (the attribute targets a static).
-#SCAN sema_impl.hpp 59 4305c41c
+# 59 -> 60, roster 4305c41c -> 4280b069, ADR 0044 D7: `name == "rustc_intrinsic"` in the attribute-target
+#   table, beside `rustc_no_implicit_autorefs` — an ATTRIBUTE name; no user item is looked up by it.
+#SCAN sema_impl.hpp 60 4280b069
 # 2026-09-06d, -4 (15 -> 11), roster fa9e12e1 -> 1ff7800a: four `nm == "_"`
 # discard-name tests vanished with mark_match_scrutinee_moved's AST re-derivation
 # (the move question is now read off the LIR pattern by `pattern_moves_out`, whose
@@ -781,6 +797,9 @@ sema_expr.cpp	current_type_params_	D	1	std::string(TypeRef(TypeRef(expected).ass
 #: expect_type asks whether a call's formal is one of THIS fn's own type parameters (a rigid `T`,
 # rustc E0308 for `h::<T>(&t)`) — a type-parameter name in the signature scope.
 sema_expr.cpp	current_type_params_	D	1	std::string(TypeRef(expected).type_var_name())
+#: ADR 0061 mentions_declared_param_ asks whether a callee's Self names one of THIS fn's own type
+# parameters (a `default fn` called at a generic Self becomes a trait-item call) — a type-parameter name in the signature scope.
+sema_impl.hpp	current_type_params_	D	1	std::string(TypeRef(t).type_var_name())
 #: ADR 0052 R4 pointee_width_ asks whether a pointee's type parameter is `?Sized` in the signature scope.
 sema_expr.cpp	current_type_relaxed_sized_	D	1	std::string(TypeRef(t).type_var_name())
 sema_expr.cpp	infer_solved_	D	1	std::string(TypeRef(t).type_var_name())
@@ -1026,3 +1045,14 @@ sema_collect.cpp	current_variadic_tps_	D	1	std::string(cv.type_var_name())
 # 2026-10-12: a synthesized default's `where Self::Item: B` with Item = an impl parameter,
 # handed to push_type_params by that parameter's name.
 sema_decl.cpp	assumed_param_bounds_	D	1	std::string(TypeRef(item).type_var_name())
+#, ADR 0064 I4: idl_cxx.cpp 0 -> 8, the C++ backend's built-in table (Logos wire type -> C++).
+# Its names are not the compiler's entities: they are display forms read from the description document
+# (D6.1), where ADR 0060 Q5 qualifies every nominal by its package. Six compare a full stdlib path
+# (`logos.lang.option.Option`, `...result.Result`, `...writ.wmap.WSeq`/`WDict`, `...writ.anyval.WAny`,
+# `logos.lang.idl.Ref`): a user `Option` is displayed `<its package>.Option` and is never taken for
+# the stdlib's — the package guard is the spelling itself. The other two are the primitives `str` and
+# `u8` under a reference (`&str`, `&[u8]`), which no declaration can shadow in a display form (a
+# user `struct str` is displayed `<pkg>.str`).
+#, ADR 0064 I5b: 8 -> 9, `logos.mem.string.String` (the owned string, a string on the wire): a full
+# stdlib path, package-guarded by its spelling as the six above.
+#SCAN idl_cxx.cpp 9 a7d185ee

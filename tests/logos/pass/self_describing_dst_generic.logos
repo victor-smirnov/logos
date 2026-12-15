@@ -12,7 +12,7 @@ extern fn free(p: *mut u8);
 struct GBlock<T> { count: i64, tail: [T] }
 
 impl<T> SelfDescribing for GBlock<T> {
-    fn dst_len(self: *const GBlock<T>) -> i64 { return unsafe { (*self).count }; }
+    unsafe fn dst_len(self: *const GBlock<T>) -> i64 { return unsafe { (*self).count }; }
 }
 
 fn main() -> i32 { unsafe {

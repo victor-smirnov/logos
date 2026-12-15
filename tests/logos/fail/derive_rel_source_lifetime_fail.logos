@@ -1,0 +1,11 @@
+// #[derive_rel_source] carries a struct's TYPE parameters into its traits and
+// impls; a lifetime (or const) parameter is not carried, and the derive says so.
+package test;
+
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+
+#[derive_rel_source]
+struct Names<'a> { pub xs: Vec<&'a str> }
+
+fn main() -> i32 { return 0; }

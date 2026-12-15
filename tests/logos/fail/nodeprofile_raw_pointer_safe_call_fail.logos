@@ -1,0 +1,8 @@
+// A node accessor over a raw block address is `unsafe fn` (NodeProfile; SAFETY: a formatted node of this
+// profile). Safe code handing it an integer cast to a pointer is refused. Rust: a safe fn never dereferences a
+// raw pointer its caller handed in. squeue safe_fn_dereferences_caller_raw_pointer_admits.
+package nodeprofile_raw_pointer_safe_call_fail;
+use logos.mem.bt.node;
+fn main() -> i32 {
+    return CowProfile::block_size(4096 as *mut u8) as i32;
+}

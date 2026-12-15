@@ -20,7 +20,7 @@ struct CArg {
 
 fn producer(arg: i64) {
     let slot: *mut FutureSlot<i32> = arg as *mut FutureSlot<i32>;
-    future_complete::<i32>(slot, 42);
+    unsafe { future_complete::<i32>(slot, 42) };
 }
 
 fn consumer(arg: i64) {
@@ -31,16 +31,16 @@ fn consumer(arg: i64) {
     let slot: *mut FutureSlot<i32> = future_slot_new::<i32>();
 
     // Submit producer to thread 0 (different from our thread 1).
-    thread_submit(pool, 0, producer, slot as i64);
+    unsafe { thread_submit(pool, 0, producer, slot as i64) };
 
     // Suspend until producer delivers the value.
-    let val: i32 = future_get::<i32>(slot);
+    let val: i32 = unsafe { future_get::<i32>(slot) };
 
     unsafe { *result_ptr = val; }
     unsafe { dealloc(slot as *mut u8, Layout::new::<FutureSlot<i32>>()); }
 
     // Signal all threads to shut down once queues drain.
-    thread_pool_signal_done(pool);
+    unsafe { thread_pool_signal_done(pool) };
 }
 
 fn main() -> i32 { unsafe {

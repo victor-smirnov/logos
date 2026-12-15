@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Generate stdlib/lang/char/tables.logos — the Unicode property tables behind
 char::is_alphabetic / is_lowercase / is_uppercase / is_numeric / is_whitespace /
-is_control, as inclusive scalar-value ranges.
+is_control, and the two sets behind `escape_debug` (`grapheme_extend`: escaped only
+where a grapheme extender is; `nonprintable`: always escaped as a unicode escape), as
+inclusive scalar-value ranges.
 
 The ranges are read from rustc's own `char` methods (one pass over every scalar
 value), so the tables carry exactly the Unicode version of the toolchain the
@@ -16,14 +18,20 @@ RUSTC = sys.argv[1] if len(sys.argv) > 1 else \
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, 'stdlib', 'lang', 'char', 'tables.logos')
 
-PROPS = ['alphabetic', 'lowercase', 'uppercase', 'numeric', 'whitespace', 'control']
+PROPS = ['alphabetic', 'lowercase', 'uppercase', 'numeric', 'whitespace', 'control', 'nonprintable',
+         'grapheme_extend']
 
 DUMP = r'''
 fn main() {
-    let props: [(&str, fn(char) -> bool); 6] = [
+    // `escape_debug` of a non-ASCII char: a `\u{..}` escape after another char (`str::escape_debug`'s
+    // rest) iff it is not printable; as the first char (or alone) also iff it extends a grapheme.
+    fn nonprintable(c: char) -> bool { (c as u32) >= 0x80 && format!("a{}", c).escape_debug().count() > 2 }
+    fn grapheme_extend(c: char) -> bool { (c as u32) >= 0x80 && c.escape_debug().count() > 1 && !nonprintable(c) }
+    let props: [(&str, fn(char) -> bool); 8] = [
         ("alphabetic", char::is_alphabetic), ("lowercase", char::is_lowercase),
         ("uppercase", char::is_uppercase), ("numeric", char::is_numeric),
         ("whitespace", char::is_whitespace), ("control", char::is_control),
+        ("nonprintable", nonprintable), ("grapheme_extend", grapheme_extend),
     ];
     println!("version {}.{}.{}", char::UNICODE_VERSION.0, char::UNICODE_VERSION.1, char::UNICODE_VERSION.2);
     for (name, f) in props.iter() {
@@ -79,10 +87,10 @@ def main():
         o.append('')
     o.append('// `c` lies in one of `t`\'s ranges: binary search over the range starts.')
     o.append('fn in_ranges(t: &[u32], c: u32) -> bool {')
-    o.append('    let mut lo: i64 = 0;')
-    o.append('    let mut hi: i64 = t.len() / 2;')
+    o.append('    let mut lo: usize = 0;')
+    o.append('    let mut hi: usize = t.len() / 2;')
     o.append('    while lo < hi {')
-    o.append('        let mid: i64 = (lo + hi) / 2;')
+    o.append('        let mid: usize = (lo + hi) / 2;')
     o.append('        if c < t[2 * mid] { hi = mid; }')
     o.append('        else if c > t[2 * mid + 1] { lo = mid + 1; }')
     o.append('        else { return true; }')

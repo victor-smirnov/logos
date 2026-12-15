@@ -40,7 +40,7 @@ pub struct WString {
 // Tail byte count (for slice materialization) = the WHOLE object: the vlen prefix
 // plus the payload it encodes. (No sized header — `self` points at the bytes.)
 impl SelfDescribing for WString {
-    fn dst_len(self: *const WString) -> i64 {
+    unsafe fn dst_len(self: *const WString) -> i64 {
         let p: *const u8 = self as *const u8;
         return unsafe { (vlen_prefix_size(p) as i64) + (vlen_read(p) as i64) };
     }
@@ -122,7 +122,7 @@ impl WAny {
     // loan of a by-value handle — `wg_walk(v: WAny, out: &mut Vec<Row>)`
     // read as storing a borrow of `v` into `out` and escaping the function.
     // Same idiom, and the same justification, as `WAny::as_wstr` next door.
-    pub fn as_string<'a>(self: WAny) -> &'a WString {
+    pub fn as_string<'a>(self: WAny<'a>) -> &'a WString {
         if !self.is_string() { panic("WAny::as_string: the WAny is not a Ref to a W_STRING object — check is_string() first"); }
         return unsafe { &*(self.resolve() as *const WString) };
     }
@@ -144,7 +144,7 @@ impl WAny {
     // then returns a borrow of a BY-VALUE parameter — which the ADR 0028
     // checker refuses and rustc refuses too (E0515). Same idiom as
     // `wstr_as_str` next door and the generated `val_at`.
-    pub fn as_wstr<'a>(self: WAny) -> &'a str {
+    pub fn as_wstr<'a>(self: WAny<'a>) -> &'a str {
         if !self.is_string() { return ""; }
         return unsafe { (&*(self.resolve() as *const WString)).as_str() };
     }

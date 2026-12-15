@@ -366,7 +366,7 @@ impl<T> DerefMut<[T]> for Vec<T> {
 
 // Rust's `impl<T: Clone> Clone for Vec<T>`: a new buffer holding each element's clone.
 impl<T: Clone> Clone for Vec<T> {
-    fn clone(&self) -> Vec<T> {
+    default fn clone(&self) -> Vec<T> {
         let mut out: Vec<T> = Vec::<T>::new();
         let mut i: usize = 0;
         while i < self.len {
@@ -376,6 +376,21 @@ impl<T: Clone> Clone for Vec<T> {
         }
         return out;
     }
+}
+
+// Rust's `ConvertVec` for `T: Copy`: the elements' bytes, copied once into a buffer of their length (ADR 0061).
+impl<T: Copy> Clone for Vec<T> {
+    fn clone(&self) -> Vec<T> { return copy_to_vec_(self.as_slice()); }
+}
+
+fn copy_to_vec_<T: Copy>(s: &[T]) -> Vec<T> {
+    let n: usize = s.len();
+    let mut out: Vec<T> = Vec::<T>::with_capacity(n);
+    unsafe {
+        copy_bytes(out.as_mut_ptr() as *mut u8, s.as_ptr() as *const u8, n * sizeof::<T>());
+        out.set_len(n);
+    }
+    return out;
 }
 
 // ── VecIter<T> ────────────────────────────────────────────────────────────────
@@ -413,6 +428,7 @@ impl<'a, T> Clone for VecIter<'a, T> {
 
 impl<'a, T> Iterator for VecIter<'a, T> {
     type Item = &'a T;
+    fn size_hint(&self) -> (usize, Option<usize>) { let n: usize = self.len(); return (n, Option::Some(n)); }
     fn next(self: &mut VecIter<'a, T>) -> Option<&'a T> {
         if self.idx >= self.back_idx {
             return Option::None;
@@ -424,6 +440,20 @@ impl<'a, T> Iterator for VecIter<'a, T> {
             self.idx = self.idx + 1;
             return Option::Some(r);
         }
+    }
+    // Internal iteration, as Rust's slice `Iter::fold`: a counted loop, no `Option` per item.
+    fn fold<Acc, FoldFn: FnMut(Acc, &'a T) -> Acc>(self: Self, init: Acc, f: FoldFn) -> Acc where Self: Sized {
+        let mut acc: Acc = init;
+        let mut g: FoldFn = f;
+        let mut i: usize = self.idx;
+        while i < self.back_idx {
+            unsafe {
+                let q: *const T = &self.data[i] as *const T;
+                acc = g(acc, &*q);
+            }
+            i = i + 1;
+        }
+        return acc;
     }
 }
 
@@ -480,6 +510,7 @@ impl<T: Clone> Clone for VecIntoIter<T> {
 
 impl<T> Iterator for VecIntoIter<T> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) { let n: usize = self.len(); return (n, Option::Some(n)); }
     fn next(self: &mut VecIntoIter<T>) -> Option<T> {
         if self.idx >= self.back_idx {
             return Option::None;
@@ -564,6 +595,7 @@ impl<'a, T> VecIterMut<'a, T> {
 
 impl<'a, T> Iterator for VecIterMut<'a, T> {
     type Item = &'a mut T;
+    fn size_hint(&self) -> (usize, Option<usize>) { let n: usize = self.len(); return (n, Option::Some(n)); }
     fn next(self: &mut VecIterMut<'a, T>) -> Option<&'a mut T> {
         if self.idx >= self.len {
             return Option::None;
@@ -575,6 +607,11 @@ impl<'a, T> Iterator for VecIterMut<'a, T> {
             return Option::Some(r);
         }
     }
+}
+
+// Rust's `slice::IterMut` is an ExactSizeIterator: the elements not yet yielded.
+impl<'a, T> ExactSizeIterator for VecIterMut<'a, T> {
+    fn len(&self) -> usize { return self.len - self.idx; }
 }
 
 // ── IntoIterator impls ────────────────────────────────────────────────────────
@@ -984,14 +1021,34 @@ impl<T: PartialEq> Vec<T> {
 
 impl<T: Clone> Vec<T> {
     /// Appends a clone of every element of `s` (Rust's `extend_from_slice`).
-    pub fn extend_from_slice(&mut self, s: &[T]) {
-        let mut i: usize = 0;
-        while i < s.len() { self.push(s[i].clone()); i = i + 1; }
-    }
+    pub fn extend_from_slice(&mut self, s: &[T]) { self.spec_extend_slice_(s); }
     /// Resizes to `n`: truncates, or appends clones of `val` (Rust's `resize`).
     pub fn resize(&mut self, n: usize, val: T) {
         if n <= self.len { self.truncate(n); return; }
         while self.len < n { self.push(val.clone()); }
+    }
+}
+
+// Rust's `SpecExtend<&T, slice::Iter<T>>`: `extend_from_slice` clones element by element, or, for a
+// `Copy` element, copies the slice's bytes once after one `reserve` (ADR 0061).
+trait SpecExtendSlice<T> {
+    fn spec_extend_slice_(&mut self, s: &[T]);
+}
+impl<T: Clone> SpecExtendSlice<T> for Vec<T> {
+    default fn spec_extend_slice_(&mut self, s: &[T]) {
+        self.reserve(s.len());
+        let mut i: usize = 0;
+        while i < s.len() { self.push(s[i].clone()); i = i + 1; }
+    }
+}
+impl<T: Copy> SpecExtendSlice<T> for Vec<T> {
+    fn spec_extend_slice_(&mut self, s: &[T]) {
+        let n: usize = s.len();
+        self.reserve(n);
+        unsafe {
+            copy_bytes((self.as_mut_ptr() as *mut u8).add(self.len * sizeof::<T>()), s.as_ptr() as *const u8, n * sizeof::<T>());
+            self.len = self.len + n;
+        }
     }
 }
 
@@ -1023,11 +1080,14 @@ pub trait SliceToVec<T> {
 }
 
 impl<T: Clone> SliceToVec<T> for [T] {
-    fn to_vec(&self) -> Vec<T> {
+    default fn to_vec(&self) -> Vec<T> {
         let mut out: Vec<T> = Vec::<T>::with_capacity(self.len());
         out.extend_from_slice(self);
         return out;
     }
+}
+impl<T: Copy> SliceToVec<T> for [T] {
+    fn to_vec(&self) -> Vec<T> { return copy_to_vec_(self); }
 }
 
 /// The stable `[T]` sorts (Rust's `<[T]>::sort_by` family, in `alloc`: they take a buffer of `len` elements).
@@ -1047,9 +1107,34 @@ impl<T> SliceSort<T> for [T] {
         unsafe {
             let a: *mut T = self.as_ptr() as *mut T;
             let tmp: *mut T = alloc(Layout::from_size_align_unchecked(n * sizeof::<T>(), align_of::<T>())) as *mut T;
+            // Runs of 16 by insertion sort, then bottom-up merges (stable throughout). A pair
+            // of runs already in order is copied without comparing element by element.
+            let run: usize = 16;
+            let mut s: usize = 0;
+            while s < n {
+                let e: usize = if s + run < n { s + run } else { n };
+                let mut i: usize = s + 1;
+                while i < e {
+                    let less: bool = match cmp(&a[i], &a[i - 1]) { Ordering::Less => true, _ => false };
+                    if less {
+                        let x: T = logos.lang.ptr::read(a.add(i) as *const T);
+                        let mut j: usize = i;
+                        loop {
+                            logos.lang.ptr::write(a.add(j), logos.lang.ptr::read(a.add(j - 1) as *const T));
+                            j = j - 1;
+                            if j == s { break; }
+                            let go: bool = match cmp(&x, &a[j - 1]) { Ordering::Less => true, _ => false };
+                            if !go { break; }
+                        }
+                        logos.lang.ptr::write(a.add(j), x);
+                    }
+                    i = i + 1;
+                }
+                s = e;
+            }
             let mut src: *mut T = a;
             let mut dst: *mut T = tmp;
-            let mut width: usize = 1;
+            let mut width: usize = run;
             while width < n {
                 let mut lo: usize = 0;
                 while lo < n {
@@ -1058,22 +1143,55 @@ impl<T> SliceSort<T> for [T] {
                     let mut i: usize = lo;
                     let mut j: usize = mid;
                     let mut k: usize = lo;
+                    if mid < hi {
+                        let ordered: bool = match cmp(&src[mid], &src[mid - 1]) { Ordering::Less => false, _ => true };
+                        if ordered {
+                            copy_bytes(dst.add(lo) as *mut u8, src.add(lo) as *const u8, (hi - lo) * sizeof::<T>());
+                            i = mid; j = hi;
+                        }
+                    }
+                    // Two runs of one width merge from both ends at once (Rust's
+                    // `bidirectional_merge`): `width` steps, each placing the smallest at the front
+                    // and the largest at the back, no bounds test per element. With equal halves no
+                    // read leaves [lo, hi) whatever `cmp` answers; a comparator that is not a total
+                    // order leaves the cursors uncrossed, which panics (as Rust) before an element
+                    // is duplicated into the slice.
+                    if i < mid && hi - mid == width {
+                        let mut lb: usize = mid;
+                        let mut rb: usize = hi;
+                        let mut b: usize = hi;
+                        let mut t: usize = 0;
+                        while t < width {
+                            let take_r: bool = match cmp(&src[j], &src[i]) { Ordering::Less => true, _ => false };
+                            let pf: *mut T = if take_r { src.add(j) } else { src.add(i) };
+                            logos.lang.ptr::write(dst.add(k), logos.lang.ptr::read(pf as *const T));
+                            j = j + (take_r as usize);
+                            i = i + ((!take_r) as usize);
+                            k = k + 1;
+                            let take_l: bool = match cmp(&src[rb - 1], &src[lb - 1]) { Ordering::Less => true, _ => false };
+                            let pb: *mut T = if take_l { src.add(lb - 1) } else { src.add(rb - 1) };
+                            b = b - 1;
+                            logos.lang.ptr::write(dst.add(b), logos.lang.ptr::read(pb as *const T));
+                            lb = lb - (take_l as usize);
+                            rb = rb - ((!take_l) as usize);
+                            t = t + 1;
+                        }
+                        if i != lb || j != rb { panic("user-provided comparison function does not correctly implement a total order"); }
+                        i = mid; j = hi;
+                    }
                     while i < mid && j < hi {
                         let right_first: bool = match cmp(&src[j], &src[i]) { Ordering::Less => true, _ => false };
                         if right_first { logos.lang.ptr::write(dst.add(k), src[j]); j = j + 1; } else { logos.lang.ptr::write(dst.add(k), src[i]); i = i + 1; }
                         k = k + 1;
                     }
-                    while i < mid { logos.lang.ptr::write(dst.add(k), src[i]); i = i + 1; k = k + 1; }
-                    while j < hi { logos.lang.ptr::write(dst.add(k), src[j]); j = j + 1; k = k + 1; }
+                    if i < mid { copy_bytes(dst.add(k) as *mut u8, src.add(i) as *const u8, (mid - i) * sizeof::<T>()); }
+                    if j < hi { copy_bytes(dst.add(k + (mid - i)) as *mut u8, src.add(j) as *const u8, (hi - j) * sizeof::<T>()); }
                     lo = hi;
                 }
                 let t: *mut T = src; src = dst; dst = t;
                 width = width * 2;
             }
-            if src != a {
-                let mut m: usize = 0;
-                while m < n { logos.lang.ptr::write(a.add(m), src[m]); m = m + 1; }
-            }
+            if src != a { copy_bytes(a as *mut u8, src as *const u8, n * sizeof::<T>()); }
             dealloc(tmp as *mut u8, Layout::from_size_align_unchecked(n * sizeof::<T>(), align_of::<T>()));
         }
     }
@@ -1108,4 +1226,15 @@ pub trait SliceSortOrd<T> {
 
 impl<T: Ord> SliceSortOrd<T> for [T] {
     fn sort(&mut self) { self.sort_by(|a: &T, b: &T| -> Ordering { return a.cmp(b); }); }
+}
+
+// ── Default: an empty iterator (Rust's std iterators are Default) ──────────────
+impl<'a, T> Default for VecIter<'a, T> {
+    fn default() -> VecIter<'a, T> { return VecIter { data: logos.lang.ptr::null::<T>(), len: 0, idx: 0, back_idx: 0, _t: PhantomData {} }; }
+}
+impl<T> Default for VecIntoIter<T> {
+    fn default() -> VecIntoIter<T> { return VecIntoIter { data: logos.lang.ptr::null::<T>(), cap: 0, idx: 0, back_idx: 0 }; }
+}
+impl<'a, T> Default for VecIterMut<'a, T> {
+    fn default() -> VecIterMut<'a, T> { return VecIterMut { data: logos.lang.ptr::null_mut::<T>(), len: 0, idx: 0, _inv: PhantomData {} }; }
 }

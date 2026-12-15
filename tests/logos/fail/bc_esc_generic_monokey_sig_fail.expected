@@ -1,1 +1,1 @@
-lifetime may not live long enough: returning data from 's' requires its region to outlive the elided result's
+return type mismatch: variance mismatch — expected &'1 str, got &'2 str

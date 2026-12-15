@@ -29,10 +29,10 @@ fn test_collect_identity() {
     let xs: [i32; 5] = [10i32, 20i32, 30i32, 40i32, 50i32];
     unsafe {
         let v: Vec<i32> = iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)).collect::<Vec<i32>>();
-        assert_eq!(v.len, 5);
+        assert_eq!(v.len(), 5);
         let mut i: usize = 0;
-        while i < v.len {
-            assert_eq!(v.ptr[i], xs[i]);
+        while i < v.len() {
+            assert_eq!(v[i], xs[i]);
             i = i + 1;
         }
     }
@@ -47,10 +47,10 @@ fn test_collect_after_filter() {
             iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)),
             |x: &i32| -> bool { return (*x % 2i32) == 0i32; }
         ).collect::<Vec<i32>>();
-        assert_eq!(v.len, 3);
-        assert_eq!(v.ptr[0], 2i32);
-        assert_eq!(v.ptr[1], 4i32);
-        assert_eq!(v.ptr[2], 6i32);
+        assert_eq!(v.len(), 3);
+        assert_eq!(v[0], 2i32);
+        assert_eq!(v[1], 4i32);
+        assert_eq!(v[2], 6i32);
     }
 }
 
@@ -59,10 +59,10 @@ fn test_collect_after_rev() {
     let xs: [i32; 4] = [1i32, 2i32, 3i32, 4i32];
     unsafe {
         let v: Vec<i32> = iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)).rev().collect::<Vec<i32>>();
-        assert_eq!(v.len, 4);
-        assert_eq!(v.ptr[0], 4i32);
-        assert_eq!(v.ptr[1], 3i32);
-        assert_eq!(v.ptr[2], 2i32);
-        assert_eq!(v.ptr[3], 1i32);
+        assert_eq!(v.len(), 4);
+        assert_eq!(v[0], 4i32);
+        assert_eq!(v[1], 3i32);
+        assert_eq!(v[2], 2i32);
+        assert_eq!(v[3], 1i32);
     }
 }

@@ -30,6 +30,8 @@ container Stock { kind ordered_map; entry { key: i64, val: i64 } measure max(key
 
 pub struct Arrival { pub sku: i64, pub qty: i64 }
 
+// The gate prices this call's inclusive cost: kept out of line so the profile shows it.
+#[inline(never)]
 pub deem restock(t: &mut <typeof(Stock) as CtrFamily>::Handle, src: &[Arrival]) {
     insert into t from src a select (a.sku, a.qty)
 }

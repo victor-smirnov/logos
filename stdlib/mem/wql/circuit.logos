@@ -728,7 +728,7 @@ fn row_rebuild_e(t: &ElTypes, row_ty: &str, acc: ExprBlob) -> ExprBlob {
         let k: usize = i as usize;
         let ix: ExprBlob = if single { acc } else { quote_expr! { #(acc).#k } };
         if str_eq(ftn, "String") { vs.push(quote_expr! { #(ix).clone() }); }
-        else if cls == EL_TY_STR() { vs.push(quote_expr! { #(ix).as_str() }); }
+        else if cls == EL_TY_STR() { vs.push(quote_expr! { logos.std.wql.el::wql_row_str(&#(ix)) }); }
         else if cls == EL_TY_FLT() { let ft: TypeH = cty(ftn); vs.push(quote_expr! { (f64_from_bits(#(ix)) as #ft) }); }
         else if cls == EL_TY_INT() || cls == EL_TY_BOOL() || type_of_text(ftn).has_trait("logos.lang.clone::Copy") { vs.push(ix); }
         else { vs.push(quote_expr! { #(ix).clone() }); }
@@ -867,7 +867,7 @@ fn circuit_type_named(fn_name: &str) -> bool {
     prep_type_name_sfx(vis_strip(fn_name), "Circuit", &mut cn);
     let v: OView = oview_module_ast();
     if v.base_ptr() == 0 as *const u8 { return true; }
-    let doc: &str = unsafe { str_from_raw(v.base_ptr(), v.size as usize) };
+    let doc: &str = unsafe { str_from_raw(v.base_ptr(), v.size() as usize) };
     return str_contains(doc, cn.as_str());
 }
 
@@ -3612,7 +3612,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
 fn explain_named() -> bool {
     let v: OView = oview_module_ast();
     if v.base_ptr() == 0 as *const u8 { return true; }
-    let doc: &str = unsafe { str_from_raw(v.base_ptr(), v.size as usize) };
+    let doc: &str = unsafe { str_from_raw(v.base_ptr(), v.size() as usize) };
     return str_contains(doc, "explain_");
 }
 

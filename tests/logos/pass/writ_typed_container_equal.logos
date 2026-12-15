@@ -8,7 +8,7 @@ use logos.mem.writ.equal;
 
 // Inlined root read (BC flags a borrow-typed WAny against the local view).
 unsafe fn root_of(hs: &WritStatic) -> WAny {
-    let base: *const u8 = hs.ptr;
+    let base: *const u8 = hs.as_ptr();
     let w: i64 = *(base as *const i64);
     if w == 0i64 { return WAny::null(); }
     if (w & 1i64) == 1i64 { return WAny::Pod(w as u64); }

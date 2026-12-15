@@ -28,7 +28,7 @@ fn d(em: &mut Emitter, b: bool) { em.buf.push_str(if b { "1" } else { "0" }); }
 #[metaprog_handler("hta")]
 fn hta_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let at: u32 = target_scope();
     let x: TypeH = type_named("X", at);
     let y: TypeH = type_named("Y", at);

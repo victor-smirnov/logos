@@ -233,6 +233,10 @@ void Mono::scan_expr(lir_view::ExprRef e) {
             if (trait.size() >= 2 && trait.front() == '"' && trait.back() == '"')
                 trait = trait.substr(1, trait.size() - 2);
             if (!trait.empty() && !tas.empty() && tas[0]) demand_vtable_(std::move(trait), {}, tas[0]);
+        } else if (v.has_type_args() && scanning_const_) {
+            // A const's or static's initializer is not substituted yet: its generic call still
+            // names the template, and subst_expr names (and enqueues) the instance.
+            const_names_generic_ = true;
         } else if (v.has_type_args()) {
             // Post-substitution generic call: callee is already mangled.
             enqueue_if_needed(std::string(v.callee()), v.type_args(out_.type_pool.impl()));
@@ -364,8 +368,9 @@ void Mono::scan_expr(lir_view::ExprRef e) {
         // Self as the coercion derives it: the pointee of a `&` / `*` source,
         // the pointee of a `Box` / `Rc` / `Arc` value, a custom DST's tail argument.
         TypeRef tgt = e.type(out_.type_pool.impl());
-        if (tgt && TypeRef(tgt).kind() == LogosType::Kind::Ptr && TypeRef(tgt).pointee())
+        if (tgt && TypeRef(tgt).kind() == LogosType::Kind::Ptr && TypeRef(tgt).pointee() && !dst_ptr_(tgt))
             tgt = TypeRef(tgt).pointee();
+        if (TypeRef dp = dyn_pointee_of(tgt)) tgt = dp;   // ADR 0055 D1: `*const dyn Tr`'s object
         TypeRef src = cv.operand().type(out_.type_pool.impl());
         if (tgt && src && TypeRef(tgt).kind() == LogosType::Kind::Struct && TypeRef(src).kind() == LogosType::Kind::Struct &&
             TypeRef(tgt).struct_name() == TypeRef(src).struct_name()) {
@@ -374,11 +379,11 @@ void Mono::scan_expr(lir_view::ExprRef e) {
             unsize_changed_arg(tgt, src, tail, concrete);
             tgt = tail;
             src = concrete;
-        } else if (tgt && TypeRef(tgt).kind() == LogosType::Kind::DstRef && !TypeRef(tgt).type_args().empty()) {
+        } else if (tgt && dst_ptr_(tgt) && !TypeRef(tgt).pointee().type_args().empty()) {
             // ADR 0052 W4/R3b: the argument the unsize changes, at any depth.
             TypeRef sp = src && TypeRef(src).pointee() ? TypeRef(TypeRef(src).pointee()) : TypeRef{};
             TypeRef tail, concrete;
-            if (sp) unsize_changed_arg(tgt, sp, tail, concrete);
+            if (sp) unsize_changed_arg(TypeRef(tgt).pointee(), sp, tail, concrete);
             tgt = tail;
             src = concrete;
         } else if (src && (TypeRef(src).kind() == LogosType::Kind::Ptr ||
@@ -390,12 +395,10 @@ void Mono::scan_expr(lir_view::ExprRef e) {
                    !TypeRef(src).type_args().empty()) {
             src = TypeRef(src).type_args()[0];
         }
-        if (tgt && (TypeRef(tgt).kind() == LogosType::Kind::TraitObject ||
-                    TypeRef(tgt).kind() == LogosType::Kind::UnsizedDyn) && src &&
-            TypeRef(src).kind() != LogosType::Kind::UnsizedDyn &&
-            // A handle behind `&` / in a Box is the implementor (`&Box<dyn Sp> as &dyn Name`);
-            // a bare object source is an upcast, whose vtable is the source's.
-            (TypeRef(src).kind() != LogosType::Kind::TraitObject || src != cv.operand().type(out_.type_pool.impl()))) {
+        // A handle behind `&` / in a Box is the implementor (`&Box<dyn Sp> as &dyn Name`);
+        // an object source is an upcast, whose vtable is the source's.
+        if (tgt && TypeRef(tgt).kind() == LogosType::Kind::UnsizedDyn && src &&
+            TypeRef(src).kind() != LogosType::Kind::UnsizedDyn) {
             std::string id(TypeRef(tgt).trait_name());
             if (!TypeRef(tgt).pkg_name().empty()) id = std::string(TypeRef(tgt).pkg_name()) + "::" + id;
             demand_vtable_(std::move(id), TypeRef(tgt).type_args(), src);
@@ -898,6 +901,7 @@ void Mono::enqueue_if_needed(const std::string& mangled_callee,
         for (size_t i = 0; i < sp.size(); ++i)
             match_type(type_args[i], sp[i], subst);
         worklist_.push_back({mangled_callee, spec, std::move(subst), {}, depth_ + 1, {}});
+        fn_origins_.emplace(mangled_callee, std::pair{orig_name, type_args});
         return;
     }
 
@@ -966,6 +970,8 @@ void Mono::enqueue_if_needed(const std::string& mangled_callee,
         }
         packs[vtp_name] = std::move(pack_types);
     }
+    if (!has_variadic && !used_impl_pattern && type_args.size() == tmpl_tparams.size())
+        fn_origins_.emplace(mangled_callee, std::pair{orig_name, type_args});
     worklist_.push_back({mangled_callee, tmpl, std::move(subst), std::move(packs), depth_ + 1, {}});
 }
 
@@ -1245,7 +1251,7 @@ std::string Mono::eq_instance_for(TypeRef et, TypeRef et_ref) {
     const uint64_t key = uint64_t(reinterpret_cast<uintptr_t>(TypeRef(et).addr()));
     if (auto it = eq_instance_cache_.find(key); it != eq_instance_cache_.end())
         return it->second;
-    const bool by_value = et && TypeRef(et).kind() == LogosType::Kind::Slice;
+    const bool by_value = bool(slice_ref_pointee_of(et));
     TypeRef want = by_value ? et : et_ref;
     auto matches = [&](lir_view::FunctionView fn, const TypePoolImpl* pool) {
         if (fn.method_base() != "eq") return false;
@@ -1450,8 +1456,13 @@ std::string Mono::select_trait_item_(std::string_view trait, TypeRef self, std::
     const auto cands = impl_candidates_(trait, rt, trait_args);
     for (auto* prog : {&out_}) {
         const TypePoolImpl* ipool = out_.type_pool.impl();   // in_.type_pool was moved into out_
+        // ADR 0061 D5: rank by rank up the chain; the first rank that answers wins.
+        int max_rank = 0;
+        for (auto& [_i, r] : cands) max_rank = std::max(max_rank, r);
+        for (int want = 0; want <= max_rank && best.empty() && !ambiguous; ++want)
         for (auto& impl : prog->impls) {
-            if (impl.is_blanket() || !cands.count(uint32_t(&impl - prog->impls.data()))) continue;
+            if (impl.is_blanket() || !cands.count(uint32_t(&impl - prog->impls.data())) ||
+                cands.at(uint32_t(&impl - prog->impls.data())) != want) continue;
             // The trait arguments bind the impl's parameters they name
             // (`impl<T> A<T> for i64` at `A<f64>`: T = f64).
             SubstMap tb;
@@ -1508,7 +1519,7 @@ std::string Mono::select_trait_item_(std::string_view trait, TypeRef self, std::
                             if ((*param_arg_types)[i])
                                 (void)unify_impl_target((*param_arg_types)[i], ps[i].type(fpool), ab);
                     }
-                    std::vector<TypeRef> full = TypeRef(rt).type_args();
+                    std::vector<TypeRef> full = impl_leading_args_(fn, rt);
                     size_t mi = 0;
                     bool bound = true;
                     fn.each_type_param([&](lir_view::FnTParamView tp) {
@@ -1616,8 +1627,13 @@ std::string Mono::blanket_trait_item_symbol_(std::string_view trait, TypeRef sel
     const auto cands = impl_candidates_(trait, self, trait_args);
     for (auto* prog : {&out_}) {
         const TypePoolImpl* ipool = out_.type_pool.impl();   // in_.type_pool was moved into out_
+        // ADR 0061 D5: rank by rank up the chain; the first rank that answers wins.
+        int max_rank = 0;
+        for (auto& [_i, r] : cands) max_rank = std::max(max_rank, r);
+        for (int want = 0; want <= max_rank && best.empty() && !ambiguous; ++want)
         for (auto& impl : prog->impls) {
-            if (!impl.is_blanket() || !cands.count(uint32_t(&impl - prog->impls.data()))) continue;
+            if (!impl.is_blanket() || !cands.count(uint32_t(&impl - prog->impls.data())) ||
+                cands.at(uint32_t(&impl - prog->impls.data())) != want) continue;
             // The trait arguments bind the impl's parameters they name (the
             // OUTPUT `T` of `impl<S, T: MkFrom<S>> Into2<T> for S`).
             SubstMap tb;
@@ -1674,8 +1690,13 @@ std::string Mono::shape_trait_item_symbol_(std::string_view trait, TypeRef self,
     const auto cands = impl_candidates_(trait, self, trait_args);
     for (auto* prog : {&out_}) {
         const TypePoolImpl* ipool = out_.type_pool.impl();   // in_.type_pool was moved into out_
+        // ADR 0061 D5: rank by rank up the chain; the first rank that answers wins.
+        int max_rank = 0;
+        for (auto& [_i, r] : cands) max_rank = std::max(max_rank, r);
+        for (int want = 0; want <= max_rank && best.empty() && !ambiguous; ++want)
         for (auto& impl : prog->impls) {
-            if (impl.is_blanket() || !cands.count(uint32_t(&impl - prog->impls.data()))) continue;
+            if (impl.is_blanket() || !cands.count(uint32_t(&impl - prog->impls.data())) ||
+                cands.at(uint32_t(&impl - prog->impls.data())) != want) continue;
             SubstMap tb;
             (void)impl_trait_args_match_(impl, ipool, trait_args, &tb);
             TypeRef pat = impl.target_typeref(ipool);
@@ -1714,17 +1735,6 @@ std::string Mono::shape_trait_item_symbol_(std::string_view trait, TypeRef self,
                     nl.kind = K::IntLit;
                     nl.const_val = int64_t(TypeRef(self).arr_size());
                     b[std::string(TypeRef(pat).arr_size_var())] = out_.type_pool.alloc(nl);
-                } else if (TypeRef(self).kind() == K::Slice &&
-                           pk == (TypeRef(self).mut_ptr() ? K::MutRef : K::Ref)) {
-                    // `&[E]` is a reference to `[E]` (Rust's `&str` is `&` over
-                    // `str`): a `&T` pattern binds T to the unsized slice; a
-                    // `&mut [E]` meets `&mut T` the same way, as sema's selection.
-                    LogosTypeBuilder us;
-                    us.kind = K::UnsizedSlice;
-                    us.elem = TypeRef(self).elem();
-                    if (!unify_impl_target(out_.type_pool.alloc(us), TypeRef(pat).pointee(), b)) continue;
-                } else if (TypeRef slot = obl::object_form_slot(self, pat)) {
-                    if (!unify_impl_target(obl_env_().unsized_dyn_of(self), slot, b)) continue;
                 } else if (!nominal && !unify_impl_target(self, pat, b)) {
                     continue;
                 }
@@ -1764,10 +1774,7 @@ std::string Mono::shape_trait_item_symbol_(std::string_view trait, TypeRef self,
 }
 
 TypeRef Mono::dst_struct_(TypeRef t) {
-    if (!t || t.kind() != LogosType::Kind::DstRef) return t;
-    auto ta = t.type_args();
-    return build_generic_struct_typeref(std::string(t.struct_name()), std::vector<TypeRef>(ta.begin(), ta.end()),
-                                        std::string(t.pkg_name()));
+    return dst_ptr_(t) ? t.pointee() : t;
 }
 
 // The instance of a struct template's method `fn` at the struct `rt` whose impl parameters Self
@@ -1925,7 +1932,7 @@ void Mono::drain_method_worklist() {
             note_method_worklist_size(method_worklist_.size());
             continue;
         }
-        auto cloned = clone_fn(tmpl, item.subst, item.packs);
+        auto cloned = clone_fn(tmpl, item.subst, item.packs, dest_name);
         cloned.str_always(lir_schema::decl_keys::NAME, dest_name);
         auto cloned_v = cloned.view<lir_view::FunctionView>();
         lir_mirror_struct_append_method(out_, *target, cloned_v);

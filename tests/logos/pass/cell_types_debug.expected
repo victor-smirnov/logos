@@ -1,0 +1,11 @@
+exit: 6
+stdout:
+Cell { value: 5 } RefCell { value: [1, 2] } OnceCell(<uninit>) OnceCell(7) UnsafeCell { .. }
+[1, 2] RefCell { value: [1, 2] }
+[1, 2] RefCell { value: <borrowed> }
+LazyCell(<uninit>)
+LazyCell(4)
+Tagged { name: Cell { value: "x" }, hits: RefCell { value: 2 } }
+OnceCell(
+    7,
+)

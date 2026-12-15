@@ -35,11 +35,11 @@ fn make_7()   -> i32 { return 7i32; }
 // once_cell — initialize once, second get_or_init returns the cached value.
 #[test]
 fn test_once_cell_get_or_init() {
-    let c: OnceCell<i32> = once_cell_new::<i32>();
-    assert!(!c.is_set());
+    let c: OnceCell<i32> = OnceCell::<i32>::new();
+    assert!(!c.get().is_some());
     let first: i32 = *c.get_or_init(make_92);
     assert!(first == 92i32);
-    assert!(c.is_set());
+    assert!(c.get().is_some());
     // Second call must NOT run the initializer (boom would panic) — returns 92.
     let second: i32 = *c.get_or_init(boom);
     assert!(second == 92i32);
@@ -48,7 +48,7 @@ fn test_once_cell_get_or_init() {
 // OnceCell get / set: empty → None, set once Ok, then Err; get reflects it.
 #[test]
 fn test_once_cell_get_set() {
-    let c: OnceCell<i32> = once_cell_new::<i32>();
+    let c: OnceCell<i32> = OnceCell::<i32>::new();
     match c.get() {
         Option::Some(_) => { panic("fresh OnceCell must be empty"); }
         Option::None    => {}
@@ -75,9 +75,9 @@ fn test_once_cell_get_set() {
 // LazyCell::force — runs the initializer once, caches, returns &T.
 #[test]
 fn test_lazy_cell_force() {
-    let lz: LazyCell<i32> = lazy_cell_new::<i32>(make_7);
-    let a: i32 = *lz.force();
+    let lz: LazyCell<i32> = LazyCell::new(make_7);
+    let a: i32 = *LazyCell::force(&lz);
     assert!(a == 7i32);
-    let b: i32 = *lz.force();   // cached
+    let b: i32 = *LazyCell::force(&lz);   // cached
     assert!(b == 7i32);
 }

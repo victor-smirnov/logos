@@ -19,7 +19,7 @@ pub struct P { pub a: u64 }
 #[metaprog_handler("tdu")]
 fn tdu_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let mut em: Emitter = Emitter::new();
     em.emit_target_pkg(&view);
     let u: u128 = type_named("P", target_offset).doc_uid();
@@ -37,7 +37,7 @@ pub struct Anchor { pub a: i64 }
 
 fn main() -> i32 {
     let d: WritStatic = @{ "a": <type:u64>, "b": <type:P>, "c": <type:(u64, i32)>, "d": <type:Vec<u64>> };
-    let v: WView2 = wview2_from_ptr(d.ptr);
+    let v: WView2 = unsafe { wview2_from_ptr(d.as_ptr()) };
     if TypeDoc::of(v.map_get(v.root(), "a")).uid() != type_of::<u64>().uid() { return 1i32; }
     if TypeDoc::of(v.map_get(v.root(), "b")).uid() != type_of::<P>().uid() { return 2i32; }
     if TypeDoc::of(v.map_get(v.root(), "c")).uid() != type_of::<(u64, i32)>().uid() { return 3i32; }

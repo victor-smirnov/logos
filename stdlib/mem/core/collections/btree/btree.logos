@@ -473,17 +473,18 @@ impl<K: Ord, V> FromIterator<(K, V)> for BTreeMap<K, V> {
 /// order — the one producer type of the four doors below. Reads the parallel
 /// key/value arrays in place: no row is copied before the query asks for it.
 // Raw pointers, as `BTreeMapIter`: the arrays are stable while the map is
-// borrowed, and the query that holds the walk holds that borrow.
-pub struct BTreeRows<K, V> {
+// borrowed, and `'a` is that borrow — the walk cannot outlive the map.
+pub struct BTreeRows<'a, K, V> {
     keys: *const K,
     vals: *const V,
     at:   usize,
     end:  usize,
+    _m:   PhantomData<&'a BTreeMap<K, V>>,
 }
 
-impl<K: Ord + Copy, V: Copy> Iterator for BTreeRows<K, V> {
+impl<'a, K: Ord + Copy, V: Copy> Iterator for BTreeRows<'a, K, V> {
     type Item = (K, V);
-    fn next(self: &mut BTreeRows<K, V>) -> Option<(K, V)> {
+    fn next(&mut self) -> Option<(K, V)> {
         if self.at >= self.end { return Option::None; }
         unsafe {
             let r: (K, V) = (self.keys[self.at], self.vals[self.at]);
@@ -496,19 +497,19 @@ impl<K: Ord + Copy, V: Copy> Iterator for BTreeRows<K, V> {
 // THE ORDER FACT (ADR 0026 F6): every window is a run of the sorted key array.
 // Forward-only — no `Bidirectional`/`RandomAccess` — so an `order by … desc`
 // keeps its Sort node.
-impl<K: Ord + Copy, V: Copy> OrderedBy<K> for BTreeRows<K, V> { }
+impl<'a, K: Ord + Copy, V: Copy> OrderedBy<K> for BTreeRows<'a, K, V> { }
 
-fn btree_window<K: Ord + Copy, V: Copy>(m: &BTreeMap<K, V>, at: usize, end: usize) -> BTreeRows<K, V> {
-    return BTreeRows { keys: m.keys as *const K, vals: m.vals as *const V, at: at, end: end };
+fn btree_window<K: Ord + Copy, V: Copy>(m: &BTreeMap<K, V>, at: usize, end: usize) -> BTreeRows<'_, K, V> {
+    return BTreeRows { keys: m.keys as *const K, vals: m.vals as *const V, at: at, end: end, _m: PhantomData };
 }
 
 /// Every entry as a row, in key order.
-pub fn btree_rows<K: Ord + Copy, V: Copy>(m: &BTreeMap<K, V>) -> BTreeRows<K, V> {
+pub fn btree_rows<K: Ord + Copy, V: Copy>(m: &BTreeMap<K, V>) -> BTreeRows<'_, K, V> {
     return btree_window::<K, V>(m, 0, m.len);
 }
 
 /// The point probe — the row for `k`, or none. EXACT for `==`.
-pub fn btree_at<K: Ord + Copy, V: Copy>(m: &BTreeMap<K, V>, k: K) -> BTreeRows<K, V> {
+pub fn btree_at<K: Ord + Copy, V: Copy>(m: &BTreeMap<K, V>, k: K) -> BTreeRows<'_, K, V> {
     unsafe {
         let pos: usize = m.lower_bound(&k);
         let mut end: usize = pos;
@@ -523,13 +524,13 @@ pub fn btree_at<K: Ord + Copy, V: Copy>(m: &BTreeMap<K, V>, k: K) -> BTreeRows<K
 }
 
 /// The suffix from `lo` — one binary search. EXACT for `>=`.
-pub fn btree_from<K: Ord + Copy, V: Copy>(m: &BTreeMap<K, V>, lo: K) -> BTreeRows<K, V> {
+pub fn btree_from<K: Ord + Copy, V: Copy>(m: &BTreeMap<K, V>, lo: K) -> BTreeRows<'_, K, V> {
     unsafe { return btree_window::<K, V>(m, m.lower_bound(&lo), m.len); }
 }
 
 /// The prefix up to `hi`, inclusive — the window ends past the last key `<= hi`,
 /// which is what makes a RANGE exact. EXACT for `<=`.
-pub fn btree_upto<K: Ord + Copy, V: Copy>(m: &BTreeMap<K, V>, hi: K) -> BTreeRows<K, V> {
+pub fn btree_upto<K: Ord + Copy, V: Copy>(m: &BTreeMap<K, V>, hi: K) -> BTreeRows<'_, K, V> {
     unsafe {
         let mut end: usize = m.lower_bound(&hi);
         if end < m.len {
@@ -662,4 +663,18 @@ impl<K: Debug, V> BTreeMapIntoIter<K, V> {
         while i < self.len { unsafe { let _ = l.entry(&(&self.keys[i], u)); } i = i + 1; }
         return l.finish();
     }
+}
+
+// ── Default: an empty iterator (Rust's std iterators are Default) ──────────────
+impl<'a, K, V> Default for BTreeMapIter<'a, K, V> {
+    fn default() -> BTreeMapIter<'a, K, V> { return BTreeMapIter { keys: logos.lang.ptr::null::<K>(), vals: logos.lang.ptr::null::<V>(), len: 0, idx: 0, _t: PhantomData {} }; }
+}
+impl<'a, K, V> Default for BTreeMapIterMut<'a, K, V> {
+    fn default() -> BTreeMapIterMut<'a, K, V> { return BTreeMapIterMut { keys: logos.lang.ptr::null::<K>(), vals: logos.lang.ptr::null_mut::<V>(), len: 0, idx: 0, _inv: PhantomData {} }; }
+}
+impl<'a, K, V> Default for BTreeMapValuesMut<'a, K, V> {
+    fn default() -> BTreeMapValuesMut<'a, K, V> { return BTreeMapValuesMut { vals: logos.lang.ptr::null_mut::<V>(), len: 0, idx: 0, _inv: PhantomData {}, _t: PhantomData {} }; }
+}
+impl<K, V> Default for BTreeMapIntoIter<K, V> {
+    fn default() -> BTreeMapIntoIter<K, V> { return BTreeMapIntoIter { keys: logos.lang.ptr::null::<K>(), vals: logos.lang.ptr::null::<V>(), cap: 0, len: 0, idx: 0 }; }
 }

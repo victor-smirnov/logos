@@ -33,7 +33,7 @@ fn show_b(em: &mut Emitter, tag: &str, b: bool) { show(em, tag, if b { "1" } els
 #[metaprog_handler("paren")]
 fn paren_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let mut em: Emitter = Emitter::new();
     em.emit_target_pkg(&view);
     em.buf.push_str("pub fn report() { unsafe {\n");

@@ -2,7 +2,8 @@
 // same round exactly as for a hand-written one. A derive handler declares the trait it implements
 // (`#[metaprog_handler("derive_eq", "logos.lang.cmp::Eq")]`), and every target of it is a pending fact.
 // Bits: Hash Eq PartialEq Copy Clone Ord. `Eq` is a marker over `PartialEq` (Rust's shape), so each
-// `#[derive_eq]` stands beside `#[derive_partial_eq]`, and `#[derive_ord]` beside `#[derive_partial_ord]`. `None0` (no impls) is the control: all zero.
+// `#[derive_eq]` stands beside `#[derive_partial_eq]`, and `#[derive_ord]` beside `#[derive_partial_ord]`. `None0` (no impls) is the control: zero but for Copy, which `Hand` and `None0` have
+// structurally (DIVERGENCES A16: no `Drop`, every field Copy).
 package has_trait_named_sees_derives;
 use logos.lang.hash;
 use logos.lang.cmp;
@@ -17,15 +18,15 @@ fn prints(fmt: &str, v: i32) { unsafe { printf(fmt.as_ptr(), v); } }
 #[metaprog_handler("htn")]
 fn htn_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let item: WAny = view.node_at(target_offset);
     let name: SView = view.ast_node_name(item);
-    if name.len == (0 as u64) { return; }
-    let nm: &str = unsafe { str_from_raw(name.ptr, name.len as usize) };
+    if name.len() == (0 as u64) { return; }
+    let nm: &str = unsafe { str_from_raw(name.ptr(), name.len() as usize) };
     let mut em: Emitter = Emitter::new();
     em.emit_target_pkg(&view);
     em.buf.push_str("pub fn caps_");
-    unsafe { em.buf.push_bytes(name.ptr, name.len as usize); }
+    unsafe { em.buf.push_bytes(name.ptr(), name.len() as usize); }
     em.buf.push_str("() -> i32 { return 1");
     em.buf.push_str(if type_named(nm, target_scope()).has_trait("logos.lang.hash::Hash") { "1" } else { "0" });
     em.buf.push_str(if type_named(nm, target_scope()).has_trait("logos.lang.cmp::Eq") { "1" } else { "0" });

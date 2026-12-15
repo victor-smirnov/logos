@@ -1,0 +1,11 @@
+// A const whose initializer runs code (A2) and holds a raw pointer with no allocation
+// behind it: `Vec::new()`'s pointer is align_of::<i64>(), carried as rustc's dangling
+// `NonNull` (closes squeue const_ptr_value_init_refused). rustc 1.98.1 (const fn): exit 3.
+package const_ptr_value_init;
+fn mk() -> Vec<i64> { return Vec::new(); }
+const V: Vec<i64> = mk();
+fn main() -> i32 {
+    let mut v = V;
+    v.push(3);
+    return v.len() as i32 + 2;
+}

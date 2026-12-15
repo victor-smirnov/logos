@@ -1,0 +1,22 @@
+// A struct literal whose fields borrow a LOCAL and an impl-header region (`Pair { a: &local, b: self.x }`
+// with `self.x: &'c i32`) is instantiated at a fresh region — the meet, which here is the local one —
+// not at `'c`. Its binder used to take the OTHER field's region name, `Pair<'c, ..>`, which the borrow
+// checker ascribes as the impl's `'c`, and `&local` was refused as escaping into `'c`. Generic and
+// non-generic struct, temporary and `let`.
+// rustc 1.98.1: exit 10.
+package structlit_local_region_meets_impl_region;
+struct Pair<'p, A, B> { a: &'p A, b: &'p B }
+fn total<'q, A, B>(p: &Pair<'q, A, B>) -> i32 { return 1; }
+struct Two<'p> { a: &'p i32, b: &'p i32 }
+fn sum<'q>(p: &Two<'q>) -> i32 { return *p.a + *p.b; }
+struct Holder<'c> { x: &'c i32 }
+impl<'c> Holder<'c> {
+    fn generic(&self) -> i32 { let local: i32 = 5; return total(&Pair { a: &local, b: self.x }); }
+    fn generic_let(&self) -> i32 { let local: i32 = 5; let p = Pair { a: self.x, b: &local }; return total(&p); }
+    fn plain(&self) -> i32 { let local: i32 = 5; return sum(&Two { a: &local, b: self.x }); }
+}
+fn main() -> i32 {
+    let v = 3;
+    let h = Holder { x: &v };
+    return h.generic() + h.generic_let() + h.plain();
+}

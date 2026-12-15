@@ -1,0 +1,12 @@
+// ADR 0064 I1: a parameter that does not cross the wire (a plain struct, not a schema).
+package test;
+use logos.lang.idl;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+
+struct P { a: i64 }
+#[interface]
+pub trait Sink { fn put(&self, p: P) -> bool; }
+fn main() -> i32 { return 0i32; }

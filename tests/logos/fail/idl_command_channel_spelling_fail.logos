@@ -1,0 +1,15 @@
+// ADR 0064 I2: the derived command schema leaves out a parameter spelled
+// `In<..>`/`Out<..>` (a call's channel). A program's own `In` is not the
+// channel: sema finds the parameter missing from the derived schema.
+package test;
+use logos.lang.idl;
+use logos.lang.writ.wmap;
+
+pub schema In<T: WritField> : code(0x0005000000000009) { v: T = 0 }
+
+#[interface]
+pub trait Feed {
+    fn push(&self, k: i64, items: In<i64>) -> bool;
+}
+
+fn main() -> i32 { return 0i32; }

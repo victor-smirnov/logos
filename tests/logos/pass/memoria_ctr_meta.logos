@@ -73,7 +73,7 @@ fn kind_of(ms: &MemorySnapshot, ctr_id: u64) -> String {
         return out;
     }
     let sv: SView2 = vw.get_str_view(k);
-    out.push_str(unsafe { str_from_raw(sv.ptr, sv.len as usize) });
+    out.push_str(unsafe { str_from_raw(sv.as_ptr(), sv.len() as usize) });
     return out;
 }
 
@@ -177,7 +177,7 @@ fn run_all() -> i32 {
         let ms3: &MemorySnapshot = ms_of(&s3);
         if ms3.has_ctr_user_meta(1u64) { return 50i32; }
         let doc: *const u8 = writ_static_ptr(@{ "owner": "ledger-svc", "epoch": 7 });
-        ms3.set_ctr_user_meta(1u64, doc).unwrap();
+        (unsafe { ms3.set_ctr_user_meta(1u64, doc) }).unwrap();
         if !ms3.has_ctr_user_meta(1u64) { return 51i32; }
         // the schema is untouched — separate slots, neither disturbs the other
         if !str_eq(kind_of(ms3, 1u64).as_str(), "ordered_map") { return 52i32; }

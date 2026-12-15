@@ -1,0 +1,13 @@
+// The neighbour of call_binders_apart_from_type_arg_regions: renaming the callee's `'a` apart from the
+// caller's must not free what the callee's `'a` really ties. `b.keep(&local)` returns the argument at the
+// receiver's `'b`; returning it past `local` is still refused. rustc 1.98.1: E0515 (cannot return value
+// referencing local variable `local`).
+package call_binders_apart_still_tie_fail;
+pub struct V<'a> { pub s: &'a str }
+pub struct B<'a> { pub n: &'a i32 }
+impl<'a> B<'a> { pub fn keep<T>(&self, v: &'a T) -> &'a T { return v; } }
+pub struct W<'a> { pub v: V<'a> }
+impl<'a> W<'a> {
+    pub fn go<'b>(&self, b: &B<'b>) -> &'b V<'a> { let local = V { s: self.v.s }; return b.keep(&local); }
+}
+fn main() -> i32 { return 0; }

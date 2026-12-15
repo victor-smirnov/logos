@@ -1,0 +1,42 @@
+// ADR 0065 W1b: `WAny<'w>` names the region a WAny carries, so a signature can
+// pass it on. A view bound from a WAny takes that region: reads through it live
+// exactly as long as the caller's document, and a named region selects the input
+// the result borrows from (`get` ties to `h`, so a short-lived `o` may die first).
+package schema_view_wany_region;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+
+schema P : code(0x0005000000000000) { name: &str = 0 }
+
+fn as_p<'w>(a: WAny<'w>) -> P<'w> { return a.view::<P>(); }
+
+fn name_of(h: &Writ) -> &str {
+    let a: WAny = h.root();
+    let v: P = a.view::<P>();
+    return v.name;
+}
+
+fn name_checked(h: &Writ) -> &str {
+    let a: WAny = h.root();
+    match a.view_checked::<P>() { Option::Some(v) => { return v.name; } Option::None => { return ""; } }
+}
+
+fn get<'w>(h: &'w Writ, o: &Writ) -> WAny<'w> { return h.root(); }
+fn first<'w>(a: WAny<'w>, b: WAny) -> WAny<'w> { return a; }
+
+fn main() -> i32 {
+    let h: Writ = writ_new(256i64);
+    let p = h.make::<P>();
+    p.name = "bob";
+    h.set_root(unsafe { WAny::ref_to(p.m as *const WMap<Wu6, WAny> as *const u8) });
+    if !str_eq(name_of(&h), "bob") { return 1i32; }
+    if !str_eq(name_checked(&h), "bob") { return 2i32; }
+    if !str_eq(as_p(h.root()).name, "bob") { return 3i32; }
+    let x: WAny = { let o: Writ = writ_new(64i64); get(&h, &o) };
+    if !str_eq(as_p(x).name, "bob") { return 4i32; }
+    let y: WAny = { let o: Writ = writ_new(64i64); first(h.root(), o.root()) };
+    if !str_eq(as_p(y).name, "bob") { return 5i32; }
+    return 0i32;
+}

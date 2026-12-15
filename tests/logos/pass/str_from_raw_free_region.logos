@@ -1,0 +1,14 @@
+// `str_from_raw<'a>(p, n) -> &'a str`: no argument fixes `'a`, so it is the caller's (rustc's free
+// region); the result fills a `&'static str` field, as `slice::from_raw_parts` does in Rust.
+package str_from_raw_free_region;
+use logos.std.fmt;
+struct C { rest: &'static str }
+fn mk<'a>(p: *const u8) -> &'a u8 { return unsafe { &*p }; }
+struct D { r: &'static u8 }
+fn main() {
+    let s: &'static str = "hey";
+    let mut c = C { rest: "" }; let mut d = D { r: &0u8 };
+    unsafe { c.rest = str_from_raw(s.as_ptr(), 2); }
+    d.r = mk(s.as_ptr());
+    println!("{} {}", c.rest, *d.r);
+}

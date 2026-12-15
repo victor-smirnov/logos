@@ -55,7 +55,7 @@ fn render(v: WAny, out: &mut String) {
 #[metaprog_handler("tde")]
 fn tde_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let names: [&str; 13] = ["u64", "str", "(u64, i32)", "Gap", "[u32; 4]", "&[u8]", "&u64", "Pair<u64, i32>", "()", "(u64, ())", "Vec<u64>", "Option<u64>", "logos.lang.cmp.Reverse<i32>"];
     let mut txt: String = String::new();
     let mut i: usize = 0;
@@ -90,7 +90,7 @@ fn main() -> i32 {
     let d: WritStatic = @{ "0": <type:u64>, "1": <type:str>, "2": <type:(u64, i32)>, "3": <type:Gap>,
                            "4": <type:[u32; 4]>, "5": <type:&[u8]>, "6": <type:&u64>, "7": <type:Pair<u64, i32>>, "8": <type:()>, "9": <type:(u64, ())>, "10": <type:Vec<u64>>, "11": <type:Option<u64>>, "12": <type:logos.lang.cmp.Reverse<i32>>,
                            "w": <type:u32> };
-    let v: WView2 = wview2_from_ptr(d.ptr);
+    let v: WView2 = unsafe { wview2_from_ptr(d.as_ptr()) };
     let keys: [&str; 13] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"];
     let mut rt: String = String::new();
     let mut i: usize = 0;

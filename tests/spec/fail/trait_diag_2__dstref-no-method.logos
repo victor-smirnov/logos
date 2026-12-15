@@ -11,7 +11,7 @@ impl Foo {
 }
 
 unsafe fn call(f: &Foo) -> i64 {
-    // `&Foo` is a DstRef; `nonexistent` is on no impl of Foo.
+    // `&Foo` is a reference to a custom DST (ADR 0055 D1); `nonexistent` is on no impl of Foo.
     return f.nonexistent();
 }
 

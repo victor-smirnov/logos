@@ -1,0 +1,1 @@
+interface 'Factory': method 'make' takes `&self`: an interface method is a command sent to an object (ADR 0064 D3)

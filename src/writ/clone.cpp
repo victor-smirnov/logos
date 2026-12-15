@@ -7,6 +7,7 @@
 #include <logos/writ/arena_string.hpp>
 #include <logos/writ/object_array.hpp>
 #include <logos/writ/object_map.hpp>
+#include <logos/writ/ordered_map.hpp>
 #include <logos/writ/tiny_object_map.hpp>
 #include <logos/writ/typed_array.hpp>
 #include <logos/writ/map.hpp>
@@ -23,11 +24,11 @@ template <typename T>
 static void* clone_typed_array(const uint8_t* src_obj, DeepCopyState& dedup) noexcept {
     auto* s = reinterpret_cast<const TypedArray<T>*>(src_obj);
     uint64_t n = s->size();
-    auto r = TypedArray<T>::create(dedup.arena(), n ? n : 1);
+    // One allocation of exactly n, one memcpy, nothing zeroed first (W1, W2).
+    auto r = TypedArray<T>::create_from(dedup.arena(), s->data(), n);
     if (!r) return nullptr;
     TypedArray<T>* d = *r;
     dedup.map(src_obj, d);
-    for (uint64_t i = 0; i < n; ++i) (void)d->push_back(s->get(i), dedup.arena());
     return d;
 }
 
@@ -103,6 +104,17 @@ void* copy_object(const uint8_t* src_obj, DeepCopyState& dedup) noexcept {
         });
         return d;
     }
+    case tc::ORDMAP: {   // stored order and flags kept: entries copied in order, no re-sort
+        auto* s = reinterpret_cast<const OrderedMap*>(src_obj);
+        auto r = OrderedMap::create(dst, s->size() ? s->size() : 1, s->flags());
+        if (!r) return nullptr;
+        OrderedMap* d = *r;
+        dedup.map(src_obj, d);
+        s->for_each([&](std::string_view key, AnyVal val) {
+            (void)d->put(key, deep_copy_anyval(val, dedup), dst);
+        });
+        return d;
+    }
     case tc::TINYMAP: {
         auto* s = reinterpret_cast<const TinyObjectMap*>(src_obj);
         auto r = TinyObjectMap::create(dst, s->capacity());
@@ -117,7 +129,7 @@ void* copy_object(const uint8_t* src_obj, DeepCopyState& dedup) noexcept {
     }
     // Boxed wide scalars — 8-byte leaf objects, no internal Refs → verbatim copy.
     case tc::I64: case tc::U64: case tc::F32: case tc::F64: {
-        auto a = dst.allocate(8, 8, TypeTag{code});
+        auto a = dst.allocate_uninit(8, 8, TypeTag{code});   // memcpy'd whole below (W2)
         if (!a) return nullptr;
         std::memcpy(*a, src_obj, 8);
         dedup.map(src_obj, *a);
@@ -125,7 +137,7 @@ void* copy_object(const uint8_t* src_obj, DeepCopyState& dedup) noexcept {
     }
     // Decimal — fixed POD leaf, no Refs → verbatim copy.
     case tc::DECIMAL: {
-        auto a = dst.allocate(sizeof(Decimal), alignof(Decimal), TypeTag{code});
+        auto a = dst.allocate_uninit(sizeof(Decimal), alignof(Decimal), TypeTag{code});   // memcpy'd whole below (W2)
         if (!a) return nullptr;
         std::memcpy(*a, src_obj, sizeof(Decimal));
         dedup.map(src_obj, *a);
@@ -187,9 +199,10 @@ void* copy_object(const uint8_t* src_obj, DeepCopyState& dedup) noexcept {
     default:
         // A registered user datatype: its bytes (ADR 0062 R11g).
         if (const UserDatatype* dt = find_user_datatype(code)) {
-            auto a = dst.allocate(dt->size, 8, TypeTag{code});
+            const size_t sz = user_object_size(*dt, src_obj);
+            auto a = dst.allocate_uninit(sz, 8, TypeTag{code});   // memcpy'd whole below (W2)
             if (!a) return nullptr;
-            std::memcpy(*a, src_obj, dt->size);
+            std::memcpy(*a, src_obj, sz);
             dedup.map(src_obj, *a);
             return *a;
         }

@@ -36,7 +36,7 @@ pub type FooA = Foo<CfgA>;
 pub type FooB = Foo<CfgB>;
 
 unsafe fn read_k<const CFG: WritStatic>() -> i64 {
-    let v: WView2 = wview2_from_ptr(CFG.ptr);
+    let v: WView2 = wview2_from_ptr(CFG.as_ptr());
     let av: WAny = v.map_get(v.root(), "k");
     if av.is_null() { return -1i64; }
     return av.as_i64();

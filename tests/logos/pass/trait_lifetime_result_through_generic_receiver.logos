@@ -1,0 +1,25 @@
+// A trait method whose result is at the trait's own lifetime (`fn haystack(&self) -> &'a str` in `trait Srch<'a>`), called
+// on a generic receiver (`self.m: T`, `T: Srch<'a>`; `self.m: P::S<'a>`, a GAT bound by `Srch<'a>`): the result is `'a`'s data,
+// not a borrow of `self.m`, so `self.m.step()` (`&mut`) after it is legal. rustc 1.98.1 exits 5.
+// Before the synthesized receiver borrow (`&self.m`) had no type of its own, its regions went unlabelled, and the
+// borrow flowed into the result: "the region of 'self' must outlive 'a" and "cannot borrow 'self.m' as mutable".
+package trait_lifetime_result_through_generic_receiver;
+pub trait Srch<'a> { fn haystack(&self) -> &'a str; fn step(&mut self) -> usize; }
+pub trait Pat { type S<'a>: Srch<'a>; }
+pub struct W<'a, P: Pat> { m: P::S<'a> }
+impl<'a, P: Pat> W<'a, P> {
+    fn go(&mut self) -> &'a str { let h = self.m.haystack(); let n = self.m.step(); return &h[n..]; }
+}
+pub struct G<'a, T: Srch<'a>> { m: T, _p: PhantomData<&'a str> }
+impl<'a, T: Srch<'a>> G<'a, T> {
+    fn go(&mut self) -> &'a str { let h = self.m.haystack(); let n = self.m.step(); return &h[n..]; }
+}
+pub struct X<'a> { h: &'a str }
+impl<'a> Srch<'a> for X<'a> { fn haystack(&self) -> &'a str { return self.h; } fn step(&mut self) -> usize { return 1; } }
+pub struct XP {}
+impl Pat for XP { type S<'a> = X<'a>; }
+fn main() -> i32 {
+    let mut w: W<XP> = W { m: X { h: "abc" } };
+    let mut g: G<X> = G { m: X { h: "abcd" }, _p: PhantomData {} };
+    return (w.go().len() + g.go().len()) as i32;
+}

@@ -288,9 +288,7 @@
 
 # ── found by the batteries of squeue zero_length_array_const_index_admitted, string_deref_mut_refused, slice_range_receiver_mut_method_refused, box_slice_range_index_moves_refused (closed; programs by shape vs rustc)
 
-# ── found by the battery of squeue const_ctor_call_init_refused (closed; 15 shapes vs rustc)
-# `const V: Vec<i64> = mk();` is refused: a const initializer that runs code is frozen as its bytes, and a pointer in them needs relocation (rustc exit 3)
-const_ptr_value_init_refused 3 tests/soundness/open/const_ptr_value_init_refused refuses
+# ── found by the battery of squeue const_ptr_value_init_refused (closed: a raw pointer word with no allocation behind it)
 
 # ── found by the batteries of squeue addr_of_box_dst_to_ref_box_param_refused, box_dst_field_write_refused, box_slice_addr_of_typed_as_slice_refused, box_slice_field_deref_coerce_refused, slice_tail_dst_unsize_refused, slice_sort_missing_refused (closed; 94 programs by shape vs rustc)
 
@@ -320,53 +318,22 @@ const_ptr_value_init_refused 3 tests/soundness/open/const_ptr_value_init_refused
 
 
 # ── ADR 0056 R2a
-# `Layout::for_value::<dyn Tr>(r)` / `for_value_raw::<dyn Tr>(p)` refused (`dyn Tr` read as `&dyn Tr`); `for_value_raw(p)` cannot infer T; rustc exit 0
-layout_of_dyn_type_argument_refused 3 tests/soundness/open/layout_of_dyn_type_argument_refused refuses
 
 # ── ADR 0057 R1's battery (b28): `Pin<Box<S>>` into `Pin<Box<dyn Tr>>`
 # `let b: Pin<Box<dyn Tr>> = Box::pin(S { .. })`: "type mismatch"; rustc unsizes through Pin's CoerceUnsized, exit 0 (ADR 0055 R4)
 
 # ── the std iterator / collection trait battery (closed vec_into_iter_not_debug_not_send; 273 cells vs rustc 1.98.1)
 # the adapters (`map`, `skip`, `chain`, ...) and `Bytes` / `Lines` / split are neither Clone nor Debug; rustc prints `Skip { iter: Map { .. }, n: 1 }`, exit 3
-iter_adapter_clone_debug_refused 3 tests/soundness/open/iter_adapter_clone_debug_refused refuses
-# std's iterators (vec / slice / map / set / heap ones, `Range`, `Empty`, ...) are not Default; rustc prints `0 0 0`, exit 3
-std_iterator_default_refused 3 tests/soundness/open/std_iterator_default_refused refuses
-# `iter::empty` / `once` / `repeat_n`, `Iterator::fuse` / `cycle`, `Option::iter` are missing; rustc prints `5 4 4`, exit 3
-iter_std_surface_missing_refused 3 tests/soundness/open/iter_std_surface_missing_refused refuses
 
-# ── ADR 0056 R2c (a block-local `#[global_allocator]`'s shims)
-# an `unsafe fn` in a fn body is a syntax error (nested_fn_stmt takes no qualifier); rustc prints `42`, exit 3
-block_local_unsafe_fn_refused 3 tests/soundness/open/block_local_unsafe_fn_refused refuses
-# ErrorKind / FpCategory / Infallible have Copy + Clone but not Rust's other derives: `==` on them is refused; rustc exit 7
-std_enum_derives_missing 3 tests/soundness/open/std_enum_derives_missing refuses
-# a `#[global_allocator]` static a metacall's quote_item! produces is refused loudly ("produced by an expansion is not supported yet"); rustc accepts the proc-macro form, and the static written directly prints `true`, exit 3
-global_allocator_from_expansion_refused 3 tests/soundness/open/global_allocator_from_expansion_refused refuses
 
 
 # ── ADR 0059 D5a fixtures (Canon keys naming another package's types; owner: sema resolving entry types at the declaration)
 # a Canon key naming another package's PUB alias is refused: Canon's R22 qualifier spells it with the container's package ("no declaration named"); expected exit 0
 
 
-# ── the rigid-type-parameter fix's leak probe (owner: main, sema)
-# an untyped `let o = mk();` (`fn mk<T>() -> Vec<T>`) whose only use `return o;` under `-> Vec<T>` fixes T is refused "could not infer all type arguments"; rustc infers it and exits 0; pre-existing on b252cd443
-let_generic_call_inferred_from_return_refused 3 tests/soundness/open/let_generic_call_inferred_from_return_refused diag could not infer all type arguments
-
-# ── closing closure_loan_through_fn_bound_result_admitted (the closure value through an `F: Fn*() -> &'x` bound)
-# a closure that borrows the dying `l` but returns `&G` is refused through `F: Fn() -> &'x i64`: every origin of the closure value is taken to reach 'x, as at a call of the literal (`(|| { let _u = &l; &G })()`, refused on base b252cd443 too); rustc admits. Census of 15448 files: no other member
-closure_value_origins_coarse_through_fn_bound_refused 3 tests/soundness/open/closure_value_origins_coarse_through_fn_bound_refused refuses
-# sema: a call of `f: F` with `F: for<'b> Fn(&'b i64) -> &'b i64` returns the binder 'b uninstantiated, "variance mismatch — expected &'x i64, got &'b i64"; rustc admits; the elided `Fn(&i64) -> &i64` is admitted
-fn_bound_hrtb_call_result_region_refused 3 tests/soundness/open/fn_bound_hrtb_call_result_region_refused refuses
 
 # ── ADR 0059 R1c step 3 (left out of R1c): the legacy name-keyed metaprog queries, owned by deem R5/R7
 # struct_field_count / struct_field_name / field_type_name / type_decl_kind / type_alias_target / value_type_name answer a bare name exactly one loaded package declares, whatever the hook module imports (here `KS`, refused by written code at the target); routing them through the resolver failed the stdlib build with 436 `struct_field_count: `ElError`: unknown type` errors (wql spells names of the emitted code's scope); patch /home/logos/sandbox/adr0059/r1cw/step3_wip.patch
 
-# ── ADR 0059 R1c step 3 (mcscope): TypeH inside a metacall
-# type_named of a non-builtin type in a `metacall` is refused "type queries run only in a metaprogram hook": the metacall loop has the round's resolver but no metaprog program / type oracle; reason 1, no carrier
-metaprog_type_named_in_metacall_refused 3 tests/soundness/open/metaprog_type_named_in_metacall_refused refuses
-
-# ── quote item-list position audit (deem; owner main: the %fields key budget)
-# a `where` clause on ANY quoted fn, `quote_item! { fn g<A>(x: A) -> i64 where A: Clone { return 7i64; } }`, is refused "quote_item!: `#(expr)` — expected Ident or ExprBlob" with no `#` in the source: NAME_VAR reuses WHERE's key 38 (%fields, MAX_KEYS 52 all taken), so the substitution reads the where clause as a name antiquote; written code prints 7, exit 7
-quote_item_fn_where_clause_refused 3 tests/soundness/open/quote_item_fn_where_clause_refused refuses
-
-# TOTAL 13
-# SYNC-HASH fab26aab5872a04f77de2bd37b36d1d2
+# TOTAL 0
+# SYNC-HASH e3b0c44298fc1c149afbf4c8996fb924

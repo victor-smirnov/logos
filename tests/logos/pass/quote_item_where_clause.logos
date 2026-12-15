@@ -1,0 +1,12 @@
+// A quoted fn's `where` clause (closes squeue quote_item_fn_where_clause_refused).
+// The antiquote's name key (NAME_VAR) shared the AST slot of WHERE, so a quoted
+// fn carrying a where clause read it as a name antiquote ("`#(expr)` — expected
+// Ident or ExprBlob") although its source has no `#`. The same fn written
+// directly returns 7.
+package quote_item_where_clause;
+use logos.std.compiler.metaprog;
+fn gen() -> QuoteItemBlob {
+    return quote_item! { fn g<A>(x: A) -> i64 where A: Clone { return 7i64; } };
+}
+metacall gen();
+fn main() -> i32 { return g(1i64) as i32; }

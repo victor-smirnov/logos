@@ -1,1 +1,1 @@
-lifetime may not live long enough: consider adding the bound `'b: 'a`
+call to 'walk_leaf' arg 1: variance mismatch — expected &'a str, got &'b str

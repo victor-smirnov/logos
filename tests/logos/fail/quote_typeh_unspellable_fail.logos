@@ -11,7 +11,7 @@ impl Tr for i64 { fn v(&self) -> i64 { return *self; } }
 #[metaprog_handler("unsp")]
 fn unsp_hook(t: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let rt: WAny = view.tiny_map_get(view.node_at(t), 6 as u8);   // RET_TYPE
     let op: TypeH = type_of_node((rt.raw() - view.base_ptr() as i64) as u32);
     let blob: QuoteItemBlob = quote_item! { fn g(x: &#op) -> i64 { return 0; } };

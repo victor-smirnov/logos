@@ -4,6 +4,7 @@
 //
 // Pipeline: .logos file → PEG parser → Writ AST → MLIR → LLVM IR → .o file.
 
+#include "idl_describe.hpp"
 #include "logos/compiler/version.hpp"
 #include "emit_module.hpp"
 #include "line_reader.hpp"
@@ -23,11 +24,15 @@
 #include <cerrno>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <csetjmp>
+#include <csignal>
+#include <iterator>
 #include "module_loader.hpp"
 #include <logos/compiler/borrow_check.hpp>
 #include <logos/compiler/unit_graph.hpp>
 #include <logos/compiler/sema.hpp>
 #include <logos/compiler/ast.hpp>
+#include <logos/compiler/ast_antiquote.hpp>
 #include <logos/compiler/lir.hpp>
 #include <logos/compiler/lir_mirror.hpp>  // lir_mirror_macro_arg_get (metacall shim)
 #include <logos/compiler/rule_ir.hpp>    // logos_rule_ir (compiler-parsed rule IR handoff)
@@ -1755,7 +1760,7 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
                                std::function<void(uint32_t)> replace_in_parent)
             -> bool {
         auto ctom = logos::writ::TinyMapView(arena_offset_t(child_off), doc.holder());
-        if (!ctom.has_key(la::NAME_VAR.code)) return false;
+        if (!la::has_name_var(ctom)) return false;
         AnyVal nv = ctom.get(la::NAME_VAR.code);
         if (!nv.is_value()) return false;
         int32_t enc = nv.as_value<int32_t>();
@@ -1847,7 +1852,7 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
     auto try_cursor_blob_splice = [&](uint32_t noff, uint64_t iter) -> uint32_t {
         if (cursors_count == 0) return 0;
         auto ntom = logos::writ::TinyMapView(arena_offset_t(noff), doc.holder());
-        if (!ntom.has_key(la::NAME_VAR.code)) return 0;
+        if (!la::has_name_var(ntom)) return 0;
         AnyVal nv = ntom.get(la::NAME_VAR.code);
         if (!nv.is_value()) return 0;
         int32_t enc = nv.as_value<int32_t>();
@@ -1906,7 +1911,7 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
     expand_cursor_in_subtree = [&](uint32_t off, uint64_t iter) {
         uint8_t* dbase = WritAccess::base(doc);
         auto tom = logos::writ::TinyMapView(arena_offset_t(off), doc.holder());
-        if (tom.has_key(la::NAME_VAR.code)) {
+        if (la::has_name_var(tom)) {
             AnyVal nv = tom.get(la::NAME_VAR.code);
             if (nv.is_value()) {
                 int32_t enc = nv.as_value<int32_t>();
@@ -2008,7 +2013,7 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
         uint64_t bm = tom.bitmap();
         for (uint8_t key = 0; key < TinyObjectMap::MAX_KEYS; ++key) {
             if (!(bm & (1ULL << key))) continue;
-            if (key == la::NAME_VAR.code) continue;
+            if (key == la::NAME_VAR.code && la::has_name_var(tom)) continue;
             AnyVal av = tom.get(key);
             if (av.is_null() || !av.is_pointer()) continue;
             uint32_t coff = static_cast<uint32_t>(av.to_offset(WritAccess::base(doc)).value());
@@ -2068,7 +2073,7 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
     find_cursor_count_in_body = [&](uint32_t off) -> uint64_t {
         uint8_t* dbase = WritAccess::base(doc);
         auto tom = logos::writ::TinyMapView(arena_offset_t(off), doc.holder());
-        if (tom.has_key(la::NAME_VAR.code)) {
+        if (la::has_name_var(tom)) {
             AnyVal nv = tom.get(la::NAME_VAR.code);
             if (nv.is_value()) {
                 int32_t enc = nv.as_value<int32_t>();
@@ -2095,7 +2100,7 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
         uint64_t bm = tom.bitmap();
         for (uint8_t key = 0; key < TinyObjectMap::MAX_KEYS; ++key) {
             if (!(bm & (1ULL << key))) continue;
-            if (key == la::NAME_VAR.code) continue;
+            if (key == la::NAME_VAR.code && la::has_name_var(tom)) continue;
             AnyVal av = tom.get(key);
             if (av.is_null() || !av.is_pointer()) continue;
             uint32_t coff = static_cast<uint32_t>(av.to_offset(WritAccess::base(doc)).value());
@@ -2139,7 +2144,7 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
             if (!cav.is_null() && !cav.is_pointer()) cd = cav.as_value<int32_t>();
         }
         if (cd == la::REPEAT_GROUP.code) nested = true;
-        if (AnyVal nv = tom.get(la::NAME_VAR.code); tom.has_key(la::NAME_VAR.code) && nv.is_value()) {
+        if (AnyVal nv = tom.get(la::NAME_VAR.code); la::has_name_var(tom) && nv.is_value()) {
             int32_t enc = nv.as_value<int32_t>();
             if (enc >= 0 && (enc & 0x400000) != 0 && static_cast<uint64_t>(enc & 0xFF) < cursors_count) {
                 int32_t cidx = enc & 0xFF, pin = (enc >> 8) & 0x3FFF;
@@ -2157,7 +2162,7 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
         }
         uint64_t bm = tom.bitmap();
         for (uint8_t key = 0; key < TinyObjectMap::MAX_KEYS; ++key) {
-            if (!(bm & (1ULL << key)) || key == la::NAME_VAR.code) continue;
+            if (!(bm & (1ULL << key)) || (key == la::NAME_VAR.code && la::has_name_var(tom))) continue;
             AnyVal av = tom.get(key);
             if (av.is_null() || !av.is_pointer()) continue;
             uint32_t coff = static_cast<uint32_t>(av.to_offset(WritAccess::base(doc)).value());
@@ -2363,7 +2368,7 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
             uint32_t voff = static_cast<uint32_t>(
                 vav.to_offset(WritAccess::base(doc)).value());
             auto vtom = logos::writ::TinyMapView(arena_offset_t(voff), doc.holder());
-            if (!vtom.has_key(la::NAME_VAR.code)) return -1;
+            if (!la::has_name_var(vtom)) return -1;
             AnyVal nv = vtom.get(la::NAME_VAR.code);
             if (!nv.is_value()) return -1;
             int32_t enc = nv.as_value<int32_t>();
@@ -2466,7 +2471,7 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
         auto vis = [&]() {
             return logos::writ::TinyMapView(arena_offset_t(vis_off), doc.holder());
         };
-        if (!vis().has_key(la::NAME_VAR.code)) return;
+        if (!la::has_name_var(vis())) return;
         AnyVal idx_av = vis().get(la::NAME_VAR.code);
         if (!idx_av.is_value()) return;
         int32_t idx = idx_av.as_value<int32_t>();
@@ -2546,17 +2551,17 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
         for (uint8_t pk : {la::TYPE_PARAMS.code, la::IMPL_TYPE_PARAMS.code}) {
             auto pl = lh::as_tinymap(tom.get(pk), doc.holder());
             if (!pl) continue;
-            aq_params_unknown += pl.has_key(la::NAME_VAR.code);
+            aq_params_unknown += la::has_name_var(pl);
             AnyVal pa = pl.get(la::ITEMS.code);
             ArrayView ps = as_array(pa, doc.holder());
             for (uint64_t i = 0; pa.is_pointer() && i < ps.size(); ++i) {
                 auto p = lh::as_tinymap(ps.get(i), doc.holder());
                 if (!p) continue;
-                if (p.has_key(la::NAME_VAR.code) || !p.has_key(la::NAME.code)) aq_params_unknown += p.has_key(la::CODE.code);
+                if (la::has_name_var(p) || !p.has_key(la::NAME.code)) aq_params_unknown += p.has_key(la::CODE.code);
                 else aq_params.emplace_back(lh::StringView(p.get(la::NAME.code), doc.holder()).view());
             }
         }
-        if (tom.has_key(la::NAME_VAR.code)) {
+        if (la::has_name_var(tom)) {
             AnyVal idx_av = tom.get(la::NAME_VAR.code);
             if (idx_av.is_value()) {
                 int32_t idx = idx_av.as_value<int32_t>();
@@ -2650,7 +2655,7 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
                     auto vtom = logos::writ::TinyMapView(
                         arena_offset_t(vis_off), doc.holder());
                     if (!vtom.has_key(la::CODE.code)
-                        && vtom.has_key(la::NAME_VAR.code)) {
+                        && la::has_name_var(vtom)) {
                         AnyVal iv = vtom.get(la::NAME_VAR.code);
                         if (iv.is_value() && iv.as_value<int32_t>() >= 0) {
                             resolve_vis_child(off, vis_off);
@@ -2670,7 +2675,7 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
         uint64_t bm = tom.bitmap();
         for (uint8_t key = 0; key < TinyObjectMap::MAX_KEYS; ++key) {
             if (!(bm & (1ULL << key))) continue;
-            if (key == la::NAME_VAR.code) continue;
+            if (key == la::NAME_VAR.code && la::has_name_var(tom)) continue;
             AnyVal av = tom.get(key);
             if (av.is_null() || !av.is_pointer()) continue;
             uint32_t coff = static_cast<uint32_t>(av.to_offset(WritAccess::base(doc)).value());
@@ -2810,7 +2815,7 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
                 uint32_t eoff = static_cast<uint32_t>(
                     e.to_offset(WritAccess::base(doc)).value());
                 auto etom = logos::writ::TinyMapView(arena_offset_t(eoff), doc.holder());
-                if (etom.has_key(la::NAME_VAR.code)) {
+                if (la::has_name_var(etom)) {
                     AnyVal nvav = etom.get(la::NAME_VAR.code);
                     if (!nvav.is_value()) {
                         // An UNINDEXED placeholder: `lower_quote_item` failed
@@ -3202,6 +3207,49 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
             synth_name = std::move(swapped->second);
         }
     }
+    // ADR 0056 D3 for an expansion's item: a module-level `#[global_allocator] static G` the quote
+    // produced gets the shims module_loader writes for one in the source, as rustc expands the
+    // attribute wherever the static comes from. Its doc has no source text, so a guarded one
+    // (`#[cfg]` / `#[cfg_attr(p, global_allocator)]`) or a block-local one stays refused by sema.
+    std::vector<std::pair<std::string, uint32_t>> expanded_allocs;
+    std::string alloc_pkg;   // the doc's package (root NAME + PATH_PARTS): the shims live beside the static
+    // The root of the doc as it stands (`--gen-dir` may have swapped it for its reparse).
+    if (auto rv = doc.root_object().as_tiny_map(); rv.has_key(la::ITEMS.code) && rv.get(la::ITEMS.code).is_pointer()) {
+        auto str_at = [&](TinyMapView n) {
+            AnyVal v = n.has_key(la::NAME.code) ? n.get(la::NAME.code) : AnyVal{};
+            return v.is_pointer() ? std::string(logos::writ::StringView(v, doc.holder()).view()) : std::string();
+        };
+        alloc_pkg = str_at(rv);
+        if (rv.has_key(la::mod::PATH_PARTS.code) && rv.get(la::mod::PATH_PARTS.code).is_pointer()) {
+            auto pp = ArrayView(rv.get(la::mod::PATH_PARTS.code), doc.holder());
+            for (uint64_t i = 0; i < pp.size(); ++i)
+                if (pp.get(i).is_pointer()) alloc_pkg += "." + str_at(TinyMapView(pp.get(i), doc.holder()));
+        }
+        auto items = ArrayView(rv.get(la::ITEMS.code), doc.holder());
+        bool ga = false, guarded = false;
+        for (uint64_t i = 0; i < items.size(); ++i) {
+            if (items.get(i).is_null() || !items.get(i).is_pointer()) continue;
+            auto n = TinyMapView(items.get(i), doc.holder());
+            const int32_t c = n.has_key(la::CODE.code) && !n.get(la::CODE.code).is_pointer()
+                ? n.get(la::CODE.code).as_value<int32_t>() : -1;
+            auto name = [&] {
+                AnyVal v = n.has_key(la::NAME.code) ? n.get(la::NAME.code) : AnyVal{};
+                return v.is_pointer() ? std::string(logos::writ::StringView(v, doc.holder()).view()) : std::string();
+            };
+            if (c == la::ANNOTATION.code) {
+                const std::string an = name();
+                ga |= an == "global_allocator";
+                guarded |= an == "cfg" || an == "cfg_attr";
+                continue;
+            }
+            if (c == la::DOC_LINE_LIT.code || c == la::DOC_BLOCK_LIT.code) continue;
+            if (ga && !guarded && c == la::STATIC_DEF.code && n.has_key(la::VALUE.code)) {
+                AnyVal lv = n.has_key(la::SRC_LINE.code) ? n.get(la::SRC_LINE.code) : AnyVal{};
+                expanded_allocs.emplace_back(name(), lv.is_null() || lv.is_pointer() ? 0u : lv.as_value<uint32_t>());
+            }
+            ga = guarded = false;
+        }
+    }
     g_asts->push_back(std::move(doc));
     g_filenames->emplace_back(std::move(synth_name));
     g_from_binary->push_back(false);
@@ -3209,6 +3257,15 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
     push_ast_unit_key();  // UnitGraph §1.2 — fifth array, RE-SYNCED then pushed
     *g_any_emitted = true;
     record_emit_provenance();
+    for (auto& [g, line] : expanded_allocs) {
+        auto set = logos::compiler::global_allocator_expansion_shims(g, line);
+        if (!set || set->empty()) continue;
+        const std::string shims = (alloc_pkg.empty() ? std::string() : "package " + alloc_pkg + ";\n") + *set;
+        if (!emit_source_tagged(shims.c_str(), "<metaprog>") && g_metaprog_diags)
+            // Never a static marked expanded without its shims: the program would run on the default allocator.
+            g_metaprog_diags->push_back(std::format(
+                "the `#[global_allocator]` shims of the expanded static `{}` did not parse in package `{}`", g, alloc_pkg));
+    }
     return 1;
 }
 
@@ -3915,15 +3972,6 @@ static const MpType* mp_get_(const char* q, uint32_t h) {
     return nullptr;
 }
 
-// The pointee of a fat reference — `&[T]` gives `[T]`, `&str` gives `str`, `&S` over a
-// custom DST gives `S` (no owning form since ADR 0055 R2b); null for any other type.
-static lc::TypeRef mp_fat_pointee_(const char* q, lc::TypeRef t) {
-    using K = lc::LogosType::Kind;
-    if (t.kind() != K::Slice && t.kind() != K::DstRef) return nullptr;
-    auto* o = mp_oracle_(q);
-    return o ? o->fat_pointee(*g_mp_prog, t) : nullptr;
-}
-
 // ── ADR 0059 R2 (D5): the node a value antiquote becomes ─────────────────────
 // Nodes in the parser's own shapes, so a --gen-dir render reparses to the same tree.
 struct MpNodes {
@@ -4009,7 +4057,6 @@ static uint32_t mp_type_tree_(logos::writ::Writ& doc, lc::TypeRef t, const std::
     };
     const K k = t.kind();
     if (lc::is_primitive_scalar_kind(k) || k == K::Never) return b.mk(la::TYPE_REF.code, {{la::NAME.code, b.s(lc::type_str(t))}});
-    if (lc::TypeRef p = mp_fat_pointee_("#ty", t)) return handle(t.raw_fat(), t.mut_ptr(), sub(p));
     // `dyn Tr<A..>`, bare or behind `&` / `&mut` / `*const` / `*mut` (the HandleKind reading); no assoc bindings.
     if (const auto hk = t.handle_kind(); hk && !hk.smart && !hk.owning() && hk.object.gat_args().empty()
                                          && hk.fn == lc::TypeRef::FnFamily::Unstated) {
@@ -4045,8 +4092,8 @@ static uint32_t mp_type_tree_(logos::writ::Writ& doc, lc::TypeRef t, const std::
     case K::Ptr:
         if (t.zoned_ptr()) break;
         return handle(true, t.mut_ptr(), sub(t.pointee()));
-    case K::UnsizedSlice: {   // `[T]` / `str`
-        if (lc::is_str_type(t)) return b.mk(la::TYPE_REF.code, {{la::NAME.code, b.s("str")}});
+    case K::Str: return b.mk(la::TYPE_REF.code, {{la::NAME.code, b.s("str")}});
+    case K::UnsizedSlice: {   // `[T]`
         const uint32_t e = sub(t.elem());
         return e ? b.mk(la::UNSIZED_SLICE_TYPE.code, {{la::TYPE.code, e}}) : 0;
     }
@@ -4494,7 +4541,7 @@ extern "C" int64_t logos_metaprog_type_query(uint32_t op, uint32_t h, uint64_t i
     const MpType* m = mp_get_(q, h);
     if (!m) return 0;
     lc::TypeRef t = m->t;
-    const K k = lc::reflected_kind(t);
+    const K k = t.kind();
     auto loud = [&](std::string why) {
         logos_metaprog_error(std::format("{}: `{}` {}", q, lc::type_str(t, true), why).c_str());
         return int64_t(0);
@@ -4552,12 +4599,6 @@ extern "C" int64_t logos_metaprog_type_query(uint32_t op, uint32_t h, uint64_t i
         return static_cast<int64_t>(t.arr_size());
     }
     case 11: case 12:
-        if (lc::TypeRef p = mp_fat_pointee_(q, t))   // `&[T]`, `&str`, `&S` over a custom DST
-            return op == 12 ? t.mut_ptr() : mp_handle_(p, m->owner);
-        if (auto h = t.handle_kind(); h.trait_object() && !h.owning()) {   // `&dyn Tr`, `*const dyn Tr`
-            if (op == 12) return h.mut;
-            return mp_handle_(g_mp_pool.alloc(lc::unsized_dyn_builder(t)), m->owner);
-        }
         if (k != K::Ref && k != K::MutRef && k != K::Ptr) return loud("is no reference or pointer");
         if (op == 12) return k == K::MutRef || (k == K::Ptr && t.mut_ptr());
         return mp_handle_(t.pointee(), m->owner);
@@ -4803,6 +4844,248 @@ extern "C" const uint8_t* logos_metacall_bytes(const uint8_t* p, uint64_t n) {
     return buf + 8;
 }
 
+// A2 relocation (sema frozen_ptr_words_, its `plan`): the value's bytes, then each pointee its
+// references reach and each fn pointer's symbol ([u64 len][name][u64 k][k type-argument UIDs of
+// 32 bytes]: a generic instance as its template's symbol and arguments), and for a `&dyn` the
+// pointee (the vtable's size, walked by its type document's uid) and a list [n][size][uid lo][uid hi]
+// [walked][n symbol offsets] of its first method slots' symbols, appended word-aligned; the
+// word in the copy is rewritten to the appended copy's offset (UINT64_MAX: a fn pointer to code
+// no fn of the metacall program is). The run reads the live value while the JIT still holds it.
+// ── Compile-time code that traps ───────────────────────────────────────────
+// A metaprogram or a const's compile-time run (metacall) that panics, fails a bounds check, overflows
+// its stack, … traps; armed, the trap returns to the site loop (siglongjmp to `jb`), which reports an
+// error of that evaluation (rustc E0080) instead of the compiler dying of the signal. Handlers run on
+// their own stack (a stack overflow has none left).
+struct CtTrap {
+    sigjmp_buf jb;
+    static inline CtTrap* armed = nullptr;
+    static inline volatile sig_atomic_t sig = 0;
+    static constexpr int kSigs[] = {SIGILL, SIGTRAP, SIGSEGV, SIGBUS, SIGFPE, SIGABRT};
+    struct sigaction old[std::size(kSigs)];
+    CtTrap* prev = nullptr;
+    static void on_signal(int s) {
+        if (CtTrap* t = armed) { sig = s; armed = t->prev; siglongjmp(t->jb, 1); }
+        ::signal(s, SIG_DFL);
+        ::raise(s);
+    }
+    // After sigsetjmp(jb, 1) returned 0.
+    void arm() {
+        static std::vector<char> alt(1 << 16);
+        static bool alt_set = [] {
+            stack_t ss{};
+            ss.ss_sp = alt.data();
+            ss.ss_size = alt.size();
+            return ::sigaltstack(&ss, nullptr) == 0;
+        }();
+        (void)alt_set;
+        struct sigaction sa{};
+        sa.sa_handler = &CtTrap::on_signal;
+        sa.sa_flags = SA_ONSTACK | SA_NODEFER;
+        sigemptyset(&sa.sa_mask);
+        for (size_t i = 0; i < std::size(kSigs); ++i) ::sigaction(kSigs[i], &sa, &old[i]);
+        prev = armed;
+        armed = this;
+    }
+    void disarm() {
+        if (armed != this) return;
+        armed = prev;
+        for (size_t i = 0; i < std::size(kSigs); ++i) ::sigaction(kSigs[i], &old[i], nullptr);
+    }
+    ~CtTrap() { disarm(); }
+    static const char* what(int s) {
+        switch (s) {
+        case SIGILL: case SIGTRAP: return "a panic or a failed check (an index out of bounds, an arithmetic overflow, "
+                                          "an `unwrap` of `None`, …)";
+        case SIGSEGV: case SIGBUS: return "an invalid memory access or a stack overflow";
+        case SIGFPE: return "a division by zero";
+        case SIGABRT: return "a panic (abort)";
+        default: return "a signal";
+        }
+    }
+};
+
+// `file:line` of the node at `off` in `asts[idx]` (its SRC_LINE), for a compile-time site's diagnostics.
+template <class Asts>
+static std::string ct_site_where(const Asts& asts, const std::vector<std::string>& filenames, size_t idx, uint64_t off) {
+    int line = 0;
+    if (idx < asts.size()) {
+        auto tom = logos::writ::TinyMapView(logos::writ::arena_offset_t(off), asts[idx].holder());
+        auto av = tom.get(logos::compiler::ast::SRC_LINE.code);
+        if (!av.is_null() && av.is_value()) line = static_cast<int>(av.as_value<uint32_t>());
+    }
+    return std::format("{}:{}", idx < filenames.size() ? filenames[idx] : std::string("<unknown>"), line);
+}
+
+static std::unordered_map<uint64_t, std::string> g_mc_fn_names;   // address -> symbol, this JIT's
+namespace {
+struct McReloc {
+    std::string out;
+    const char* pc;
+    const char* end;
+    // The open `r` / `s` blocks, outermost first: each body and its unit (pointee size / stride). `R` / `S`
+    // re-enter block K over a new frame with the stack as it was when K was written (cut to K + 1).
+    struct Blk { const char* body; uint64_t unit; };
+    std::vector<Blk> blocks;
+    void reenter(uint64_t k, const uint8_t* p, uint64_t at) {
+        if (k >= blocks.size()) return;
+        const char* resume = pc;
+        std::vector<Blk> outer(blocks.begin() + k + 1, blocks.end());
+        blocks.resize(k + 1);
+        pc = blocks[k].body;
+        run(p, at);
+        blocks.insert(blocks.end(), outer.begin(), outer.end());
+        pc = resume;
+    }
+    void ws() { while (pc < end && *pc == ' ') ++pc; }
+    uint64_t num() { ws(); uint64_t v = 0; while (pc < end && *pc >= '0' && *pc <= '9') v = v * 10 + uint64_t(*pc++ - '0'); return v; }
+    void open() { ws(); if (pc < end && *pc == '{') ++pc; }
+    void skip() {   // past the block just opened
+        for (int d = 1; pc < end && d; ++pc) d += *pc == '{' ? 1 : *pc == '}' ? -1 : 0;
+    }
+    static uint64_t rd(const uint8_t* p, uint64_t n) { uint64_t v = 0; std::memcpy(&v, p, n); return v; }
+    void wr(uint64_t at, uint64_t v) { std::memcpy(out.data() + at, &v, 8); }
+    uint64_t append(const void* p, uint64_t n) {
+        out.resize((out.size() + 7) & ~uint64_t(7), '\0');
+        const uint64_t at = out.size();
+        if (n) out.append(static_cast<const char*>(p), n);
+        out.resize((out.size() + 7) & ~uint64_t(7), '\0');
+        return at;
+    }
+    // The symbol of the fn at `addr`, appended ([len][name][k][k type-argument UIDs]; a generic
+    // instance as its template and arguments, a closure of one as `<closure> <template>` and the
+    // instance's arguments); UINT64_MAX when no fn of the metacall program is there.
+    uint64_t fn_chunk(uint64_t addr) {
+        auto it = g_mc_fn_names.find(addr);
+        if (it == g_mc_fn_names.end()) return UINT64_MAX;
+        const auto* org = g_mp_oracle && g_mp_prog ? g_mp_oracle->fn_instance_origin(it->second) : nullptr;
+        std::string name = org ? org->first : it->second;
+        // A closure cloned into a generic instance: `<closure symbol> <owner's template>`, the owner's arguments.
+        // A method instance has no origin: `<closure symbol> <owner>`, no arguments.
+        if (const std::string* own = !org && g_mp_oracle && g_mp_prog ? g_mp_oracle->closure_instance_owner(it->second) : nullptr)
+            name = it->second + " " + ((org = g_mp_oracle->fn_instance_origin(*own)) ? org->first : *own);
+        const uint64_t len = name.size(), k = org ? org->second.size() : 0;
+        const uint64_t at = append(&len, 8);
+        append(name.data(), len);
+        append(&k, 8);
+        for (uint64_t i = 0; i < k; ++i) {
+            const auto uid = g_mp_prog->type_pool.uid_of(org->second[i]);
+            append(uid.bytes, sizeof(uid.bytes));
+        }
+        return at;
+    }
+    // The block at pc over the live frame `src`, whose copy is at `dst`; returns past its `}`.
+    void run(const uint8_t* src, uint64_t dst) {
+        for (;;) {
+            ws();
+            if (pc >= end) return;
+            const char c = *pc++;
+            if (c == '}') return;
+            const uint64_t off = num();
+            switch (c) {
+            case 'r': {
+                const uint64_t size = num();
+                open();
+                const auto* p = reinterpret_cast<const uint8_t*>(rd(src + off, 8));
+                const uint64_t at = append(p, size);
+                wr(dst + off, at);
+                blocks.push_back({pc, size});
+                run(p, at);
+                blocks.pop_back();
+                break;
+            }
+            case 's': {
+                const uint64_t stride = num();
+                open();
+                const auto* p = reinterpret_cast<const uint8_t*>(rd(src + off, 8));
+                const uint64_t len = rd(src + off + 8, 8);
+                const uint64_t at = append(p, len * stride);
+                wr(dst + off, at);
+                const char* body = pc;
+                blocks.push_back({body, stride});
+                if (!len) skip();
+                for (uint64_t i = 0; i < len; ++i) { pc = body; run(p + i * stride, at + i * stride); }
+                blocks.pop_back();
+                break;
+            }
+            case 'R': case 'S': {   // back to the K-th open block (a recursive type)
+                const uint64_t k = num();
+                if (k >= blocks.size()) return;
+                const uint64_t unit = blocks[k].unit;
+                const auto* p = reinterpret_cast<const uint8_t*>(rd(src + off, 8));
+                const uint64_t len = c == 'R' ? 1 : rd(src + off + 8, 8);
+                const uint64_t at = append(p, len * unit);
+                wr(dst + off, at);
+                for (uint64_t i = 0; i < len; ++i) reenter(k, p + i * unit, at + i * unit);
+                break;
+            }
+            case 'f':
+                wr(dst + off, fn_chunk(rd(src + off, 8)));
+                break;
+            case 'd': {   // `&dyn Tr`: [data, vtable]; the vtable's address point is [drop, size, align, methods…]
+                const uint64_t n = num();
+                const auto* data = reinterpret_cast<const uint8_t*>(rd(src + off, 8));
+                const auto* vt = reinterpret_cast<const uint64_t*>(rd(src + off + 8, 8));
+                if (!vt || vt[2] > 8) { wr(dst + off, UINT64_MAX); open(); skip(); break; }   // over-aligned: no word-aligned copy
+                const uint64_t size = vt[1];
+                const uint64_t dat = append(data, size);
+                wr(dst + off, dat);
+                // Slot -1: the type document (ADR 0060 R7; null under `-C rtti=off`), its uid keys 1 and 10.
+                const auto* doc = reinterpret_cast<const logos::writ::TinyObjectMap*>(vt[-1]);
+                auto key = [&](uint8_t k) {
+                    return doc ? logos::writ::Object(doc->get(k), nullptr).as_u64().value_or(0) : uint64_t(0);
+                };
+                const uint64_t lo = key(1), hi = key(10);
+                uint64_t walked = 0;
+                open();
+                for (;;) {   // the walk of the pointee's type, chosen by its uid
+                    ws();
+                    if (pc >= end) break;
+                    if (*pc == '}') { ++pc; break; }
+                    const uint64_t u = num(), v = num();
+                    open();
+                    if (!walked && doc && u == lo && v == hi) { run(data, dat); walked = 1; }
+                    else skip();
+                }
+                std::vector<uint64_t> list(5 + n, 0);
+                list[0] = n;
+                list[1] = size;
+                list[2] = lo;
+                list[3] = hi;
+                list[4] = walked;
+                const uint64_t at = append(list.data(), 8 * list.size());
+                for (uint64_t i = 0; i < n; ++i) wr(at + 40 + 8 * i, fn_chunk(vt[3 + i]));
+                wr(dst + off + 8, at);
+                break;
+            }
+            case 't': case 'n': case 'z': case 'l': case 'h': {
+                bool on;
+                if (c == 't') { const uint64_t w = num(), v = num(); on = rd(src + off, w) == v; }
+                else {
+                    const uint64_t v = rd(src + off, 8);
+                    on = c == 'n' ? v != 0 : c == 'z' ? v == 0 : c == 'l' ? !(v & 1) : (v & 1);
+                }
+                open();
+                if (on) run(src, dst); else skip();
+                break;
+            }
+            default: return;
+            }
+        }
+    }
+};
+}  // namespace
+extern "C" const uint8_t* logos_metacall_bytes_reloc(const uint8_t* p, uint64_t n, const uint8_t* plan, uint64_t plan_n) {
+    McReloc r{{}, reinterpret_cast<const char*>(plan), reinterpret_cast<const char*>(plan) + plan_n};
+    r.append(p, n);
+    r.run(p, 0);
+    auto* buf = static_cast<uint8_t*>(std::malloc(8 + r.out.size()));
+    if (!buf) return nullptr;
+    const uint64_t sz = r.out.size();
+    std::memcpy(buf, &sz, 8);
+    if (sz) std::memcpy(buf + 8, r.out.data(), sz);
+    return buf + 8;
+}
+
 // Slice 5c+8 of metaprog-quote: substitution + repetition shim for
 // `quote_expr!`. lower_quote_expr packs a wrapper Writ doc whose
 // root TOM has VALUE=expr_offset and ITEMS=placeholder-offsets array.
@@ -4945,7 +5228,7 @@ extern "C" const uint8_t* logos_quote_expr_subst(
         if (tc0 == 130) return static_cast<uint64_t>(-1);
         // Treat as TOM. Check for NAME_VAR(int idx) on this node.
         auto tt = logos::writ::TinyMapView(arena_offset_t(off), src_doc.holder());
-        if (tt.has_key(la::NAME_VAR.code)) {
+        if (la::has_name_var(tt)) {
             AnyVal iv = tt.get(la::NAME_VAR.code);
             if (!iv.is_null() && !iv.is_pointer()) {
                 int32_t idx = iv.as_value<int32_t>();
@@ -4992,7 +5275,7 @@ extern "C" const uint8_t* logos_quote_expr_subst(
             return;
         }
         auto tt = logos::writ::TinyMapView(arena_offset_t(off), src_doc.holder());
-        if (AnyVal iv = tt.get(la::NAME_VAR.code); tt.has_key(la::NAME_VAR.code) && !iv.is_null() && !iv.is_pointer()) {
+        if (AnyVal iv = tt.get(la::NAME_VAR.code); la::has_name_var(tt) && !iv.is_null() && !iv.is_pointer()) {
             int32_t idx = iv.as_value<int32_t>();
             if (idx >= 0 && static_cast<uint64_t>(idx) < idents_count) {
                 auto sp = get_span(idx);
@@ -5177,7 +5460,7 @@ extern "C" const uint8_t* logos_quote_expr_subst(
         // read the blob pointer as an IdentPod and produced an EMPTY blob with
         // no diagnostic at all. A kind-0 (Ident) span still falls through here,
         // which is what keeps `#name` working on any node.
-        if (src_tom.has_key(la::NAME_VAR.code)) {
+        if (la::has_name_var(src_tom)) {
             AnyVal iv0 = src_tom.get(la::NAME_VAR.code);
             if (!iv0.is_null() && !iv0.is_pointer()) {
                 int32_t idx0 = iv0.as_value<int32_t>();
@@ -5265,7 +5548,7 @@ extern "C" const uint8_t* logos_quote_expr_subst(
         }
 
         // VAR_REF with NAME_VAR(int idx) → emit NAME(string_from_ident).
-        if (cd == la::VAR_REF.code && src_tom.has_key(la::NAME_VAR.code)) {
+        if (cd == la::VAR_REF.code && la::has_name_var(src_tom)) {
             AnyVal iv = src_tom.get(la::NAME_VAR.code);
             if (iv.is_null() || iv.is_pointer()) {
                 std::fprintf(stderr,
@@ -5323,13 +5606,13 @@ extern "C" const uint8_t* logos_quote_expr_subst(
             // for `#(field):val` antiquot) → resolve and emit NAME(string).
             // VAR_REF is short-circuited above; here we cover FIELD_INIT and
             // any future node that adopts the same antiquot convention.
-            if (k == la::NAME_VAR.code && !tuple_idx.empty()) {
+            if (k == la::NAME_VAR.code && la::has_name_var(src_tom) && !tuple_idx.empty()) {
                 auto se = dst_doc.make_string(tuple_idx);
                 if (!se) return 0;
                 (void)dst_tom().put(la::FIELD.code, AnyVal::from_offset(WritAccess::base(dst_doc), se->offset()));
                 continue;
             }
-            if (k == la::NAME_VAR.code && !av.is_null() && !av.is_pointer()) {
+            if (k == la::NAME_VAR.code && la::has_name_var(src_tom) && !av.is_null() && !av.is_pointer()) {
                 int32_t idx = av.as_value<int32_t>();
                 if (idx < 0
                     || static_cast<uint64_t>(idx) >= idents_count) {
@@ -5453,7 +5736,7 @@ extern "C" const uint8_t* logos_quote_expr_subst(
         uint32_t v_off = static_cast<uint32_t>(vav.to_offset(src_base).value());
         if (code_of_node(v_off) != la::VAR_REF.code) return 0;
         auto v_tom = logos::writ::TinyMapView(arena_offset_t(v_off), src_doc.holder());
-        if (!v_tom.has_key(la::NAME_VAR.code)) return 0;
+        if (!la::has_name_var(v_tom)) return 0;
         AnyVal iv = v_tom.get(la::NAME_VAR.code);
         if (iv.is_null() || iv.is_pointer()) return 0;
         int32_t idx = iv.as_value<int32_t>();
@@ -5955,6 +6238,7 @@ static bool bind_metaprog_host_externs(logos::jit::Jit& jit, const char* who) {
         && bind("logos_metaprog_src_text",         reinterpret_cast<void*>(&logos_metaprog_src_text))
         && bind("logos_metacall_freeze2",          reinterpret_cast<void*>(&logos_metacall_freeze2))
         && bind("logos_metacall_bytes",            reinterpret_cast<void*>(&logos_metacall_bytes))
+        && bind("logos_metacall_bytes_reloc",      reinterpret_cast<void*>(&logos_metacall_bytes_reloc))
         && bind("logos_metaprog_test_module_blob", reinterpret_cast<void*>(&logos_metaprog_test_module_blob))
         && bind("logos_test_make_bin_op_blob",     reinterpret_cast<void*>(&logos_test_make_bin_op_blob))
         && bind("logos_quote_expr_subst",          reinterpret_cast<void*>(&logos_quote_expr_subst))
@@ -6174,6 +6458,7 @@ int run_metaprog_dispatch(
     meta_opts.cache     = opts.sema_cache;
     // Skeleton-skip gate: from_binary fns already in a linked archive .o.
     meta_opts.binary_symbols = opts.binary_symbols;
+    meta_opts.opt_level      = opts.opt_level;
     // Default-on implicit prelude: discovery-pass sema must resolve unqualified
     // prelude names too (the final pass below does the real type resolution,
     // but metaprog handlers may reference Option/Result/String/etc.).
@@ -6434,7 +6719,20 @@ int run_metaprog_dispatch(
             }
         };
         prog.print_diags(stderr);
-        if (!prog.ok()) { report_unexpanded(prog); return 1; }
+        if (!prog.ok()) {
+            // A demand this round deferred (an item-signature type no one declared: `front:
+            // Option<NoSuchType>`) is the CAUSE of what it then reports — a field typed by
+            // nothing reads as `_::Item` at every use. The round stops here and no later
+            // round re-collects the item, so the demand is said now, not after a fixpoint
+            // that never comes; without it the root error was not printed at all.
+            for (const auto& pd : prog.pending)
+                std::fprintf(stderr,
+                    "%s:%d: error: %s is still waiting for %s — %s never produced it\n",
+                    pd.file.c_str(), pd.line, pd.where.empty() ? "this program" : pd.where.c_str(),
+                    pd.what.c_str(), pd.who.c_str());
+            report_unexpanded(prog);
+            return 1;
+        }
 
         bool has_pending_item_mc = false;
         {
@@ -6973,6 +7271,15 @@ int run_metaprog_dispatch(
                 const size_t emitted_from = asts.size();
                 {
                     MpTargetScope _mp_target(tgt.item_offset);
+                    const std::string where = ct_site_where(asts, filenames, tgt.ast_idx, tgt.item_offset);
+                    CtTrap trap;
+                    if (sigsetjmp(trap.jb, 1)) {
+                        std::fprintf(stderr, "%s: error: the metaprogram hook `%s` stopped on %s (signal %d)\n",
+                                     where.c_str(), mh_hook_fn.c_str(), CtTrap::what(CtTrap::sig), int(CtTrap::sig));
+                        g_user_root_idx = saved_root;
+                        return 1;
+                    }
+                    trap.arm();
                     reinterpret_cast<void (*)(uint32_t)>(sym)(tgt.item_offset);
                 }
                 // What a block-local target's handler emits belongs to its block.
@@ -7086,6 +7393,16 @@ int run_metaprog_dispatch(
             }
             {
                 MpTargetScope _mp_target(site.expr_offset);
+                const std::string where = ct_site_where(asts, filenames, site.ast_idx, site.expr_offset);
+                CtTrap trap;
+                if (sigsetjmp(trap.jb, 1)) {
+                    std::fprintf(stderr, "%s: error: the compile-time run of `%s` stopped on %s (signal %d)\n",
+                                 where.c_str(), std::string(site.callee_name).c_str(), CtTrap::what(CtTrap::sig),
+                                 int(CtTrap::sig));
+                    g_user_root_idx = saved_root;
+                    return 1;
+                }
+                trap.arm();
                 reinterpret_cast<void (*)()>(sym)();
             }
             g_current_emit_ctx_valid = false;
@@ -7635,7 +7952,7 @@ static void print_usage(std::FILE* out) {
 "  -O0 | -O1 | -O2 | -O3  optimization level (default: -O0)\n"
 "  -C overflow-checks=off integer +/-/* wrap silently instead of trapping (default: on)\n"
 "  -C rtti=off            no run-time type registry entries or vtable type documents (default: on)\n"
-"  -C target-cpu=native   emit code for the host CPU (AVX/AVX2/AVX-512; default: generic)\n"
+"  -C target-cpu=CPU      backend CPU (default: native = the host; generic = portable x86-64)\n"
 "  -C codegen-units=N     --emit-module at -O1+: N units (over LOGOS_EMIT_SHARDS; default: physical cores)\n"
 "  -g, --debug            emit DWARF debug info\n"
 "  --emit-mlir            emit MLIR instead of an object\n"
@@ -7677,6 +7994,9 @@ static void print_usage(std::FILE* out) {
 "\n"
 "ABI tracking:\n"
 "  --emit-abi             dump the stdlib binary-ABI surface\n"
+"  --emit-idl             the description document of the program's interface exports\n"
+"                         (ADR 0064 I3; as `logos-idl`): its text without -o, its image with -o\n"
+"  --cxx                  with --emit-idl: the C++ header the description maps to (I4)\n"
 "  --abi-diff <old> <new> qualify an ABI change (preserving vs breaking)\n");
 }
 
@@ -7705,6 +8025,10 @@ int main(int argc, char** argv) {
     std::string pipeline_meta, wait_archive_path;   // --pipeline <meta>, --wait-archive <a.a> (ADR 0049 R3)
     bool pipeline_notify = false;                   // --notify (ADR 0051 D5 a)
     bool        emit_abi_flag = false;            // --emit-abi: dump ABI surface spec
+    // ADR 0064 I3: --emit-idl (or run as `logos-idl`): the description document of the
+    // program's `export`s instead of an object; its text on stdout without -o.
+    bool        emit_idl_flag = false;
+    bool        emit_idl_cxx_flag = false;   // ADR 0064 I4: --cxx, the C++ backend over the description
     bool        emit_docs_flag = false;           // --emit-docs: modifier on --emit-module; also writes <out>.docwr doc facts (ADR 0014)
     bool        emit_units_flag = false;          // --emit-units: writes the UnitGraph sidecar (Writ-SDN)
     std::string emit_units_path;                  // --emit-units=<path>; empty + flag → "<output>.units"
@@ -7736,7 +8060,7 @@ int main(int argc, char** argv) {
     int  debug_assertions = -1;    // -C debug-assertions=on|off; unset = on at -O0 (rustc)
     bool rtti = true;              // -C rtti=off → ADR 0060 R9
     int codegen_units = 0;               // -C codegen-units=N (ADR 0051 Rn+1)
-    std::string target_cpu = "generic";  // -C target-cpu=native → host CPU (AVX…)
+    std::string target_cpu = "native";   // -C target-cpu=generic → portable x86-64
     bool no_system = false;
     bool print_system_libdir = false;
     bool print_version = false;
@@ -7795,6 +8119,9 @@ int main(int argc, char** argv) {
     }
 
     std::vector<std::string> dashI_paths;  // for compile-mode rejection
+    // ADR 0064 D1: `logos-idl` is this driver under another name.
+    if (std::string_view a0 = argv[0]; a0.substr(a0.rfind('/') == std::string_view::npos ? 0 : a0.rfind('/') + 1) == "logos-idl")
+        emit_idl_flag = true;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "-o" && i + 1 < argc) { output_path = argv[++i]; }
@@ -7858,6 +8185,8 @@ int main(int argc, char** argv) {
         else if (arg == "--wait-archive" && i + 1 < argc) { wait_archive_path = argv[++i]; }
         else if (arg == "--seal-archive" && i + 1 < argc) { seal_archive_path = argv[++i]; }
         else if (arg == "--emit-abi") { emit_abi_flag = true; }
+        else if (arg == "--emit-idl") { emit_idl_flag = true; }
+        else if (arg == "--cxx") { emit_idl_cxx_flag = true; }
         else if (arg == "--gen-dir" && i + 1 < argc) { g_gen_dir = argv[++i]; }
         else if (arg.rfind("--gen-dir=", 0) == 0) {
             g_gen_dir = std::string(arg.substr(std::string("--gen-dir=").size()));
@@ -7929,7 +8258,7 @@ int main(int argc, char** argv) {
         }
         // Backend target CPU (rustc-style). `-C target-cpu=native` (two-token) or
         // `--target-cpu=native` → host CPU (enables AVX/AVX2/AVX-512; non-portable).
-        // Default "generic" = portable x86-64 baseline.
+        // Default "native"; "generic" = the portable x86-64 baseline.
         else if (arg == "-C" && i + 1 < argc &&
                  std::string_view(argv[i + 1]).substr(0, 11) == "target-cpu=") {
             target_cpu = std::string(std::string_view(argv[++i]).substr(11));
@@ -8534,6 +8863,7 @@ int main(int argc, char** argv) {
         o.provenance_out = &ast_provenance;
         o.cfg_flags      = cfg_flags;                 // Phase 2-4
         o.binary_symbols = binary_symbols;
+        o.opt_level      = opt_level;
         o.stats_out      = stats_flag ? &top_stats : nullptr;
         o.sema_cache     = &sema_cache;
         o.implicit_prelude = implicit_prelude_pkg;
@@ -8727,6 +9057,7 @@ int main(int argc, char** argv) {
     default_opts.test_harness   = test_mode;
     default_opts.cache          = &sema_cache;  // M5
     default_opts.binary_symbols = binary_symbols;  // skeleton-skip gate
+    default_opts.opt_level      = opt_level;       // ADR 0044 D7
     default_opts.implicit_prelude = implicit_prelude_pkg;  // default-on prelude
     default_opts.module_name_to_id = module_name_to_id;    // §3: resolve `use … from <name>`
     default_opts.module_prelude = module_prelude;
@@ -8896,6 +9227,9 @@ int main(int argc, char** argv) {
                         site.ret_tag() != MCRetTag::ItemBlob) { all_macro = false; break; }
                 logos::compiler::MonoOpts mc_mopts;
                 mc_mopts.metaprog_round = true;
+                // ADR 0059 D2: a metacall's type queries read the type oracle over ITS program, the one
+                // mono builds for a hook's round (one oracle per program, never a metacall-only one).
+                mc_mopts.oracle_out = &g_mp_oracle;
                 if (all_macro && !std::getenv("LOGOS_NO_MC_PRUNE"))
                     for (const auto& site : saved_metacall_sites)
                         if (!site.thunk_name().empty())
@@ -8907,6 +9241,10 @@ int main(int argc, char** argv) {
             mc_prog = logos::compiler::borrow_check(std::move(mc_prog));
             mc_stat_step(_mc_t, "borrow", mi);
             if (!mc_prog.ok()) { mc_prog.print_diags(stderr); return 1; }
+            // The thunks below run with this program and its oracle lent, as a hook runs with its round's;
+            // both end with this iteration (the next one re-lowers and re-monos).
+            struct McOracleGuard { ~McOracleGuard() { g_mp_prog = nullptr; g_mp_oracle.reset(); } } _mc_oracle;
+            g_mp_prog = g_mp_oracle ? &mc_prog : nullptr;
 
             mlir::MLIRContext mc_ctx(logos::compiler::mlir_multithreading()
                                          ? mlir::MLIRContext::Threading::ENABLED
@@ -8940,8 +9278,30 @@ int main(int argc, char** argv) {
             // closure: fibers/TLS getters) which RuntimeDyld can't relocate.
             // Internalize everything except __metacall_thunk_*, then run
             // GlobalDCE to drop the now-dead user main and unrelated stdlib.
+            // A2 relocation: a frozen fn pointer is named by the fn it addresses. Only a fn whose
+            // address is taken can be one; their {address, name} table survives internalizing.
+            uint64_t mc_fn_rows = 0;
+            if (mc_llvm->getFunction("logos_metacall_bytes_reloc")) {
+                auto& lc = mc_llvm->getContext();
+                auto* pty = llvm::PointerType::getUnqual(lc);
+                auto* row = llvm::StructType::get(lc, {pty, pty, llvm::Type::getInt64Ty(lc)});
+                std::vector<llvm::Constant*> rows;
+                for (auto& F : *mc_llvm) {
+                    if (F.isIntrinsic() || !F.hasAddressTaken()) continue;
+                    auto name = F.getName();
+                    auto* str = new llvm::GlobalVariable(*mc_llvm, llvm::ArrayType::get(llvm::Type::getInt8Ty(lc), name.size()),
+                                                         true, llvm::GlobalValue::PrivateLinkage,
+                                                         llvm::ConstantDataArray::getString(lc, name, false));
+                    rows.push_back(llvm::ConstantStruct::get(row, {&F, str,
+                        llvm::ConstantInt::get(llvm::Type::getInt64Ty(lc), name.size())}));
+                }
+                mc_fn_rows = rows.size();
+                auto* aty = llvm::ArrayType::get(row, rows.size());
+                new llvm::GlobalVariable(*mc_llvm, aty, true, llvm::GlobalValue::ExternalLinkage,
+                                         llvm::ConstantArray::get(aty, rows), "__logos_mc_fn_table");
+            }
             llvm::internalizeModule(*mc_llvm, [](const llvm::GlobalValue& gv) {
-                return gv.getName().starts_with("__metacall_thunk_");
+                return gv.getName().starts_with("__metacall_thunk_") || gv.getName() == "__logos_mc_fn_table";
             });
             {
                 llvm::ModulePassManager mpm;
@@ -8964,6 +9324,13 @@ int main(int argc, char** argv) {
             // metaprog externs (whole-unit ORC materialization), so the two
             // JITs must expose an identical surface.
             if (!bind_metaprog_host_externs(*mc_jit, "mc_jit")) return 1;
+            g_mc_fn_names.clear();
+            if (mc_fn_rows) {
+                struct Row { uint64_t addr; const char* name; uint64_t len; };
+                if (auto* tab = static_cast<const Row*>(mc_jit->lookup("__logos_mc_fn_table")))
+                    for (uint64_t i = 0; i < mc_fn_rows; ++i)
+                        g_mc_fn_names.emplace(tab[i].addr, std::string(tab[i].name, tab[i].len));
+            }
 
             // Function-style macros (slice 1.3b): publish the per-site
             // arg-blob table so `logos_macro_arg(site, idx)` can resolve
@@ -9000,6 +9367,19 @@ int main(int argc, char** argv) {
                                  std::string(site.thunk_name()).c_str(), mc_jit->error_str().c_str());
                     return 1;
                 }
+                // The site's compile-time run (and its splice) under a trap: a panic is an error of the
+                // evaluation (rustc E0080), never the compiler's death.
+                const std::string where = ct_site_where(asts, filenames, site.ast_idx(), site.expr_offset());
+                CtTrap trap;
+                if (sigsetjmp(trap.jb, 1)) {
+                    const std::string callee(site.callee_name());   // empty: a const's implicit metacall
+                    std::fprintf(stderr, "%s: error: the compile-time evaluation%s stopped on %s (signal %d) "
+                                         "(E0080)\n",
+                                 where.c_str(), callee.empty() ? "" : std::format(" of `{}`", callee).c_str(),
+                                 CtTrap::what(CtTrap::sig), int(CtTrap::sig));
+                    return 1;
+                }
+                trap.arm();
 
                 // MC1.2: item-position metacall. Thunk is `unsafe fn() -> ()`
                 // that internally calls `logos_emit_item_blob_subst(&blob)`,
@@ -9685,6 +10065,13 @@ int main(int argc, char** argv) {
     prog = logos::compiler::borrow_check(std::move(prog), /*generic_templates_only=*/true);
     prog.print_diags(stderr);
     if (!prog.ok()) return 1;
+
+    // ADR 0064 I3: the IDL driver ends here, the program checked: sema closed the exports.
+    if (emit_idl_flag)
+        return logos::compiler::emit_idl_description(
+            prog, std::string(output_path) == "output.o" ? std::string() : std::string(output_path),
+            emit_idl_cxx_flag ? logos::compiler::IdlTarget::Cxx : logos::compiler::IdlTarget::Description,
+            std::filesystem::path(input_path).filename().string());
 
     // ── Step 2c: Monomorphization (also emits L-IR Writ mirror) ─
     {

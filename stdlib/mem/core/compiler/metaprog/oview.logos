@@ -23,6 +23,7 @@ use logos.lang.writ.array;      // WArray<WAny>
 use logos.lang.writ.wstring;    // WString
 use logos.mem.string;
 use logos.lang.str;
+use logos.lang.marker;        // PhantomData — SView<'a> carries its borrow
 
 // ── Host runtime hooks ─────────────────────────────────────────────────────
 //
@@ -36,15 +37,29 @@ pub extern fn logos_get_module_ast_oview(out_holder: *mut *mut u8,
 pub extern fn logos_holder_release(holder: *mut u8) -> ();
 
 // ── Borrowed string bytes (was logos.lang.writ.view::SView) ──────────
-/// Borrowed, non-owning `(ptr, len)` view of UTF-8 string bytes.
-pub struct SView {
+/// Borrowed, non-owning `(ptr, len)` view of UTF-8 string bytes, valid for `'a` (Rust's `&'a [u8]`).
+pub struct SView<'a> {
     /// Pointer to the first byte; null for an empty view.
-    pub ptr: *const u8,
+    pub(crate) ptr: *const u8,
     /// Length in bytes.
-    pub len: u64,
+    pub(crate) len: u64,
+    /// The borrow the bytes live under (the `OView` document, the `str` / `String` wrapped).
+    pub(crate) _b: PhantomData<&'a [u8]>,
+}
+impl<'a> SView<'a> {
+    /// Reads `len` (the field is not writable outside its module).
+    pub fn len(&self) -> u64 { return self.len; }
+    /// Reads `ptr` (the field is not writable outside its module).
+    pub fn ptr(&self) -> *const u8 { return self.ptr; }
 }
 
-impl Copy for SView {}
+
+impl Copy for SView<'_> {}
+
+impl SView<'static> {
+    /// The empty view (null, 0 bytes).
+    pub static fn empty() -> SView<'static> { return SView { ptr: 0 as *const u8, len: 0u64, _b: PhantomData }; }
+}
 
 // ── OView ─────────────────────────────────────────────────────────────────
 
@@ -53,12 +68,19 @@ impl Copy for SView {}
 /// Holds one retained ref on the host `MemHolder`, released on `Drop`.
 pub struct OView {
     /// Opaque retained host `MemHolder`; null when no document is loaded.
-    pub holder: *mut u8,
+    pub(crate) holder: *mut u8,
     /// Absolute base address of the document's single segment.
-    pub base:   *const u8,
+    pub(crate) base:   *const u8,
     /// Segment size in bytes.
-    pub size:   u64,
+    pub(crate) size:   u64,
 }
+impl OView {
+    /// Reads `holder` (the field is not writable outside its module).
+    pub fn holder(&self) -> *mut u8 { return self.holder; }
+    /// Reads `size` (the field is not writable outside its module).
+    pub fn size(&self) -> u64 { return self.size; }
+}
+
 
 /// Acquires a retained view of the trigger's AST document.
 ///
@@ -127,11 +149,11 @@ impl OView {
     ///
     /// Empty view if `v` is null/non-ref.
     pub fn get_str_view(self: &OView, v: WAny) -> SView {
-        if !v.is_ref() { return SView { ptr: 0 as *const u8, len: 0 as u64 }; }
+        if !v.is_ref() { return SView { ptr: 0 as *const u8, len: 0 as u64, _b: PhantomData }; }
         let p: *const u8 = v.resolve();
-        if p == (0 as *const u8) { return SView { ptr: 0 as *const u8, len: 0 as u64 }; }
+        if p == (0 as *const u8) { return SView { ptr: 0 as *const u8, len: 0 as u64, _b: PhantomData }; }
         let s: &str = unsafe { (&*(p as *const WString)).as_str() };
-        return SView { ptr: s.as_ptr(), len: s.len() as u64 };
+        return SView { ptr: s.as_ptr(), len: s.len() as u64, _b: PhantomData };
     }
 
     /// Returns the length of an array node (`v` = Ref to a `WArray<WAny>`); null/non-ref → 0.
@@ -144,7 +166,7 @@ impl OView {
 
     /// Returns element `idx` of an array node; null/non-ref `v` → null `WAny`.
     ///
-    /// No bounds check — `idx` must be less than `array_len(v)`.
+    /// PANICS when `idx` is out of bounds (`WArray::get`).
     pub fn array_get(self: &OView, v: WAny, idx: u64) -> WAny {
         if !v.is_ref() { return WAny::null(); }
         let p: *const u8 = v.resolve();

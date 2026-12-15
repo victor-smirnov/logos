@@ -1,0 +1,21 @@
+// A fn item in a block takes the module fn's qualifiers, as Rust's: `unsafe`
+// (its calls need `unsafe`), `extern "ABI"` / bare `extern` ("C"), both, and a
+// generic `unsafe fn` with a where clause. Each is used: through `unsafe`, and
+// as a value of the fn-pointer type of its ABI. Exit 40 = 21 * 2 + 1 - 3, the
+// rustc 1.98.1 twin's exit code (`std::process::exit`). Refusals:
+// fail/block_local_unsafe_fn_call_fail, fail/block_local_fn_bad_abi_fail.
+package block_local_fn_qualifiers;
+fn main() -> i32 {
+    unsafe fn twice(p: *const i64) -> i64 { return *p * 2; }
+    extern "C" fn add(a: i64, b: i64) -> i64 { return a + b; }
+    unsafe extern "C" fn sub(a: i64, b: i64) -> i64 { return a - b; }
+    extern fn one() -> i64 { return 1i64; }
+    unsafe fn pick<T: Copy>(t: T) -> T where T: Copy { return t; }
+    let f: extern "C" fn(i64, i64) -> i64 = add;
+    let g: unsafe extern "C" fn(i64, i64) -> i64 = sub;
+    let x = 21i64;
+    let a: i64 = unsafe { twice(&x) };
+    let b: i64 = f(a, one());
+    let c: i64 = unsafe { g(b, 3i64) };
+    return unsafe { pick(c) } as i32;
+}

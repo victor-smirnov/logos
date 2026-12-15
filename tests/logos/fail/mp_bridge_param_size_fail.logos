@@ -6,7 +6,7 @@ use logos.std.compiler.metaprog;
 #[metaprog_handler("mpb")]
 fn mpb_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let _n: u64 = target_type().arg(0u64).size();
     return;
 }

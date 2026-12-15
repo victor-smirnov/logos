@@ -106,6 +106,9 @@ use logos.mem.collections.vec;
 use logos.mem.bt.check;          // CheckReport — btfl's invariants beside the generic walk's
 use logos.mem.bt.symwalk;        // the per-symbol count walks (ADR 0048 R6.2)
 
+// A read hint: lowered inline to llvm.prefetch (stdlib/rt/bitops.c backs the symbol).
+extern fn logos_prefetch_read(p: *const u8);
+
 // ── node geometry ───────────────────────────────────────────────────────────
 //
 // 8a2.1: the NODE layer (leaf/branch creation, branch columns, summaries,
@@ -149,9 +152,9 @@ const BTFL_ALPHABET: u32 = 2u32;
 // (self-describing — adopt needs no shape argument), and every mutation gets
 // the two-phase prepare/commit with EXACT pricing. The slot index is the
 // stream index (runtime; the stream COUNT is the const N).
-fn lf_pdt(nv: &NodeView, s: u32) -> ColRef { return nv.col(s); }
+fn lf_pdt<'b>(nv: &'b NodeView, s: u32) -> ColRef<'b> { return nv.col(s); }
 
-unsafe fn lf_pdt_raw(a: *mut PkdAlloc, s: u32) -> PdtBuf {
+unsafe fn lf_pdt_raw<'a>(a: *mut PkdAlloc, s: u32) -> PdtBuf<'a> {
     return pdtbuf_adopt((*a).get::<u8>(s));
 }
 
@@ -212,18 +215,18 @@ unsafe fn btfl_leaf_format_slot(a: *mut PkdAlloc, s: u32, d: &PdtDescr) {
 
 // The symbol stream lives in slot N — the one geometry fact that needs the
 // stream count at the type level.
-fn lf_seq_n<const N: u32>(nv: &NodeView) -> PkdSsrle { return nv.ssrle(N); }
+fn lf_seq_n<'b, const N: u32>(nv: &'b NodeView) -> PkdSsrle<'b> { return nv.ssrle(N); }
 
-fn lf_seq(nv: &NodeView) -> PkdSsrle { return nv.ssrle(LF_SYMS); }
+fn lf_seq<'b>(nv: &'b NodeView) -> PkdSsrle<'b> { return nv.ssrle(LF_SYMS); }
 
 // The branch's measure/count store — re-resolved per call, never cached
 // (the VecCtr idiom: the nested block moves when sibling slots resize).
-fn br_pdt(nv: &NodeView) -> ColRef { return nv.col(BR_PDT); }
+fn br_pdt<'b>(nv: &'b NodeView) -> ColRef<'b> { return nv.col(BR_PDT); }
 
 // The child-ref column — a single-column FSE64 PdtBuf like every other
 // column (the PkdArray retirement): the uniform release contract reads it
 // the same way (memstore tree_release adopts the declared child slot).
-fn br_child(nv: &NodeView) -> ColRef { return nv.col(BR_CHILD); }
+fn br_child<'b>(nv: &'b NodeView) -> ColRef<'b> { return nv.col(BR_CHILD); }
 
 // The branch count descriptor: one SUM column per symbol, FSE u64 cells,
 // SUM-indexed (the C++ PackedStructTraits Indexes=AlphabetSize, SUM).
@@ -254,7 +257,7 @@ fn btfl_key_descr(kind: u64) -> PdtDescr {
     return pdt_descr_fse(1u32, 8u32, PDT_ORD_MAX, false);
 }
 
-fn br_sep(nv: &NodeView) -> ColRef { return nv.col(BR_SEP); }
+fn br_sep<'b>(nv: &'b NodeView) -> ColRef<'b> { return nv.col(BR_SEP); }
 
 fn br_sep_get(nv: &NodeView, i: u64) -> u64 { return br_sep(nv).get(0u32, i); }
 
@@ -661,26 +664,35 @@ fn btfl_branch_new_raw<const N: u32, P: NodeProfile, S: BlockStore>(st: &S, snp:
 /// A btfl multistream tree: (root, level) + the node sizing the tree was
 /// created with (splits allocate siblings of the same size). level 0 = root is
 /// a leaf. N — the stream count, the family's DESIGN CONSTANT (8a2).
-pub struct Btfl<const N: u32, P: NodeProfile> {
-    pub root: *mut u8,
-    pub level: u32,
-    pub leaf_bytes: u32,
-    pub branch_bytes: u32,
+pub struct Btfl<'s, const N: u32, P: NodeProfile> {
+    pub(crate) root: *mut u8,
+    pub(crate) level: u32,
+    pub(crate) leaf_bytes: u32,
+    pub(crate) branch_bytes: u32,
     /// Mentions the parameters no other field reaches (E0392; their variance).
-    pub _t: PhantomData<P>,
+    pub(crate) _t: PhantomData<P>,
+    /// The snapshot whose blocks `root` lies in (ADR 0066 R6 / D5).
+    pub(crate) _s: PhantomData<&'s u8>,
+}
+impl<'s, const N: u32, P: NodeProfile> Btfl<'s, N, P> {
+    /// Reads `root` (the field is not writable outside its module).
+    pub fn root(&self) -> *mut u8 { return self.root; }
+    /// Reads `level` (the field is not writable outside its module).
+    pub fn level(&self) -> u32 { return self.level; }
 }
 
+
 /// The tree handle over an existing root (a container's directory entry).
-pub fn btfl_at<const N: u32, P: NodeProfile>(root: *mut u8, level: u32, leaf_bytes: u32,
-                                             branch_bytes: u32) -> Btfl<N, P> {
+pub unsafe fn btfl_at<'s, const N: u32, P: NodeProfile>(root: *mut u8, level: u32, leaf_bytes: u32,
+                                             branch_bytes: u32) -> Btfl<'s, N, P> {
     return Btfl::<N, P> { root: root, level: level, leaf_bytes: leaf_bytes,
-                          branch_bytes: branch_bytes, _t: PhantomData {} };
+                          branch_bytes: branch_bytes, _t: PhantomData {}, _s: PhantomData };
 }
 
 /// Creates an empty N-stream tree (a single empty leaf). Call sites spell the
 /// stream count: `btfl_create::<2, P>(…)` (const-generic N is not inferable from
 /// the value arguments).
-pub fn btfl_create<const N: u32, P: StoreProfile>(snap: &P::Store, leaf_bytes: u32, branch_bytes: u32) -> Btfl<N, P> {
+pub fn btfl_create<'s, const N: u32, P: StoreProfile>(snap: &'s P::Store, leaf_bytes: u32, branch_bytes: u32) -> Btfl<'s, N, P> {
     btfl_assert_branch_size::<N, P>(snap, branch_bytes, BTFL_KIND_FSE64);
     let root: *mut u8 = btfl_leaf_new::<N, P>(snap, leaf_bytes);
     return Btfl::<N, P> {
@@ -688,23 +700,23 @@ pub fn btfl_create<const N: u32, P: StoreProfile>(snap: &P::Store, leaf_bytes: u
         level: 0u32,
         leaf_bytes: leaf_bytes,
         branch_bytes: branch_bytes,
-        _t: PhantomData {},
+        _t: PhantomData {}, _s: PhantomData
     };
 }
 
 /// Creates an empty N-stream tree with per-stream KIND CODES (stream 0 is
 /// the FSE64 ordered stream; `codes[s-1]` shapes stream s —
 /// BTFL_KIND_FSE64 or BTFL_KIND_VLE).
-pub fn btfl_create_shaped<const N: u32, P: StoreProfile>(snap: &P::Store, leaf_bytes: u32,
-                                        branch_bytes: u32, codes: &Vec<u64>) -> Btfl<N, P> {
+pub fn btfl_create_shaped<'s, const N: u32, P: StoreProfile>(snap: &'s P::Store, leaf_bytes: u32,
+                                        branch_bytes: u32, codes: &Vec<u64>) -> Btfl<'s, N, P> {
     return btfl_create_keyed::<N, P>(snap, leaf_bytes, branch_bytes, BTFL_KIND_FSE64, codes);
 }
 
 /// btfl_create_shaped with the key's kind too: `kcode` = BTFL_KIND_FSE64 (u64
 /// keys) or BTFL_KIND_VLE (bytes keys up to STR_KEY_RESERVE, in bytes_cmp
 /// order; the leaf key column and the branch separators are then VLE).
-pub fn btfl_create_keyed<const N: u32, P: StoreProfile>(snap: &P::Store, leaf_bytes: u32,
-                                       branch_bytes: u32, kcode: u64, codes: &Vec<u64>) -> Btfl<N, P> {
+pub fn btfl_create_keyed<'s, const N: u32, P: StoreProfile>(snap: &'s P::Store, leaf_bytes: u32,
+                                       branch_bytes: u32, kcode: u64, codes: &Vec<u64>) -> Btfl<'s, N, P> {
     btfl_assert_branch_size::<N, P>(snap, branch_bytes, kcode);
     let root: *mut u8 = btfl_leaf_new_shaped::<N, P>(snap, leaf_bytes, kcode, codes);
     return Btfl::<N, P> {
@@ -712,7 +724,7 @@ pub fn btfl_create_keyed<const N: u32, P: StoreProfile>(snap: &P::Store, leaf_by
         level: 0u32,
         leaf_bytes: leaf_bytes,
         branch_bytes: branch_bytes,
-        _t: PhantomData {},
+        _t: PhantomData {}, _s: PhantomData
     };
 }
 
@@ -790,7 +802,7 @@ fn btfl_geom<const N: u32>() -> SymGeom {
 /// Total entries of stream `sym`. Branch root answers from the SUM columns;
 /// leaf root from the sequence.
 pub fn btfl_count<const N: u32, P: NodeProfile>(t: &Btfl<N, P>, sym: u64) -> u64 {
-    return sw_count(t.root, t.level, btfl_geom::<N>(), sym);
+    return unsafe { sw_count(t.root, t.level, btfl_geom::<N>(), sym) };
 }
 
 // ── select descent (the shuttle contract) ───────────────────────────────────
@@ -798,26 +810,38 @@ pub fn btfl_count<const N: u32, P: NodeProfile>(t: &Btfl<N, P>, sym: u64) -> u64
 /// Where a select landed: the leaf, the LOCAL symbol index in its sequence,
 /// and the GLOBAL symbol position (prefix of skipped subtrees + local).
 /// Not found ⇒ found = false, pos = total symbol count.
-pub struct BtflLoc {
-    pub found: bool,
-    pub leaf: *mut u8,
-    pub idx: u64,
-    pub pos: u64,
+pub struct BtflLoc<'s> {
+    pub(crate) found: bool,
+    pub(crate) leaf: *mut u8,
+    pub(crate) idx: u64,
+    pub(crate) pos: u64,
+    pub(crate) _s: PhantomData<&'s u8>,   // the snapshot it was sought in (ADR 0066 R3)
 }
+impl<'s> BtflLoc<'s> {
+    /// Reads `idx` (the field is not writable outside its module).
+    pub fn idx(&self) -> u64 { return self.idx; }
+    /// Reads `pos` (the field is not writable outside its module).
+    pub fn pos(&self) -> u64 { return self.pos; }
+    /// Reads `leaf` (the field is not writable outside its module).
+    pub fn leaf(&self) -> *mut u8 { return self.leaf; }
+    /// Reads `found` (the field is not writable outside its module).
+    pub fn found(&self) -> bool { return self.found; }
+}
+
 
 /// Position of the (rank+1)-th `sym` entry — the SelectForwardShuttle walk
 /// (bt_select_shuttle.hpp:71-90 branch step, :106-137 leaf finish): each
 /// branch consumes the rank remainder against its per-symbol count column
 /// and the leaf finishes with select_fw_eq.
-pub fn btfl_select<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btfl<N, P>, sym: u64, rank: u64) -> BtflLoc {
-    let l: SymLoc = sw_select::<P>(snap, t.root, t.level, btfl_geom::<N>(), sym, rank);
-    return BtflLoc { found: l.found, leaf: l.leaf, idx: l.idx, pos: l.pos };
+pub fn btfl_select<'s, const N: u32, P: StoreProfile>(snap: &'s P::Store, t: &Btfl<N, P>, sym: u64, rank: u64) -> BtflLoc<'s> {
+    let l: SymLoc = unsafe { sw_select::<P>(snap, t.root, t.level, btfl_geom::<N>(), sym, rank) };
+    return BtflLoc { found: l.found, leaf: l.leaf, idx: l.idx, pos: l.pos, _s: PhantomData };
 }
 
 /// Symbol at GLOBAL position `pos` — descent by the summed count columns,
 /// finished with the sequence access.
 pub fn btfl_access<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btfl<N, P>, pos: u64) -> u64 {
-    return sw_access::<P>(snap, t.root, t.level, btfl_geom::<N>(), pos);
+    return unsafe { sw_access::<P>(snap, t.root, t.level, btfl_geom::<N>(), pos) };
 }
 
 // ── seek descent (max-key measure) ──────────────────────────────────────────
@@ -825,12 +849,24 @@ pub fn btfl_access<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btfl<N, P
 /// Where a key seek landed: hit flag, the key's GLOBAL stream-0 rank (= its
 /// index in key order; for a miss, the rank the key WOULD take), the leaf and
 /// the LOCAL key index (lower bound) within it.
-pub struct BtflSeek {
-    pub found: bool,
-    pub rank: u64,
-    pub leaf: *mut u8,
-    pub kidx: u32,
+pub struct BtflSeek<'s> {
+    pub(crate) found: bool,
+    pub(crate) rank: u64,
+    pub(crate) leaf: *mut u8,
+    pub(crate) kidx: u32,
+    pub(crate) _s: PhantomData<&'s u8>,   // the snapshot it was sought in (ADR 0066 R3)
 }
+impl<'s> BtflSeek<'s> {
+    /// Reads `kidx` (the field is not writable outside its module).
+    pub fn kidx(&self) -> u32 { return self.kidx; }
+    /// Reads `leaf` (the field is not writable outside its module).
+    pub fn leaf(&self) -> *mut u8 { return self.leaf; }
+    /// Reads `rank` (the field is not writable outside its module).
+    pub fn rank(&self) -> u64 { return self.rank; }
+    /// Reads `found` (the field is not writable outside its module).
+    pub fn found(&self) -> bool { return self.found; }
+}
+
 
 // Child to descend into for `key`: lower bound over the max-key measure,
 // clamped to the last child (the FindShuttle convention).
@@ -860,11 +896,11 @@ unsafe fn btfl_find_child_after(a: &NodeView, key: &BtflKey) -> u32 {
 
 /// Descend to `key`'s leaf position by the stream-0 max-key measure,
 /// accumulating the global key rank from the CNT0 column prefixes.
-pub fn btfl_seek<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btfl<N, P>, key: u64) -> BtflSeek {
+pub fn btfl_seek<'s, const N: u32, P: StoreProfile>(snap: &'s P::Store, t: &Btfl<N, P>, key: u64) -> BtflSeek<'s> {
     return btfl_seek_k::<N, P>(snap, t, &btfl_key_u64(key));
 }
 
-pub fn btfl_seek_k<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btfl<N, P>, key: &BtflKey) -> BtflSeek {
+pub fn btfl_seek_k<'s, const N: u32, P: StoreProfile>(snap: &'s P::Store, t: &Btfl<N, P>, key: &BtflKey) -> BtflSeek<'s> {
     unsafe {
         let mut node: *mut u8 = t.root;
         let mut lvl: u32 = t.level;
@@ -873,11 +909,23 @@ pub fn btfl_seek_k<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btfl<N, P
         while lvl > 0u32 {
             let mut a: NodeView = node_view_at(node);
             let ci: u32 = btfl_find_child(&a, &k);
+            // The child is known: its header line is requested now and
+            // arrives while this node's prefix and rank columns are read.
+            let child: *mut u8 = snap.resolve_at(br_child(&a).get(0u32, ci as u64)).ptr();
+            logos_prefetch_read(child as *const u8);
             k.w = k.w - kcol_prefix(&br_sep(&a), ci as u64);
             // The key-rank prefix is one SUM-index lookup, not a scan.
             rank = rank + br_pdt(&a).sum(BRC_CNT0, 0u64, ci as u64);
-            node = snap.resolve_at(br_child(&a).get(0u32, ci as u64)).ptr();
+            node = child;
             lvl = lvl - 1u32;
+        }
+        // The leaf's other slots (the structure stream, the data streams) are
+        // read right after the key search: requested before it.
+        let pa: *mut PkdAlloc = node_pkd(node);
+        let mut s: u32 = 1u32;
+        while s <= N {
+            logos_prefetch_read((*pa).get::<u8>(s) as *const u8);
+            s = s + 1u32;
         }
         let mut a: NodeView = node_view_at(node);
         let kb: ColRef = lf_pdt(&a, 0u32);
@@ -888,7 +936,7 @@ pub fn btfl_seek_k<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btfl<N, P
             found: hit,
             rank: rank + (i0 as u64),
             leaf: node,
-            kidx: i0,
+            kidx: i0, _s: PhantomData
         };
     }
 }
@@ -897,57 +945,58 @@ pub fn btfl_seek_k<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btfl<N, P
 
 /// LOCAL symbol position of the leaf's `kidx`-th key (test/introspection
 /// surface; the multimap_keys_chunk select_fw_eq(idx, 0) step).
-pub fn btfl_leaf_key_sympos<const N: u32, P: NodeProfile>(leaf: *mut u8, kidx: u32) -> u64 {
+pub unsafe fn btfl_leaf_key_sympos<const N: u32, P: NodeProfile>(leaf: *mut u8, kidx: u32) -> u64 {
     unsafe {
-        let seq: PkdSsrle = lf_seq_n::<N>(&node_view_at(leaf));
+        let nv_946: NodeView = node_view_at(leaf);
+        let seq: PkdSsrle = lf_seq_n::<N>(&nv_946);
         let res: SsrleSelect = seq.select_fw_eq(kidx as u64, 0u64);
         assert(res.idx < seq.size(), "btfl: key index beyond the leaf structure");
         return res.idx;
     }
 }
 
-pub fn btfl_leaf_key_count<P: NodeProfile>(leaf: *mut u8) -> u32 {
+pub unsafe fn btfl_leaf_key_count<P: NodeProfile>(leaf: *mut u8) -> u32 {
     unsafe {
         return lf_pdt(&node_view_at(leaf), 0u32).size() as u32;
     }
 }
 
-pub fn btfl_leaf_key_at<P: NodeProfile>(leaf: *mut u8, i: u32) -> u64 {
+pub unsafe fn btfl_leaf_key_at<P: NodeProfile>(leaf: *mut u8, i: u32) -> u64 {
     unsafe {
         return lf_pdt(&node_view_at(leaf), 0u32).get(0u32, i as u64);
     }
 }
 
 /// A leaf's `i`-th key in either form (an owning copy).
-pub fn btfl_leaf_key_k<P: NodeProfile>(leaf: *mut u8, i: u32) -> BtflKey {
+pub unsafe fn btfl_leaf_key_k<P: NodeProfile>(leaf: *mut u8, i: u32) -> BtflKey {
     unsafe {
         return kcol_get(&lf_pdt(&node_view_at(leaf), 0u32), i as u64);
     }
 }
 
 /// Row count of stream `s` in a leaf (test/introspection surface).
-pub fn btfl_leaf_stream_count<const N: u32, P: NodeProfile>(leaf: *mut u8, s: u32) -> u32 {
+pub unsafe fn btfl_leaf_stream_count<const N: u32, P: NodeProfile>(leaf: *mut u8, s: u32) -> u32 {
     unsafe {
         return lf_pdt(&node_view_at(leaf), s).size() as u32;
     }
 }
 
 /// Stream `s`'s `i`-th row in a leaf (test/introspection surface).
-pub fn btfl_leaf_stream_at<const N: u32, P: NodeProfile>(leaf: *mut u8, s: u32, i: u32) -> u64 {
+pub unsafe fn btfl_leaf_stream_at<const N: u32, P: NodeProfile>(leaf: *mut u8, s: u32, i: u32) -> u64 {
     unsafe {
         return lf_pdt(&node_view_at(leaf), s).get(0u32, i as u64);
     }
 }
 
 /// A VLE stream row's span length in a leaf (test/introspection surface).
-pub fn btfl_leaf_stream_span_len<const N: u32, P: NodeProfile>(leaf: *mut u8, s: u32, row: u64) -> u64 {
+pub unsafe fn btfl_leaf_stream_span_len<const N: u32, P: NodeProfile>(leaf: *mut u8, s: u32, row: u64) -> u64 {
     unsafe {
         return lf_pdt(&node_view_at(leaf), s).row_len(0u32, 0u32, row);
     }
 }
 
 /// Byte `i` of a VLE stream row's span (test/introspection surface).
-pub fn btfl_leaf_stream_span_at<const N: u32, P: NodeProfile>(leaf: *mut u8, s: u32, row: u64, i: u64) -> u8 {
+pub unsafe fn btfl_leaf_stream_span_at<const N: u32, P: NodeProfile>(leaf: *mut u8, s: u32, row: u64, i: u64) -> u8 {
     unsafe {
         return lf_pdt(&node_view_at(leaf), s).row_byte(0u32, 0u32, row, i);
     }
@@ -955,7 +1004,7 @@ pub fn btfl_leaf_stream_span_at<const N: u32, P: NodeProfile>(leaf: *mut u8, s: 
 
 /// rank_eq over the leaf's symbol stream: `sym` entries before local position
 /// `upto` — the rank projection exposed for the gate's inverse laws.
-pub fn btfl_leaf_rank<const N: u32, P: NodeProfile>(leaf: *mut u8, upto: u64, sym: u64) -> u64 {
+pub unsafe fn btfl_leaf_rank<const N: u32, P: NodeProfile>(leaf: *mut u8, upto: u64, sym: u64) -> u64 {
     unsafe {
         return lf_seq_n::<N>(&node_view_at(leaf)).rank_eq(upto, sym);
     }
@@ -984,6 +1033,24 @@ pub fn btfl_key_stream_k<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btf
     if !sk.found {
         return false;
     }
+    // The leaf-local path (multimap_keys_chunk values_chunk): the key's and
+    // the next key's symbol positions in ONE walk of the leaf's structure,
+    // the run read straight off the leaf's column. A run the leaf does not
+    // close (the leaf's last key) may continue past it: the global read.
+    unsafe {
+        let a: NodeView = node_view_at(sk.leaf);
+        let sp: SsrleSpan = lf_seq_n::<N>(&a).select_span_eq(sk.kidx as u64, 0u64, stream as u64);
+        if sp.closed {
+            let vb: PdtBuf = lf_pdt(&a, stream).as_buf();
+            let cells: &[u64] = vb.values(0u32);
+            let mut k: u64 = sp.b0;
+            while k < sp.b1 {
+                out.push(cells[k as usize]);
+                k = k + 1u64;
+            }
+            return true;
+        }
+    }
     let g0: u64 = btfl_select::<N, P>(snap, t, 0u64, sk.rank).pos;
     let g1: u64 = btfl_select::<N, P>(snap, t, 0u64, sk.rank + 1u64).pos;
     let v0: u64 = btfl_rank_at::<N, P>(snap, t, g0 + 1u64, stream as u64);
@@ -995,7 +1062,7 @@ pub fn btfl_key_stream_k<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btf
 /// Entries of stream `sym` before GLOBAL symbol position `pos` (pos may be the
 /// total: the stream's count).
 pub fn btfl_rank_at<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btfl<N, P>, pos: u64, sym: u64) -> u64 {
-    return sw_rank_at::<P>(snap, t.root, t.level, btfl_geom::<N>(), pos, sym);
+    return unsafe { sw_rank_at::<P>(snap, t.root, t.level, btfl_geom::<N>(), pos, sym) };
 }
 
 /// Appends rows [from, from + cnt) of FSE stream `s` to `out`, leaf by leaf:
@@ -1180,16 +1247,31 @@ pub fn btfl_vle_rows_size<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Bt
 /// `found = false` ⇔ n >= the key count (kidx then = the local key count).
 /// `base`: under SUM keys the sum of the gaps before the leaf, what its keys
 /// are relative to (btfl_leaf_key_abs); 0 under MAX keys.
-pub struct BtflEntryCur {
-    pub found: bool,
-    pub leaf: *mut u8,
-    pub kidx: u32,
-    pub base: u64,
+pub struct BtflEntryCur<'s> {
+    pub(crate) found: bool,
+    pub(crate) leaf: *mut u8,
+    pub(crate) kidx: u32,
+    pub(crate) base: u64,
+    pub(crate) _s: PhantomData<&'s u8>,   // the snapshot it was sought in (ADR 0066 R3)
 }
+impl<'s> BtflEntryCur<'s> {
+    /// Reads `base` (the field is not writable outside its module).
+    pub fn base(&self) -> u64 { return self.base; }
+}
+
+impl<'s> BtflEntryCur<'s> {
+    /// Reads `kidx` (the field is not writable outside its module).
+    pub fn kidx(&self) -> u32 { return self.kidx; }
+    /// Reads `leaf` (the field is not writable outside its module).
+    pub fn leaf(&self) -> *mut u8 { return self.leaf; }
+    /// Reads `found` (the field is not writable outside its module).
+    pub fn found(&self) -> bool { return self.found; }
+}
+
 
 /// A leaf's `i`-th key as the tree's key: under SUM keys `base` plus the
 /// leaf's gaps through row `i`, else the row itself.
-pub fn btfl_leaf_key_abs<P: NodeProfile>(leaf: *mut u8, base: u64, i: u32) -> BtflKey {
+pub unsafe fn btfl_leaf_key_abs<P: NodeProfile>(leaf: *mut u8, base: u64, i: u32) -> BtflKey {
     unsafe {
         let nv: NodeView = node_view_at(leaf);
         let c: ColRef = lf_pdt(&nv, 0u32);
@@ -1202,14 +1284,27 @@ pub fn btfl_leaf_key_abs<P: NodeProfile>(leaf: *mut u8, base: u64, i: u32) -> Bt
 
 /// A value cursor: one row of a value stream — its leaf and the LOCAL row
 /// index in that stream's column.
-pub struct BtflValCur {
-    pub found: bool,
-    pub leaf: *mut u8,
-    pub vidx: u32,
+pub struct BtflValCur<'s> {
+    pub(crate) found: bool,
+    pub(crate) leaf: *mut u8,
+    pub(crate) vidx: u32,
+    pub(crate) _s: PhantomData<&'s u8>,   // the snapshot it was sought in (ADR 0066 R3)
+}
+impl<'s> BtflValCur<'s> {
+    /// Reads `vidx` (the field is not writable outside its module).
+    pub fn vidx(&self) -> u32 { return self.vidx; }
 }
 
+impl<'s> BtflValCur<'s> {
+    /// Reads `leaf` (the field is not writable outside its module).
+    pub fn leaf(&self) -> *mut u8 { return self.leaf; }
+    /// Reads `found` (the field is not writable outside its module).
+    pub fn found(&self) -> bool { return self.found; }
+}
+
+
 /// `ctr.seek(n)`: cursor at the n-th KEY (symbol-0 entry) in symbol order.
-pub fn btfl_seek_nth<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btfl<N, P>, n: u64) -> BtflEntryCur {
+pub fn btfl_seek_nth<'s, const N: u32, P: StoreProfile>(snap: &'s P::Store, t: &Btfl<N, P>, n: u64) -> BtflEntryCur<'s> {
     unsafe {
         let mut node: *mut u8 = t.root;
         let mut lvl: u32 = t.level;
@@ -1234,22 +1329,22 @@ pub fn btfl_seek_nth<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btfl<N,
         }
         let kc: u64 = lf_pdt(&node_view_at(node), 0u32).size();
         if rem >= kc {
-            return BtflEntryCur { found: false, leaf: node, kidx: kc as u32, base: base };
+            return BtflEntryCur { found: false, leaf: node, kidx: kc as u32, base: base, _s: PhantomData };
         }
-        return BtflEntryCur { found: true, leaf: node, kidx: rem as u32, base: base };
+        return BtflEntryCur { found: true, leaf: node, kidx: rem as u32, base: base, _s: PhantomData };
     }
 }
 
 /// Row `row` of stream `s` (global): its leaf and the local row index in
 /// that stream's column. found = false past the stream's end.
-pub fn btfl_row_at<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btfl<N, P>, s: u32, row: u64) -> BtflValCur {
+pub fn btfl_row_at<'s, const N: u32, P: StoreProfile>(snap: &'s P::Store, t: &Btfl<N, P>, s: u32, row: u64) -> BtflValCur<'s> {
     let loc: BtflLoc = btfl_select::<N, P>(snap, t, s as u64, row);
     if !loc.found {
-        return BtflValCur { found: false, leaf: loc.leaf, vidx: 0u32 };
+        return BtflValCur { found: false, leaf: loc.leaf, vidx: 0u32, _s: PhantomData };
     }
     unsafe {
         let r: u64 = lf_seq_n::<N>(&node_view_at(loc.leaf)).rank_eq(loc.idx, s as u64);
-        return BtflValCur { found: true, leaf: loc.leaf, vidx: r as u32 };
+        return BtflValCur { found: true, leaf: loc.leaf, vidx: r as u32, _s: PhantomData };
     }
 }
 
@@ -1261,7 +1356,7 @@ pub fn btfl_row_at<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btfl<N, P
 /// so a scan costs O(n) and not a seek per row. A value run that continues into
 /// the next leaf keeps its key. The key is read as `btfl_leaf_key_at` reads it:
 /// the fixed-width key column of the multimap family.
-pub struct BtflPairWalk {
+pub struct BtflPairWalk<'s> {
     nodes: Vec<*mut u8>,   // the path, root first: the branch at each level
     idx: Vec<u64>,         // the child taken at each level
     leaf: *mut u8,
@@ -1273,6 +1368,19 @@ pub struct BtflPairWalk {
     pub val: u64,
     has_key: bool,
     done: bool,
+    _s: PhantomData<&'s u8>,   // the snapshot it was sought in (ADR 0066 R3)
+}
+
+impl<'s> BtflPairWalk<'s> {
+    /// The same walk, no longer tied to the snapshot it was opened in — for a
+    /// holder that keeps the container alive itself (Canon's pair walk is
+    /// `#[borrow_carrying]` to its container).
+    /// SAFETY: the holder outlives every step of the walk.
+    pub unsafe fn detach(self: Self) -> BtflPairWalk<'static> {
+        return BtflPairWalk { nodes: self.nodes, idx: self.idx, leaf: self.leaf, pos: self.pos, nseq: self.nseq,
+                              ki: self.ki, vi: self.vi, key: self.key, val: self.val, has_key: self.has_key,
+                              done: self.done, _s: PhantomData };
+    }
 }
 
 // Descends from `node` at `lvl` to the leftmost leaf, pushing the path.
@@ -1294,10 +1402,10 @@ unsafe fn walk_descend<const N: u32, P: StoreProfile>(snap: &P::Store, w: &mut B
 }
 
 /// The walk at the tree's first pair; `btfl_walk_next` yields each pair.
-pub fn btfl_walk_pairs<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btfl<N, P>) -> BtflPairWalk {
+pub fn btfl_walk_pairs<'s, const N: u32, P: StoreProfile>(snap: &'s P::Store, t: &Btfl<N, P>) -> BtflPairWalk<'s> {
     let mut w: BtflPairWalk = BtflPairWalk {
         nodes: Vec::<*mut u8>::new(), idx: Vec::<u64>::new(), leaf: t.root, pos: 0u64, nseq: 0u64,
-        ki: 0u32, vi: 0u32, key: 0u64, val: 0u64, has_key: false, done: false,
+        ki: 0u32, vi: 0u32, key: 0u64, val: 0u64, has_key: false, done: false, _s: PhantomData
     };
     unsafe { walk_descend::<N, P>(snap, &mut w, t.root, t.level); }
     return w;
@@ -1306,10 +1414,10 @@ pub fn btfl_walk_pairs<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btfl<
 /// The walk at the first pair of the key of rank `krank` (key order), done
 /// when there is no such key: the descent is `btfl_select`'s over the key
 /// symbol's count column, with the path kept for the walk.
-pub fn btfl_walk_pairs_from<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btfl<N, P>, krank: u64) -> BtflPairWalk {
+pub fn btfl_walk_pairs_from<'s, const N: u32, P: StoreProfile>(snap: &'s P::Store, t: &Btfl<N, P>, krank: u64) -> BtflPairWalk<'s> {
     let mut w: BtflPairWalk = BtflPairWalk {
         nodes: Vec::<*mut u8>::new(), idx: Vec::<u64>::new(), leaf: t.root, pos: 0u64, nseq: 0u64,
-        ki: 0u32, vi: 0u32, key: 0u64, val: 0u64, has_key: false, done: false,
+        ki: 0u32, vi: 0u32, key: 0u64, val: 0u64, has_key: false, done: false, _s: PhantomData
     };
     if krank >= btfl_count::<N, P>(t, 0u64) { w.done = true; return w; }
     unsafe {
@@ -1327,7 +1435,8 @@ pub fn btfl_walk_pairs_from<const N: u32, P: StoreProfile>(snap: &P::Store, t: &
             node = snap.resolve_at(br_child(&a).get(0u32, f.idx)).ptr();
             lvl = lvl - 1u32;
         }
-        let seq: PkdSsrle = lf_seq_n::<N>(&node_view_at(node));
+        let nv_1418: NodeView = node_view_at(node);
+        let seq: PkdSsrle = lf_seq_n::<N>(&nv_1418);
         let res: SsrleSelect = seq.select_fw_eq(rem, 0u64);
         assert(res.idx < seq.size(), "btfl_walk_pairs_from: the key rank is past the leaf");
         w.leaf = node;
@@ -1502,7 +1611,7 @@ fn btfl_leaf_schema<const N: u32>(a: &NodeView) -> NodeSchema {
 
 /// The schema of the BTFL leaf at `node`, spelled as Canon's LIR prints it
 /// (ADR 0048 R3: the runtime check of a family's LIR slots).
-pub fn btfl_leaf_spec<const N: u32>(node: *mut u8) -> String {
+pub unsafe fn btfl_leaf_spec<const N: u32>(node: *mut u8) -> String {
     let sch: NodeSchema = btfl_leaf_schema::<N>(&node_view_at(node));
     return node_schema_spec(&sch);
 }
@@ -1870,8 +1979,8 @@ fn btfl_branch_insert_child<const N: u32>(a: &mut NodeView, pos: u32,
 
 // Split `node`'s child rows at the midpoint into fresh `right`.
 fn btfl_branch_split<P: NodeProfile>(node: *mut u8, right: *mut u8) {
-    let mut a: NodeView = node_view_at(node);
-    let mut ra: NodeView = node_view_at(right);
+    let mut a: NodeView = unsafe { node_view_at(node) };
+    let mut ra: NodeView = unsafe { node_view_at(right) };
     let n: u32 = br_pdt(&a).size() as u32;
     let mid: u32 = n / 2u32;
     // Reserve the right side's capacity through ITS OWN nested chain (a slot
@@ -1914,20 +2023,20 @@ fn btfl_branch_split<P: NodeProfile>(node: *mut u8, right: *mut u8) {
 /// pointers on purpose (a Copy POD; the referents outlive the synchronous
 /// insert).
 pub struct BtflEntry {
-    pub flat: *const Vec<u64>,
-    pub lens: *const Vec<u64>,
-    pub spans: *const PdtVals,
-    pub done: *mut u64,     // the step's report: entry placed (1) / rows appended
-    pub stream: u32,        // append: the stream the rows go to
-    pub from: u64,          // append: the first row not yet placed
-    pub count: u64,         // append: the row count
+    pub(crate) flat: *const Vec<u64>,
+    pub(crate) lens: *const Vec<u64>,
+    pub(crate) spans: *const PdtVals,
+    pub(crate) done: *mut u64,     // the step's report: entry placed (1) / rows appended
+    pub(crate) stream: u32,        // append: the stream the rows go to
+    pub(crate) from: u64,          // append: the first row not yet placed
+    pub(crate) count: u64,         // append: the row count
 }
 
 impl Copy for BtflEntry {}
 
 /// The bt_fl leaf step: reject a duplicate key, else place the entry at its
 /// rank projection (splitting key-aligned when full).
-pub fn btfl_step<const N: u32, P: NodeProfile, S: BlockStore>(st: &S, node: *mut u8, key: BtflKey, e: BtflEntry, snp: u64) -> BtInsRet<BtflKey, N> {
+pub unsafe fn btfl_step<const N: u32, P: NodeProfile, S: BlockStore>(st: &S, node: *mut u8, key: BtflKey, e: BtflEntry, snp: u64) -> BtInsRet<BtflKey, N> {
     unsafe {
         return btfl_leaf_ins_n::<N, P, S>(st, snp, P::block_size(node), node, &key,
                                        &*e.flat, &*e.lens, &*e.spans, e.done);
@@ -1935,7 +2044,7 @@ pub fn btfl_step<const N: u32, P: NodeProfile, S: BlockStore>(st: &S, node: *mut
 }
 
 /// The bt_fl append step: rows of one stream onto the end of `key`'s run.
-pub fn btfl_append_step<const N: u32, P: NodeProfile, S: BlockStore>(st: &S, node: *mut u8, key: BtflKey, e: BtflEntry, snp: u64) -> BtInsRet<BtflKey, N> {
+pub unsafe fn btfl_append_step<const N: u32, P: NodeProfile, S: BlockStore>(st: &S, node: *mut u8, key: BtflKey, e: BtflEntry, snp: u64) -> BtInsRet<BtflKey, N> {
     unsafe {
         return btfl_leaf_append_n::<N, P, S>(st, snp, node, &key, e);
     }
@@ -1947,13 +2056,13 @@ pub fn btfl_append_step<const N: u32, P: NodeProfile, S: BlockStore>(st: &S, nod
 /// the child where its run ENDS (btfl_find_child_after: the append descent);
 /// 0 to the child holding the key.
 pub struct BtflBranchRef<const N: u32, P: NodeProfile, const A: u32> {
-    pub mem: *mut u8,
+    pub(crate) mem: *mut u8,
     /// Mentions the parameters no other field reaches (E0392; their variance).
-    pub _t: PhantomData<P>,
+    pub(crate) _t: PhantomData<P>,
 }
 
 impl<const N: u32, P: NodeProfile, const A: u32> BtBranch<BtflKey, N> for BtflBranchRef<N, P, A> {
-    fn adopt(mem: *mut u8) -> BtflBranchRef<N, P, A> {
+    unsafe fn adopt(mem: *mut u8) -> BtflBranchRef<N, P, A> {
         return BtflBranchRef::<N, P, A> { mem: mem, _t: PhantomData {} };
     }
     fn new_sibling<S: BlockStore>(self: &BtflBranchRef<N, P, A>, st: &S, snp: u64) -> BtflBranchRef<N, P, A> {
@@ -2046,7 +2155,7 @@ impl<const N: u32, P: NodeProfile, const A: u32> BtBranch<BtflKey, N> for BtflBr
         }
     }
     fn can_insert_child(self: &BtflBranchRef<N, P, A>) -> bool {
-        return btfl_branch_fits_one(&node_view_at(self.mem));
+        return btfl_branch_fits_one(&unsafe { node_view_at(self.mem) });
     }
     fn split_into(self: &mut BtflBranchRef<N, P, A>, dst: &mut BtflBranchRef<N, P, A>) -> BtflKey {
         unsafe { btfl_branch_split::<P>(self.mem, dst.mem); }
@@ -2059,7 +2168,7 @@ impl<const N: u32, P: NodeProfile, const A: u32> BtBranch<BtflKey, N> for BtflBr
         return BtflBranchRef::<N, P, A> { mem: self.mem, _t: PhantomData {} };
     }
     fn free_block<S: BlockStore>(self: BtflBranchRef<N, P, A>, st: &S) {
-        block_free(st, self.mem);
+        unsafe { block_free(st, self.mem) };
     }
 }
 
@@ -2502,8 +2611,8 @@ unsafe fn btfl_fill_leaf<P: NodeProfile>(st: &BtflStage, from: u64, leaf: *mut u
 /// remains. Every leaf but the last is filled to capacity — which is what a
 /// bulk build is FOR: the single-insert path leaves nodes half full after each
 /// split, and replaying a batch through it would too.
-pub fn btfl_bulk_build<P: StoreProfile>(snap: &P::Store, st: &BtflStage,
-                       leaf_bytes: u32, branch_bytes: u32) -> Btfl<2, P> {
+pub fn btfl_bulk_build<'s, P: StoreProfile>(snap: &'s P::Store, st: &BtflStage,
+                       leaf_bytes: u32, branch_bytes: u32) -> Btfl<'s, 2, P> {
     unsafe {
         if st.size() == 0u64 {
             return btfl_create::<2, P>(snap, leaf_bytes, branch_bytes);
@@ -2561,7 +2670,7 @@ pub fn btfl_bulk_build<P: StoreProfile>(snap: &P::Store, st: &BtflStage,
             level: level,
             leaf_bytes: leaf_bytes,
             branch_bytes: branch_bytes,
-            _t: PhantomData {},
+            _t: PhantomData {}, _s: PhantomData
         };
     }
 }
@@ -4129,7 +4238,7 @@ pub fn btfl_shift_k<const N: u32, P: StoreProfile>(snap: &P::Store, t: &mut Btfl
     }
     // the first moved key's gap: down, it must stay above 0 (the first key of
     // the tree may reach 0); up, the largest key must stay a u64
-    let g: u64 = btfl_leaf_key_k::<P>(sk.leaf, sk.kidx).w;
+    let g: u64 = unsafe { btfl_leaf_key_k::<P>(sk.leaf, sk.kidx) }.w;
     if down && (g < by || (g == by && sk.rank > 0u64)) {
         return false;
     }
@@ -4161,7 +4270,7 @@ pub fn btfl_remove_k<const N: u32, P: StoreProfile>(snap: &P::Store, t: &mut Btf
     }
     // SUM keys: the next key takes the removed key's gap, so it stays put
     if btfl_key_sum::<N, P>(t) && sk.rank + 1u64 < btfl_count::<N, P>(t, 0u64) {
-        let g: u64 = btfl_leaf_key_k::<P>(sk.leaf, sk.kidx).w;
+        let g: u64 = unsafe { btfl_leaf_key_k::<P>(sk.leaf, sk.kidx) }.w;
         bf_gap_add::<N, P>(snap, t, sk.rank + 1u64, g, 0u64);
     }
     // the entry is the symbol range [key, next key): one leaf, or several

@@ -30,7 +30,7 @@ fn line(em: &mut Emitter, h: TypeH, tag: &str) {
 #[metaprog_handler("dr")]
 fn dr_hook(t: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let mut em: Emitter = Emitter::new();
     em.emit_target_pkg(&view);
     em.buf.push_str("pub fn report() { unsafe {\n");

@@ -34,7 +34,7 @@ fn main() -> i32 {
     let d2: WAny = parse(&h, src);
     let bytes: Vec<u8> = wbs_write(d2);
     let h2: Writ = writ_new(4096i64);
-    let back: WAny = wbs_read(&h2, bytes.as_slice().as_ptr(), bytes.len() as i64).unwrap();
+    let back: WAny = unsafe { wbs_read(&h2, bytes.as_slice().as_ptr(), bytes.len() as i64) }.unwrap();
     if !str_eq(stringify(back).as_str(), src) { return 7; }
     return 0;
 }

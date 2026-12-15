@@ -59,7 +59,8 @@ public:
         size_t total = vlen_size + str.size();
 
         TypeTag tag(tc::STRING);
-        LOGOS_TRY(auto* mem_void, arena.allocate(total, 2, tag));
+        // Every byte of [vlen][utf8] is written below: not zeroed first (W2).
+        LOGOS_TRY(auto* mem_void, arena.allocate_uninit(total, 2, tag));
         auto* dest = static_cast<uint8_t*>(mem_void);
         std::memcpy(dest, vlen_buf, vlen_size);
         std::memcpy(dest + vlen_size, str.data(), str.size());

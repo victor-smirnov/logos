@@ -1,0 +1,27 @@
+// INCLUSIVE (a range's `..=`) and NAME_VAR (an antiquote's name) share an AST
+// slot; a node's code tells which it holds (ast_antiquote.hpp has_name_var).
+// Inclusive ranges in a quote body — a `for` head, a range pattern, a range
+// value — next to antiquotes keep `..=` through the substitution: a reader that
+// took INCLUSIVE for an antiquote refused the quote ("NAME_VAR is neither a
+// name nor an expression") or dropped the bound.
+// for 0..=2 adds 3 x 2 = 6; 3 in 1..=3 adds 10; (0..=4).sum() = 10: 26.
+package quote_inclusive_range_beside_antiquote;
+use logos.std.compiler.metaprog;
+use logos.lang.iter;
+fn gen() -> QuoteItemBlob {
+    let f: Ident = Ident::new("score");
+    let step: ExprBlob = quote_expr! { 2i64 };
+    let mut body: ExprBlob = quote_block! { acc = acc + #(step); };
+    body = quote_block! { for _k in 0i64..=2i64 #(body) };
+    return quote_item! {
+        fn #f(x: i64) -> i64 {
+            let mut acc: i64 = 0i64;
+            #(body)
+            match x { 1..=3 => { acc = acc + 10i64; } _ => {} }
+            let r: i64 = (0i64..=4i64).sum();
+            return acc + r;
+        }
+    };
+}
+metacall gen();
+fn main() -> i32 { return score(3i64) as i32; }

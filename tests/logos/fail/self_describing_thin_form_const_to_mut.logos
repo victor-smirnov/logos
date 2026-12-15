@@ -12,7 +12,7 @@ struct Blk {
 }
 
 impl SelfDescribing for Blk {
-    fn dst_len(self: *const Blk) -> i64 { return unsafe { (*self).size }; }
+    unsafe fn dst_len(self: *const Blk) -> i64 { return unsafe { (*self).size }; }
 }
 
 impl Blk {

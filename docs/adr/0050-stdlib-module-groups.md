@@ -94,9 +94,10 @@ Member edges (from the graph above): mem-bt → mem-core; mem-wql → mem-core; 
   - a call that is not inlined goes to the archive's one definition;
   - no symbol is added, `.symx` is unchanged, and `abi/logos.abi` is unchanged.
 - Codegen units: ADR 0049 R1 kept every available_externally body in all 16 units. With D9, each unit then lowered and optimised every upstream instance, which cost +32% CPU and 2.2× peak RSS on a clean stdlib.
-  - A unit now keeps such a body only when its own functions reach it. The reach comes from the lazy-module call walk, generalised.
-  - Every drop symbol is a root, because a drop is called implicitly and the walk does not see it.
-  - Over-pruning only loses inlining: a pruned body is a declaration.
+  - A unit now keeps such a body only when an op it emits names it. Pass 2 emits the unit's own bodies first, then an available_externally body when a symbol use (a call, a function address, a global's initializer, a vtable slot) names it, as the JIT's `body_roots_` emission does. An unnamed one stays a declaration.
+    - The reach is exact: it reads the emitted MLIR, so implicit calls (drops, drop glue, operator dispatch) count once they are emitted.
+    - The first version walked the LIR by hand (the lazy-module walk, generalised, with every drop symbol as a root). It missed closure bodies, generic instances and operator impls: forced on a single object, it kept 108 of 1005 bodies and cost sort 1.40→1.60 Logos/rustc Ir. That walk is gone.
+    - The rule holds at every -O1+ compile, not only in units: a program then lowers only the bodies it uses (iter bench 1.09 s → 0.95 s compile, run time unchanged).
   - The reach depends only on the program and the unit index, so W=1 and W=16 give the same bytes.
   - This is the nearest we have to rustc, which places a local instance once per crate and lets ThinLTO import it into other CGUs.
 - `LOGOS_SHARE_GENERICS=1` restores sharing at every opt level. It is an A/B knob for measurement only, not a supported option.

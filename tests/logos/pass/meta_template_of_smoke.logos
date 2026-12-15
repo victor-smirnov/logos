@@ -15,7 +15,7 @@ use logos.lang.writ.anyval;
 #[metaprog_handler("template_of_probe")]
 fn template_of_probe_hook(_target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
 
     let raw: WAny = view.find_template_decl("Foo");
     if raw.is_null() { return; }
@@ -24,11 +24,11 @@ fn template_of_probe_hook(_target_offset: u32) -> () {
 
     // name() must read back as "Foo" (3 bytes).
     let nm: Ident = tpl.name(&view);
-    if nm.len != (3 as u64) { return; }
+    if nm.len() != (3 as u64) { return; }
     unsafe {
-        if *((nm.ptr as i64 + 0) as *const u8) != (70 as u8) { return; }   // 'F'
-        if *((nm.ptr as i64 + 1) as *const u8) != (111 as u8) { return; }  // 'o'
-        if *((nm.ptr as i64 + 2) as *const u8) != (111 as u8) { return; }  // 'o'
+        if *((nm.ptr() as i64 + 0) as *const u8) != (70 as u8) { return; }   // 'F'
+        if *((nm.ptr() as i64 + 1) as *const u8) != (111 as u8) { return; }  // 'o'
+        if *((nm.ptr() as i64 + 2) as *const u8) != (111 as u8) { return; }  // 'o'
     }
 
     // Foo carries one type parameter T → arity 1.

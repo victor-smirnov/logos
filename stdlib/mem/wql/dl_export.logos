@@ -338,7 +338,7 @@ struct DxCols<'d> { pub n: usize, pub names: Vec<&'d str>, pub tys: Vec<&'d str>
 fn dx_struct_cols<'d>(view: &'d OView, tn: &'d str) -> DxCols<'d> {
     let mut c: DxCols = DxCols { n: 0, names: Vec::<&str>::new(), tys: Vec::<&str>::new(),
                                  coll: Vec::<&str>::new(), ckind: Vec::<i32>::new(), celem: Vec::<&str>::new() };
-    if view.holder == (0 as *mut u8) { return c; }
+    if view.holder() == (0 as *mut u8) { return c; }
     let decl: WAny = find_struct_decl(view, tn);
     if decl.is_null() { return c; }
     let nf: u64 = view.ast_struct_field_count(decl);
@@ -1144,7 +1144,7 @@ fn dx_edge_atom<'d>(cl: &mut DxClause<'d>, env: &DxEnv<'d>, cs: usize, base: &st
 
 // The column `s.f` an equality conjunct of `on` binds for the negated row var
 // `v`: the other side's term, or "" when no conjunct binds it.
-fn dx_neg_arg<'d>(on: SExpr, v: &str, col: &str, env: &DxEnv<'d>, cl: &mut DxClause<'d>, out: &mut String) -> bool {
+fn dx_neg_arg<'d>(on: SExpr<'d>, v: &str, col: &str, env: &DxEnv<'d>, cl: &mut DxClause<'d>, out: &mut String) -> bool {
     match on {
         SExpr::Bin(b) => {
             if b.op == OP_AND() {

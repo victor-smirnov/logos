@@ -1,5 +1,6 @@
 // Logos project — https://github.com/victor-smirnov/logos
 
+#include "logos/writ/schema_codes.hpp"
 #include "logos/compiler/version.hpp"
 #include "module_loader.hpp"
 #include "sema_persist.hpp"
@@ -203,6 +204,271 @@ static std::string schema_view_impls(const writ::WritView& ast, const std::strin
     return text;
 }
 
+// ADR 0064 I2: the command schema of each method of an `#[interface]` trait
+// that names none. `fn find(&self, k: i64, name: &str) -> ..` in `trait Store`
+// gets `schema Store__find : code(C) { k: i64 = 0, name: &str = 1 }` after the
+// trait (on its closing line, so the file's lines are unchanged), and the method
+// gets `#[command(Store__find)]`, so sema judges the derived schema as a written
+// one: its fields are the parameters, the call's channels aside (a parameter
+// whose type is spelled `In<..>` / `Out<..>` here; sema refuses the binding if
+// the spelling named something else). The schema takes the trait's and the
+// method's type parameters and the trait's `where`. C is the command category
+// over the FNV-1a of `package::Trait::method`; a generic interface's instances
+// get their own codes from their names, as every generic schema's do.
+static std::string interface_command_schemas(const writ::WritView& ast, const std::string& src) {
+    auto holder = ast.holder();
+    auto str = [&](TinyMapView n, auto key) {
+        return n.has_key(key) && n.get(key).is_pointer() ? StringView(n.get(key), holder).view() : std::string_view();
+    };
+    auto span_of = [&](AnyVal v) -> std::pair<size_t, size_t> {
+        if (v.is_null() || !v.is_pointer() || !TinyMapView(v, holder).has_key(la::SRC_SPAN)) return {std::string::npos, 0};
+        const uint64_t sp = TinyMapView(v, holder).get(la::SRC_SPAN).as_i56();
+        return {std::min<size_t>(sp >> 23, src.size()), sp & ((1u << 23) - 1)};
+    };
+    auto text = [&](AnyVal v) {
+        auto [at, n] = span_of(v);
+        return at == std::string::npos ? std::string() : src.substr(at, n);
+    };
+    // The text of a type-parameter list's items (`C: CtrSpec`), comma-joined.
+    auto params_of = [&](TinyMapView n) {
+        std::vector<std::string> out;
+        if (!n.has_key(la::TYPE_PARAMS) || !n.get(la::TYPE_PARAMS).is_pointer()) return out;
+        AnyVal tpv = n.get(la::TYPE_PARAMS);
+        if (writ::TypeTag::read_before(tpv.resolve()).type_code() == writ::type_hash::TinyObjectMap) {
+            auto tm = TinyMapView(tpv, holder);
+            tpv = tm.has_key(la::ITEMS) ? tm.get(la::ITEMS) : AnyVal{};
+        }
+        if (tpv.is_null() || !tpv.is_pointer()) return out;
+        auto tps = ArrayView(tpv, holder);
+        for (uint64_t i = 0; i < tps.size(); ++i)
+            if (auto t = text(tps.get(i)); !t.empty()) out.push_back(t);
+        return out;
+    };
+    std::string pkg;
+    if (auto at = src.find("package "); at != std::string::npos) {
+        auto end = src.find(';', at);
+        if (end != std::string::npos) pkg = src.substr(at + 8, end - at - 8);
+        while (!pkg.empty() && std::isspace(static_cast<unsigned char>(pkg.back()))) pkg.pop_back();
+    }
+    auto fnv = [](std::string_view s) {
+        uint64_t h = 0xcbf29ce484222325ull;
+        for (unsigned char c : s) { h ^= c; h *= 0x100000001b3ull; }
+        return h;
+    };
+    struct Site { size_t at; std::string text; };
+    std::vector<Site> sites;
+    auto root = ast.root_object().as_tiny_map();
+    if (!root.has_key(la::ITEMS)) return {};
+    auto items = ArrayView(root.get(la::ITEMS), holder);
+    // A parameter's name in its text (`C: CtrSpec` -> C, `const N: usize` -> N).
+    auto param_name = [](std::string t) {
+        if (t.starts_with("const ")) t = t.substr(6);
+        size_t e = 0;
+        while (e < t.size() && (std::isalnum(static_cast<unsigned char>(t[e])) || t[e] == '_' || t[e] == '\'')) ++e;
+        return t.substr(0, e);
+    };
+    // The identifiers a type's text spells.
+    auto idents = [](std::string_view t) {
+        std::vector<std::string> out;
+        for (size_t i = 0; i < t.size();) {
+            if (std::isalpha(static_cast<unsigned char>(t[i])) || t[i] == '_') {
+                size_t e = i;
+                while (e < t.size() && (std::isalnum(static_cast<unsigned char>(t[e])) || t[e] == '_')) ++e;
+                out.emplace_back(t.substr(i, e - i)); i = e;
+            } else ++i;
+        }
+        return out;
+    };
+    // The file's schemas' type-parameter names: a written `#[command(S)]`
+    // names its schema at the interface's arguments by name (as sema does, I3).
+    std::unordered_map<std::string, std::vector<std::string>> schema_params;
+    for (uint64_t i = 0; i < items.size(); ++i) {
+        auto it = TinyMapView(items.get(i), holder);
+        if (!it.has_key(la::CODE) || it.get(la::CODE).as_value<int32_t>() != la::SCHEMA_DEF.code) continue;
+        auto& v = schema_params[std::string(str(it, la::NAME))];
+        for (auto& t : params_of(it)) v.push_back(param_name(t));
+    }
+    bool is_iface = false;
+    for (uint64_t i = 0; i < items.size(); ++i) {
+        auto it = TinyMapView(items.get(i), holder);
+        const int32_t c = it.has_key(la::CODE) ? it.get(la::CODE).as_value<int32_t>() : -1;
+        if (c == la::ANNOTATION.code) { if (str(it, la::NAME) == "interface") is_iface = true; continue; }
+        if (c == la::DOC_LINE_LIT.code || c == la::DOC_BLOCK_LIT.code) continue;
+        const bool iface = std::exchange(is_iface, false);
+        if (c != la::TRAIT_DEF.code || !iface) continue;
+        const std::string tname(str(it, la::NAME));
+        const bool is_pub = it.has_key(la::IS_PUB);
+        const auto tparams = params_of(it);
+        const std::string where = it.has_key(la::WHERE) ? text(it.get(la::WHERE)) : std::string();
+        std::string decls;
+        if (!it.has_key(la::ITEMS)) continue;
+        auto ms = ArrayView(it.get(la::ITEMS), holder);
+        std::vector<std::string> tnames;
+        for (auto& t : tparams) tnames.push_back(param_name(t));
+        auto mentions_param = [&](std::string_view ty) {
+            for (auto& id : idents(ty))
+                for (auto& n : tnames) if (id == n) return true;
+            return false;
+        };
+        // ADR 0064 I4: the trait's dispatcher, `Trait__dispatch(obj, cmd, h)`:
+        // the method whose command `cmd` is (its schema's code and required
+        // fields, `view_checked`) called on `obj` with the command's fields and
+        // its channels by number, the result written into `h` as the value it
+        // crosses as (`reply`); None for a document that is no command of the
+        // trait. A method generic over its own parameter has no command to
+        // dispatch to (I3 refuses it at an export) and is left out. The bounds
+        // a generic interface needs are the WritField of each type that names
+        // a parameter (serde derive's per-parameter bounds).
+        std::string arms, bounds;
+        // The atoms a type's text names a parameter by (`T`, `C::Key`), outside
+        // a `Ref<..>` (any reference crosses as its id, whatever it names):
+        // each must be WritField, and the composite then is by its impl
+        // (`Option<C::Value>` by Option's). A composite subject
+        // (`where Option<T>: Tr`) the grammar does not take yet.
+        auto bound = [&](const std::string& ty) {
+            if (!mentions_param(ty)) return;
+            int in_ref = 0, depth = 0;
+            std::vector<int> ref_depths;
+            for (size_t i = 0; i < ty.size();) {
+                const char ch = ty[i];
+                if (ch == '<') { ++depth; ++i; continue; }
+                if (ch == '>') { if (!ref_depths.empty() && ref_depths.back() == depth) { ref_depths.pop_back(); --in_ref; } --depth; ++i; continue; }
+                if (!(std::isalpha(static_cast<unsigned char>(ch)) || ch == '_')) { ++i; continue; }
+                size_t e = i;
+                while (e < ty.size() && (std::isalnum(static_cast<unsigned char>(ty[e])) || ty[e] == '_')) ++e;
+                const std::string id = ty.substr(i, e - i);
+                const bool prev_path = i >= 2 && ty[i - 1] == ':' && ty[i - 2] == ':';
+                if (id == "Ref" && e < ty.size() && ty[e] == '<') { ref_depths.push_back(depth + 1); ++in_ref; i = e; continue; }
+                if (in_ref || prev_path || std::find(tnames.begin(), tnames.end(), id) == tnames.end()) { i = e; continue; }
+                while (e + 2 < ty.size() && ty[e] == ':' && ty[e + 1] == ':' &&
+                       (std::isalpha(static_cast<unsigned char>(ty[e + 2])) || ty[e + 2] == '_')) {
+                    e += 2;
+                    while (e < ty.size() && (std::isalnum(static_cast<unsigned char>(ty[e])) || ty[e] == '_')) ++e;
+                }
+                const std::string b = ty.substr(i, e - i) + ": logos.lang.writ.wmap.WritField";
+                if ((", " + bounds + ",").find(", " + b + ",") == std::string::npos) bounds += (bounds.empty() ? "" : ", ") + b;
+                i = e;
+            }
+        };
+        std::string named_cmd;
+        for (uint64_t j = 0; j < ms.size(); ++j) {
+            auto m = TinyMapView(ms.get(j), holder);
+            const int32_t mc = m.has_key(la::CODE) ? m.get(la::CODE).as_value<int32_t>() : -1;
+            if (mc == la::ANNOTATION.code) {
+                if (str(m, la::NAME) == "command") {
+                    const std::string at = text(ms.get(j));
+                    const size_t lp = at.find('('), rp = at.find(')', lp == std::string::npos ? 0 : lp);
+                    named_cmd = lp == std::string::npos || rp == std::string::npos ? std::string("?")
+                                                                                     : at.substr(lp + 1, rp - lp - 1);
+                    while (!named_cmd.empty() && std::isspace(static_cast<unsigned char>(named_cmd.back()))) named_cmd.pop_back();
+                    while (!named_cmd.empty() && std::isspace(static_cast<unsigned char>(named_cmd.front()))) named_cmd.erase(0, 1);
+                }
+                continue;
+            }
+            if (mc != la::FN.code) continue;
+            const std::string written = std::exchange(named_cmd, std::string());
+            const std::string mname(str(m, la::NAME));
+            const std::string sname = tname + "__" + mname;
+            const auto mparams = params_of(m);
+            std::vector<std::string> tps = tparams;
+            for (auto& t : mparams) tps.push_back(t);
+            std::string fields, args;
+            int key = 0;   // "codes in order" (ADR 0064 D2)
+            int n_in = 0, n_out = 0;
+            if (m.has_key(la::PARAMS) && m.get(la::PARAMS).is_pointer()) {
+                auto pl = TinyMapView(m.get(la::PARAMS), holder);
+                if (pl.has_key(la::ITEMS)) {
+                    auto ps = ArrayView(pl.get(la::ITEMS), holder);
+                    for (uint64_t k = 0; k < ps.size(); ++k) {
+                        auto p = TinyMapView(ps.get(k), holder);
+                        if (!p.has_key(la::TYPE) || str(p, la::NAME).empty() || str(p, la::NAME) == "self")
+                            continue;   // the receiver; a pattern parameter is refused by sema (E0642)
+                        std::string ty = text(p.get(la::TYPE));
+                        auto lead = ty.substr(0, ty.find('<'));
+                        while (!lead.empty() && std::isspace(static_cast<unsigned char>(lead.back()))) lead.pop_back();
+                        args += args.empty() ? "" : ", ";
+                        if (lead == "In" || lead == "Out") {                                  // a channel
+                            args += std::format("{}::at({}u32)", ty.substr(0, lead.size()) + "::" + ty.substr(lead.size()),
+                                                lead == "In" ? n_in++ : n_out++);
+                            continue;
+                        }
+                        fields += std::format("{}{}: {} = {}", fields.empty() ? "" : ", ", str(p, la::NAME), ty, key++);
+                        args += std::format("__c.{}", str(p, la::NAME));
+                        if (mparams.empty()) bound(ty);
+                    }
+                }
+            }
+            if (mparams.empty()) {
+                std::string cmd = sname;
+                if (!written.empty()) {
+                    cmd = written;
+                    if (auto sp = schema_params.find(written); sp != schema_params.end() && !sp->second.empty()) {
+                        std::string a;
+                        for (auto& n : sp->second) a += (a.empty() ? "<" : ", ") + n;
+                        cmd += a + ">";
+                    }
+                } else if (!tnames.empty()) {
+                    std::string a;
+                    for (auto& n : tnames) a += (a.empty() ? "<" : ", ") + n;
+                    cmd += a + ">";
+                }
+                const std::string call = std::format("obj.{}({})", mname, args);
+                std::string reply;
+                if (m.has_key(la::RET_TYPE)) {
+                    bound(text(m.get(la::RET_TYPE)));
+                    reply = std::format("return Option::Some(logos.lang.idl::reply({}, h));", call);
+                } else {
+                    reply = std::format("{}; return Option::Some(logos.lang.idl::no_reply());", call);
+                }
+                arms += std::format(" match cmd.view_checked::<{}>() {{ Option::Some(__c) => {{ {} }}, Option::None => {{ }} }}",
+                                    cmd, reply);
+            }
+            if (!written.empty()) continue;
+            std::string tp;
+            for (auto& t : tps) tp += (tp.empty() ? "<" : ", ") + t;
+            if (!tp.empty()) tp += ">";
+            // Variants 0..15 are logos.mem.idl's runtime commands (Release,
+            // Pipeline, Step; I6, I7): a derived variant there (FNV, 2^-44)
+            // takes 16 more.
+            uint64_t variant = fnv(pkg + "::" + tname + "::" + mname) & logos::writ::schema::VARIANT_MASK;
+            if (variant < 16) variant += 16;
+            const uint64_t code = logos::writ::schema::CAT_COMMAND | variant;
+            decls += std::format(" {}schema {}{} : code({:#x}){} {{ {} }}", is_pub ? "pub " : "", sname, tp, code,
+                                 where.empty() ? "" : " " + where, fields);
+            auto [at, n] = span_of(ms.get(j));
+            if (at != std::string::npos) sites.push_back({at, std::format("#[command({})] ", sname)});
+        }
+        {
+            std::string tp, ta;
+            for (auto& t : tparams) tp += t + ", ";
+            for (auto& n : tnames) ta += (ta.empty() ? "<" : ", ") + n;
+            if (!ta.empty()) ta += ">";
+            std::string wh = where;
+            if (!bounds.empty()) wh = wh.empty() ? "where " + bounds : wh + ", " + bounds;
+            decls += std::format(" {}fn {}__dispatch<{}__O: {}{}>(obj: &__O, cmd: logos.lang.writ.anyval.WAny, "
+                                 "h: &logos.lang.writ.container.Writ) -> Option<logos.lang.writ.anyval.WAny>{} {{{} return Option::None; }}",
+                                 is_pub ? "pub " : "", tname, tp, tname, ta, wh.empty() ? "" : " " + wh, arms);
+            // ADR 0064 I6: the dispatcher an export table keeps per object
+            // (logos.mem.idl `Serve`): the object as `&dyn Any`, downcast to
+            // the type it was exported at.
+            std::string targs = ta.empty() ? "<__O>" : ta.substr(0, ta.size() - 1) + ", __O>";
+            decls += std::format(" {}fn {}__serve<{}__O: {}{}>(obj: &dyn logos.lang.any.Any, cmd: logos.lang.writ.anyval.WAny, "
+                                 "h: &logos.lang.writ.container.Writ) -> Option<logos.lang.writ.anyval.WAny>{} {{"
+                                 " match obj.downcast_ref::<__O>() {{"
+                                 " Option::Some(o) => {{ return {}__dispatch::{}(o, cmd, h); }}"
+                                 " Option::None => {{ return Option::None; }} }} }}",
+                                 is_pub ? "pub " : "", tname, tp, tname, ta, wh.empty() ? "" : " " + wh, tname, targs);
+        }
+        auto [tat, tn] = span_of(items.get(i));
+        if (tat != std::string::npos && !decls.empty()) sites.push_back({tat + tn, decls});
+    }
+    if (sites.empty()) return {};
+    std::sort(sites.begin(), sites.end(), [](const Site& a, const Site& b) { return a.at > b.at; });
+    std::string out = src;
+    for (auto& st : sites) out.insert(st.at, st.text);
+    return out;
+}
+
 // `#[global_allocator]` (ADR 0056 D3), rustc's builtin macro, expanded as rustc expands it: the
 // module defining `#[global_allocator] static G: T` gets strong definitions of the four `__logos_*`
 // shims, each calling logos.lang.alloc's `__rg_*` on `&G` (sema checks the static, its type and
@@ -305,6 +571,21 @@ static std::set<std::string>& expanded_global_allocators() {
 }
 bool global_allocator_expanded(std::string_view name, uint32_t line) {
     return expanded_global_allocators().count(std::format("{}@{}", name, line)) != 0;
+}
+// A set of shims with no guard exists (a source static's, or an earlier expansion's): another
+// live `#[global_allocator]` is a second allocator, which sema refuses with rustc's text.
+static bool& unguarded_shims_flag() {
+    static bool b = false;
+    return b;
+}
+std::optional<std::string> global_allocator_expansion_shims(std::string_view name, uint32_t line) {
+    // Only guarded shims so far: one of them may be dead, and this static must then get its own;
+    // emitting a second set beside a live one collides. Neither is knowable here: stay refused.
+    if (parsed_global_allocator_flag() && !unguarded_shims_flag()) return std::nullopt;
+    expanded_global_allocators().insert(std::format("{}@{}", name, line));
+    if (std::exchange(unguarded_shims_flag(), true)) return std::string();   // sema counts the two
+    parsed_global_allocator_flag() = true;
+    return global_allocator_shims(std::string(name), false, "");
 }
 
 // Three-layer split Phase 3.4: extract `use` deps from an AST, optionally
@@ -2253,10 +2534,28 @@ std::vector<ParsedModule> load_modules(
                 return {};
             }
         }
+        // ADR 0064 I2: an interface method's derived command schema (before the
+        // schema pass, which then gives it its SchemaView impl like any schema).
+        const std::string* src_now = &source;
+        if (source.find("interface") != std::string::npos)
+            if (std::string text = interface_command_schemas(ast, source); !text.empty()) {
+                LogosParser expanded(text);
+                auto east = expanded.parse_module();
+                if (east.is_null() || !expanded.at_eof()) {
+                    std::fprintf(stderr, "module_loader: interface command expansion failed for '%s' at line %u\n%s\n",
+                                 canonical.c_str(), expanded.furthest_line(),
+                                 std::getenv("LOGOS_SCHEMA_EXPAND_DUMP") ? text.c_str() : "");
+                    return {};
+                }
+                ast = std::move(east);
+                schema_expanded_texts().push_back(std::move(text));
+                src_now = &schema_expanded_texts().back();
+                SourceMap::global().add(canonical, *src_now);
+            }
         // ADR 0065 W3: a schema's `SchemaView` impl (schema_view_impls). Only a
         // file that spells `schema` is walked.
-        if (source.find("schema") != std::string::npos)
-            if (std::string text = schema_view_impls(ast, source); !text.empty()) {
+        if (src_now->find("schema") != std::string::npos)
+            if (std::string text = schema_view_impls(ast, *src_now); !text.empty()) {
                 LogosParser expanded(text);
                 auto east = expanded.parse_module();
                 if (east.is_null() || !expanded.at_eof()) {
@@ -2280,6 +2579,7 @@ std::vector<ParsedModule> load_modules(
             for (auto& ga : gas) {
                 expanded_global_allocators().insert(std::format("{}@{}", ga.name, ga.line));
                 if (!cfgs.insert(ga.cfg).second) continue;
+                if (ga.cfg.empty()) unguarded_shims_flag() = true;
                 text = ga.at == std::string::npos ? text + global_allocator_shims(ga.name, false, ga.cfg)
                     : text.substr(0, ga.at) + global_allocator_shims(ga.name, true, ga.cfg) + text.substr(ga.at);
             }

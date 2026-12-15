@@ -1,4 +1,4 @@
-// Pattern: codepoint (u32) + Matches/MatchIndices smoke.
+// Pattern: a `char` needle (one and two UTF-8 bytes) + Matches / MatchIndices smoke.
 package str_pattern_matches;
 
 use logos.lang.str;
@@ -8,35 +8,33 @@ use logos.lang.option;
 fn fail(c: i32) -> i32 { return c; }
 
 fn main() -> i32 {
-    // ── u32 codepoint Pattern ──
-    // 'l' = 0x6C in "hello" — first occurrence at byte 2.
+    // ── char Pattern ──
+    // 'l' in "hello" — first occurrence at byte 2.
     let s: &str = "hello";
-    let l_idx: Option<usize> = (0x6Cu32).find_in(s, 0);
-    if l_idx != Some(2) { return fail(1); }
+    if s.find('l') != Some(2) { return fail(1); }
+    if s.rfind('l') != Some(3) { return fail(6); }
 
-    // Codepoint not present.
-    let z_idx: Option<usize> = (0x7Au32).find_in(s, 0);
-    if z_idx.is_some() { return fail(2); }
+    // Char not present.
+    if s.find('z').is_some() { return fail(2); }
 
-    // Multi-byte codepoint: 'é' = U+00E9 in "café" — starts at byte 3.
+    // Multi-byte char: 'é' = U+00E9 in "café" — starts at byte 3.
     let cafe: &str = "café";
-    let e_idx: Option<usize> = (0x00E9u32).find_in(cafe, 0);
-    if e_idx != Some(3) { return fail(3); }
+    if cafe.find('é') != Some(3) { return fail(3); }
 
-    // match_len for codepoint = encoded byte length.
-    if (0x6Cu32).match_len()   != 1 { return fail(4); }
-    if (0x00E9u32).match_len() != 2 { return fail(5); }
+    // The match is the char's encoded bytes.
+    let (i, m): (usize, &str) = cafe.match_indices('é').next().unwrap();
+    if i != 3 || m.len() != 2 { return fail(5); }
 
     // ── Matches iterator with str pattern ──
     // "ab" in "ababab" → 3 matches.
-    let mut ms: Matches<&str> = str_matches::<&str>("ababab", "ab");
+    let mut ms = "ababab".matches("ab");
     let m1: Option<&str> = ms.next(); if !m1.is_some() { return fail(10); }
     let m2: Option<&str> = ms.next(); if !m2.is_some() { return fail(11); }
     let m3: Option<&str> = ms.next(); if !m3.is_some() { return fail(12); }
     let m4: Option<&str> = ms.next(); if m4.is_some() { return fail(13); }
 
     // Non-overlapping: "aa" in "aaaa" → 2 matches at 0, 2.
-    let mut mi: MatchIndices<&str> = str_match_indices::<&str>("aaaa", "aa");
+    let mut mi = "aaaa".match_indices("aa");
     let mi1: Option<(usize, &str)> = mi.next();
     if !mi1.is_some() { return fail(20); }
     let v1: (usize, &str) = mi1.unwrap();
@@ -48,8 +46,8 @@ fn main() -> i32 {
     let mi3: Option<(usize, &str)> = mi.next();
     if mi3.is_some() { return fail(24); }
 
-    // ── u8 byte Pattern through Matches ──
-    let mut mb: Matches<u8> = str_matches::<u8>("a.b.c", 46u8);
+    // ── char Pattern through Matches ──
+    let mut mb = "a.b.c".matches('.');
     let b1: Option<&str> = mb.next(); if !b1.is_some() { return fail(30); }
     let b2: Option<&str> = mb.next(); if !b2.is_some() { return fail(31); }
     let b3: Option<&str> = mb.next(); if b3.is_some() { return fail(32); }

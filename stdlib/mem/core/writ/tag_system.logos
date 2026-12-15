@@ -37,7 +37,7 @@ pub trait TagSystem {
 
     /// Reads the type tag for the object at `obj`.
     /// Safety: `obj` must point to a valid, live, tagged object.
-    fn read_tag(self: &Self, obj: *const u8) -> Self::Tag;
+    unsafe fn read_tag(self: &Self, obj: *const u8) -> Self::Tag;
 }
 
 // ---------------------------------------------------------------------------
@@ -54,7 +54,7 @@ impl TagSystem for WritTypeTagSystem {
 
     // Safety: `obj` must point to a validly-tagged Writ zone object
     // (allocated via zone_m_alloc_tagged with a valid type_code).
-    fn read_tag(self: &WritTypeTagSystem, obj: *const u8) -> u64 {
+    unsafe fn read_tag(self: &WritTypeTagSystem, obj: *const u8) -> u64 {
         return unsafe { w_type_code(obj) };
     }
 }
@@ -73,7 +73,7 @@ impl TagSystem for DataTypeTagSystem {
     // Safety: `obj` must point to a validly-tagged Writ zone object
     // (one that was previously written with write_tag), with the tag bytes
     // reserved in memory immediately before it.
-    fn read_tag(self: &DataTypeTagSystem, obj: *const u8) -> u64 {
+    unsafe fn read_tag(self: &DataTypeTagSystem, obj: *const u8) -> u64 {
         return unsafe { w_type_code(obj) };
     }
 }
@@ -103,7 +103,7 @@ impl TagSystem for WritTagSystem {
 
     // Safety: `obj` must point to a validly-tagged Writ arena object (written
     // with write_tag), with the vlen tag bytes immediately before it.
-    fn read_tag(self: &WritTagSystem, obj: *const u8) -> u64 {
+    unsafe fn read_tag(self: &WritTagSystem, obj: *const u8) -> u64 {
         return unsafe { w_type_code(obj) };
     }
 }
@@ -130,7 +130,7 @@ impl TagSystem for TomTagSystem {
     // of readable header. Pointer must not overflow when added to 7.
     /// Reads the tag byte-by-byte (no alignment requirement on `obj`);
     /// returns `0` if the pointer arithmetic would overflow.
-    fn read_tag(self: &TomTagSystem, obj: *const u8) -> u64 {
+    unsafe fn read_tag(self: &TomTagSystem, obj: *const u8) -> u64 {
         // Read bytes 0..7 as little-endian u64.
         // Individual byte loads avoid alignment requirements on the pointer.
         let mut code: u64 = 0;

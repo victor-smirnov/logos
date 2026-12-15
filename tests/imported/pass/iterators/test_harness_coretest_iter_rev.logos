@@ -35,10 +35,10 @@ fn test_rev() {
         it.next();
         let got: Vec<i32> = it.rev().collect::<Vec<i32>>();
         let want: [i32; 6] = [16i32, 14i32, 12i32, 10i32, 8i32, 6i32];
-        assert_eq!(got.len, 6);
+        assert_eq!(got.len(), 6);
         let mut i: usize = 0;
-        while i < got.len {
-            assert_eq!(got.ptr[i], want[i]);
+        while i < got.len() {
+            assert_eq!(got[i], want[i]);
             i = i + 1;
         }
     }

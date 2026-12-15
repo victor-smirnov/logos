@@ -120,6 +120,10 @@ inline constexpr Key RTYPE     {"RTYPE",     32};  // RULE: the C++ type after `
 inline constexpr Key CODE_TEXT {"CODE_TEXT", 33};  // ALT: the C++ action block (between the braces)
 inline constexpr Key CODE_LINE {"CODE_LINE", 34};  // ALT: the grammar line the block starts on (for #line)
 inline constexpr Key STATE     {"STATE",     35};  // META_INFO: the caller's state type; the parser holds a `T& state` the actions use
+// C++ backend only: `%meta lexer: "dfa"` — the AST mode scans with value mode's DFA lexer (lexer_dfa.hpp:
+// every regex by its meaning, longest match, a literal beats a regex at equal length, then the earlier
+// declaration) behind the same token cache. Value mode always uses it.
+inline constexpr Key LEXER     {"LEXER",     36};  // META_INFO: "dfa"
 inline constexpr Key SCAP      {"SCAP",      28};  // SCHEMA_DECL: the node's TOM slot capacity (`S : code(…) cap(N)`) — the FIELD COUNT of the mirrored ADR-0011 `schema` item, not of the .peg block. The grammar declares only the fields it WRITES, but the node must be sized for every field a LATER pass may add. Logos's `doc.make::<S>()` sizes by the item's field count (sema_expr.cpp:9258); C++ must match or a downstream write overflows the fixed map.
 
 // ---------------------------------------------------------------------------

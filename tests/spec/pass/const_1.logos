@@ -126,8 +126,8 @@ fn main() -> i64 { unsafe {
     let a: WritStatic = SA::SHAPE;
     let b: WritStatic = SB::SHAPE;
     let c: WritStatic = SC::SHAPE;
-    if a.ptr != b.ptr { return 19; }   // same content -> same blob ptr
-    if a.ptr == c.ptr { return 20; }   // different content -> different blob ptr
+    if a.as_ptr() != b.as_ptr() { return 19; }   // same content -> same blob ptr
+    if a.as_ptr() == c.as_ptr() { return 20; }   // different content -> different blob ptr
 
     // @rule const.def.writ-static-literal-compat
     // a const declared WritStatic accepts a @{...} (WStaticLit) initializer; the

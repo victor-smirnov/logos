@@ -1,0 +1,5 @@
+exit: 7
+stdout:
+364
+FilterMap { iter: IntoIter([1, 2, 3]) }
+Scan { iter: IntoIter([1, 2, 3]), state: 0 }

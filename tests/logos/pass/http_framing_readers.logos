@@ -1,6 +1,7 @@
 // Round-trip: ChunkedWriter → pipe → ChunkedReader.  Also exercises
 // ContentLengthReader capping a larger underlying source.
 package test;
+use logos.lang.slice;         // slice_from_raw[_mut] — (ptr, len) into the IO slice
 
 use logos.std.io.http;
 use logos.std.io.buffered;
@@ -25,9 +26,9 @@ fn main() -> i32 {
         let a: &str = "Alpha";
         let b: &str = "Bravo";
         let c: &str = "Charlie!";
-        if cw.write(a.as_ptr(), a.len() as i64) < 0 as i64 { return 2; }
-        if cw.write(b.as_ptr(), b.len() as i64) < 0 as i64 { return 3; }
-        if cw.write(c.as_ptr(), c.len() as i64) < 0 as i64 { return 4; }
+        if cw.write(unsafe { slice_from_raw::<u8>((a.as_ptr()) as *const u8, (a.len() as i64) as usize) }) < 0 as i64 { return 2; }
+        if cw.write(unsafe { slice_from_raw::<u8>((b.as_ptr()) as *const u8, (b.len() as i64) as usize) }) < 0 as i64 { return 3; }
+        if cw.write(unsafe { slice_from_raw::<u8>((c.as_ptr()) as *const u8, (c.len() as i64) as usize) }) < 0 as i64 { return 4; }
         if cw.finish() < 0 as i64 { return 5; }
         p.close_write();
 
@@ -41,7 +42,7 @@ fn main() -> i32 {
         let mut total: i64 = 0 as i64;
         while total < 64 as i64 {
             let dst: *mut u8 = (&mut out[0] as *mut u8 as i64 + total) as *mut u8;
-            let n: i64 = cr.read(dst, 64 as i64 - total);
+            let n: i64 = cr.read(unsafe { slice_from_raw_mut::<u8>((dst) as *mut u8, (64 as i64 - total) as usize) });
             if n == 0 as i64 { break; }
             if n < 0 as i64 { return 6; }
             total = total + n;
@@ -82,7 +83,7 @@ fn main() -> i32 {
         let mut total: i64 = 0 as i64;
         while total < 16 as i64 {
             let dst: *mut u8 = (&mut out[0] as *mut u8 as i64 + total) as *mut u8;
-            let n: i64 = clr.read(dst, 16 as i64 - total);
+            let n: i64 = clr.read(unsafe { slice_from_raw_mut::<u8>((dst) as *mut u8, (16 as i64 - total) as usize) });
             if n == 0 as i64 { break; }
             if n < 0 as i64 { return 11; }
             total = total + n;
@@ -98,7 +99,7 @@ fn main() -> i32 {
         }
 
         // Further reads return 0 (EOF at the cap).
-        let zero: i64 = clr.read(&mut out[0] as *mut u8, 1 as i64);
+        let zero: i64 = clr.read(unsafe { slice_from_raw_mut::<u8>((&mut out[0] as *mut u8) as *mut u8, (1 as i64) as usize) });
         if zero != 0 as i64 { return 14; }
 
         p.close();
