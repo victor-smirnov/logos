@@ -1,7 +1,7 @@
 // Imported from rust-lang/rust@4b0c9d76ae7d387229caea55cfa73c280b08b8a7:
 //   library/alloctests/tests/boxed.rs (the heap-value round-trip core).
 //
-// Logos's `Box<T>` (stdlib/mem/boxed) is a sole-ownership heap box with RAII:
+// Logos's `Box<T>` (stdlib/mem/core/boxed) is a sole-ownership heap box with RAII:
 // `box_new::<T>(v)`, `.get()` / `.get_mut()` (through a `*mut Box<T>`), and
 // auto-Drop on scope exit (drops the inner T + frees the block) — so the port
 // is the value round-trip + mutation; the box drops automatically.

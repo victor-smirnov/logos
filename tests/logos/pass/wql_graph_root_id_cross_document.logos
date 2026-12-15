@@ -101,7 +101,7 @@ pub deem cross_kind(a: &Writ, b: &Writ) {
 
 // ── THE DYNAMIC HALF, WITHOUT THE QUERY INTERPRETER (2026-08-09) ────────────
 // Legs 3 and 4 used to bind TWO tree sources into one `QEnv` and compile a
-// cross-source join. `QEnv`/`Query` (stdlib/mem/deem/query.logos) and the
+// cross-source join. `QEnv`/`Query` (stdlib/mem/wql/deem/query.logos) and the
 // walker's only caller (the QB_TSRC arm of `exec_rexpr`, exec.logos) are both
 // on the P5 deletion list, so the OTHER BINDING TIME of this defect — the whole
 // reason the file has legs 3 and 4 at all — would have vanished with them,

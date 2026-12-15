@@ -215,7 +215,33 @@ bool Mono::is_auto_satisfied(TypeRef tv, std::string_view trait_name, StrSet& vi
     auto has_explicit = [&](const std::string& name) -> bool {
         return has_any_(trait_name, name);
     };
-    if (auto o = trait_object_auto(tv, trait_name)) return *o;
+    // Which marker is asked, by its lang-item identity (the name arrives bare).
+    const std::string send_id(lang_item_identity("send")), sync_id(lang_item_identity("sync"));
+    bool ask_send = false, ask_sync = false;
+    for (auto& id : bare_trait_identities_(std::string(trait_name))) {
+        ask_send = ask_send || (!send_id.empty() && id == send_id);
+        ask_sync = ask_sync || (!sync_id.empty() && id == sync_id);
+    }
+    // Send / Sync of a fat pointer over its pointee (sema's fat_ptr_auto).
+    auto fat_ptr_auto = [&](TypeRef pointee, TypeRef ptr, TypeRef::OwningKind own) -> bool {
+        using O = TypeRef::OwningKind;
+        if (ptr.raw_fat()) return false;
+        switch (own) {
+        case O::Borrow: return is_auto_satisfied(pointee, ptr.mut_ptr() && ask_send ? "Send" : "Sync", visited);
+        case O::Box:    return is_auto_satisfied(pointee, trait_name, visited);
+        case O::Arc:    return is_auto_satisfied(pointee, "Send", visited) && is_auto_satisfied(pointee, "Sync", visited);
+        default:        return false;
+        }
+    };
+    // `trait Tr: Sync` makes `dyn Tr` Sync (sema's rule, through the same env).
+    bool sup_send = false, sup_sync = false;
+    if (tv.kind() == Kind::TraitObject || tv.kind() == Kind::UnsizedDyn) {
+        const obl::Env& e = obl_env_();
+        TypeRef ud = tv.kind() == Kind::UnsizedDyn ? tv : e.unsized_dyn_of(tv);
+        sup_send = !send_id.empty() && e.object_implements(ud, send_id);
+        sup_sync = !sync_id.empty() && e.object_implements(ud, sync_id);
+    }
+    if (auto o = trait_object_auto(tv, trait_name, sup_send, sup_sync)) return *o;
 
     switch (tv.kind()) {
     case Kind::Void:
@@ -225,6 +251,7 @@ bool Mono::is_auto_satisfied(TypeRef tv, std::string_view trait_name, StrSet& vi
     case Kind::U8:  case Kind::U16:  case Kind::U32:  case Kind::U64:
     case Kind::I24: case Kind::U24:  case Kind::I56:  case Kind::U56:
     case Kind::I128: case Kind::U128:
+    case Kind::Usize: case Kind::Isize: case Kind::Char:
     case Kind::F32: case Kind::F64:
     case Kind::IntLit: case Kind::FloatLit:
         return true;
@@ -257,7 +284,17 @@ bool Mono::is_auto_satisfied(TypeRef tv, std::string_view trait_name, StrSet& vi
         return tv.elem() ? is_auto_satisfied(tv.elem(), trait_name, visited) : true;
     case Kind::Slice:
         if (trait_name == "Fst") return false;    // a fat reference — never
+        if (tv.elem() && (ask_send || ask_sync))
+            return fat_ptr_auto(tv.elem(), tv, tv.slice_owning_kind());   // `[T]` is T's answer
         return tv.elem() ? is_auto_satisfied(tv.elem(), "Sync", visited) : true;
+
+    // `&S<dyn Tr>` / `Box<S<[T]>>`: the pointer form's rule over the struct (sema's rule).
+    case Kind::DstRef: {
+        if (!ask_send && !ask_sync) return false;
+        LogosTypeBuilder sb; sb.kind = Kind::Struct; sb.struct_name = std::string(tv.struct_name());
+        sb.pkg_name = std::string(tv.pkg_name()); sb.type_args = tv.type_args();
+        return fat_ptr_auto(out_.type_pool.alloc(std::move(sb)), tv, tv.dst_owning_kind());
+    }
 
     case Kind::Tuple:
         for (auto e : tv.tuple_elems())
@@ -271,6 +308,9 @@ bool Mono::is_auto_satisfied(TypeRef tv, std::string_view trait_name, StrSet& vi
         // Match sema_auto_trait.cpp: try mangled, type_str, and unmangled base.
         if (has_explicit(cn) || has_explicit(type_str(tv)) || has_explicit(base))
             return true;
+        // `PhantomData<T>` is Send / Sync iff T is (mirror of the sema rule).
+        if ((ask_send || ask_sync) && type_is_lang_item_exact(tv, "phantom_data"))
+            return tv.type_args().empty() || is_auto_satisfied(tv.type_args()[0], trait_name, visited);
         // Fst = no-Drop (mirror of the sema rule): an own Drop impl kills it.
         if (trait_name == "Fst" &&
             (has_any_("Drop", cn) || has_any_("Drop", base)))
@@ -302,9 +342,9 @@ bool Mono::is_auto_satisfied(TypeRef tv, std::string_view trait_name, StrSet& vi
     }
 
     case Kind::UnsizedSlice:
-        // Bare `[E]`: Fst iff E is Fst (mirror of the sema rule).
-        if (trait_name == "Fst")
-            return tv.elem() ? is_auto_satisfied(tv.elem(), "Fst", visited) : true;
+        // Bare `[E]`: Fst / Send / Sync iff E is (mirror of the sema rule).
+        if (trait_name == "Fst" || ask_send || ask_sync)
+            return tv.elem() ? is_auto_satisfied(tv.elem(), trait_name, visited) : true;
         return false;
 
     case Kind::Enum: {
@@ -421,6 +461,11 @@ Mono::AbiLayout Mono::mono_abi_layout(TypeRef t) {
     case K::Tuple: {
         lay::Agg agg;
         for (auto e : t.tuple_elems()) agg.push(mono_abi_layout(e));
+        return agg.finish();
+    }
+    case K::Closure: {   // ADR 0053 D1: the struct of its captures
+        lay::Agg agg;
+        for (auto e : t.closure_captures()) agg.push(mono_abi_layout(e));
         return agg.finish();
     }
     case K::Struct: case K::ZonedStruct: {
@@ -566,9 +611,36 @@ lay::ArmDesc Mono::mono_niche_arm(TypeRef t) {
     if (k == K::Struct || k == K::ZonedStruct) {
         SubstMap m;
         auto sv = resolve_struct_layout(t, m);
-        if (sv.valid() && sv.non_null()) nonnull_wrapper = mono_abi_layout(t).size == 8;
+        if (sv.valid() && sv.non_null()) nonnull_wrapper = lay::nonnull_wrapper_size(mono_abi_layout(t).size);
     }
-    return lay::arm_desc_of_kind(k, pointee_align, nonnull_wrapper);
+    const bool raw_dst = k == K::DstRef && TypeRef(t).raw_fat();
+    return lay::arm_desc_of_kind(t, pointee_align, nonnull_wrapper, raw_dst && dst_tail_is_dyn_(t));
+}
+
+bool Mono::dst_tail_is_dyn_(TypeRef t, int depth) {
+    using K = LogosType::Kind;
+    if (!t || depth > 16) return false;
+    auto sit = find_struct_template_bare_first(t.pkg_name(), std::string(t.struct_name()));
+    if (!sit.valid() || sit.fields().empty()) return false;
+    TypeRef last = sit.fields().back().type(out_.type_pool.impl());
+    SubstMap m;
+    auto tps = sit.type_params();
+    auto args = t.type_args();
+    for (size_t i = 0; i < tps.size() && i < args.size(); ++i) m[std::string(tps[i].name())] = args[i];
+    if (last && !m.empty()) last = subst_type(last, m);
+    if (!last) return false;
+    if (last.kind() == K::UnsizedDyn) return true;
+    return (last.kind() == K::Struct || last.kind() == K::ZonedStruct) && dst_tail_is_dyn_(last, depth + 1);
+}
+
+TypeRef Mono::owned_dst_place_(const std::string& var, TypeRef ty, const SubstMap& s) {
+    if (!ty || (ty.kind() != LogosType::Kind::Struct && ty.kind() != LogosType::Kind::ZonedStruct) || !inst_is_dst_(ty))
+        return {};
+    auto it = type_let_inits_.find(var);
+    if (it == type_let_inits_.end() || !it->second || it->second.kind() != lir_schema::expr::Code::Deref) return {};
+    auto op = lir_view::EDerefView{it->second}.operand();
+    TypeRef pt = op ? subst_type(op.type(out_.type_pool.impl()), s) : TypeRef{};
+    return pt && pt.kind() == LogosType::Kind::DstRef && pt.raw_fat() ? pt : TypeRef{};
 }
 
 bool Mono::let_init_is_owned_dyn_tail(const std::string& var, const SubstMap& s) {
@@ -643,12 +715,42 @@ bool Mono::mono_dst_prefix_field(TypeRef dstref, std::string_view field,
             // branches on the kind: a sized PREFIX field → offset deref; the
             // unsized TAIL (UnsizedDyn/UnsizedSlice) → fat-pair projection that
             // reuses the DstRef's carried metadata (vtable/len). `off` is already
-            // aligned to this field's natural alignment above (dyn/slice → 8).
-            (void)K::Error;
+            // aligned to this field's natural alignment above. A `dyn` tail's
+            // align is the vtable's (ADR 0052 D2): its offset is the prefix's
+            // end, rounded up at run time by `LirBuilder::dyn_tail_addr`.
+            // ADR 0052 R3b: a tail that is itself a `dyn`-tail struct (`RcInner<S<dyn Tr>>`'s
+            // `val`) starts at the prefix's end rounded to its sized fields' align here, and to
+            // the vtable's at run time: rounding to two powers of two in turn is rounding to the larger.
+            const bool nested = ft && (ft.kind() == K::Struct || ft.kind() == K::ZonedStruct) && inst_is_dst_(ft);
+            if (ft && (ft.kind() == K::UnsizedDyn || nested ||
+                       (ft.kind() == K::TraitObject &&
+                        ft.handle_kind().owning_kind() == TypeRef::OwningKind::Borrow)))
+                off = lay::member_offset_after(
+                    lay::agg_shape(sit.repr_transparent(), sit.is_union(), ml.size()),
+                    std::span<const lay::L>(ml.data(), fi - 1), {0, nested ? dst_static_align_(ft) : 1});
             off_out = off; ftype_out = ft; return true;
         }
     }
     return false;
+}
+
+uint64_t Mono::dst_static_align_(TypeRef dst, int depth) {
+    SubstMap m;
+    auto sit = resolve_struct_layout(dst, m);
+    if (!sit.valid() || depth > 16) return 1;
+    uint64_t a = 1;
+    auto fields = sit.fields();
+    for (size_t i = 0; i < fields.size(); ++i) {
+        TypeRef ft = fields[i].type(out_.type_pool.impl());
+        if (!m.empty()) ft = subst_type(ft, m);
+        if (!ft) continue;
+        if (i + 1 == fields.size() && (ft.kind() == LogosType::Kind::Struct || ft.kind() == LogosType::Kind::ZonedStruct) &&
+            inst_is_dst_(ft))
+            a = std::max(a, dst_static_align_(ft, depth + 1));
+        else if (i + 1 < fields.size())
+            a = std::max<uint64_t>(a, mono_abi_layout(ft).align);
+    }
+    return a;
 }
 
 lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
@@ -897,9 +999,25 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
                         tb.type_args = TypeRef(ftype).type_args();
                         TypeRef to_t = out_.type_pool.alloc(std::move(tb));
                         auto vtbl = mk_node(i64t, lir_mirror_emit_slice_len(out_, i64t, rcv));
+                        auto tail = LirBuilder(out_).dyn_tail_addr(rcv, off, u8p);
                         rt_ = to_t;
                         mp_ =
-                            lir_mirror_emit_slice_lit(out_, to_t, fpu8, vtbl);
+                            lir_mirror_emit_slice_lit(out_, to_t, tail, vtbl);
+                        break;
+                    }
+                    if ((fk == LogosType::Kind::Struct || fk == LogosType::Kind::ZonedStruct) && inst_is_dst_(ftype)) {
+                        // ADR 0052 R3b: a `dyn`-tail struct tail → its own fat reference
+                        // {data+off rounded by the vtable's align, the same vtable}.
+                        LogosTypeBuilder db; db.kind = LogosType::Kind::DstRef;
+                        db.struct_name = std::string(TypeRef(ftype).struct_name());
+                        db.pkg_name = std::string(TypeRef(ftype).pkg_name());
+                        db.mut_ptr = TypeRef(rcv_type).mut_ptr();
+                        db.type_args = TypeRef(ftype).type_args();
+                        TypeRef dt = out_.type_pool.alloc(std::move(db));
+                        auto meta = mk_node(i64t, lir_mirror_emit_slice_len(out_, i64t, rcv));
+                        auto tail = LirBuilder(out_).dyn_tail_addr(rcv, off, u8p);
+                        rt_ = dt;
+                        mp_ = lir_mirror_emit_slice_lit(out_, dt, tail, meta);
                         break;
                     }
                     if (fk == LogosType::Kind::UnsizedSlice) {
@@ -1085,17 +1203,30 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
                 callee = lb.deref(callee, ct.pointee());
                 ct = ct.pointee();
             }
+            // ADR 0052 D5: `(*t)(..)` with `t: &F`, F = `dyn Fn*`: the object is
+            // called through the fat reference itself, `*t` is no value.
+            if (ct && ct.kind() == LogosType::Kind::UnsizedDyn && callee.kind() == C::Deref) {
+                callee = lir_view::EDerefView{callee}.operand();
+                ct = callee.type(out_.type_pool.impl());
+            }
             auto k = ct ? ct.kind() : LogosType::Kind::Error;
             if (LogosType::is_fn_value_kind(k)) {
                 mp_ = lir_mirror_emit_fn_ptr_call(
                     out_, rt_, callee, args);
             } else if (is_stdlib_box_type(ct) && ct.type_args().size() == 1 && ct.type_args()[0] &&
-                       TypeRef(ct.type_args()[0]).kind() == LogosType::Kind::Closure) {
-                // F = `Box<dyn Fn*(..)>` (Rust's `impl<F: Fn + ?Sized> Fn for Box<F>`): the
-                // shape sema gives `b(x)` — the built-in `*b`, the closure the block holds.
+                       (TypeRef(ct.type_args()[0]).kind() == LogosType::Kind::Closure ||
+                        LogosType::is_fn_value_kind(TypeRef(ct.type_args()[0]).kind()))) {
+                // F = `Box<C>`, C a closure, fn item or fn pointer (Rust's `impl<F: Fn +
+                // ?Sized> Fn for Box<F>`): the built-in `*b`, the callable the block holds.
+                // A consuming call is of the Box itself, whose lowering frees the block
+                // (`<Box<F> as FnOnce>::call_once`, ADR 0053 D8).
                 TypeRef clo = ct.type_args()[0];
                 LirBuilder lb(out_);
-                mp_ = lir_mirror_emit_closure_call(out_, rt_, lb.deref(callee, clo), args, v.call_mode());
+                mp_ = v.call_mode() == lir_schema::expr::CallMode::Once
+                    ? lir_mirror_emit_closure_call(out_, rt_, callee, args, v.call_mode())
+                    : TypeRef(clo).kind() == LogosType::Kind::Closure
+                    ? lir_mirror_emit_closure_call(out_, rt_, lb.deref(callee, clo), args, v.call_mode())
+                    : lir_mirror_emit_fn_ptr_call(out_, rt_, lb.deref(callee, clo), args);
             } else if (k == LogosType::Kind::Struct ||
                        k == LogosType::Kind::ZonedStruct) {
                 // Deferred-2: F was bound by Fn / FnMut / FnOnce and
@@ -1109,14 +1240,21 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
                 // first that exists. Covers all three Fn-family
                 // bounds with O(1) lookups per call site.
                 // The method of the struct's Fn-family impl, read off the impl
-                // by trait identity (ADR 0030 S8 row 6): `Fn::call`, else
-                // `FnMut::call_mut`, else `FnOnce::call_once` — never a
-                // `<Struct>__call` composed and probed for.
+                // by trait identity (ADR 0030 S8 row 6) — never a `<Struct>__call`
+                // composed and probed for. The call's mode picks it, as rustc lowers
+                // `f(x)` (ADR 0052 R5a): `FnOnce::call_once` for an `FnOnce` call,
+                // `FnMut::call_mut` for `FnMut`, `Fn::call` for `Fn`; the chain
+                // `Fn: FnMut: FnOnce` makes the weaker ones present too.
                 std::string callee_name;
                 std::string_view method;
-                for (auto [tr, m] : {std::pair<const char*, const char*>{"logos.lang.ops::Fn", "call"},
-                                     {"logos.lang.ops::FnMut", "call_mut"},
-                                     {"logos.lang.ops::FnOnce", "call_once"}}) {
+                using CMo = lir_schema::expr::CallMode;
+                const auto mode = v.call_mode();
+                const std::pair<const char*, const char*> fam[3] = {{"logos.lang.ops::Fn", "call"},
+                                                                    {"logos.lang.ops::FnMut", "call_mut"},
+                                                                    {"logos.lang.ops::FnOnce", "call_once"}};
+                const size_t first = mode == CMo::Once ? 2 : mode == CMo::Mut ? 1 : 0;
+                for (size_t fi = first; fi < 3; ++fi) {
+                    auto [tr, m] = fam[fi];
                     callee_name = trait_item_symbol_(tr, ct, m, int64_t(args.size()) + 1);
                     if (!callee_name.empty()) { method = m; break; }
                 }
@@ -3139,6 +3277,12 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
                     ti_args.push_back(a ? subst_type(a, s) : TypeRef{});
                 for (auto a : nc.type_args) if (!a || contains_typevar(a)) conc = false;
                 std::string sym;
+                if (conc && ti_trait == obl_env_().lang.clone && v.trait_item_method() == "clone" &&
+                    nc.args.size() == 1 && (self_c.kind() == LogosType::Kind::Closure || LogosType::is_fn_value_kind(self_c.kind())))
+                    if (auto e = closure_clone_(nc.args[0], self_c)) {   // ADR 0053 D6, as the method call
+                        mp_ = e.addr();
+                        break;
+                    }
                 if (conc) {
                     std::vector<TypeRef> arg_tys;
                     for (auto& a : nc.args) arg_tys.push_back(a ? TypeRef(a.type(out_.type_pool.impl())) : TypeRef{});
@@ -3442,6 +3586,16 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
             std::string tag_system{v.tag_system()};
             std::string tag_trait{v.tag_trait()};
             int32_t vtable_index = v.vtable_index();
+            // ADR 0053 D6: Clone's `clone` at a closure, fn item or fn pointer receiver (`&C`)
+            // is built field-wise (copied when C is Copy).
+            if (TypeRef nr = new_recv ? new_recv.type(out_.type_pool.impl()) : TypeRef{};
+                method == "clone" && v.trait_identity() == obl_env_().lang.clone && nr &&
+                nr.kind() == LogosType::Kind::Ref && nr.pointee() &&
+                (nr.pointee().kind() == LogosType::Kind::Closure || LogosType::is_fn_value_kind(nr.pointee().kind())))
+                if (auto e = closure_clone_(new_recv, nr.pointee())) {
+                    mp_ = e.addr();
+                    break;
+                }
             // G158-7: a generic receiver that MONOMORPHISED to a trait object
             // (`tick_generic<C: ?Sized + Counter>(c: &mut C)` invoked with a
             // `&mut dyn Counter`) must dispatch through the vtable, not a static
@@ -3949,8 +4103,8 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
             nc->is_move   = v.is_move();
             nc->ret_tied  = v.ret_tied();
             nc->ret_tied_mask = v.ret_tied_mask();
+            nc->once_bound = v.once_bound();
             nc->as_fn_ptr = v.as_fn_ptr();
-            nc->escapes   = v.escapes();  // G167-3b: preserve heap-env flag
             nc->fn_once   = v.fn_once();
             v.each_capture_name([&](std::string_view cn) {
                 nc->captures.push_back(std::string(cn));
@@ -3992,12 +4146,10 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
             for (size_t i = 0; i < nc->captures.size(); ++i)
                 if (auto src = v.capture_source(i)) nc->capture_sources.push_back(subst_child_expr(src));
             if (nc->capture_sources.size() != nc->captures.size()) nc->capture_sources.clear();
-            // ADR 0029 S3.2: the env field representation, at the SUBSTITUTED
-            // capture type (a `F` that is a closure here holds the pair).
+            // ADR 0053 D1: the field representation is sema's, as the closure
+            // type's capture list (substituted with it) was minted from it.
             for (size_t i = 0; i < nc->captures.size(); ++i)
-                nc->capture_field_reprs[i] = lir_view::closure_capture_field_repr(
-                    nc->capture_modes[i], i < nc->capture_types.size() ? nc->capture_types[i] : TypeRef{},
-                    nc->capture_binding_stored[i] != 0);
+                nc->capture_field_reprs[i] = v.capture_field_repr(i);
             mp_ = lir_mirror_emit_closure_box(
                 out_, rt_, nc);
             // ADR 0029 S3.1: the instance's closure body is a function of the
@@ -4213,6 +4365,11 @@ lir_view::StmtRef Mono::subst_stmt(lir_view::StmtRef sref, const SubstMap& s) {
         auto rhs = v.value();
         if (rhs) type_let_inits_[name] = rhs;
         auto value = subst_child_expr(rhs);
+        // ADR 0052 R3b: `let _v: T = *p` at T = `S<dyn Tr>` (`drop_in_place`) binds the pair `p`.
+        if (TypeRef pt = owned_dst_place_(name, ty, s)) {
+            ty = pt;
+            value = lir_view::EDerefView{value}.operand();
+        }
         ns.mirror_ptr_ = lir_mirror_emit_let(
             out_, ns.line, name, ty, value, is_mut, v.var_slot(),
             v.compiler_glue(), v.destructure_tmp(), v.annot_lifetime(), v.exit_value());  // Phase-1: carry slot; #121-A: carry provenance
@@ -4362,6 +4519,11 @@ lir_view::StmtRef Mono::subst_stmt(lir_view::StmtRef sref, const SubstMap& s) {
         std::string drop_fn(v.drop_fn());
         TypeRef ty = subst_type(v.type(pool), s);
         bool drop_fields = v.drop_fields();
+        if (TypeRef pt = owned_dst_place_(var_name, ty, s)) {   // ADR 0052 R3b, see SCode::Let
+            ty = pt;
+            drop_fn = "__dst_drop_in_place__";
+            drop_fields = false;
+        }
         // Sentinel from sema: original type was a TypeVar (generic param);
         // substitution has now produced a concrete type. Resolve to the
         // actual drop fn (or skip entirely if the substituted type has no
@@ -4396,7 +4558,8 @@ lir_view::StmtRef Mono::subst_stmt(lir_view::StmtRef sref, const SubstMap& s) {
                         // Force field-recursion if ANY field's drop is non-trivial.
                         // Must mirror mlir-gen's gen_drop_value / value_needs_drop
                         // coverage, NOT just Struct/ZonedStruct: an owning fat field
-                        // (Box<dyn>/Rc<dyn> = owning TraitObject, Box<[T]>, Box<DST>)
+                        // (Box<dyn> = owning TraitObject, Box<[T]>, Box<DST>; Rc<dyn> is the
+                        // Rc struct over a fat DstRef, ADR 0052)
                         // is droppable too, and was silently dropped on the floor —
                         // a `struct H { pin: Rc<dyn Tr> }` / `{ obj: Box<dyn Tr> }`
                         // used as a Vec/Rc element never released its dyn payload.
@@ -4471,16 +4634,17 @@ lir_view::StmtRef Mono::subst_stmt(lir_view::StmtRef sref, const SubstMap& s) {
             else if (ty && (TypeRef(ty).kind() == LogosType::Kind::Enum ||
                             TypeRef(ty).kind() == LogosType::Kind::Tuple ||
                             TypeRef(ty).kind() == LogosType::Kind::Array ||
-                            TypeRef(ty).kind() == LogosType::Kind::Closure)) {
+                            TypeRef(ty).kind() == LogosType::Kind::Closure ||
+                            // ADR 0052 W12: an owning `Box<[T]>` / `Box<S<dyn Tr>>` (`drop(b)`).
+                            (TypeRef(ty).kind() == LogosType::Kind::Slice && TypeRef(ty).owning_slice()) ||
+                            (TypeRef(ty).kind() == LogosType::Kind::DstRef && TypeRef(ty).owning_dst()))) {
                 // Closure: `let _inner: T = p[0]` in Box<T>::drop with
-                // T=Closure — run the env drop glue (free heap env + owned
-                // captures) via mlir-gen's SDrop Closure branch. A borrowed
-                // `&dyn Fn*` owns nothing (R17: `drop(h)`, `Vec<&dyn Fn>`).
-                drop_fields = !TypeRef(ty).borrowed_dyn_callable();
+                // T=Closure — drop its by-value capture fields (ADR 0053 D5).
+                drop_fields = true;
             }
         }
         // ADR 0043 D5: `Box<T>` at T = `dyn Tr` drops through its vtable, never by `Drop for Box<T>`.
-        if (!drop_fn.empty() && drop_fn != "__dyn_drop_in_place__" && ty && TypeRef(ty).kind() == LogosType::Kind::TraitObject &&
+        if (!drop_fn.empty() && drop_fn != "__dyn_drop_in_place__" && drop_fn != "__dst_drop_in_place__" && ty && TypeRef(ty).kind() == LogosType::Kind::TraitObject &&
             TypeRef(ty).handle_kind().owning_kind() == TypeRef::OwningKind::Box) {
             drop_fn = "__box_dyn__drop";
             drop_fields = false;
@@ -4488,7 +4652,8 @@ lir_view::StmtRef Mono::subst_stmt(lir_view::StmtRef sref, const SubstMap& s) {
         // ADR 0030 S9b: a nominal type's destructor is the `Drop` lang item's
         // `drop` C-OBL selects for the substituted type ("" = no impl) — never
         // the name sema spelled (a template name, or a homonym's).
-        if (!drop_fn.empty() && drop_fn != "__box_dyn__drop" && drop_fn != "__dyn_drop_in_place__" && ty &&
+        if (!drop_fn.empty() && drop_fn != "__box_dyn__drop" && drop_fn != "__dyn_drop_in_place__" &&
+            drop_fn != "__dst_drop_in_place__" && ty &&
             (TypeRef(ty).kind() == LogosType::Kind::Struct ||
              TypeRef(ty).kind() == LogosType::Kind::ZonedStruct ||
              TypeRef(ty).kind() == LogosType::Kind::Enum))
@@ -5037,7 +5202,9 @@ const obl::ImplTable& Mono::obl_table_now_() {
         });
         f.negative = impl.is_negative();
         impl.each_assoc_type([&](lir_view::AssocEntryView ae) {
-            f.assoc_types.push_back({std::string(ae.name()), ae.type(pool), {}});
+            obl::AssocItem item{std::string(ae.name()), ae.type(pool), {}, {}};
+            for (auto p : ae.params()) item.params.emplace_back(p);
+            f.assoc_types.push_back(std::move(item));
         });
         // Logos's `impl Tr for str` (Self unsized `str`): also a fact about the
         // `&str` value, which answers only when nothing else does
@@ -5160,13 +5327,13 @@ std::unordered_set<uint32_t> Mono::impl_candidates_(std::string_view trait, Type
 // `<self as trait<args>>::name` by C-OBL (a bare spelling asks every trait of
 // that name); null when no impl answers or two answer differently.
 TypeRef Mono::project_assoc_(std::string_view trait, TypeRef self, const std::vector<TypeRef>& args,
-                             std::string_view name) {
+                             std::string_view name, const std::vector<TypeRef>& item_args) {
     if (!self || contains_typevar(self)) return {};
     std::vector<std::string> ids;
     if (trait.find("::") != std::string_view::npos) ids.emplace_back(trait);
     else ids = bare_trait_identities_(std::string(trait));
     for (auto& id : ids)
-        if (auto r = obl::project(obl_table_now_(), obl_env_(), id, self, args, name)) return *r;
+        if (auto r = obl::project(obl_table_now_(), obl_env_(), id, self, args, name, item_args)) return *r;
     return {};
 }
 
@@ -5499,7 +5666,7 @@ DeclBuilder Mono::clone_struct_def(lir_view::StructView tmpl,
         // Binary-symbol fast path: body is in liblstdlib.a, mlir_gen will skip
         // body emission, and any transitive instantiations from this body are
         // already in the archive. Signature-only stub is enough.
-        if (!inline_hinted(m) && binary_has_link(final_name, m.package())) {
+        if (!instance_keeps_body(m) && binary_has_link(final_name, m.package())) {
             auto nm = clone_fn_signature(m, *msel, packs);
             nm.str_always(lir_schema::decl_keys::NAME, final_name);
             ma.push_ref(nm.view<lir_view::FunctionView>().self.addr());
@@ -5718,10 +5885,20 @@ void Mono::collect_struct_needs_from_expr(lir_view::ExprRef e) {
     case ECode::ReflectOf:
         collect_type_for_structs(lir_view::EReflectOfView{e}.type(pool));
         break;
-    case ECode::Call:
-        lir_view::ECallView{e}.each_arg(
-            [&](lir_view::ExprRef a) { collect_struct_needs_from_expr(a); });
+    case ECode::Call: {
+        lir_view::ECallView c{e};
+        // `size_of_val` of a `&S<[T]>` / `&S<dyn Tr>` reads the unsized instance's sized prefix.
+        const bool by_val = c.callee() == "sizeof_val" || c.callee() == "alignof_val";
+        c.each_arg([&](lir_view::ExprRef a) {
+            collect_struct_needs_from_expr(a);
+            TypeRef t = by_val ? a.type(pool) : TypeRef{};
+            if (!t || t.kind() != LogosType::Kind::DstRef || t.type_args().empty()) return;
+            auto ta = t.type_args();
+            collect_type_for_structs(build_generic_struct_typeref(std::string(t.struct_name()),
+                std::vector<TypeRef>(ta.begin(), ta.end()), std::string(t.pkg_name())));
+        });
         break;
+    }
     case ECode::MethodCall: {
         lir_view::EMethodCallView v{e};
         collect_struct_needs_from_expr(v.receiver());
@@ -6416,8 +6593,8 @@ void Mono::instantiate_enum_templates() {
                     done_.insert(name);
                     out_.functions.push_back(st.view<lir_view::FunctionView>());
                 };
-                if (need_alias && !inline_hinted(fn) && binary_has_link(alias_name, fn.package())) { emit_stub(alias_name); need_alias = false; }
-                if (need_primary && !inline_hinted(fn) && binary_has_link(inst_name, fn.package())) { emit_stub(inst_name); need_primary = false; }
+                if (need_alias && !instance_keeps_body(fn) && binary_has_link(alias_name, fn.package())) { emit_stub(alias_name); need_alias = false; }
+                if (need_primary && !instance_keeps_body(fn) && binary_has_link(inst_name, fn.package())) { emit_stub(inst_name); need_primary = false; }
                 if (need_alias) {
                     auto alias = clone_fn(fn, fn_subst, fn_packs);
                     alias.str_always(lir_schema::decl_keys::NAME, alias_name);

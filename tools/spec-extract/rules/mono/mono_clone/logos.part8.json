@@ -125,8 +125,11 @@
       "id": "mono.subst.closure-substitution",
       "domain": "mono",
       "title": "Closure substitution rewrites param/return/capture types",
-      "statement": "Substituting a closure applies the type substitution to each parameter type, the return type, and each capture type, while preserving the closure id, move-ness, fn-pointer-ness, escape (heap-env) flag, capture names, per-capture mutability flags, per-capture field paths (RFC-2229), and per-capture narrow field types (also substituted).",
-      "evidence": ["src/compiler/mono_clone.cpp#L4236-L4269"],
+      "statement": "Substituting a closure applies the type substitution to each parameter type, the return type, each capture type and the parent's type arguments the closure type carries (so each instance of a generic parent has its own closure type), while preserving the closure id and def-path, move-ness, fn-pointer-ness, capture names, per-capture modes, per-capture places (RFC-2229), and per-capture place types (also substituted).",
+      "evidence": [
+        "src/compiler/mono_clone.cpp (Mono::subst_expr ClosureBox)",
+        "src/compiler/mono_subst.cpp (Mono::subst_type)"
+      ],
       "divergence": "RFC-2229 disjoint-closure-capture metadata preserved through mono"
     }
   ]

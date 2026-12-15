@@ -1,11 +1,11 @@
 package closure_type_param;
-// Closure type annotations in function parameter position.
+// Fn-bounded `impl` parameters taking closure literals.
 extern fn printf(fmt: *const u8, ...) -> i32;
 fn printiii(fmt: &str, a: i32, b: i32, c: i32) { unsafe { printf(fmt.as_ptr(), a, b, c); } }
 
-fn apply(f: |i32| -> i32, x: i32) -> i32 { return f(x); }
-fn apply2(f: |i32, i32| -> i32, x: i32, y: i32) -> i32 { return f(x, y); }
-fn map(f: |i32| -> bool, x: i32) -> bool { return f(x); }
+fn apply(f: impl Fn(i32) -> i32, x: i32) -> i32 { return f(x); }
+fn apply2(f: impl Fn(i32, i32) -> i32, x: i32, y: i32) -> i32 { return f(x, y); }
+fn map(f: impl Fn(i32) -> bool, x: i32) -> bool { return f(x); }
 
 fn main() -> i32 { unsafe {
     let r1 = apply(|x: i32| -> i32 { return x * 2; }, 21);

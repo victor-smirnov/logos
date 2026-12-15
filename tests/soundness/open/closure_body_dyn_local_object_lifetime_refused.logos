@@ -1,0 +1,22 @@
+// SOUNDNESS QUEUE row closure_body_dyn_local_object_lifetime_refused (tier 3, `refuses`). In
+// `fn mkc<'a>(s: &'a D) -> Box<dyn Fn() -> i64 + 'a>`, a body local `let q: &dyn Tr = s;` captured by a `move`
+// closure that is boxed as the result is refused: "coercion to `dyn Fn` requires `|| -> i64: 'a` — lifetime `'_`
+// may not live long enough (object lifetime bound)". The local's elided object lifetime is inferred (`'_`, as
+// rustc) since squeue dyn_trait_ref_type_arg_box_refused closed, and the coercion does not relate that inferred
+// region to `'a`. The same closure over the parameter itself is admitted; `let q: &S<dyn Tr> = s` is refused the
+// same way. rustc 1.98.1 --edition 2024: compiles, exit 23.
+// Found by the closure capture battery of squeue closure_byref_capture_dst_ref_crash; rowed with
+// reason 3: it is the object-lifetime bound of a closure-to-dyn coercion, not closure-env codegen.
+package closure_body_dyn_local_object_lifetime_refused;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+fn mkc<'a>(s: &'a D) -> Box<dyn Fn() -> i64 + 'a> {
+    let q: &dyn Tr = s;
+    return Box::new(move || -> i64 { return q.get(); });
+}
+fn main() -> i32 {
+    let d = D { k: 23 };
+    let c = mkc(&d);
+    return c() as i32;
+}

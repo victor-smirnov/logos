@@ -164,10 +164,10 @@
     {
       "id": "borrow.move.move-closure-capture-drop-once",
       "domain": "borrow",
-      "title": "Move-closure captures drop once, in capture order, with the closure",
-      "statement": "A variable captured BY MOVE into a `move` closure is marked moved (use-after-move enforced at the source), but the closure environment stores only a pointer to the source's storage (no per-capture drop-glue); the source is additionally recorded closure-owned so its destructor still runs exactly once, timed to when the owning closure binding itself drops (in capture order) rather than at the source's own original slot — unless the closure is created in a different frame than the captured source (e.g. a conditional inner block), in which case the capture falls back to its own-slot drop.",
+      "title": "A capture moved into a closure drops once, with the closure",
+      "statement": "A place captured BY MOVE (a `move` closure's by-value capture, or a place the body consumes) is marked moved at the source (use-after-move enforced there) and moved into the closure's field; the source scope does not drop it, and it drops exactly once, when the closure value is dropped, in capture order among the closure's by-value fields — wherever the closure has gone by then.",
       "evidence": [
-        "src/compiler/sema_impl.hpp#L1907-L1922"
+        "src/compiler/sema_expr.cpp (SemaChecker::lower_closure_expr)"
       ],
       "testability": "behavioral"
     },

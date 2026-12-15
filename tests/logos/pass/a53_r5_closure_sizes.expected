@@ -1,0 +1,15 @@
+exit: 0
+stdout:
+none 0 0 8 0 8 7
+ref1 8 16 24 8002
+ref3 24 32 72 24006
+move1 8 16 24 8011
+move3 24 32 72 24006
+sref 8 16 8004
+smove 24 32 24005
+once 32 43
+mixed 32 42
+mutref 8
+cnt 2
+str 16 5
+nest 32 8

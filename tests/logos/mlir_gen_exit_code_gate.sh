@@ -376,10 +376,35 @@ fi
 #, ADDING direction (ADR 0047 R7): `fn_value_as_dyn_callable_` (a fn
 # item / pointer as a `dyn Fn*` {thunk, env} pair) reports a thunk signature that
 # disagrees and a failed malloc (twice: env and Box cell). mlir_gen_dyn.cpp 3 -> 6.
+# mlir_gen_expr.cpp 19 -> 21.
+#, ADDING direction (ADR 0052 R4): the smart-pointer `as dyn` cast reports an
+# Rc/Arc source (that unsize is the struct rebuild, ADR 0047), and the int -> ptr cast reports
+# a wide custom-DST target (sema refuses it, E0606). mlir_gen_stmt.cpp's `bug(` is not counted.
+#, DELETING direction with the code it guarded (ADR 0052 R5b): `dyn Fn*` is a trait
+# object, so `fn_value_as_dyn_callable_` (3 reports) and the R6c `dyn Fn*` cast arm (1) are
+# deleted, not quietened: no path builds a {thunk, env} pair any more. ADDED: `call_fn_object_`
+# reports an object whose trait has no slot for the call's method. mlir_gen_dyn.cpp 6 -> 4,
+# mlir_gen_expr.cpp 21 -> 20.
+#, ADDING direction (ADR 0053 R3): `fn_item_addr_` reports a fn item whose
+# type names no function of the module (a fn item's value is zero bytes, D4, so its
+# address comes from the item its type names). mlir_gen_expr.cpp 20 -> 21.
+#, both directions (ADR 0053 R5, a closure is the struct of its captures):
+# `gen_closure`'s two stderr+abort ICEs (no field record, no readable source) become reports,
+# and it reports a literal without a closure type and a type whose field count is not the
+# literal's capture count; `closure_body_decl_` reports a body met with two signatures;
+# `closure_fnptr_thunk_` reports a cast of a capturing type and loses the "no capture-free
+# literal emitted" report (the thunk is built from the type). mlir_gen_dyn.cpp 4 -> 8.
+# `gen_var_named` reports a fn named at a closure type (its {fn, null} pair is gone), and the
+# closure call reports a callee that is neither a closure nor a consumed `Box` (twice: the
+# fn-value arm and the closure arm). mlir_gen_expr.cpp 21 -> 24.
+#, added (ADR 0053 R6b, precise capture places): `gen_closure` reports a narrow
+# capture whose place has no address under its root binding. mlir_gen_dyn.cpp 8 -> 9.
+#, added (ADR 0053 R8 N1): `size_of_val` / `align_of_val` report a custom-DST reference whose
+# unsized instance has no struct record (mono demands it at the call). mlir_gen_expr.cpp 24 -> 25.
 REPORT_PIN=$(cat <<'REPORTS'
 mlir_gen.cpp 8
-mlir_gen_dyn.cpp 6
-mlir_gen_expr.cpp 19
+mlir_gen_dyn.cpp 9
+mlir_gen_expr.cpp 25
 mlir_gen_impl.hpp 11
 mlir_gen_stmt.cpp 15
 mlir_gen_types.cpp 5

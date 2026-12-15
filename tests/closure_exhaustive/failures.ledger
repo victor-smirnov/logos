@@ -1,0 +1,23 @@
+# failures.ledger — every generated program that does NOT agree with rustc today.
+# Format: <program-id> <verdict> <cluster>   (clusters: README "Clusters"; ADR 0053 §Problem W1-W6, SZ, F)
+# program-id: axis values joined by `_` (caps mode ty carrier op), or `neg_<template>` for the
+# refuse tier. One ledger serves all three tiers; a tier checks the rows naming its own programs
+# (full is the whole product, so it contains smoke).
+# The gate (run_gate.sh) is red on: a failure not listed (NEW), a listed program that now agrees
+# (CLOSED: delete the row in the fixing commit), a changed verdict, a row naming no program.
+# THIS FILE IS MEANT TO SHRINK TO NOTHING (ADR 0053 acceptance).
+# ADR 0053 R1, measured on logosc 0.129.0-preview+worktree-agent-a098d66171753b7cf-gdbfe6d81
+# (main dbfe6d81b, R2 landed: W4 closed), rustc 1.98.1 (48a229cea):
+# full 3982 = AGREE 1762, CRASH 490, DIFFERS 895, ICE 197, REFUSES 638; refuse 15 = BOTH_REFUSE 15.
+# Rows: W5 739, W3 511, SZ 462, W2 274, PC 105, N1 68, N2 26, W1 20, F 15 = 2220.
+# ADR 0053 R3 (a fn item is zero-sized): the 15 F rows closed; 2205 rows.
+# ADR 0053 R5 (a closure is the struct of its captures, no escape analysis): full 3982 = AGREE 2840, DIFFERS 309, ICE 195, REFUSES 638; rows: W5 739, PC 123, W3 90, N1 68, SZ 48, W2 48, N2 26 = 1142.
+# The SZ, W2 and W3 rows left are precise-capture places (PC kin): a `ref`/`mut` struct capture of
+# `a.u + a.v.n` is rustc's two place refs (Logos: the root), a `move` one moves `D` with the closure;
+# a Copy `&str` used whole (`let t0 = a`) is rustc's `&&str` (Logos: the `&str`). ADR 0053 R8.
+# ADR 0053 R6 (Copy/Clone of a closure from its fields; fn items and fn pointers Clone): full 3982 = AGREE 3527, DIFFERS 387, REFUSES 68; W5 739 and N2 26 closed (687 agree), 78 W5 rows now DIFFER:
+# a `move`/`movemut`/`narrow` capture of `ty = struct` clones the whole `P` (`clone D`) where rustc moves its two `i64` places (PC kin: 36 PC, 12 W2, 30 W3).
+# Rows: PC 159, W3 120, N1 68, W2 60, SZ 48 = 455.
+# ADR 0053 R6b (precise capture places, edition 2021): full 3982 = AGREE 3914, REFUSES 68; PC 159, W3 120, W2 60, SZ 48 closed (387 agree).
+# Rows: N1 68 = 68.
+# ADR 0053 R8 N1 (size_of_val / align_of_val take `T: ?Sized`): full 3982 = AGREE 3982; N1 68 closed. Rows: none.

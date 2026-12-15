@@ -1,0 +1,8 @@
+module mg-low
+id mg_low_fixture
+version 0.1
+root tests/logos/module_groups/low/
+group mem
+prelude logos.lang.prelude
+depends logos-lang
+depends mg-hi

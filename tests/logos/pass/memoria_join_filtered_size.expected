@@ -1,0 +1,4 @@
+filtered 5000..5099: n 100, cost 4300 3400, order 1, rows 20 100960610
+filtered 0..99999: n 100000, cost 304000 403000, order 0, rows 20000 999959990000
+filtered 99990..200000: n 10, cost 4030 3040, order 1, rows 2 199985243
+unfiltered: cost 304000 403000, order 0, rows 20000 999959990000

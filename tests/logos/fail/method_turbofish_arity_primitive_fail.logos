@@ -1,0 +1,5 @@
+// A turbofish with more arguments than the method has own parameters (a trait impl on a primitive): rustc 1.98.1 E0107; the extra one was dropped, or bound the trait's `A`.
+package method_turbofish_arity_primitive_fail;
+trait Two<A> { fn two<U: Copy>(&self, a: A, u: U) -> U; }
+impl<A> Two<A> for i64 { fn two<U: Copy>(&self, a: A, u: U) -> U { return u; } }
+fn main() -> i32 { let x: i64 = 5; let b = x.two::<bool, i16>(true, 3); return b as i32; }

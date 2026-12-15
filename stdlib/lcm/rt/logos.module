@@ -1,0 +1,8 @@
+module logos-lcm-rt
+id logos-lcm-rt
+version 0.1
+root stdlib/lcm/rt/
+group lcm
+prelude logos.mem.prelude
+depends logos-mem-core
+depends logos-lang

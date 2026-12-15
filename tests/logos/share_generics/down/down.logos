@@ -1,0 +1,5 @@
+package sg.down;
+
+use sg.up;
+
+pub fn hot(x: i64) -> i64 { return keep::<i64>(x) + 1; }

@@ -1,0 +1,13 @@
+// `let o = Some(q);` with no expected type: the payload alone decides `T`, so `q` MOVES and `*q` after is
+// E0382 (rustc 1.98.1: use of moved value). Its twin with `let o: Option<&mut i64>` reborrows and compiles.
+package mut_ref_payload_no_expectation_move_fail;
+use logos.std.fmt;
+fn main() -> i32 {
+    let mut x: i64 = 1;
+    let q: &mut i64 = &mut x;
+    let o = Some(q);
+    match o { Some(r) => { *r += 1; } None => {} }
+    *q += 1;
+    println!("{}", *q);
+    return 0;
+}

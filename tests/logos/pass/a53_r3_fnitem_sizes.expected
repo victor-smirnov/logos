@@ -1,0 +1,10 @@
+exit: 0
+stdout:
+item 0 0 8 0
+carrier 8 1 12 12 77 5
+agg 0 14 8 21 6
+method 0 0 101 12
+ptr 8 8 16 24
+some 33
+none
+generic 11 103 8013

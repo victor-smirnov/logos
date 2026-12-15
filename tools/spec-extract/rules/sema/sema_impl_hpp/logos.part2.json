@@ -62,8 +62,8 @@
     {
       "id": "layout.dst.owning-box-same-as-borrow",
       "domain": "layout",
-      "title": "&CustomDST / Box<CustomDST> is a fat {data,len} pointer",
-      "statement": "A reference or raw pointer to a custom-DST struct is a fat pointer stored as {data_ptr, tail_len} with the same ABI as a slice; `&` vs `&mut`/`*mut` is distinguished for borrow-checking. An owning `Box<Foo>` custom-DST shares this fat layout but is move-only and droppable (drops tail elements and prefix fields, then frees the heap block).",
+      "title": "&CustomDST / `Box<CustomDST>` is a fat {data, meta} pointer",
+      "statement": "A reference or raw pointer to a custom-DST struct is a fat pointer stored as `{data_ptr, meta}`: the tail length for a slice tail (the same ABI as a slice), the tail's vtable for a `dyn` tail. `&` vs `&mut`/`*mut` is distinguished for borrow-checking. An owning `Box<Foo>` custom-DST shares this fat layout but is move-only and droppable (drops tail elements, or the `dyn` tail through its vtable, and prefix fields, then frees the heap block).",
       "evidence": [
         "src/compiler/sema_impl.hpp#L679-L700"
       ],

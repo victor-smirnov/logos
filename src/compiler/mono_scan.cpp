@@ -368,14 +368,12 @@ void Mono::scan_expr(lir_view::ExprRef e) {
             tgt = TypeRef(tgt).pointee();
         TypeRef src = cv.operand().type(out_.type_pool.impl());
         if (tgt && TypeRef(tgt).kind() == LogosType::Kind::DstRef && !TypeRef(tgt).type_args().empty()) {
-            TypeRef tail = TypeRef(tgt).type_args().back();
+            // ADR 0052 W4/R3b: the argument the unsize changes, at any depth.
             TypeRef sp = src && TypeRef(src).pointee() ? TypeRef(TypeRef(src).pointee()) : TypeRef{};
-            if (tail && (TypeRef(tail).kind() == LogosType::Kind::TraitObject ||
-                         TypeRef(tail).kind() == LogosType::Kind::UnsizedDyn) && sp &&
-                !TypeRef(sp).type_args().empty()) {
-                tgt = tail;
-                src = TypeRef(sp).type_args().back();
-            } else tgt = {};
+            TypeRef tail, concrete;
+            if (sp) unsize_changed_arg(tgt, sp, tail, concrete);
+            tgt = tail;
+            src = concrete;
         } else if (src && (TypeRef(src).kind() == LogosType::Kind::Ptr ||
                            TypeRef(src).kind() == LogosType::Kind::Ref ||
                            TypeRef(src).kind() == LogosType::Kind::MutRef) &&
@@ -1331,6 +1329,75 @@ std::string Mono::trait_item_symbol_(std::string_view trait, TypeRef self, std::
     return sym;
 }
 
+// rustc's clone shim: a Copy closure is copied; otherwise the struct is built from each
+// field's clone (a scalar or reference copied, a closure field expanded the same way).
+lir_view::ExprRef Mono::closure_clone_(lir_view::ExprRef r, TypeRef c) {
+    using K = LogosType::Kind;
+    using C = lir_schema::expr::Code;
+    auto at = [&](const uint8_t* p) { return lir_view::ExprRef(out_.type_pool.arena(), p); };
+    // A receiver other than a place over a binding (a call, a hoisted temporary's block) is
+    // evaluated once, into a `let`; each field reads that.
+    std::function<bool(lir_view::ExprRef)> place = [&](lir_view::ExprRef e) {
+        const C k = e.kind();
+        return k == C::VarRef || k == C::AddrOf ||
+               (k == C::AddrOfTemp && place(lir_view::EAddrOfTempView{e}.inner())) ||
+               (k == C::Deref && place(lir_view::EDerefView{e}.operand())) ||
+               (k == C::FieldRead && place(lir_view::EFieldReadView{e}.receiver())) ||
+               (k == C::TupleIndex && place(lir_view::ETupleIndexView{e}.receiver()));
+    };
+    if (!place(r)) {
+        const std::string nm = std::format("__clone_recv_{}", clone_recv_seq_++);
+        const TypeRef rt = r.type(out_.type_pool.impl());
+        lir_view::StmtRef let(out_.type_pool.arena(), lir_mirror_emit_let(out_, 0, nm, rt, r, false));
+        auto body = closure_clone_(at(lir_mirror_emit_var_ref(out_, rt, nm)), c);
+        return body ? at(lir_mirror_emit_block_expr(out_, c, lir_mirror_block(out_, {let}), body)) : body;
+    }
+    auto self = at(lir_mirror_emit_deref(out_, c, r));
+    if (obl::select(obl_table_now_(), obl_env_(), obl_env_().lang.copy, c, {}).holds()) return self;
+    std::vector<lir_view::ExprRef> elems;
+    auto caps = c.closure_captures();
+    for (uint32_t i = 0; i < caps.size(); ++i) {
+        TypeRef f = caps[i];
+        auto fld = at(lir_mirror_emit_tuple_index(out_, f, self, i));
+        if (is_primitive_scalar_kind(f.kind()) || f.kind() == K::Ref || f.kind() == K::Ptr) {
+            elems.push_back(fld);
+            continue;
+        }
+        LogosTypeBuilder rb; rb.kind = K::Ref; rb.pointee = f;
+        auto fr = at(lir_mirror_emit_addr_of_temp(out_, out_.type_pool.alloc(std::move(rb)), fld, false,
+                                                  lir_schema::expr::BorrowOrigin::Desugar));
+        std::string sym = f.kind() == K::Closure ? "" : trait_item_symbol_(obl_env_().lang.clone, f, "clone", 1);
+        auto e = f.kind() == K::Closure ? closure_clone_(fr, f)
+               : sym.empty() ? lir_view::ExprRef{}
+                             : at(lir_mirror_emit_method_call(out_, f, fr, "clone", sym, {}, {}, -1, "", "", ""));
+        if (!e) return {};
+        elems.push_back(e);
+    }
+    return at(lir_mirror_emit_tuple_lit(out_, c, elems));
+}
+
+// The lower rank wins: a function's rank is its index; a method's is above
+// every function's, ordered by its struct's index, then by when it was seen.
+void Mono::FnByName::note(std::string_view name, uint64_t rank, lir_view::FunctionView f) {
+    auto [it, fresh] = first.try_emplace(std::string(name), rank, f);
+    if (!fresh && rank < it->second.first) it->second = {rank, f};
+}
+
+void Mono::FnByName::note_method(size_t si, lir_view::FunctionView m) {
+    if (si < structs && m) note(m.name(), (uint64_t(1) << 63) | (uint64_t(si) << 32) | ++seq, m);
+}
+
+lir_view::FunctionView Mono::FnByName::find(const lir::LProgram& p, std::string_view name) {
+    for (; fns < p.functions.size(); ++fns)
+        if (auto& f = p.functions[fns]) note(f.name(), fns, f);
+    for (; structs < p.structs.size();) {
+        const size_t si = structs++;
+        p.structs[si].each_method([&](lir_view::FunctionView m) { note_method(si, m); });
+    }
+    auto it = first.find(std::string(name));
+    return it == first.end() ? lir_view::FunctionView{} : it->second.second;
+}
+
 std::string Mono::select_trait_item_(std::string_view trait, TypeRef self, std::string_view method,
                                      int64_t arity, const std::vector<TypeRef>* arg_types,
                                      const std::vector<TypeRef>* trait_args,
@@ -1358,17 +1425,12 @@ std::string Mono::select_trait_item_(std::string_view trait, TypeRef self, std::
     // Types are read through the OUTPUT pool: mono moved the input's pool
     // into it, so `in_.type_pool` is empty and a type read through it is null
     // (a template's parameter types then unify with nothing).
+    // First match in out_, then in_.
     auto find_fn = [&](std::string_view sym, const TypePoolImpl** pool_out) -> lir_view::FunctionView {
-        for (auto* prog : {&out_, &in_}) {
-            for (auto& fn : prog->functions)
-                if (fn.name() == sym) { *pool_out = out_.type_pool.impl(); return fn; }
-            for (auto& sd : prog->structs) {
-                lir_view::FunctionView hit{};
-                sd.each_method([&](lir_view::FunctionView m) { if (!hit && m.name() == sym) hit = m; });
-                if (hit) { *pool_out = out_.type_pool.impl(); return hit; }
-            }
-        }
-        return {};
+        lir_view::FunctionView f = out_fn_by_name_.find(out_, sym);
+        if (!f) f = in_fn_by_name_.find(in_, sym);
+        if (f) *pool_out = out_.type_pool.impl();
+        return f;
     };
     std::string best, best_exact;
     bool ambiguous = false, ambiguous_exact = false;
@@ -1782,10 +1844,11 @@ void Mono::drain_method_worklist() {
         // Binary-symbol fast path: pre-baked struct-method instance in the
         // archive. Push a signature-only stub so mlir_gen can forward-declare
         // it; skip the deep body clone + scan_fn.
-        if (!inline_hinted(tmpl) && binary_has_link(dest_name, item.struct_pkg)) {
+        if (!instance_keeps_body(tmpl) && binary_has_link(dest_name, item.struct_pkg)) {
             auto stub = clone_fn_signature(tmpl, item.subst, item.packs);
             stub.str_always(lir_schema::decl_keys::NAME, dest_name);
             lir_mirror_struct_append_method(out_, *target, stub.view<lir_view::FunctionView>());
+            out_fn_by_name_.note_method(size_t(target - out_.structs.data()), stub.view<lir_view::FunctionView>());
             ++stats_.method_instances;
             note_method_worklist_size(method_worklist_.size());
             continue;
@@ -1794,6 +1857,7 @@ void Mono::drain_method_worklist() {
         cloned.str_always(lir_schema::decl_keys::NAME, dest_name);
         auto cloned_v = cloned.view<lir_view::FunctionView>();
         lir_mirror_struct_append_method(out_, *target, cloned_v);
+        out_fn_by_name_.note_method(size_t(target - out_.structs.data()), cloned_v);
         scan_fn(cloned_v);
         ++stats_.method_instances;
         note_method_worklist_size(method_worklist_.size());

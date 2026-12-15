@@ -6,7 +6,7 @@ fn main() -> i32 {
     let xs: [i32; 4] = [10i32, 20i32, 30i32, 40i32];
     unsafe {
         let it = iter_enumerate::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 0i32);
-        let s: usize = iter_fold::<EnumIter<CopiedIter<SliceIter<i32>, i32>, i32>, (usize, i32), usize, |usize, (usize, i32)| -> usize>(
+        let s: usize = iter_fold(
             it, 0, |a: usize, p: (usize, i32)| -> usize { return a + p.0; });
         if s != 6 { return 1i32; }
     }

@@ -100,9 +100,9 @@ pub struct PhantomPinned {}
 /// A zero-sized type-anchor for `T`.
 /// Drives VARIANCE as Rust's does: the borrow checker reads its argument as a
 /// field holding it would be read (`PhantomData<UnsafeCell<T>>` makes the
-/// containing type invariant in `T`). Unlike Rust, does not drive dropck or
-/// auto-traits — otherwise a type anchor, equivalent to a `_t: T` field
-/// without needing an actual `T` value.
+/// containing type invariant in `T`), and its Send / Sync are `T`'s, as in Rust.
+/// Unlike Rust, does not drive dropck — otherwise a type anchor, equivalent to a
+/// `_t: T` field without needing an actual `T` value.
 /// Construct with the empty struct literal `PhantomData::<T>{}`.
 #[lang = "phantom_data"]
 pub struct PhantomData<T: ?Sized> {}

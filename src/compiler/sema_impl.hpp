@@ -273,7 +273,9 @@ public:
     // A free fn of the current AST that a metaprog handler or a kept callee
     // calls, directly or through other such fns: its body runs at compile time
     // (a proc-macro crate's helpers are compiled too), so it is never stubbed.
-    bool fn_in_metaprog_reach_(std::string_view name);
+    // `method`: any method of an AST that holds a handler or a keep.
+    bool fn_in_metaprog_reach_(std::string_view name, bool method = false);
+    struct MetaprogReach { StrSet fns; bool methods = false; };
     bool fn_is_metaprog_keep(std::string_view name) const {
         // metacall_sites store the raw callee token (bare base name);
         // compare against the bare form of `name` (which may carry
@@ -328,6 +330,16 @@ private:
         if (tr.kind() == LogosType::Kind::Tuple)
             for (auto e : tr.tuple_elems()) if (TypeRef u = bare_unsized_slice_value(e)) return u;
         return nullptr;
+    }
+    // `t` is `!Sized` (Rust): `str` / `[T]`, a bare `dyn`, or a tuple whose LAST
+    // element is — the only element that may be unsized.
+    static bool type_is_unsized(TypeRef t) {
+        if (!t) return false;
+        TypeRef tr(t);
+        if (tr.kind() == LogosType::Kind::UnsizedSlice || tr.kind() == LogosType::Kind::UnsizedDyn) return true;
+        if (tr.kind() != LogosType::Kind::Tuple) return false;
+        auto es = tr.tuple_elems();
+        return !es.empty() && type_is_unsized(es.back());
     }
     // What to take instead of the unsized `u`: `&str` for `str`, else `&[T]`.
     static std::string unsized_slice_ref_hint(TypeRef u) {
@@ -438,8 +450,8 @@ private:
     // already assumes and, before this, could not enforce: `AnyVal`, `WritArr`
     // and `WritMap` are declared in no .logos anywhere.
     //
-    // ⚠ `Ident` is declared TWICE — stdlib/mem/compiler/tokens/tokens.logos
-    // (logos.std.compiler.tokens) and stdlib/mem/compiler/metaprog/ast.logos
+    // ⚠ `Ident` is declared TWICE — stdlib/mem/core/compiler/tokens/tokens.logos
+    // (logos.std.compiler.tokens) and stdlib/mem/core/compiler/metaprog/ast.logos
     // (logos.std.compiler.metaprog). Both live synthesis sites are the QUOTE
     // path, whose `IdentSpan.ptr` is declared `*const Ident` in metaprog's
     // emitter.logos, so metaprog is the one they mean. The two layouts are
@@ -464,7 +476,7 @@ private:
         // written by the compiler at the synthesis site, and the value is the
         // qualification. This table is what makes those sites qualified.
         static constexpr SynthOwner tbl[] = {
-            // stdlib/mem/compiler/metaprog/ast.logos, emitter.logos
+            // stdlib/mem/core/compiler/metaprog/ast.logos, emitter.logos
             {"Type",          "logos.std.compiler.metaprog"},
             {"ExprBlob",      "logos.std.compiler.metaprog"},
             {"Ident",         "logos.std.compiler.metaprog"},
@@ -478,7 +490,7 @@ private:
             {"WAny",          "logos.lang.writ.anyval"},
             {"Writ",          "logos.lang.writ.container"},
             {"Allocator",     "logos.lang.writ.allocator"},
-            // stdlib/mem/collections/vec/vec.logos. Every
+            // stdlib/mem/core/collections/vec/vec.logos. Every
             // make_synth_generic_struct("Vec", …) in sema_expr.cpp means THIS
             // type; without the row a module declaring its own `Vec` got the
             // compiler's synthesised type handed the USER's package (#102's
@@ -950,8 +962,10 @@ private:
                 if (dlt.empty()) { dlt = fresh(); logos::probe::census("mint.traitobject.elided"); }
                 else            { logos::probe::census("mint.traitobject.written"); }
                 out.push_back(dlt);
+                // The `Fn(A) -> R` sugar's elided slots are its own (late-bound), not this signature's.
                 std::vector<TypeRef> as;
-                for (auto a : t.type_args()) as.push_back(mint_type_lts_(a, out, fixed, depth + 1));
+                for (auto a : t.type_args())
+                    as.push_back(t.handle_kind().fn != TypeRef::FnFamily::Unstated ? a : mint_type_lts_(a, out, fixed, depth + 1));
                 return dyn_mut_(dyn_binds_(make_trait_object(t.trait_name(), std::move(as), TraitOwningKind::Borrow,
                                                   t.trait_requires_send(), t.trait_requires_sync(), dlt,
                                                   t.pkg_name()), t), t.handle_kind().mut_object());
@@ -2000,8 +2014,12 @@ private:
     TypeRef make_closure_type(std::vector<TypeRef> params, TypeRef ret,
                               TypeRef::FnFamily family = TypeRef::FnFamily::Unstated,
                               uint32_t literal_id = 0,
-                              std::vector<TypeRef> captures = {}) {
+                              std::vector<TypeRef> captures = {},
+                              std::string def_path = {},
+                              std::vector<TypeRef> parent_args = {}) {
         LogosTypeBuilder t; t.kind = LogosType::Kind::Closure;
+        t.struct_name = std::move(def_path);   // ADR 0053 D3: a literal's def-path, `<item>$<index>`; the mangler's key
+        t.type_args = std::move(parent_args);  // ADR 0053 N5: generic over its parent's parameters, as rustc's
         t.closure_params = std::move(params);
         t.closure_ret = ret;
         // ADR 0029 S2 — the env IS the type. Only a literal passes captures;
@@ -2016,6 +2034,31 @@ private:
                   TypeRef::CLOSURE_ID_MASK;
         if (cv) t.const_val = int64_t(cv);
         return pool_->alloc(std::move(t));
+    }
+    // ADR 0052 D5: the signature of a `dyn Fn*` object, under any handle or as
+    // the pointee, as a closure type: the trait's arguments are the parameters,
+    // its `Output` binding the result. Null for any other type.
+    TypeRef fn_object_sig_(TypeRef t) {
+        const HandleKind h = t ? TypeRef(t).handle_kind() : HandleKind{};
+        if (h.fn == TypeRef::FnFamily::Unstated) return nullptr;
+        TypeRef ret = dyn_bound_assoc_(h.object, "Output");
+        return make_closure_type(TypeRef(h.object).type_args(), ret ? ret : void_t());
+    }
+    // ADR 0053 D3: a literal's def-path, `<enclosing item's symbol>$<index>`: a link symbol, stable per item. The
+    // item is escaped (`_` `_u`, `$` `_d`, `.` `_p`): its `__g__`, `$$` and `.` must not read as the outer symbol's.
+    // ADR 0053 N5: the type parameters of the item whose body is lowered, as
+    // type variables: a literal's type is generic over them (rustc), so each
+    // instance of the item has its own closure type.
+    std::vector<TypeRef> closure_parent_args_() {
+        std::vector<TypeRef> r;
+        for (auto& n : cur_fn_tparams_) r.push_back(make_typevar(n));
+        return r;
+    }
+    std::string closure_def_path_() {
+        const std::string& item = cur_fn_symbol_.empty() ? cur_package_ : cur_fn_symbol_;
+        std::string r;
+        for (char c : item) r += c == '_' ? "_u" : c == '$' ? "_d" : c == '.' ? "_p" : std::string(1, c);
+        return r + "$" + std::to_string(closure_index_[item]++);
     }
     // ADR 0029 S1: a literal's type identity. FNV-1a over (package, closure id),
     // never a counter — the same ground def_table.hpp gives for DefId: a counter
@@ -2221,6 +2264,7 @@ private:
     // `impl X for &mut M`-style ref-impls) and by-value-self move tracking.
     // Every method-dispatch path calls this so the pair can't drift.
     void bind_method_receiver(lir::LExprPtr& recv, TypeRef formal_self);
+    void reborrow_box_slice_recv_(lir::LExprPtr& recv, TypeRef formal_self);
 
     // Canonical arg→param coercion pipeline. The 8 implicit coercions Logos
     // applies at coercion sites — `bare_enum → typed_enum`, closure literal
@@ -2593,7 +2637,8 @@ private:
         return pool_->alloc(std::move(t));
     }
     // Phase 1B-14: `&DstStruct` / `&mut DstStruct` / `*const DstStruct` —
-    // fat pointer to a custom-DST struct. Stored as {data_ptr, tail_len}
+    // fat pointer to a custom-DST struct. Stored as {data_ptr, meta} (the
+    // tail's length for a `[T]` tail, its vtable for a `dyn` tail), 16 bytes,
     // and passed by pointer (same ABI as Kind::Slice). is_mut differentiates
     // `&` vs `&mut`/`*mut` for borrow-checker purposes.
     TypeRef make_dst_ref(std::string_view struct_name,
@@ -2837,8 +2882,7 @@ private:
     // use-after-move — and, when the body moves a capture out, a DOUBLE FREE
     // rather than a diagnostic. The fact reaches this predicate by three
     // routes, one per naming form; `lower_call` applied it to the first only.
-    //   (a) the dyn/boxed form carries its family in the Closure type's own
-    //       trait name (`Box<dyn FnOnce()->i64>`);
+    //   (a) the dyn/boxed form names its family's lang trait (`Box<dyn FnOnce()->i64>`);
     //   (b) a local bound to a closure LITERAL is answered per literal;
     //   (c) a generic `F: FnOnce` parameter is answered by its bound set.
     // The Fn-family CALL MODE of a callable VALUE, by the same routes as
@@ -2847,21 +2891,16 @@ private:
     // first) and is answered where the bounds are in scope, in lower_call.
     lir_schema::expr::CallMode callable_call_mode(std::string_view name, TypeRef t) const {
         using CM = lir_schema::expr::CallMode;
-        if (t && TypeRef(t).kind() == LogosType::Kind::Closure) {
-            // ONE PLACE STATES THE FAMILY AND ONE READS IT. A literal's type
-            // states it in const_val (S1) and a `dyn Fn*` states it there too,
-            // so the three-way ladder over the BARE STRING in `trait_name` that
-            // stood here is gone — it was one of five hand copies, and the copy
-            // in `callable_is_fn_once` had already gone stale, which is what let
-            // #440's Rust-shaped carrier (`struct H<F> where F: FnOnce() ->
-            // String`) be called twice. A written `|T| -> R` states nothing and
-            // stays Unknown: that is D5, not an oversight.
-            switch (TypeRef(t).closure_fn_family()) {
-                case TypeRef::FnFamily::Fn:       return CM::Shared;
-                case TypeRef::FnFamily::FnMut:    return CM::Mut;
-                case TypeRef::FnFamily::FnOnce:   return CM::Once;
-                case TypeRef::FnFamily::Unstated: break;
-            }
+        // ONE PLACE STATES THE FAMILY AND ONE READS IT: a literal's type in
+        // const_val (ADR 0029 S1), a `dyn Fn*` object by the lang trait it names
+        // (ADR 0052 D5). A type parameter's bound set is the route below (#440).
+        const TypeRef::FnFamily fam = !t ? TypeRef::FnFamily::Unstated
+            : TypeRef(t).kind() == LogosType::Kind::Closure ? TypeRef(t).closure_fn_family() : TypeRef(t).handle_kind().fn;
+        switch (fam) {
+            case TypeRef::FnFamily::Fn:       return CM::Shared;
+            case TypeRef::FnFamily::FnMut:    return CM::Mut;
+            case TypeRef::FnFamily::FnOnce:   return CM::Once;
+            case TypeRef::FnFamily::Unstated: break;
         }
         // The BOUND route, the one `callable_is_fn_once` has and this lacked.
         if (typevar_only_fn_once(t)) return CM::Once;
@@ -2934,6 +2973,13 @@ private:
     // DstRef canonicalisation at REF/PTR resolve time and for the
     // dst_from_raw_parts intrinsic check.
     bool is_effective_dst(TypeRef t);
+    bool dyn_tail_dst_(TypeRef t, int depth = 0);
+    uint64_t dst_static_align_(TypeRef t, int depth = 0);
+    // ADR 0052 R4: a raw pointer type's width: 0 thin, 1 may be wide (a `?Sized` parameter in scope
+    // reaches the pointee's tail), 2 wide. `pointee_width_` asks the pointee.
+    int raw_ptr_width_(TypeRef t);
+    int pointee_width_(TypeRef t, int depth = 0);
+    bool try_dst_unsize_coerce_(lir::LExprPtr& e, TypeRef pt);
     // A #[rel_ptr] struct `RP<T>` is value-transparent to `*T`/`&T`/`&mut T`
     // (its compute form is an absolute thin ptr; only storage is a self-relative
     // offset). Accept the coercion both ways at value-flow sites.
@@ -3024,67 +3070,6 @@ private:
         const HandleKind h = u.handle_kind();   // ADR 0047 R7: the Rc / Arc object too (R10)
         return h && h.form != HandleKind::Form::Pointee;
     }
-    // ADR 0047 R6c: the `dyn Fn*` object a slot holds — a borrowed `&dyn Fn*`
-    // itself, or the object in a Box / Rc / Arc. Null otherwise.
-    TypeRef dyn_callable_in_(TypeRef t) {
-        if (!t) return TypeRef(nullptr);
-        if ((is_stdlib_box(t) || is_stdlib_rc_or_arc(t)) && TypeRef(t).type_args().size() == 1) t = TypeRef(t).type_args()[0];
-        else if (is_ref_like(TypeRef(t).kind()) && TypeRef(t).pointee()) t = TypeRef(t).pointee();   // `&Closure` spellings
-        return t && TypeRef(t).dyn_callable() ? t : TypeRef(nullptr);
-    }
-    // The source an unsize into `slot` erases: `src` under the slot's own form
-    // (`&` / `&mut` for a borrowed object, the same Box / Rc / Arc). Null otherwise.
-    TypeRef unsize_source_in_(TypeRef src, TypeRef slot) {
-        if (!src || !slot) return TypeRef(nullptr);
-        auto sk = TypeRef(src).kind();
-        if (TypeRef(slot).borrowed_dyn_callable())
-            return (sk == LogosType::Kind::MutRef || (sk == LogosType::Kind::Ref && !TypeRef(slot).mut_borrowed_dyn_callable()))
-                ? TypeRef(src).pointee() : TypeRef(nullptr);
-        if (sk == LogosType::Kind::Struct && TypeRef(src).type_args().size() == 1 &&
-            TypeRef(src).struct_name() == TypeRef(slot).struct_name() && (is_stdlib_box(src) || is_stdlib_rc_or_arc(src)))
-            return TypeRef(src).type_args()[0];
-        return TypeRef(nullptr);
-    }
-    // A type parameter whose Fn-family bound fits the object `obj`: the same
-    // signature, a family no wider than the object's (an `F: Fn` is a `dyn FnMut`).
-    bool fn_bound_fits_(TypeRef tv, TypeRef obj) {
-        // KEY-IDENTITY: a TYPE-PARAMETER name, scoped to the signature being
-        // checked — see SemaChecker::normalize_assoc_eq.
-        auto bit = current_type_bounds_.find(std::string(TypeRef(tv).type_var_name()));
-        if (bit == current_type_bounds_.end()) return false;
-        for (auto& b : bit->second) {
-            if (!b.is_fn_family) continue;
-            const int fam = int(b.fn_level) + 1;
-            auto ps = TypeRef(obj).closure_params();
-            bool ok = fam <= int(TypeRef(obj).closure_fn_family()) && b.fn_params.size() == ps.size() &&
-                      types_equal(b.fn_ret ? b.fn_ret : void_t(), TypeRef(obj).closure_ret());
-            for (size_t i = 0; ok && i < ps.size(); ++i) ok = types_equal(b.fn_params[i], ps[i]);
-            if (ok) return true;
-        }
-        return false;
-    }
-    // A fn item or fn pointer of the object's signature: it implements every Fn
-    // trait, so it unsizes into any `dyn Fn*` (rustc: `Box::new(f) as Box<dyn Fn>`).
-    bool fn_value_fits_(TypeRef src, TypeRef obj) {
-        if (!src || !LogosType::is_fn_value_kind(TypeRef(src).kind()) || TypeRef(src).c_variadic()) return false;
-        auto sp = TypeRef(src).closure_params(), op = TypeRef(obj).closure_params();
-        bool ok = sp.size() == op.size() && types_equal(TypeRef(src).closure_ret() ? TypeRef(src).closure_ret() : void_t(),
-                                                       TypeRef(obj).closure_ret() ? TypeRef(obj).closure_ret() : void_t());
-        for (size_t i = 0; ok && i < sp.size(); ++i) ok = types_equal(sp[i], op[i]);
-        return ok;
-    }
-    // `&(dyn Fn* + Sync)` / `&mut (dyn Fn* ..)`: the parenthesised `dyn Fn*`
-    // resolved as the bare (owning Box) form; behind a borrow it is the borrowed
-    // object, as `&dyn Fn*` written without parentheses is (R19). Null otherwise.
-    TypeRef dyn_callable_behind_ref_(TypeRef inner, bool m, const std::string& lt) {
-        if (!inner || !TypeRef(inner).dyn_callable() ||
-            (uint64_t(TypeRef(inner).const_val().value_or(0)) & 0xffull) != uint64_t(TraitOwningKind::Box))
-            return TypeRef(nullptr);
-        LogosTypeBuilder b = TypeRef(inner).to_builder();
-        b.const_val = int64_t((uint64_t(*b.const_val) & ~0xffull) | (m ? TypeRef::DYN_MUT_BORROW_BIT : 0));
-        b.lifetime = lt;
-        return pool_->alloc(std::move(b));
-    }
     // A trait object's associated-type bindings (`dyn P<Out = i64>`: gat_args, in
     // the trait's associated-type order) carried onto a rebuilt object.
     // `<dyn P<Out = T> as P>::Out` is T: a trait object's binding for one of
@@ -3095,15 +3080,7 @@ private:
             o = TypeRef(o).pointee();
         if (!o || (TypeRef(o).kind() != LogosType::Kind::TraitObject && TypeRef(o).kind() != LogosType::Kind::UnsizedDyn))
             return nullptr;
-        auto binds = TypeRef(o).gat_args();
-        const std::string names(TypeRef(o).assoc_type_name());   // `Out,Len`, in the order of dyn_assoc_items_
-        size_t pos = 0;
-        for (TypeRef b : binds) {
-            const size_t c = std::min(names.find(',', pos), names.size());
-            if (std::string_view(names).substr(pos, c - pos) == assoc) return b;
-            pos = c + 1;
-        }
-        return nullptr;
+        return object_binding(o, assoc);
     }
     // The object's identity a rebuild carries from its source: the bindings and
     // the `+ Send` / `+ Sync` bits (`&(dyn Tr + Sync)` is still `+ Sync`).
@@ -3958,7 +3935,18 @@ private:
     std::string_view str_of(writ::AnyVal av) noexcept {
         using namespace sema_detail;
         if (av.is_null()) return {};
+        check_view_kind_(av, logos::writ::type_hash::WritString, "str_of", "a string");
         return StringView(av, holder_).view();
+    }
+    // A typed read of a value of another type is an internal error, not a view over foreign bytes.
+    void check_view_kind_(writ::AnyVal av, uint64_t want, const char* reader, const char* what) const noexcept {
+        const uint8_t* p = av.is_ref() ? av.resolve() : nullptr;
+        const uint64_t tc = p ? logos::writ::TypeTag::read_before(p).type_code() : 0;
+        if (p && tc == want) return;
+        std::fprintf(stderr, "internal compiler error: %s: the value is not %s (%s %llu) at %s:%u [%s]\n", reader, what,
+                     p ? "type code" : "an inline value, bits", p ? (unsigned long long)tc : (unsigned long long)av.raw(),
+                     file_.c_str(), node_line_, ctx_.c_str());
+        std::abort();
     }
 
     writ::TinyMapView map_of(writ::AnyVal av) noexcept {
@@ -4004,6 +3992,7 @@ private:
 
     writ::ArrayView arr_of(writ::AnyVal av) noexcept {
         using namespace sema_detail;
+        if (!av.is_null()) check_view_kind_(av, logos::writ::type_hash::Array, "arr_of", "an array");
         return ArrayView(av, holder_);
     }
 
@@ -4058,6 +4047,9 @@ private:
     SemaResult result_;
     std::string ctx_;
     int         closure_counter_ = 0;
+    std::string cur_fn_symbol_;                         // ADR 0053 D3: the symbol of the fn whose body is lowered
+    std::vector<std::string> cur_fn_tparams_;           // ADR 0053 N5: and its (impl's and own) type parameters
+    logos::compiler::StrMap<uint32_t> closure_index_;   // and the next literal index per such item
 
     // ── Stdlib-intrinsic type predicates (catalog-cleanup Step 5) ──────
     // Replaces ad-hoc `t.struct_name() == "X"` patterns scattered across
@@ -4165,9 +4157,9 @@ private:
                TypeRef(t).pkg_name() == "logos.lang.writ.wstatic";
     }
     // FQN-checked (task #99). ⚠ `Ident` is declared TWICE in stdlib — at
-    // stdlib/mem/compiler/tokens/tokens.logos:79 (package
+    // stdlib/mem/core/compiler/tokens/tokens.logos:79 (package
     // `logos.std.compiler.tokens`) and at
-    // stdlib/mem/compiler/metaprog/ast.logos:158 (package
+    // stdlib/mem/core/compiler/metaprog/ast.logos:158 (package
     // `logos.std.compiler.metaprog`) — so the owning package could not be read
     // off the directory tree; the `package` line and a census were both needed.
     // MEASURED over a full stdlib+examples build and all 7406 corpus .logos:
@@ -4178,7 +4170,7 @@ private:
         return is_named_struct(t, "Ident") &&
                TypeRef(t).pkg_name() == "logos.std.compiler.metaprog";
     }
-    // FQN-checked (task #99). Declared once, stdlib/mem/compiler/metaprog/
+    // FQN-checked (task #99). Declared once, stdlib/mem/core/compiler/metaprog/
     // ast.logos:203, package `logos.std.compiler.metaprog` (NOT the directory
     // path). Census over a full stdlib+examples build and all 7406 corpus
     // .logos: that package and nothing else, never empty. A user `struct
@@ -4203,14 +4195,14 @@ private:
     // and read would then have fired on a stranger's struct, in unsafe context,
     // through a `.mut_ptr()` / `.ptr()` method it does not have. Deleted rather
     // than shipped guarded.
-    // FQN-checked (task #99). Declared once, stdlib/mem/compiler/metaprog/
+    // FQN-checked (task #99). Declared once, stdlib/mem/core/compiler/metaprog/
     // ast.logos:189, package `logos.std.compiler.metaprog`. Census: that package
     // and nothing else, never empty.
     static bool is_quote_item_blob(TypeRef t) {
         return is_named_struct(t, "QuoteItemBlob") &&
                TypeRef(t).pkg_name() == "logos.std.compiler.metaprog";
     }
-    // FQN-checked (task #99). Declared once, stdlib/mem/compiler/metaprog/
+    // FQN-checked (task #99). Declared once, stdlib/mem/core/compiler/metaprog/
     // itemlist.logos:18 — package `logos.std.compiler.metaprog`, NOT
     // `…metaprog.itemlist`: the file sits in its own directory but declares the
     // same package as ast.logos. Census: that package and nothing else, never
@@ -4237,6 +4229,7 @@ private:
         DefId trait;
         std::string trait_name;
         std::vector<std::pair<std::string, uint32_t>> methods;   // name, line
+        std::vector<std::pair<std::string, uint32_t>> types;     // associated types, name, line
         std::string ctx, file;
     };
     std::vector<PendingImplMembers> pending_impl_members_;
@@ -5206,6 +5199,9 @@ private:
     // through generic args / elems itself, so nested `_` (Vec<_>, &_,
     // [_; N]) is caught at the same single chokepoint. RAII guard below.
     bool in_item_signature_ = false;
+    // Set while a fn BODY is lowered (not its signature, not a nested item's):
+    // there an elided object lifetime with no container default is inferred.
+    bool body_objlt_infer_ = false;
     // Set while a type ALIAS's RHS is resolved at declaration time. A failure
     // there is not a user error: the alias keeps its AST and its use sites
     // re-resolve it (collect_type_alias / lookup_type_by_name), so the
@@ -5218,7 +5214,7 @@ private:
         ~ItemSignatureGuard() { flag = saved; }
     };
     std::vector<std::string> metaprog_keep_fns_;
-    std::unordered_map<size_t, StrSet> metaprog_reach_;   // per AST index
+    std::unordered_map<size_t, MetaprogReach> metaprog_reach_;   // per AST index
     size_t cur_ast_idx_             = static_cast<size_t>(-1);
     // Each package's LAST AST index in this lowering: a struct whose package is
     // still ahead of cur_ast_idx_ is lowered later in this program.
@@ -5682,6 +5678,21 @@ private:
         return fl;
     }
 
+    // A field / tuple / deref chain whose root binding lies outside the innermost closure body.
+    bool place_root_is_upvar_(lir_view::ExprRef r) const {
+        using C = lir_schema::expr::Code;
+        while (r && (r.kind() == C::FieldRead || r.kind() == C::TupleIndex || r.kind() == C::Deref))
+            r = r.kind() == C::FieldRead ? lir_view::EFieldReadView{r}.receiver()
+              : r.kind() == C::TupleIndex ? lir_view::ETupleIndexView{r}.receiver() : lir_view::EDerefView{r}.operand();
+        if (!r || r.kind() != C::VarRef) return false;
+        const std::string n(lir_view::EVarRefView{r}.name());
+        bool crossed = false;
+        for (size_t i = scope_.size(); i-- > 0; ) {
+            if (scope_[i].vars.count(n)) return crossed;
+            crossed |= scope_[i].closure_boundary;
+        }
+        return false;
+    }
     // Register `name` under an existing flag `fl` (a sibling enum payload path
     // moved on the same branches — elaborate_cond_moves), on the frame that
     // owns its root. False when no frame owns it.
@@ -7055,10 +7066,28 @@ private:
     void check_unused_must_use_(writ::TinyMapView stmt, lir_view::ExprRef e, TypeRef t);
     // Lint levels as rustc's: `#[allow|expect|warn|deny|forbid(lint, ..)]` on an item, impl, trait, member or
     // statement, and `#![..]` in a module or block; the innermost on the site's ancestors wins, a `forbid` holds.
+    // A site inside a lint attribute (a lint name) sees the attributes before it, earlier names of its own
+    // attribute included.
     enum class LintLevel : uint8_t { Allow, Warn, Deny };
     std::unordered_map<const writ::MemHolder*, writ::TinyMapView> ast_roots_;   // each AST holder's module root
-    LintLevel lint_level_(std::string_view lint, LintLevel dflt, writ::TinyMapView site);
+    // Where the level came from: a `forbid`, and whether set through a group (`warnings` too).
+    // `at`: the name that set it, when an `expect`. `whole`: a site inside a lint attribute sees every attribute
+    // of its node (where rustc levels unfulfilled_lint_expectations).
+    struct LintSrc { bool forbid = false, group = false; writ::TinyMapView expect_at; };
+    LintLevel lint_level_(std::string_view lint, LintLevel dflt, writ::TinyMapView site, LintSrc* src = nullptr,
+                          bool whole = false);
     void lint_(std::string_view lint, LintLevel dflt, writ::TinyMapView site, std::string msg);
+    // rustc's lint attribute checks over the non-binary ASTs (not in a metaprog round): `unknown lint` (unknown_lints), E0710, E0453 (a
+    // level under a `forbid`; under a group's `forbid` the forbidden_lint_groups warning, and the level applies).
+    void check_lint_attrs_(const std::vector<writ::Writ>& asts);
+    void check_lint_attr_(writ::TinyMapView ann);
+    // rustc's unfulfilled_lint_expectations, for the lints sema implements: an `#[expect(unused_must_use)]` no
+    // diagnostic under it met. Not given after a non-lint error (rustc stops before the check), nor in a metaprog round.
+    struct LintExpect { writ::MemHolder* holder; std::string file, ctx; writ::TinyMapView at; std::string name, reason; };
+    std::vector<LintExpect> lint_expects_;
+    std::set<std::pair<const writ::MemHolder*, int64_t>> lint_fulfilled_;   // (holder, span) of a met `expect` name
+    size_t lint_errors_ = 0;
+    void check_lint_expectations_();
     // Set when the upcoming collect_fn carries `#[token_macro]`. Reset
     // after collect_fn consumes it. Token-macros receive their raw
     // source text directly as a `str` arg (slice 3b of fn-macros);
@@ -9805,17 +9834,18 @@ private:
         nt.kind = TypeRef(t).kind();
         nt.closure_params = std::move(ps);
         nt.closure_ret = r;
+        nt.struct_name = std::string(TypeRef(t).struct_name());   // FnPtr ABI tag / FnItem identity / a literal's def-path
         if (nt.kind == LogosType::Kind::Closure) {
             nt.trait_name = std::string(TypeRef(t).trait_name());
             nt.const_val = TypeRef(t).const_val();
             nt.lifetime = std::string(TypeRef(t).lifetime());
         } else {
-            nt.struct_name = std::string(TypeRef(t).struct_name());   // FnPtr ABI tag / FnItem identity
             nt.enum_name = std::string(TypeRef(t).enum_name());       // FnPtr C-variadic mark
             nt.mut_ptr = TypeRef(t).mut_ptr();                        // `unsafe fn`
         }
-        if (nt.kind == LogosType::Kind::FnItem)
+        if (nt.kind == LogosType::Kind::FnItem || nt.kind == LogosType::Kind::Closure)
             for (auto a : TypeRef(t).type_args()) nt.type_args.push_back(a);
+        if (nt.kind == LogosType::Kind::Closure) nt.closure_captures = TypeRef(t).closure_captures();
         return pool_->alloc(std::move(nt));
     }
     static bool fpv_elided_(std::string_view lt) { return lt.empty() || lt == "'_"; }
@@ -9832,6 +9862,31 @@ private:
         if (k == LogosType::Kind::Struct || k == LogosType::Kind::Enum)
             for (auto a : TypeRef(t).type_args()) if (fpv_mentions_fnptr_(a, d + 1)) return true;
         return false;
+    }
+    // ADR 0053 D4: a non-generic fn or method named as a value has a zero-sized
+    // type unique to the item; `struct_name` is its symbol.
+    TypeRef fn_item_type_(const SemaFuncInfo& fi, const SemaSubst* s = nullptr, std::vector<TypeRef> targs = {}) {
+        LogosTypeBuilder ft;
+        ft.kind = LogosType::Kind::FnItem;
+        ft.mut_ptr = fi.is_unsafe;   // an `unsafe fn` item
+        ft.struct_name = symbol_of_(fi);
+        ft.type_args = std::move(targs);   // ADR 0053 N3: a generic item's instance
+        if (fi.is_vararg) ft.enum_name = std::string(TypeRef::C_VARIADIC_MARK);
+        for (auto pt : fi.param_types) ft.closure_params.push_back(s ? subst_type_sema(pt, *s) : pt);
+        ft.closure_ret = fi.ret_type ? (s ? subst_type_sema(fi.ret_type, *s) : fi.ret_type) : void_t();
+        return pool_->alloc(std::move(ft));
+    }
+    // The type a variance check relates for `e`: a fn item's coercion to a fn
+    // pointer (coerce_arg_to_param) is judged on the item, whose lifetimes the
+    // target's are checked against.
+    TypeRef variance_from_(const lir::LExprPtr& e) {
+        TypeRef t = expr_type(e);
+        if (TypeRef(t).kind() != LogosType::Kind::FnPtr) return t;
+        auto er = expr_ref_of(e);
+        if (er.kind() != lir_schema::expr::Code::Cast) return t;
+        auto op = lir_view::ECastView{er}.operand();
+        if (op && TypeRef(expr_type(op)).kind() == LogosType::Kind::FnItem) return expr_type(op);
+        return t;
     }
     // A fn pointer minted from a fn ITEM's signature: the item's own lifetime parameters (`own`, or with none given every
     // written non-'static name) become binder tokens of the pointer.
@@ -10924,7 +10979,29 @@ private:
         return t && t.kind() == LogosType::Kind::TypeVar &&
                std::string_view(t.struct_name()).starts_with("impl#");
     }
-    struct OpaqueDef { std::vector<std::string> params; std::vector<TraitBound> bounds; std::string shown; };
+    // `captures_regions`: a lifetime is in scope where it is defined (Rust 2024 captures every one,
+    // written or elided); without one the opaque type outlives what its type arguments outlive.
+    struct OpaqueDef { std::vector<std::string> params; std::vector<TraitBound> bounds; std::string shown;
+                       bool captures_regions = true; };
+    // A region slot anywhere in `t` (written or elided), a fn type's own binders aside.
+    bool type_has_region_slot_(TypeRef t, int d = 0) {
+        if (!t || d > 24) return false;
+        using K = LogosType::Kind;
+        switch (t.kind()) {
+        case K::Ref: case K::MutRef: return true;
+        case K::Slice: return !t.owning_slice() && !t.raw_fat() ? true : type_has_region_slot_(t.elem(), d + 1);
+        case K::TraitObject: return t.handle_kind().borrowed() || !t.lifetime().empty();
+        case K::DstRef: return !t.owning_dst() && !t.raw_fat();
+        case K::Struct: case K::ZonedStruct: case K::Enum:
+            if (!t.lifetime_args().empty() || decl_lt_arity_(t) > 0) return true;
+            for (auto a : t.type_args()) if (type_has_region_slot_(a, d + 1)) return true;
+            return false;
+        case K::Tuple: for (auto e : t.tuple_elems()) if (type_has_region_slot_(e, d + 1)) return true; return false;
+        case K::Array: return type_has_region_slot_(t.elem(), d + 1);
+        case K::Ptr: return type_has_region_slot_(t.pointee(), d + 1);
+        default: return false;
+        }
+    }
     logos::compiler::StrMap<OpaqueDef> opaque_defs_;
     // The hidden type an opaque type reveals to, its arguments substituted; null
     // while the defining fn's body is not lowered yet.
@@ -11024,14 +11101,6 @@ private:
     // annotations (`|x| body` rather than `|x: T| body`), check this
     // hint. Set by the call-site path (lower_call / lower_method_call)
     // when the corresponding formal is a `fn(T,...)->R` / `Closure`.
-    // The node lower_return is lowering as the returned VALUE: a closure
-    // literal that IS it escapes the frame (heap env).
-    const void* returned_closure_node_ = nullptr;
-    // `let c = <closure literal>; … return c;` — the literal's env outlives the
-    // frame as surely as a returned literal's (collect_returned_closure_lets_).
-    std::unordered_set<const void*> escaping_closure_lets_;
-    std::unordered_set<std::string> escaping_closure_names_;
-    void collect_returned_closure_lets_(sema_detail::TinyMapView body);
     // An `impl Trait` fn whose body ENDS in `if … else …`: that if is the
     // returned VALUE (an if-expression, one hidden type after the branches'
     // LUB), not two returns. Set by lower_fn for the body's last statement.
@@ -11154,8 +11223,11 @@ private:
     lir::LExprPtr promotable_const_of_(lir::LExprPtr e);
     // `&[E; N]` payload under a hint that pins the parameter to `&[E]`: the
     // payload is coerced (unsized) to the hint; true when it was.
+    // `&S<A>` / `Box<S<A>>` under a hint `&S<dyn Tr>` / `Box<S<dyn Tr>>`: the
+    // custom-DST unsize, as at any coercion site (ADR 0052 D4).
     bool unsize_payload_to_hint_(lir::LExprPtr& e, TypeRef inferred, TypeRef hint) {
         if (!e || !inferred || !hint || types_equal(inferred, hint)) return false;
+        if (TypeRef(hint).kind() == LogosType::Kind::DstRef) return try_dst_unsize_coerce_(e, hint);
         if (TypeRef(hint).kind() != LogosType::Kind::Slice) return false;
         TypeRef it(inferred);
         if ((it.kind() != LogosType::Kind::Ref && it.kind() != LogosType::Kind::MutRef) || !it.pointee() ||
@@ -11289,22 +11361,10 @@ private:
     // The type a call's return is inferred against: the expectation, else its
     // shape (holes bind nothing: `let r: Result<i64, _> = s.parse()`).
     TypeRef ret_hint_() const { return expected_ ? expected_ : shape_; }
-    // SCAFFOLD until ADR 0029 (a closure is a type; escape decided at the
-    // unsize point): an expectation that boxes a callable (`Box<dyn Fn ..>`)
-    // marks its whole subtree, so a closure literal anywhere under it — the
-    // argument of `box_new(|x| ..)` — gets a heap env. The hint that leaked
-    // into every subexpression used to carry this; the expectation does not.
-    int boxed_callable_ctx_ = 0;
     lir::LExprPtr lower_expr_expecting(writ::TinyMapView n, TypeRef t, TypeRef shape = nullptr) {
         expect_next_ = t;
         shape_next_ = shape ? shape : t;
-        TypeRef sh = shape_next_;
-        const bool boxes = sh && (TypeRef(sh).kind() == LogosType::Kind::Struct ||
-                                  TypeRef(sh).kind() == LogosType::Kind::ZonedStruct) && peel_to_callable(sh);
-        if (boxes) ++boxed_callable_ctx_;
-        auto r = lower_expr(n);
-        if (boxes) --boxed_callable_ctx_;
-        return r;
+        return lower_expr(n);
     }
     // `&e` / `&mut e`: the operand expects the pointee (a slice shape stays
     // the shape: its element is what an array literal operand reads).
@@ -11312,11 +11372,12 @@ private:
         using K = LogosType::Kind;
         auto ref_like = [](TypeRef t) { return t && (t.kind() == K::Ref || t.kind() == K::MutRef || t.kind() == K::Ptr); };
         expect_next_ = ref_like(expected_) ? TypeRef(TypeRef(expected_).pointee()) : TypeRef(nullptr);
-        // `&dyn Fn(..)` is one Closure-kind type (the fat borrow IS the value),
-        // not a Ref: the operand of `&|a, x| ..` takes its signature from it.
+        // `&dyn Fn(..)` is a TraitObject, not a Ref: the operand of `&|a, x| ..`
+        // takes its signature from it.
         shape_next_ = ref_like(shape_) ? TypeRef(TypeRef(shape_).pointee())
                     : (shape_ && TypeRef(shape_).kind() == K::Slice) ? shape_
-                    : (shape_ && TypeRef(shape_).borrowed_dyn_callable()) ? shape_ : TypeRef(nullptr);
+                    : (shape_ && TypeRef(shape_).handle_kind().borrowed() &&
+                       TypeRef(shape_).handle_kind().fn != TypeRef::FnFamily::Unstated) ? shape_ : TypeRef(nullptr);
     }
     TypeRef struct_shape_() const {
         if (!shape_ || (TypeRef(shape_).kind() != LogosType::Kind::Struct &&
@@ -11360,12 +11421,93 @@ private:
     // parameters `bound` fixes take their types, the rest become `_` holes
     // (the callee's inference variables). Substituting first and holing after
     // would hole a caller's `T` that shares a callee parameter's name.
+    // An enum payload is a coercion site (a `&mut` reborrows there, as rustc does)
+    // when its type is KNOWN before the payload is checked: declared so, or a
+    // parameter the expected enum type pins. One that alone decides its `T`
+    // moves: `let o = Some(q);` then `*q` is E0382, `let o: Option<&mut i64> =
+    // Some(q);` is not, and inside a closure the reborrow is bounded by the call.
+    bool payload_type_known_(TypeRef declared, const std::vector<TypeParam>& tps, std::string_view ename) {
+        if (!declared || TypeRef(declared).kind() != LogosType::Kind::TypeVar) return true;
+        const TypeRef sh = enum_shape_();
+        if (!sh || TypeRef(sh).enum_name() != ename) return false;
+        const auto ta = TypeRef(sh).type_args();
+        for (size_t k = 0; k < tps.size() && k < ta.size(); ++k)
+            if (tps[k].name == TypeRef(declared).type_var_name())
+                return ta[k] && TypeRef(ta[k]).kind() != LogosType::Kind::Error;
+        return false;
+    }
+    // A call argument is checked against its formal with the parameters fixed BEFORE
+    // it (rustc check_argument_types): the written and the receiver's (`known`), the
+    // expectation unified with the return type (expected_inputs_for_expected_output),
+    // the earlier arguments'. A `&mut` place reborrows (or, under `&T`, is reborrowed
+    // shared) where that formal is then a reference; at a bare parameter the argument
+    // alone decides, it moves: `let r = id(q);` moves `q`, `let r: &mut i64 = id(q);`
+    // and `same(p, q)` do not. Reborrows those arguments and returns the formals as
+    // known, one per argument (`formal_off`: the receiver's slot) — a bare parameter
+    // stays bare unless its argument was reborrowed; empty when no exclusive borrow
+    // meets a bare parameter.
+    std::vector<TypeRef> reborrow_at_known_formals_(const SemaFuncInfo& fi, SemaSubst known,
+                                                    std::vector<lir::LExprPtr>& args, size_t formal_off) {
+        auto bare = [&](size_t i) {
+            const size_t f = i + formal_off;
+            return f < fi.param_types.size() && fi.param_types[f] &&
+                   TypeRef(fi.param_types[f]).kind() == LogosType::Kind::TypeVar;
+        };
+        bool any = false;
+        for (size_t i = 0; i < args.size() && !any; ++i)
+            any = bare(i) && args[i] && TypeRef(expr_type(args[i])).exclusive_borrow();
+        if (!any) return {};
+        if (ret_hint_() && fi.ret_type) unify_types(fi.ret_type, ret_hint_(), known);
+        std::vector<TypeRef> out(args.size());
+        for (size_t i = 0; i < args.size() && i + formal_off < fi.param_types.size(); ++i) {
+            const TypeRef decl = fi.param_types[i + formal_off];
+            out[i] = subst_type_sema(decl, known);
+            // Reborrowed at its own type (a `&mut dyn Tr` formal unsizes it after), or
+            // shared under a shared formal (`let r: &i64 = id(q)`); one already
+            // borrowed — a method's, reborrowed before its finish_generic_call —
+            // keeps the known formal: it is not moved either.
+            const TypeRef at = args[i] ? TypeRef(expr_type(args[i])) : TypeRef{};
+            const TypeRef k = out[i];
+            const bool shared = k && !k.exclusive_borrow() &&
+                                (k.kind() == LogosType::Kind::Ref || k.trait_object_copy() || k.fat_borrow());
+            if (bare(i) && !(k != decl && at && at.exclusive_borrow() && (k.exclusive_borrow() || shared) &&
+                             (try_implicit_reborrow_mut(args[i], shared ? k : at) ||
+                              expr_ref_of(args[i]).kind() == lir_schema::expr::Code::AddrOfTemp)))
+                out[i] = decl;
+            if (args[i]) unify_types(decl, expr_type(args[i]), known);
+        }
+        return out;
+    }
     TypeRef formal_shape_(TypeRef formal, const std::vector<TypeParam>& tps, const SemaSubst& bound) {
         if (!formal) return formal;
         SemaSubst m = bound;
         for (auto& tp : tps) if (!m.count(tp.name)) m[tp.name] = inferred_t();
         if (!m.count("Self")) m["Self"] = inferred_t();
         return subst_type_sema(formal, m);
+    }
+    // A turbofish names a method's OWN parameters: those after its impl's, not
+    // one the receiver already fixed in `ctx` (a default method cloned for a
+    // generic type lists the type's first), and not an `impl Trait` argument's.
+    // A `_` is a hole. Binds them into `ctx`; returns their names. Another count
+    // than the method's own is E0107, reported for a non-empty `method`.
+    std::vector<std::string> bind_method_turbofish_(const std::vector<TypeParam>& tps, size_t impl_count,
+                                                    const std::vector<TypeRef>& targs, SemaSubst& ctx,
+                                                    std::string_view method = {}) {
+        std::vector<std::string> written;
+        size_t own = 0, u = 0;
+        bool pack = false;
+        for (size_t i = impl_count; i < tps.size(); ++i) {
+            const std::string& n = tps[i].name;
+            if (ctx.count(n) || n.starts_with("__impl_")) continue;
+            ++own, pack = pack || tps[i].is_variadic;
+            if (u == targs.size()) continue;
+            if (TypeRef a = targs[u++]; a && TypeRef(a).kind() != LogosType::Kind::InferredType)
+                ctx[n] = a, written.push_back(n);
+        }
+        if (!method.empty() && !targs.empty() && !pack && targs.size() != own)
+            error(std::format("method `{}` takes {} generic argument{} but {} {} supplied (E0107)", method, own,
+                              own == 1 ? "" : "s", targs.size(), targs.size() == 1 ? "was" : "were"));
+        return written;
     }
     // A closure literal's expectation: the shape when a callable peels out of
     // it (`fn(..)`, a closure type, `Box<dyn Fn>`, `&dyn Fn`, `impl Fn`).
@@ -11780,7 +11922,7 @@ private:
     // expression (see the body).
     void track_args_moved(const std::vector<lir::LExprPtr>& args,
                           const std::vector<TypeRef>* formals = nullptr,
-                          size_t formal_off = 0);
+                          size_t formal_off = 0, const SemaSubst* recv_subst = nullptr);
     void track_recv_moved(const lir::LExprPtr& recv, TypeRef self_formal);
     // Blanket-impl method dispatch: `impl<T: Bound> Trait for T { fn m … }`.
     // Tries every registered blanket against receiver type `type_name`;
@@ -11807,13 +11949,13 @@ private:
     lir::LExprPtr lower_invoke_expr(writ::TinyMapView node);
     lir::LExprPtr lower_invoke_on(lir::LExprPtr recv, std::vector<lir::LExprPtr> arg_exprs);
     SemaLifetimeSubst fnptr_binder_subst_(TypeRef fp, const std::vector<lir::LExprPtr>& args);
-    lir::LExprPtr call_box_fn_once_(const std::string& box_var, TypeRef box_t, lir::LExprPtr call, TypeRef ret);
     // A synthesized default's `where Self::Item: B` with the item an impl parameter:
     // push_type_params adds B to that parameter (sema env only, not the LIR).
     std::map<std::string, std::vector<TraitBound>> assumed_param_bounds_;
     // closure_hint_from_fn_bound: a hint whose bound parameter region is the caller's
     // (a type parameter / projection substituted to a reference, or a named outer region).
     std::unordered_map<std::string, bool> closure_hint_early_bound_;
+    std::unordered_map<std::string, bool> closure_hint_once_;   // …and whether it is `FnOnce`
     bool bounds_of_type_ = false;   // check_type_bounds called for a type's own arguments (resolve_type)
     bool finish_call_targs_written_ = false;   // lower_generic_call → finish_generic_call
     lir::LExprPtr lower_field_read(writ::TinyMapView node);
@@ -12062,18 +12204,20 @@ private:
         std::vector<std::string> generic_names;   // ["T"] / ["K","V"]
         std::string backing_src;                  // "VecCtr<T>" — SYNTACTIC render (mapping precedent; resolved only on the emission path)
         std::string backing_pkg;                  // defining package of the backing base type if resolvable, else ""
-        std::string kind;                         // "vector" | "ordered_map" | "node" | "branch" | "multimap"
+        std::string kind;                         // the `kind` word; Canon judges it
         std::vector<ContainerCol>     entry;      // top-level (BTSS sugar ≡ one anonymous stream)
         std::vector<ContainerMeasure> measures;   // top-level (BTSS sugar)
         std::vector<ContainerOp>      ops;        // top-level `ops {…}` (BTSS sugar; optional)
         std::vector<ContainerStream>  streams;    // BTFL 8b `stream N {…}` blocks (empty = BTSS sugar)
         std::string value_bound;                  // `value unbounded;` (ADR 0027 S5) → "unbounded"; "" = absent
         std::string codec;                        // `codec NAME;` (ADR 0027 S5(e2d)) → "NAME"; "" = absent
+        std::string alphabet;                     // `alphabet N;` (ADR 0048 R6) → "N"; "" = absent
+        std::vector<std::string> statistics;      // `statistics (c1, …);` (ADR 0048 R11.2); empty = absent
     };
     std::unordered_map<std::string, ContainerInfo> containers_;
     // Reconstructs + validates one CONTAINER_DEF(_DONE) node. Validation here
-    // is SHAPE only (clause leads, one kind ∈ {vector, ordered_map}, one
-    // non-empty entry, measure arities) — COMPLETENESS (ordered_map requires
+    // is SHAPE only (clause leads, one kind word, one non-empty entry) —
+    // the kind and measure vocabularies and COMPLETENESS (ordered_map requires
     // measure(max(first key col))) is Canon's verdict, never sema's
     // (judge-not-doer, ADR 0020 §5).
     // The one-line `k=v` serialization of a container DECLARATION, shared by
@@ -12172,7 +12316,7 @@ private:
     // SAYING it: which column, which comparison it answers, what implements
     // it, and whether the rows it returns are exactly the matches.
     struct SourceRelOp {
-        std::string col;      // the column the operation keys on
+        std::string col;      // the column the operation keys on; a pair op's is `c1+c2`
         std::string cmp;      // the comparison class: eq / ge / le / gt / lt
         std::string fn;       // the implementing materializer
         bool        exact = false;   // false = a SUPERSET; the query keeps its filter
@@ -12215,6 +12359,15 @@ private:
         // of a column, reported by a fn of the source (`fn(&Self) -> u64`), for
         // the join cost model's selectivity. (column, fn) pairs.
         std::vector<std::pair<std::string, std::string>> ndv;
+        // ADR 0048 R9.3 — `agg <rel>.<col> count = <fn> [exact];`: a fn of the
+        // source counting the rows with `col == k` whose ORDER column lies in
+        // [lo, hi]. (column, fn) pairs; `exact` is accepted and carries nothing.
+        std::vector<std::pair<std::string, std::string>> aggs;
+        // ADR 0048 R11.3 — `estimate <rel>(c1, …, cD) = <fn>;`: a fn of the
+        // source, `fn(&Self, lo1, hi1, …, loD, hiD) -> (u64, u64, u64)`, giving
+        // (lo, point, hi) for the rows in an inclusive box. At most one per rel.
+        std::vector<std::string> est_cols;
+        std::string est_fn;
         std::vector<TraitRelCol> cols;
     };
     std::unordered_map<std::string, std::vector<SourceRelBind>> source_impls_;
@@ -12225,7 +12378,8 @@ private:
     // plan_walker::register_native_rels):
     //   <regname>=<matfn>[!<flags>[%<ret-ty>]][#<arg>][@<module>]
     //           :<param>(<col> <ty>,…)[{<col> <cmp> <fn> <flags>[%<ret-ty>]|…}]
-    //           [^<ordcol>][$<sizefn>[%<ret-ty>]];
+    //           [^<ordcol>][?<col>…][$<sizefn>[%<ret-ty>]][~<col>=<fn>[%<ret-ty>]…]
+    //           [`<col> count <fn>[%<ret-ty>]…];   (a pair op's <col> is `c1+c2`)
     // flags are a SET of letters: `e` exact / `s` superset (operations only),
     // `i` the producer returns an iterator (ADR 0024 S4), `b` the pull unit is
     // a batch (ADR 0025 §1), and the three ORDER axes (ADR 0025 S3) `o`
@@ -12385,6 +12539,7 @@ public:
     // BTFL 8b: one container clause line (kind/entry/measure/ops/stream) at
     // `depth` indent levels — recursion handles nested stream blocks.
     std::string render_container_clause_src_(writ::TinyMapView cl, int depth);
+    std::string render_col_list_(writ::TinyMapView node);
     std::string render_module_src(writ::TinyMapView node);
 
     // For the --dump-metaprog driver: temporarily point this checker at a
@@ -12541,6 +12696,9 @@ private:
     // Helper for inline PatWild construction with eager mirror emit.
     lir::Pattern make_pat_wild(std::string_view name, bool is_mut = false);
     bool let_annot_names_lifetime_ = false;   // lower_let: the written annotation names a lifetime
+    // ADR 0053 R8b (N12), read by a closure's capture scan: a `let` value that a written
+    // reference type reborrows (`*r`), and the operands a comparison operator autorefs.
+    std::unordered_set<const uint8_t*> reborrow_let_values_, autoref_operands_;
     // If pnode is a Writ scalar pattern (PAT_WRIT_NULL/BOOL/INT), returns a
     // bool-typed guard call that evaluates the pattern against `scrut_var`
     // (which must be an AnyVal).  Returns nullptr otherwise.

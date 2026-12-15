@@ -1029,17 +1029,23 @@ Storage for an immutable (non-`mut`) `static` is NOT a read-only constant; it is
 
 Evidence: `src/compiler/mlir_gen_dyn.cpp#L702-L708`
 
-### `item.static.aggregate-init-by-copy` — aggregate static initialized by value-copy
+### `item.static.aggregate-init-by-copy` — Aggregate static initialized by copying the value
 
-If a static's type is an aggregate (struct, zoned struct, tuple, array, slice, closure, or a tagged enum) and its initializer evaluates to a pointer to the value, the static is initialized by copying the full value (size = size_of(T)) into the static's storage; scalar (non-aggregate) statics are initialized by a single store.
+If a static's type is an aggregate (struct, zoned struct, tuple, closure, array, or a tagged enum) or a fat pair (a slice or `str` reference, a trait-object handle, a non-`#[self_describing]` custom-DST reference: `fat_pair_value_`) and its initializer evaluates to a pointer to the value, the static is initialized by copying the full value (size = size_of(T)) into the static's storage; other statics are initialized by a single store.
 
-Evidence: `src/compiler/mlir_gen_dyn.cpp#L741-L756`
+Evidence: `MLIRGenImpl::emit_static_globals` (`src/compiler/mlir_gen_dyn.cpp`)
 
 ### `item.static.global-storage-and-mut-safety` — static: one true global per item; mut requires unsafe
 
 `static [mut] NAME: T = expr;` (STATIC_DEF) emits one `llvm.mlir.global` per item with a stable address (`&STATIC` has stable identity). The `mut` form additionally requires `unsafe` at every read and write. Omitting `= expr` declares an extern-linkage global (extern-block declaration).
 
 Evidence: `tools/peg_gen_cpp/grammars/logos.peg#L323`
+
+### `item.static.type-must-be-sync` — A static's type must be `Sync`
+
+The type of a `static` that is neither `static mut` nor an extern-block static must be `Sync` (E0277, naming the offending field when there is one), as rustc: `static GD: &dyn Tr = &D { .. };` is refused unless `Tr: Sync` (or the object is `dyn Tr + Sync`); a raw pointer, `Cell`, `Rc` or a struct holding one is refused. The question is the engine every `T: Sync` bound asks (`trait.auto.trait-object`, `trait.auto.slice-via-sync`).
+
+Evidence: `SemaChecker::lower_const_def`, `SemaChecker::is_auto_trait_satisfied`
 
 ### `item.static.def` — Module-level static definition
 

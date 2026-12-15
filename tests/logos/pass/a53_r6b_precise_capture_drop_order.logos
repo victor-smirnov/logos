@@ -1,0 +1,87 @@
+// ADR 0053 R6b (D1, D5): a `move` closure owns the PLACES it captures by value; the uncaptured rest of the
+// variable stays and drops at its scope end. Copy places leave a D field where it is; a moved D field drops with the
+// closure; a root's places are laid out (and dropped) in field order, roots in first-mention order; a consumed
+// field drops in the FnOnce body; a loop's closures each own their own field; a field of a type with Drop takes
+// the whole value (rustc truncates the place there).
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text without the package and use lines).
+package a53_r6b_precise_capture_drop_order;
+use logos.std.fmt; use logos.lang.mem; use logos.mem.collections.vec;
+struct D { n: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop D{}", self.n); } }
+struct P { u: i64, v: D }
+struct Q { x: D, y: D, z: D }
+struct S { d: D, k: i64 }
+impl Drop for S { fn drop(&mut self) { println!("drop S{}", self.k); } }
+fn eat<F: FnOnce(i64) -> i64>(f: F) -> i64 { f(10) }
+fn main() {
+    {
+        // copy places of a struct holding a D: the D stays and drops at the scope end
+        let a = P { u: 3, v: D { n: 4 } };
+        let c = move |x: i64| -> i64 { x + a.u + a.v.n };
+        println!("call {}", c(1));
+        drop(c);
+        println!("after drop");
+        println!("scope end");
+    }
+    {
+        // a moved field drops with the closure, the rest at the scope end
+        let a = Q { x: D { n: 1 }, y: D { n: 2 }, z: D { n: 3 } };
+        let c = move |x: i64| -> i64 { let r = &a.y; x + r.n };
+        println!("call {}", c(1));
+        drop(c);
+        println!("after drop");
+    }
+    {
+        // places of two roots, mentioned out of field order: roots by first mention, fields in field order
+        let a = Q { x: D { n: 11 }, y: D { n: 12 }, z: D { n: 13 } };
+        let b = Q { x: D { n: 14 }, y: D { n: 15 }, z: D { n: 16 } };
+        let c = move |x: i64| -> i64 { let r = (&b.z, &a.y, &a.x, &b.x); x + r.0.n + r.1.n + r.2.n + r.3.n };
+        println!("call {}", c(1));
+        drop(c);
+        println!("scope end");
+    }
+    {
+        // a closure consuming a field: FnOnce, the field drops in the body
+        let a = Q { x: D { n: 21 }, y: D { n: 22 }, z: D { n: 23 } };
+        let c = move |x: i64| -> i64 { let t = a.z; x + t.n };
+        println!("eat {}", eat(c));
+        println!("scope end");
+    }
+    {
+        // not dropped explicitly: the closure (declared last) drops first, then the rest of `a`
+        let a = Q { x: D { n: 31 }, y: D { n: 32 }, z: D { n: 33 } };
+        let c = move |x: i64| -> i64 { let r = (&a.z, &a.x); x + r.0.n + r.1.n };
+        println!("call {}", c(1));
+        println!("scope end");
+    }
+    {
+        // a loop of closures, each moving the D field of its own struct and copying the i64
+        let mut v = Vec::new();
+        let mut i = 0;
+        while i < 3 {
+            let a = P { u: i, v: D { n: 40 + i } };
+            v.push(move |x: i64| -> i64 { let r = &a.v; x + a.u + r.n });
+            i += 1;
+        }
+        println!("loop {} {} {}", v[0](1), v[1](1), v[2](1));
+        drop(v);
+        println!("after drop");
+    }
+    {
+        // a by-value place under a tuple: the moved field with the closure, the rest at the scope end
+        let a = (D { n: 51 }, P { u: 5, v: D { n: 52 } });
+        let c = move |x: i64| -> i64 { let r = &a.1.v; x + r.n + a.1.u };
+        println!("call {}", c(1));
+        drop(c);
+        println!("after drop");
+    }
+    {
+        // a `move` of a field of a type with Drop takes the whole value (rustc truncates there)
+        let s = S { d: D { n: 61 }, k: 62 };
+        let c = move |x: i64| -> i64 { let r = &s.d; x + r.n };
+        println!("call {}", c(1));
+        drop(c);
+        println!("after drop");
+    }
+    println!("end");
+}

@@ -240,8 +240,10 @@ void lir_mirror_set_var_slot(lir::LProgram& prog, const uint8_t* expr_addr, uint
 // env projections, in place. `ref_type` null: the field holds the value
 // (`EnvField{index}`); else it holds a reference of that type (`*EnvField`).
 // `type`: the capture's; `mut_ref_type`: `&mut type`, for a write to it.
+// `path` (ADR 0053 R6b): a narrow capture's place `name.f.g`, whose field and
+// tuple-index chain is rewritten instead of the variable; empty for the root.
 struct CaptureRefRewrite { std::string name; uint32_t slot; uint32_t index; TypeRef ref_type;
-                           TypeRef type; TypeRef mut_ref_type; };
+                           TypeRef type; TypeRef mut_ref_type; std::string path; };
 void lir_mirror_rewrite_capture_refs(lir::LProgram& prog, lir_view::BlockRef body,
                                      const std::vector<CaptureRefRewrite>& caps);
 const uint8_t* lir_mirror_emit_arr_lit      (lir::LProgram& prog, TypeRef ty, const std::vector<lir_view::ExprRef>& elems);

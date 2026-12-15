@@ -284,7 +284,7 @@ pub fn build_external(dep: &ExternalDep, profile: &str, logosc: &String,
         let no_dump: String = String::new();
         let no_filter: String = String::new();
         let ld_ext: String = resolve_logos_lib_dir();
-        let rc: i32 = build_lib(t, profile, logosc, &ld_ext, &out, &no_dump, &no_filter, false);
+        let rc: i32 = build_lib(t, &m.targets, profile, logosc, &ld_ext, &out, &no_dump, &no_filter, false);
         if rc != 0 {
             print_str(2, "lforge: external dep ");
             print_str(2, path_view);

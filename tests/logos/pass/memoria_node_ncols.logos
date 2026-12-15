@@ -1,0 +1,28 @@
+// memoria_node_ncols — a node reports the column count it was made with, and
+// its metadata slots follow the columns, for every column count. The packed
+// allocator pads an even slot count by one slot, so a count read back from the
+// allocator gave even totals one phantom column (META_SLOTS had to keep the
+// parity, ADR 0048 R8.2); the count now lives in the node header. Expected by
+// hand: ncols i, meta i, user i + 1, parts i + 2, and the allocator holds at
+// least i + 3 slots.
+package test;
+
+use logos.mem.bt.node;
+use logos.mem.pkd;
+use logos.std.io;
+use logos.std.fmt;
+
+fn main() -> i32 {
+    let mut i: u32 = 1u32;
+    while i <= 6u32 {
+        unsafe {
+            let n: *mut u8 = node_alloc(1024u32, i, 1u64);
+            println!("ncols {} -> {} meta {} user {} parts {} fits {}", i, node_ncols(n),
+                     node_meta_slot(n), node_user_slot(n), node_parts_slot(n),
+                     (*node_pkd(n)).elements() >= i + META_SLOTS);
+            node_free(n);
+        }
+        i = i + 1u32;
+    }
+    return 0i32;
+}

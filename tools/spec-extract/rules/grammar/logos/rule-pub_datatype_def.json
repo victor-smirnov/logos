@@ -345,11 +345,12 @@
       "id": "type.closure.type",
       "domain": "type",
       "title": "Closure type",
-      "statement": "`|T1, T2| -> R` is a closure type used in parameter annotations; the zero-arg form `|| -> R` is accepted (the `||` token is split).",
+      "statement": "Each closure literal has its own type, unique per literal and per instance of its enclosing item (`fn g<A>` at `i64` and at `bool` gives two closure types): its identity is the literal's def-path (the enclosing item's symbol and the literal's index in it) with the parent's type arguments, and its captures are part of the type. Two literals with one signature are distinct types (E0308), and a generic fn over `F: Fn*` has one instance per closure type, which calls the body directly. The type is never written: `|T1, T2| -> R` (and the zero-arg `|| -> R`, the `||` token split) parses as a type and is refused by sema, as Rust has no such type (`type.closure-type.params-ret`); the signature sema synthesises for an Fn-family bound is a `Closure` type with no literal.",
       "evidence": [
-        "tools/peg_gen_cpp/grammars/logos.peg#L1657-L1664"
-      ],
-      "divergence": "A6: Rust spells closures via Fn-family bounds; Logos has a dedicated `|..|->R` closure type syntax."
+        "tools/peg_gen_cpp/grammars/logos.peg#L1657-L1664",
+        "src/compiler/sema_impl.hpp (closure_def_path_, closure_parent_args_)",
+        "src/compiler/sema.cpp (mangle_type_for_name)"
+      ]
     },
     {
       "id": "type.fn-ptr.type",

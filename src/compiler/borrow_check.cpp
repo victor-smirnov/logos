@@ -24,6 +24,7 @@
 
 #include <chrono>
 #include <logos/compiler/borrow_check.hpp>
+#include "compile_pipeline.hpp"
 #include <logos/compiler/lir.hpp>
 #include <logos/compiler/lir_mirror.hpp>
 #include <logos/compiler/lir_view.hpp>
@@ -696,16 +697,11 @@ static bool is_move_type(TypeRef t, const lir::LProgram& prog, const TypeSets& t
         if (x && (x.handle_kind().owning_object() || x.owning_slice() || x.owning_dst())) return true;
         // A callable whose ONLY Fn-family capability is `FnOnce` is AFFINE, for
         // the same reason `&mut T` above is: `call_once` takes self BY VALUE, so
-        // the call consumes it. ⚠ OWNED FORM ONLY — calling through
-        // `&dyn FnOnce` cannot consume the referent. sema's leaf carries the
-        // twin of this line; the two classifiers must agree or a move one sees
-        // and the other does not is a diagnostic nobody emits. #440.
+        // the call consumes it. sema's leaf carries the twin of this line; the
+        // two classifiers must agree or a move one sees and the other does not
+        // is a diagnostic nobody emits. #440.
         if (x && x.kind() == LogosType::Kind::Closure &&
-            x.closure_fn_family() == TypeRef::FnFamily::FnOnce &&
-            !x.borrowed_dyn_callable()) return true;
-        // A closure owning its heap env (a returned `impl Fn*` value): sema's
-        // leaf carries the twin.
-        if (x && x.closure_owns_env()) return true;
+            x.closure_fn_family() == TypeRef::FnFamily::FnOnce) return true;
         // A bare type-parameter `T` is MOVE unless it carries an explicit
         // `Copy` bound (Rust checks generic BODIES abstractly: `T` moves unless
         // `T: Copy`). Mirrors sema's bound-aware is_move_type (DIVERGENCES §B1)
@@ -1817,7 +1813,27 @@ static void dedupe_diags(std::vector<Diag>& ds) {
 
 // ── Pass entry point ────────────────────────────────────────────────────────
 
-lir::LProgram borrow_check(lir::LProgram prog, bool generic_templates_only) {
+namespace {
+// LOGOS_BC_DEFER_AUDIT: the deferred functions (by name) no later check reached.
+struct DeferAudit {
+    bool on = [] { const char* e = std::getenv("LOGOS_BC_DEFER_AUDIT"); return e && e[0] && e[0] != '0'; }();
+    std::set<std::string> open;
+    size_t deferred = 0, not_emitted = 0;
+    ~DeferAudit() {
+        if (!on) return;
+        std::fprintf(stderr, "bc-defer-audit: %zu deferred, %zu never checked\n", deferred, open.size());
+        std::fprintf(stderr, "bc-defer-audit: %zu deferred, not in the final program\n", not_emitted);
+        for (auto& n : open) std::fprintf(stderr, "bc-defer-audit: never checked: %s\n", n.c_str());
+    }
+};
+DeferAudit g_defer_audit;
+}  // namespace
+
+static int g_bc_workers = 1;
+void set_borrow_check_workers(int workers) { g_bc_workers = workers; }
+
+lir::LProgram borrow_check(lir::LProgram prog, bool generic_templates_only,
+                           const std::function<bool(lir_view::FunctionView)>& defer) {
     // The same naming context mono and mlir-gen install. Without it an instance
     // name composed HERE (`Option__Buffer$G1$slice_u8`) lacks the module fold
     // the definition was recorded under (`Option__Buffer$M<id>$G1$slice_u8`),
@@ -1826,7 +1842,7 @@ lir::LProgram borrow_check(lir::LProgram prog, bool generic_templates_only) {
     // silently. Measured: 800+ such misses in one Memoria fixture.
     TypeModuleScope _type_module_scope(&prog.pkg_module_ids);
     LangItemsScope _lang_items_scope(&prog.lang_items);
-    auto wanted = [&](lir_view::FunctionView fn) {
+    auto checkable = [&](lir_view::FunctionView fn) {
         if (fn.is_extern())           return false;
         // A signature-only stub (mono's binary-symbol fast path: the body is in
         // a linked archive, checked when that archive was built) has nothing
@@ -1853,10 +1869,27 @@ lir::LProgram borrow_check(lir::LProgram prog, bool generic_templates_only) {
         return generic_templates_only ? (is_generic || fn.mentions_opaque()) : !is_generic;
     };
     std::vector<lir_view::FunctionView> to_check;
+    auto wanted = [&](lir_view::FunctionView fn) {
+        if (!checkable(fn)) return false;
+        if (!defer || generic_templates_only || !defer(fn)) return true;
+        if (g_defer_audit.on) { ++g_defer_audit.deferred; g_defer_audit.open.insert(std::string(fn.name())); }
+        return false;
+    };
     for (auto& fn : prog.functions)       if (wanted(fn)) to_check.push_back(fn);
     for (auto& fn : prog.specializations) if (wanted(fn)) to_check.push_back(fn);
     for (auto& sd : prog.structs)
         sd.each_method([&](lir_view::FunctionView m) { if (wanted(m)) to_check.push_back(m); });
+    if (g_defer_audit.on && !defer)
+        for (auto fn : to_check) g_defer_audit.open.erase(std::string(fn.name()));
+    // The final check: a deferred body mono did not keep (an upstream instance only the
+    // round's program reached) is neither emitted nor run, so nothing is left to check.
+    if (g_defer_audit.on && !defer && !generic_templates_only) {
+        std::set<std::string> present;
+        for (auto& fn : prog.functions)       present.insert(std::string(fn.name()));
+        for (auto& fn : prog.specializations) present.insert(std::string(fn.name()));
+        for (auto& sd : prog.structs) sd.each_method([&](lir_view::FunctionView m) { present.insert(std::string(m.name())); });
+        g_defer_audit.not_emitted += std::erase_if(g_defer_audit.open, [&](const std::string& n) { return !present.count(n); });
+    }
     // ADR 0045 R5n: the tables below serve the checked functions only.
     static const bool eager = [] {
         const char* e = std::getenv("LOGOS_BC_LAZY");
@@ -1923,11 +1956,24 @@ lir::LProgram borrow_check(lir::LProgram prog, bool generic_templates_only) {
         }
     }
 
-    auto check = [&](lir_view::FunctionView fn) {
+    // ADR 0049 R4: the bodies on the pool, as rustc's per-body `mir_borrowck`.
+    // A body's verdict depends on the body and the tables above, all const;
+    // the verdicts are reported in body order, so the schedule shows nowhere.
+    // A probe that prints per body runs serially.
+    static const bool probing = std::getenv("LOGOS_BC_SLOW") || std::getenv("LOGOS_BIR_DUMP") ||
+                                std::getenv("LOGOS_DL_DUMP");
+    std::vector<BirVerdict> verdicts(to_check.size());
+    on_pool(int(to_check.size()), probing ? 1 : g_bc_workers, [&](int i) {
+        TypeModuleScope tms(&prog.pkg_module_ids);
+        LangItemsScope lis(&prog.lang_items);
+        verdicts[size_t(i)] = bir_check(to_check[size_t(i)], prog, ts, fn_index, &flows);
+    });
+    for (size_t i = 0; i < to_check.size(); ++i) {
+        const lir_view::FunctionView fn = to_check[i];
+        BirVerdict& v = verdicts[i];
         // ADR 0028 S7: the BIR checker is the only one. A function it cannot
         // lower is a compiler defect, said loudly — there is no other checker
         // to answer for it, and an unchecked function is not a verdict.
-        BirVerdict v = bir_check(fn, prog, ts, fn_index, &flows);
         if (!v.unsupported.empty()) {
             fprintf(stderr,
                     "internal compiler error: borrow check: `%s` cannot be lowered to BIR (%s)\n",
@@ -1944,9 +1990,7 @@ lir::LProgram borrow_check(lir::LProgram prog, bool generic_templates_only) {
             d.file    = std::string(fn.source_file());
             prog.diags.diags.push_back(std::move(d));
         }
-    };
-
-    for (auto fn : to_check) check(fn);
+    }
 
     dedupe_diags(prog.diags.diags);
     return prog;

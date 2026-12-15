@@ -1,1 +1,1 @@
-expected Box<dyn Fn() -> i64>, got Box<|| -> i64 {FnMut closure#
+the trait `Fn` is not implemented for `|| -> i64` (required for the unsize to `Box<dyn Fn() -> i64>`, E0277)

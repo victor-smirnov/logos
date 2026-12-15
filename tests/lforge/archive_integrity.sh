@@ -19,6 +19,12 @@
 #      through the consumer's own reader and fails loudly, naming the package,
 #      if anything it meant to publish did not arrive.
 #
+#   5. AN LFORGE ARCHIVE IS CHECKED. lforge assembles a library with `ar` over
+#      `--only-file` outputs; it now seals it with `logosc --seal-archive`, so
+#      the archive carries the `.symx` and `.dig` (LDIG3) members `--emit-module`
+#      writes, and one flipped byte is refused where a consumer reads it
+#      (ADR 0046 R0c). Before, such an archive had no record and was unchecked.
+#
 #   4. DOCUMENTATION IS NOT A LIMIT. scan_package_decl used to give up after 200
 #      RAW lines, charging comments and blanks against that budget — so a module
 #      whose header comment ran long simply had no package name, dropped out of
@@ -29,12 +35,13 @@
 #      threshold because the experiment that refuted "size" used a file whose
 #      `package` sat on line 1. The budget now counts SIGNIFICANT lines.
 #
-# Args: $1 = logosc path, $2 = LOGOS_LIB_DIR
+# Args: $1 = logosc path, $2 = LOGOS_LIB_DIR, $3 = lforge path
 
 set -euo pipefail
 
 LOGOSC="${1:?logosc path}"
 LIB="${2:?LOGOS_LIB_DIR}"
+LFORGE="${3:?lforge path}"
 
 PROJ=$(mktemp -d)
 trap 'rm -rf "$PROJ"' EXIT
@@ -180,5 +187,94 @@ grep -q "verified .* published package" "$PROJ/verbose.log" || {
     tail -20 "$PROJ/verbose.log"
     exit 1
 }
+
+
+# ── 5. An lforge archive carries the record `--emit-module` writes (ADR 0046 R0c) ──
+# lforge assembles a library with `ar` over `--only-file` outputs; `logosc
+# --seal-archive` then adds the `.symx` index and the `.dig` record, so a
+# flipped byte in the archive is refused where a consumer reads it, as in an
+# `--emit-module` archive (logos_09_archive_corrupt), not compiled.
+LF="$PROJ/lf"
+mkdir -p "$LF/src/core" "$LF/src/app"
+cat > "$LF/lforge.writ" <<'EOF2'
+{
+name: "sealed", version: "0.1.0",
+targets: [
+    { kind: "lib", name: "core", src: "src/core" },
+    { kind: "bin", name: "app", src: "src/app", entry: "main", deps: ["core"] }
+]
+}
+EOF2
+printf 'package core;\npub fn answer() -> i32 { return 42; }\n' > "$LF/src/core/core.logos"
+printf 'package app;\nuse core;\nfn main() -> i32 { return answer(); }\n' > "$LF/src/app/main.logos"
+(cd "$LF" && LOGOSC="$LOGOSC" LOGOS_LIB_DIR="$LIB" "$LFORGE" build) > "$PROJ/lf.log" 2>&1 || {
+    echo "FAIL: lforge build failed"; cat "$PROJ/lf.log"; exit 1; }
+"$LF/.lforge/debug/out/app" && arc=$? || arc=$?
+[ "$arc" = "42" ] || { echo "FAIL: lforge app returned $arc, want 42"; exit 1; }
+CORE="$LF/.lforge/debug/out/libcore.a"
+ar t "$CORE" > "$PROJ/lf_members.txt"
+# Readers find these members by suffix. Their name is the archive's one stem, as in the
+# stdlib's: the `.wr0` member's whenever there is one `.wr0` (whole-module or per-file).
+lf_members() {  # lf_members <tag>: the property over $CORE
+for x in symx dig; do
+    n=$(grep -c "\.$x\$" "$PROJ/lf_members.txt")
+    [ "$n" = 1 ] || { echo "FAIL: $1: $CORE has $n .$x members, want 1"; cat "$PROJ/lf_members.txt"; exit 1; }
+done
+if [ "$(grep -c '\.wr0$' "$PROJ/lf_members.txt")" = 1 ]; then
+    w=$(grep '\.wr0$' "$PROJ/lf_members.txt"); w=${w%.wr0}
+    grep -qx "$w.symx" "$PROJ/lf_members.txt" && grep -qx "$w.dig" "$PROJ/lf_members.txt" ||
+        { echo "FAIL: $1: $CORE: .symx/.dig do not share the .wr0 member's stem $w"; cat "$PROJ/lf_members.txt"; exit 1; }
+fi
+}
+lf_members whole-module
+(cd "$LF" && rm -rf .lforge && LOGOSC="$LOGOSC" LOGOS_LIB_DIR="$LIB" "$LFORGE" build --per-file) > "$PROJ/lfp.log" 2>&1 || {
+    echo "FAIL: lforge --per-file build failed"; cat "$PROJ/lfp.log"; exit 1; }
+ar t "$CORE" > "$PROJ/lf_members.txt"
+lf_members per-file
+(cd "$LF" && rm -rf .lforge && LOGOSC="$LOGOSC" LOGOS_LIB_DIR="$LIB" "$LFORGE" build) > "$PROJ/lf.log" 2>&1 || {
+    echo "FAIL: lforge build failed"; cat "$PROJ/lf.log"; exit 1; }
+# Control: the untouched archive compiles the consumer.
+"$LOGOSC" "$LF/src/app/main.logos" --extern core="$CORE" -o "$PROJ/lf_ok.o" >"$PROJ/lf_ok.log" 2>&1 || {
+    echo "FAIL: consumer of the sealed archive did not compile"; cat "$PROJ/lf_ok.log"; exit 1; }
+# One flipped byte where the consumer provably reads, in two places; each is refused:
+#  wr0-header  the `.wr0` member's Writ header, which every consumer reads (the `.wr0`
+#              payload is checked where it is handed out);
+#  pkgi        the middle of the `.pkgi` member: every member but `.wr0` is checked
+#              whole (ar_walk), so this is the chunked check of ADR 0046 R0c on a chunk
+#              that is read, whatever the layout.
+# (One flip in the middle of the `.wr0` member was until ADR 0051 R4: in a whole-module
+# `.wr0` that byte is a name this consumer never reads, so its chunk is never checked.)
+for kind in wr0-header pkgi; do
+python3 - "$CORE" "$PROJ/lf_bad.a" "$kind" <<'PY'
+import struct, sys
+a = bytearray(open(sys.argv[1], "rb").read()); pos, ln, hit = 8, b"", None
+while pos + 60 <= len(a):
+    h = a[pos:pos + 60]; name = h[:16].decode().rstrip(); sz = int(h[48:58])
+    if name == "//": ln = bytes(a[pos + 60:pos + 60 + sz])
+    elif name.startswith("/") and name[1:2].isdigit(): o = int(name[1:]); name = ln[o:ln.index(b"/", o)].decode()
+    name = name.rstrip("/")
+    if sys.argv[3] == "pkgi" and name.endswith(".pkgi"): hit = pos + 60 + sz // 2
+    if sys.argv[3] == "wr0-header" and name.endswith(".wr0"):
+        d = bytes(a[pos + 60:pos + 60 + sz])
+        shoff, = struct.unpack_from("<Q", d, 0x28); shn, shstr = struct.unpack_from("<HH", d, 0x3c)
+        sh = lambda i: struct.unpack_from("<IIQQQQ", d, shoff + 64 * i)
+        so = sh(shstr)[4]
+        for i in range(1, shn):
+            n, _, _, _, off, _ = sh(i)
+            if d[so + n:d.index(b"\0", so + n)] == b".lwrit": hit = pos + 60 + off + 2
+    pos += 60 + sz + (sz & 1)
+assert hit, "no place for " + sys.argv[3]
+a[hit] ^= 0x5a
+open(sys.argv[2], "wb").write(a)
+PY
+rm -f "$PROJ/lf_bad.o"
+if "$LOGOSC" "$LF/src/app/main.logos" --extern core="$PROJ/lf_bad.a" -o "$PROJ/lf_bad.o" >"$PROJ/lf_bad.log" 2>&1; then
+    echo "FAIL: $kind: a corrupt lforge archive was compiled against"; exit 1
+fi
+grep -q "error: found invalid metadata files: $PROJ/lf_bad.a" "$PROJ/lf_bad.log" || {
+    echo "FAIL: $kind: the corrupt lforge archive was not refused as invalid metadata"; cat "$PROJ/lf_bad.log"; exit 1; }
+! grep -q "internal compiler error" "$PROJ/lf_bad.log" || { echo "FAIL: $kind: ICE on a corrupt lforge archive"; exit 1; }
+[ ! -e "$PROJ/lf_bad.o" ] || { echo "FAIL: $kind: an object was written against a corrupt archive"; exit 1; }
+done
 
 echo "OK"

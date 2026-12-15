@@ -1,0 +1,49 @@
+// squeue dyn_trait_ref_type_arg_box_refused follow-up, found by logos_27 (dyn_exhaustive smoke, 2 crashes): with an
+// elided `dyn` in a body inferred ('_), `let q: Rc<dyn Tr> = x` inside a move closure took the lifetime-only
+// difference `Rc<dyn Tr>` -> `Rc<dyn Tr + '_>` for a smart-pointer unsize (a pointer compare of the field types),
+// read the field and captured 8 bytes of the fat Rc: segfault. Arc / Rc / user single-field pointer / Box / Option /
+// tuple / Vec / struct field moved through a closure with a body-annotated object type. Expected = the stdout of
+// rustc 1.98.1 --edition 2024.
+package dyn_objlt_body_smart_ptr_moves;
+use logos.std.fmt; use logos.lang.rc; use logos.mem.sync; use logos.mem.boxed; use logos.mem.collections.vec;
+trait Tr { fn get(&self) -> i64; }
+struct S { n: i64 }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } }
+impl Drop for S { fn drop(&mut self) { println!("drop {}", self.n); } }
+struct P<T: ?Sized> { p: Box<T> }
+struct H { h: Rc<dyn Tr> }
+fn mk(n: i64) -> Rc<dyn Tr> { return Rc::new(S { n: n }); }
+fn mka(n: i64) -> Arc<dyn Tr> { return Arc::new(S { n: n }); }
+fn mkb(n: i64) -> Box<dyn Tr> { return Box::new(S { n: n }); }
+fn mkp(n: i64) -> P<dyn Tr> { return P { p: Box::new(S { n: n }) }; }
+fn take(r: Rc<dyn Tr>) -> i64 { return r.get(); }
+fn main() {
+    let a = mka(1);
+    let ca = move || -> Arc<dyn Tr> { return a; };
+    println!("a {}", ca().get());
+    let p = mkp(2);
+    let cp = move || -> i64 { let q: P<dyn Tr> = p; return q.p.get(); };
+    println!("p {}", cp());
+    let o = Some(mk(3));
+    let co = move || -> i64 { let q: Option<Rc<dyn Tr>> = o; return q.unwrap().get(); };
+    println!("o {}", co());
+    let h = H { h: mk(4) };
+    let ch = move || -> i64 { let q: Rc<dyn Tr> = h.h; return q.get(); };
+    println!("h {}", ch());
+    let r: Rc<dyn Tr> = mk(5);
+    println!("t {}", take(r));
+    let mut v: Vec<Rc<dyn Tr>> = Vec::new(); v.push(mk(6));
+    let cv = move || -> Vec<Rc<dyn Tr>> { return v; };
+    println!("v {}", cv()[0].get());
+    let b = mkb(7);
+    let cb = move || -> i64 { let q: Box<dyn Tr> = b; return q.get(); };
+    println!("b {}", cb());
+    let t = (mk(8), 1);
+    let ct = move || -> i64 { let q: (Rc<dyn Tr>, i64) = t; return q.0.get() + q.1; };
+    println!("u {}", ct());
+    let r2: Rc<dyn Tr> = mk(9);
+    let r3 = r2.clone();
+    let cr = move || -> Rc<dyn Tr> { return r3; };
+    println!("c {} {}", cr().get(), r2.get());
+    println!("end");
+}

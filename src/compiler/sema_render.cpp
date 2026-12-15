@@ -2150,8 +2150,16 @@ std::string SemaChecker::render_item_src(TinyMapView node) {
         // The lead is data (`op`, or `distinct` with no comparison class).
         std::string s = std::string(str_of(node.get(la::REL_KW.code))) + " ";
         s += std::string(str_of(node.get(la::TYPE_NAME.code)));
-        s += ".";
-        s += std::string(str_of(node.get(la::FIELD.code)));
+        if (node.has_key(la::ARGS))      // `estimate <rel>(c1, …)` (ADR 0048 R11.3)
+            s += render_col_list_(node);
+        if (node.has_key(la::FIELD)) {   // absent: a keyless agg (ADR 0048 R9.3b)
+            s += ".";
+            if (node.has_key(la::VALUE))   // a column pair (ADR 0048 R9.3)
+                s += std::format("({}, {})", str_of(node.get(la::FIELD.code)),
+                                 str_of(node.get(la::VALUE.code)));
+            else
+                s += std::string(str_of(node.get(la::FIELD.code)));
+        }
         if (node.has_key(la::OP)) {
             s += " ";
             s += std::string(str_of(node.get(la::OP.code)));
@@ -2216,6 +2224,19 @@ std::string SemaChecker::render_item_src(TinyMapView node) {
     }
 }
 
+// `(c1, c2, …)` — the ARGS column list of `statistics` / `estimate`.
+std::string SemaChecker::render_col_list_(TinyMapView node) {
+    std::string s = "(";
+    auto cols = arr_of(map_of(node.get(la::ARGS.code)).get(la::ITEMS.code));
+    for (uint64_t i = 0; i < cols.size(); ++i) {
+        if (i) s += ", ";
+        auto col = map_of(cols.get(i));
+        if (col.has_key(la::NAME)) s += std::string(str_of(col.get(la::NAME.code)));
+        else if (col.has_key(la::NAME_VAR)) s += "<antiquot>";
+    }
+    return s + ")";
+}
+
 // One container clause line (BTFL 8b): dispatched on the node's structural
 // keys — FIELDS = a `stream N { … }` block (nested clauses, depth+1), ITEMS =
 // an `ops { … }` block (one line), PARAMS/no-NAME = `entry { col: ty, … }`
@@ -2264,6 +2285,15 @@ std::string SemaChecker::render_container_clause_src_(TinyMapView cl,
             s += ";";
         }
         s += " }\n";
+        return s;
+    }
+    if (cl.has_key(la::ARGS))   // `statistics (c1, …);` (ADR 0048 R11.2)
+        return s + " " + render_col_list_(cl) + ";\n";
+    if (cl.has_key(la::INDEX)) {
+        // `alphabet N;`
+        s += " ";
+        s += std::string(str_of(cl.get(la::INDEX.code)));
+        s += ";\n";
         return s;
     }
     if (!cl.has_key(la::NAME)) {

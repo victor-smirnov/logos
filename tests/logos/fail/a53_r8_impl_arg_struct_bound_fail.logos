@@ -1,0 +1,10 @@
+// ADR 0053 W6, the refusal half: an `impl Fn(i64) -> bool` does not meet a struct's
+// `F: Fn(i64) -> i64` (rustc 1.98.1: E0271 type mismatch resolving the closure's output).
+package a53_r8_impl_arg_struct_bound_fail;
+use logos.std.fmt;
+struct Holder<F: Fn(i64) -> i64> { f: F }
+fn mk(k: i64) -> Holder<impl Fn(i64) -> bool> { Holder { f: move |x: i64| -> bool { x == k } } }
+fn main() {
+    let h = mk(6);
+    println!("{}", (h.f)(6));
+}

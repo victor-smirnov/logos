@@ -1,0 +1,11 @@
+// ADR 0053 R6 (D6): a closure capturing `&mut cnt` is not Clone (a `&mut T` field is not); rustc 1.98.1 E0277
+// "the trait bound `&mut i64: Clone` is not satisfied" on the twin. Refused on the R5b base as "receiver is not a struct".
+package a53_r6_mut_capture_clone_fail;
+use logos.std.fmt;
+fn main() {
+    let mut cnt: i64 = 0;
+    let mut c = || { cnt += 1; };
+    let mut d = c.clone();
+    c();
+    d();
+}

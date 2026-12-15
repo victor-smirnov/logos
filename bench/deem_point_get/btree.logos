@@ -19,7 +19,7 @@ fn main() -> i32 {
     let mut q: i64 = 0i64;
     while q < 20000i64 {
         if MODE == 1 {
-            match pt(&m, q) { Result::Ok(v) => { if v.len() == 1i64 { s = s + v.get(0i64); } } Result::Err(_e) => { return 1i32; } }
+            match pt(&m, q) { Result::Ok(v) => { if v.len() == 1usize { s = s + v.get(0usize); } } Result::Err(_e) => { return 1i32; } }
         }
         if MODE == 2 {
             let p: *const i64 = unsafe { m.get(&q) };

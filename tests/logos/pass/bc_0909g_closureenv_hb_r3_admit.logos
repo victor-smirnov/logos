@@ -8,7 +8,7 @@
 // right owner of. Correct answer 12 either way; what this program measures is
 // whether the crude arm LEAKS or CORRUPTS at the iterator-adapter shape.
 package bc_0909g_closureenv_hb_r3_admit;
-fn apply(g: ||->i64) -> i64 {
+fn apply(g: impl Fn() -> i64) -> i64 {
     return g() + g();
 }
 fn main() -> i32 {

@@ -1,0 +1,42 @@
+exit: 0
+stdout:
+dyn 16 16 16 16 16
+fn 16 16 16 16
+slice 16 16 16 16
+dst 16 16 16
+raw 16 24
+rawdst 16 16 24
+ref 1 0 -1
+drop D 2
+box 2 0 -1
+rc 3 0 -1
+drop D 4
+arc 4 -1
+weak 16 true true
+drop D 5
+upgrade 3 -2 16
+thin 8 8 8
+nonnull true true
+sl 0 2 0 -1
+str 0 0 0 2 -1
+bsl 0 3 -1
+fnr 14 15 -1
+rawdsr 106 -1
+dsr 106 -1
+dsesc 106 -1 77
+dsvec 1106 106
+drop D 7
+dsb 207 -1
+raw 1 -1 3 -1
+take 8
+drop D 8
+after true
+drop D 9
+reassigned true
+vec 1023
+drop D 11
+drop D 12
+end
+drop D 6
+drop D 3
+drop D 1

@@ -1,0 +1,36 @@
+// ADR 0053 W6: a struct with a bounded parameter instantiated at a return-position `impl Trait`
+// (`-> Holder<impl Fn(i64) -> i64>`) is well-formed when the opaque type's written bounds imply the
+// struct's: the same trait, a subtrait (`impl Fn` at `F: FnMut`), the same Fn signature.
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text without the package and use lines).
+package a53_r8_impl_arg_struct_bound;
+use logos.std.fmt;
+trait Tr { fn v(&self) -> i64; }
+trait Sub: Tr { fn w(&self) -> i64; }
+struct A { n: i64 }
+impl Tr for A { fn v(&self) -> i64 { self.n } }
+impl Sub for A { fn w(&self) -> i64 { self.n * 10 } }
+struct Holder<F: Fn(i64) -> i64> { f: F }
+impl<F: Fn(i64) -> i64> Holder<F> {
+    fn new(f: F) -> Holder<F> { Holder { f: f } }
+    fn call(&self, x: i64) -> i64 { (self.f)(x) }
+}
+struct HT<T: Tr> { t: T }
+struct HM<F: FnMut(i64) -> i64> { f: F }
+struct Two<P: Tr, Q: Fn(i64) -> i64> { p: P, q: Q }
+fn mk(k: i64) -> Holder<impl Fn(i64) -> i64> { Holder::new(move |x: i64| -> i64 { x * k }) }
+fn mkt(k: i64) -> HT<impl Tr> { HT { t: A { n: k } } }
+fn mks(k: i64) -> HT<impl Sub> { HT { t: A { n: k } } }
+fn mkm(k: i64) -> HM<impl Fn(i64) -> i64> { let c = move |x: i64| -> i64 { x + k }; HM { f: c } }
+fn mk2(k: i64) -> (i64, Two<A, impl Fn(i64) -> i64>) {
+    (1, Two { p: A { n: k }, q: move |x: i64| -> i64 { x - k } })
+}
+fn main() {
+    println!("{}", mk(6).call(7));
+    println!("{}", mkt(5).t.v());
+    let s = mks(4);
+    println!("{} {}", s.t.v(), s.t.w());
+    let mut m = mkm(2);
+    println!("{}", (m.f)(5));
+    let (a, t) = mk2(3);
+    println!("{} {} {}", a, t.p.v(), (t.q)(10));
+}

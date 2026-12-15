@@ -1,7 +1,7 @@
 // Imported from rust-lang/rust@4b0c9d76ae7d387229caea55cfa73c280b08b8a7:
 //   library/alloctests/tests/vec_deque.rs (ring-buffer core subset).
 //
-// Logos's `VecDeque<T>` (stdlib/mem/collections/deque) is a power-of-two ring
+// Logos's `VecDeque<T>` (stdlib/mem/core/collections/deque) is a power-of-two ring
 // buffer: `vecdeque_new::<T>()`, `push_back`/`push_front`, `pop_front`/
 // `pop_back`, `len`/`is_empty`/`get` (via `*mut`/`*const VecDeque<T>`, unsafe).
 //

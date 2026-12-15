@@ -10,7 +10,12 @@
 #include <mlir/IR/OwningOpRef.h>
 #include <mlir/IR/BuiltinOps.h>
 
+#include <llvm/ADT/STLFunctionalExtras.h>
+#include <llvm/ADT/StringRef.h>
+
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace logos::compiler {
 
@@ -27,6 +32,10 @@ namespace logos::compiler {
 // codegen-time decision (inline llvm.x86.bmi.* vs rt-fallback call) can never
 // diverge from ISel-time reality. Default false → rt-fallback call (correct on
 // every target; the runtime cpuid-dispatches to hardware pdep/pext anyway).
+// body_roots: when non-null, only the bodies reachable from these symbols are
+// emitted (the metaprog JIT runs nothing else); every other function stays a
+// private declaration. A name with no symbol of its own roots the first body
+// whose name contains it.
 mlir::OwningOpRef<mlir::ModuleOp> mlir_gen(mlir::MLIRContext& ctx,
                                             const lir::LProgram& prog,
                                             bool debug_info = false,
@@ -36,6 +45,12 @@ mlir::OwningOpRef<mlir::ModuleOp> mlir_gen(mlir::MLIRContext& ctx,
                                             std::string_view target_cpu = {},
                                             int shard_index = -1,
                                             int shard_count = 1,
-                                            bool metaprog_round = false) noexcept;
+                                            bool metaprog_round = false,
+                                            const std::vector<std::string>* body_roots = nullptr) noexcept;
+
+// Every symbol that `op` and the ops nested in it name in their attributes.
+// The one notion of "a symbol use" for pruning: a call, a function constant, an
+// `addressof` in a global's initializer.
+void for_each_symbol_use(mlir::Operation* op, llvm::function_ref<void(llvm::StringRef)> f);
 
 } // namespace logos::compiler

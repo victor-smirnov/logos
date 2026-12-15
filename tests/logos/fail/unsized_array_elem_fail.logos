@@ -1,0 +1,8 @@
+// An array's element must be Sized: `[str; 2]` is E0277 wherever it is written, here as a type argument
+// (rustc 1.98.1 --edition 2024). Neighbour of fail/unsized_tuple_elem_admitted_layout_abort.
+package unsized_array_elem_fail;
+use logos.mem.collections.vec;
+fn main() -> i32 {
+    let v: Vec<[str; 2]> = Vec::new();
+    return v.len() as i32;
+}

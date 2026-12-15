@@ -1,5 +1,5 @@
 // #103 / #98 — gen_drop_value asked `all_struct_defs_` by the BARE name FIRST.
-// `Item` is also `logos.std.compiler.metaprog.Item` (stdlib/mem/compiler/
+// `Item` is also `logos.std.compiler.metaprog.Item` (stdlib/mem/core/compiler/
 // metaprog/ast.logos), pulled in by `use logos.std.fmt`, and the bare
 // first-registered-wins alias answered with ITS field list (`raw: WAny`).
 // gep_field then found no field `raw` on the user's `Item`, printed

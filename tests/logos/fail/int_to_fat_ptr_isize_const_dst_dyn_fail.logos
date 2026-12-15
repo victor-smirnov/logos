@@ -1,0 +1,5 @@
+// An integer does not cast to a wide raw pointer; only a thin pointee admits `int as *T` (rustc 1.98.1: E0606, "is wide").
+package int_to_fat_ptr_isize_const_dst_dyn_fail;
+trait Tr { fn get(&self) -> i64; }
+struct S<T: ?Sized> { k: i64, t: T }
+fn main() { let p = 0isize as *const S<dyn Tr>; }

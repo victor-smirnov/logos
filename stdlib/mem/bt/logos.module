@@ -1,0 +1,8 @@
+module logos-mem-bt
+id logos-mem-bt
+version 0.1
+root stdlib/mem/bt/
+group mem
+prelude logos.mem.prelude
+depends logos-lang
+depends logos-mem-core

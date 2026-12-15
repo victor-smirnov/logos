@@ -147,6 +147,8 @@ private:
 
     // ADR 0044 D2/D5: an `#[inline]` fn the archive defines is still cloned with its body (mlir_gen emits it
     // available_externally), never reduced to a signature stub.
+    // ADR 0050 D9: a generic instance keeps its body when hinted, or when generics are not shared.
+    bool instance_keeps_body(lir_view::FunctionView tmpl) const { return inline_hinted(tmpl) || !in_.share_generics; }
     static bool inline_hinted(lir_view::FunctionView fn) {
         namespace dk = lir_schema::decl_keys;
         return (fn.fn_hints() & (dk::HintInline | dk::HintAlways)) != 0;
@@ -274,6 +276,13 @@ private:
                                  std::string key);
     // Mono's half of the niche rule (see SemaChecker::sema_niche_arm).
     logos::compiler::layout::ArmDesc mono_niche_arm(TypeRef t);
+    // ADR 0052 D8: a custom-DST pointer whose tail (at any depth) is `dyn`: its meta is a vtable.
+    bool dst_tail_is_dyn_(TypeRef t, int depth = 0);
+    // A generic struct instance whose tail type parameter is bound to an unsized type, or to an
+    // instance that is itself one (`RcInner<S<dyn Tr>>`, ADR 0052 R3b).
+    bool inst_is_dst_(TypeRef inner, int depth = 0);
+    // The align of a `dyn`-tail struct's sized fields, its nested tail's included.
+    uint64_t dst_static_align_(TypeRef dst, int depth = 0);
     bool mono_dst_prefix_field(TypeRef dstref, std::string_view field,
                                uint64_t& off_out, TypeRef& ftype_out);
     // True when the let-binding `var`'s initializer is an owned DST-tail dyn
@@ -282,6 +291,8 @@ private:
     // drop-in-place for a moved-out tail typed as TraitObject(Borrow) — telling
     // it apart from a genuine borrowed `&dyn` local of the same type.
     bool let_init_is_owned_dyn_tail(const std::string& var, const SubstMap& s);
+    // ADR 0052 R3b: `let var: T = *p` at T = a `dyn`-tail struct, `p` its raw fat pointer: that type.
+    TypeRef owned_dst_place_(const std::string& var, TypeRef ty, const SubstMap& s);
     // Resolve a concrete struct TypeRef to its definition + the substitution that
     // binds the chosen def's type-vars to `t`'s type-args. Prefers the best-matching
     // partial SPECIALISATION (find_best_struct_spec) over the generic base — the same
@@ -714,6 +725,19 @@ private:
     };
     InFnIndex in_fn_index_;
     const InFnIndex& in_fn_index_now_();
+    // A program's functions by name: the first in the order functions, then
+    // each struct's methods. Mono only appends (functions, structs, and
+    // methods to an emitted struct: note_method), so find() catches up
+    // instead of rebuilding.
+    struct FnByName {
+        size_t fns = 0, structs = 0;
+        uint32_t seq = 0;
+        std::unordered_map<std::string, std::pair<uint64_t, lir_view::FunctionView>> first;
+        void note(std::string_view name, uint64_t rank, lir_view::FunctionView f);
+        void note_method(size_t si, lir_view::FunctionView m);
+        lir_view::FunctionView find(const lir::LProgram& p, std::string_view name);
+    };
+    FnByName out_fn_by_name_, in_fn_by_name_;
     std::deque<std::string> free_fn_queue_;   // FIFO: output order = discovery order from source-ordered roots
     StrSet free_fn_queued_;
     void enqueue_free_fn(const std::string& name);
@@ -1175,6 +1199,10 @@ private:
                                    const std::vector<TypeRef>* trait_args = nullptr,
                                    const std::vector<TypeRef>* method_args = nullptr,
                                    const std::vector<TypeRef>* param_arg_types = nullptr);
+    // ADR 0053 D6: `<C as Clone>::clone(r)` at a closure type C (rustc's builtin impl),
+    // built field-wise; null when a field's clone resolves to no impl.
+    lir_view::ExprRef closure_clone_(lir_view::ExprRef r, TypeRef c);
+    uint64_t clone_recv_seq_ = 0;
     // The selection itself; trait_item_symbol_ also makes the selected fn
     // reachable (ADR 0045 D3: a vtable slot, a destructor, a resolved call).
     std::string select_trait_item_(std::string_view trait, TypeRef self, std::string_view method,
@@ -1227,7 +1255,7 @@ private:
     std::unordered_set<uint32_t> impl_candidates_(std::string_view trait, TypeRef self,
                                                   const std::vector<TypeRef>* trait_args);
     TypeRef project_assoc_(std::string_view trait, TypeRef self, const std::vector<TypeRef>& args,
-                           std::string_view name);
+                           std::string_view name, const std::vector<TypeRef>& item_args = {});
 
     // ── Struct/enum cloning (large — defined in mono_clone.cpp) ─────
     DeclBuilder clone_struct_def(lir_view::StructView tmpl,
@@ -1536,6 +1564,7 @@ private:
         case LogosType::Kind::Closure:
             for (auto p : tr.closure_params()) collect_type_for_structs(p);
             collect_type_for_structs(tr.closure_ret());
+            for (auto c : tr.closure_captures()) collect_type_for_structs(c);   // ADR 0053 D1: its fields
             break;
         case LogosType::Kind::Struct:
         case LogosType::Kind::ZonedStruct:
@@ -1547,6 +1576,16 @@ private:
         case LogosType::Kind::Enum:
             record_needed_enum(tr);
             for (auto a : tr.type_args()) collect_type_for_structs(a);
+            break;
+        // ADR 0052 W12: an owning `Box<S<dyn Tr>>` is dropped by its struct's prefix fields
+        // (mlir-gen's owning-DST drop glue reads the instance `S<dyn Tr>`). D8: the niche of a
+        // raw `*const S<dyn Tr>` is its vtable half, and mlir-gen reads the tail from the instance.
+        case LogosType::Kind::DstRef:
+            if ((tr.owning_dst() || tr.raw_fat()) && !tr.type_args().empty()) {
+                auto ta = tr.type_args();
+                collect_type_for_structs(build_generic_struct_typeref(std::string(tr.struct_name()),
+                    std::vector<TypeRef>(ta.begin(), ta.end()), std::string(tr.pkg_name())));
+            }
             break;
         default: break;
         }

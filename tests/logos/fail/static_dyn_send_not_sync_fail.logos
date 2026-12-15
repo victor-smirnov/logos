@@ -1,0 +1,11 @@
+// squeue static_non_sync_type_admitted, neighbour: a `static` of `&(dyn Tr + Send)` (`+ Send` is not `+ Sync`) is refused: its type is
+// not `Sync`. rustc 1.98.1 --edition 2024: E0277, cannot be shared between threads safely.
+package static_dyn_send_not_sync_fail;
+use logos.std.fmt;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+static GD: &(dyn Tr + Send) = &D { k: 5 };
+fn main() {
+    println!("{}", GD.get());
+}

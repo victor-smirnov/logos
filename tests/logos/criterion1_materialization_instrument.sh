@@ -507,7 +507,7 @@ ACC = {
     # the `_stream` FACADE's own temp
     # (`let __sv: Vec<E> = <bare>(…)?;` then `Buffer::from_vec(__sv)`), and
     # `Buffer::from_vec` is a struct literal over a by-value `Vec`
-    # (`stdlib/mem/stream/buffer.logos`) — a MOVE. Nothing was materialized at
+    # (`stdlib/mem/core/stream/buffer.logos`) — a MOVE. Nothing was materialized at
     # any of the 502 sites, so the credit was the R-F F1 class (the plan
     # asserting a materialization the artifact does not perform) at 12.9% of
     # the accounted numerator. (b′) deletes the temp at the emitter

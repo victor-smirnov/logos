@@ -1,0 +1,49 @@
+// canon_tree_rules — ADR 0048 R6b.1: an ordered tree by inference, encoded
+// over a searchable bit sequence (LOUDS). A `kind tree` declaration has no
+// columns; the encoding rule gives it the inner sequence's words
+// (positional over a column `louds: u8` with alphabet 2), and R6's rule
+// derives the rest. The expected text was written from the rule before the
+// code ran:
+//   * the HIR words are ordered_tree, then the inner sequence's: positional,
+//     alphabet(louds, 2), fixed_width(louds);
+//   * the form is ordered_tree over sequence;
+//   * the implicit measure is counts(louds) = count^2 (Counts), and the
+//     searches are seek, rank and select over it;
+//   * the bit column encodes as ssrle;
+//   * MIR: family tree, form ordered_tree over sequence; CFG names the kind
+//     and the encoding;
+//   * LIR: ssrle_seq over σ = 2 (kernels ssrle2 and cnt2), as a σ = 2 sequence.
+// The declaration `Dom` below goes through the compiler and Canon's verdicts.
+package test;
+
+use logos.lcm.canon.spec;
+use logos.lcm.canon.canon;
+use logos.lcm.canon.hir;
+use logos.lcm.canon.mir;
+use logos.lcm.canon.lir;
+use logos.lcm.canon.container_item;
+use logos.lang.writ.container;
+use logos.lang.result;
+use logos.mem.string;
+use logos.std.io;
+
+container Dom {
+    kind tree;
+}
+
+fn show(name: &str, spec: &str) {
+    let facts: Writ = container_facts(name, spec);
+    match hir_derive(&facts) {
+        Result::Ok(d) => { print_string(&hir_print(name, &facts, &d)); }
+        Result::Err(e) => { print_string(&e); print("\n"); }
+    }
+    let verd: Writ = canon_verdicts(&facts);
+    let mir: Writ = mir_of(name, spec, "", &verd);
+    print_string(&mir_print(&mir));
+    print_string(&lir_print(&lir_of(&mir, "fast", true, 4096i64, 2048i64)));
+}
+
+fn main() -> i32 {
+    show("Dom", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=tree|entry=|measures=|pkg=p");
+    return 0i32;
+}

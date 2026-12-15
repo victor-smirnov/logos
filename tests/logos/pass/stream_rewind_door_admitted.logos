@@ -8,7 +8,7 @@
 // So both halves call THE SAME generic function, `read_again<S: Rewind>`, and
 // differ in exactly one thing: whether the argument's type implements `Rewind`.
 //
-//   ADMIT   `Buffer<i64>`  — `impl<R> Rewind for Buffer<R>` (mem/stream/buffer)
+//   ADMIT   `Buffer<i64>`  — `impl<R> Rewind for Buffer<R>` (mem/core/stream/buffer)
 //                            is the landing a `Drain` node inserts. Accepted,
 //                            AND the re-read is asserted to yield the rows
 //                            again (see below).

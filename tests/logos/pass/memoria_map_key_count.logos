@@ -1,0 +1,158 @@
+// memoria_map_key_count — ADR 0048 R13: a fixed-width ordered map declares
+// `agg entry count` (two `rank_of` descents, `size()` at the key type's end),
+// so a `count()` under a key filter is one reporter call, typed by the key
+// column. KI: i64 keys 7·i − 3500 (i < 2000) plus i64::MIN and i64::MAX; KU:
+// u64 keys 1000003·i + 5 (i < 3000) plus 0 and u64::MAX. Each shape (none,
+// >=, >, <=, <, ==, a closed and an open range, a literal range) at the
+// type's ends, empty and absent; each count is checked against a walk of
+// the keys. Expected text from an independent model
+// (sandbox/r13/kcount_model.py: bisect over the sorted keys), written before
+// the code; the plan is asserted by seq_access_path_gate.sh.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.panic;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+pub container KI {
+    kind ordered_map;
+    entry { key: i64, val: u64 }
+    measure max(key);
+}
+
+pub container KU {
+    kind ordered_map;
+    entry { key: u64, val: u64 }
+    measure max(key);
+}
+
+pub deem i_all(m: KI)                { from m r group by 0i64 aggregate c = count() select c }
+pub deem i_ge(m: KI, a: i64)          { from m r where r.key >= a group by 0i64 aggregate c = count() select c }
+pub deem i_gt(m: KI, a: i64)          { from m r where r.key > a group by 0i64 aggregate c = count() select c }
+pub deem i_le(m: KI, a: i64)          { from m r where r.key <= a group by 0i64 aggregate c = count() select c }
+pub deem i_lt(m: KI, a: i64)          { from m r where r.key < a group by 0i64 aggregate c = count() select c }
+pub deem i_eq(m: KI, a: i64)          { from m r where r.key == a group by 0i64 aggregate c = count() select c }
+pub deem i_rng(m: KI, a: i64, b: i64)  { from m r where r.key >= a && r.key <= b group by 0i64 aggregate c = count() select c }
+pub deem i_open(m: KI, a: i64, b: i64) { from m r where r.key > a && r.key < b group by 0i64 aggregate c = count() select c }
+pub deem u_all(m: KU)                { from m r group by 0i64 aggregate c = count() select c }
+pub deem u_ge(m: KU, a: u64)          { from m r where r.key >= a group by 0i64 aggregate c = count() select c }
+pub deem u_gt(m: KU, a: u64)          { from m r where r.key > a group by 0i64 aggregate c = count() select c }
+pub deem u_le(m: KU, a: u64)          { from m r where r.key <= a group by 0i64 aggregate c = count() select c }
+pub deem u_lt(m: KU, a: u64)          { from m r where r.key < a group by 0i64 aggregate c = count() select c }
+pub deem u_eq(m: KU, a: u64)          { from m r where r.key == a group by 0i64 aggregate c = count() select c }
+pub deem u_rng(m: KU, a: u64, b: u64)  { from m r where r.key >= a && r.key <= b group by 0i64 aggregate c = count() select c }
+pub deem u_open(m: KU, a: u64, b: u64) { from m r where r.key > a && r.key < b group by 0i64 aggregate c = count() select c }
+pub deem i_lit(m: KI)                { from m r where r.key >= -3500i64 && r.key < 0i64 group by 0i64 aggregate c = count() select c }
+
+const IMIN: i64 = -9223372036854775807i64 - 1i64;
+const IMAX: i64 = 9223372036854775807i64;
+const UMAX: u64 = 18446744073709551615u64;
+
+fn rows<T, E>(r: Result<Vec<T>, E>) -> Vec<T> {
+    return match r { Result::Ok(v) => v, Result::Err(_e) => { panic("deem query failed"); } };
+}
+
+fn one(v: &Vec<i64>) -> i64 {
+    if v.len() == 0 { return 0i64; }
+    if v.len() != 1 { panic("a constant-key count gave more than one row"); }
+    return v.get(0usize);
+}
+
+fn ilab(x: i64) -> String { return if x == IMIN { String::from("min") } else if x == IMAX { String::from("max") } else { format!("{}", x) }; }
+fn ulab(x: u64) -> String { return if x == UMAX { String::from("max") } else { format!("{}", x) }; }
+
+/// The walk: the keys in the closed range [lo, hi], or none when `e`.
+fn iwalk(ks: &Vec<i64>, lo: i64, hi: i64, e: bool) -> i64 {
+    let mut t: i64 = 0i64;
+    let mut j: usize = 0usize;
+    while !e && j < ks.len() { let k: i64 = ks.get(j); if k >= lo && k <= hi { t = t + 1i64; } j = j + 1usize; }
+    return t;
+}
+fn uwalk(ks: &Vec<u64>, lo: u64, hi: u64, e: bool) -> i64 {
+    let mut t: i64 = 0i64;
+    let mut j: usize = 0usize;
+    while !e && j < ks.len() { let k: u64 = ks.get(j); if k >= lo && k <= hi { t = t + 1i64; } j = j + 1usize; }
+    return t;
+}
+
+fn line(name: String, c: i64, t: i64) {
+    println!("{}: {} {}", name, c, if c == t { "ok" } else { "BAD" });
+}
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut mi = create_ctr::<typeof(KI)>(&snap, 1u64).unwrap();
+    let mut ki: Vec<i64> = Vec::<i64>::new();
+    let mut i: i64 = 0i64;
+    while i < 2000i64 { ki.push(i * 7i64 - 3500i64); i = i + 1i64; }
+    ki.push(IMIN); ki.push(IMAX);
+    let mut j: usize = 0usize;
+    while j < ki.len() { mi.insert(ki.get(j), j as u64).unwrap(); j = j + 1usize; }
+    line(String::from("i64 all"), one(&rows(i_all(&mi))), iwalk(&ki, IMIN, IMAX, false));
+    let ge: [i64; 2] = [-3500i64, IMIN];
+    j = 0usize;
+    while j < 2usize { let a: i64 = ge[j]; line(format!("i64 ge {}", ilab(a)), one(&rows(i_ge(&mi, a))), iwalk(&ki, a, IMAX, false)); j = j + 1usize; }
+    let gt: [i64; 3] = [0i64, IMAX, IMAX - 1i64];
+    j = 0usize;
+    while j < 3usize { let a: i64 = gt[j]; line(format!("i64 gt {}", ilab(a)), one(&rows(i_gt(&mi, a))), iwalk(&ki, if a == IMAX { a } else { a + 1i64 }, IMAX, a == IMAX)); j = j + 1usize; }
+    let le: [i64; 2] = [0i64, IMAX];
+    j = 0usize;
+    while j < 2usize { let a: i64 = le[j]; line(format!("i64 le {}", ilab(a)), one(&rows(i_le(&mi, a))), iwalk(&ki, IMIN, a, false)); j = j + 1usize; }
+    let lt: [i64; 3] = [0i64, IMIN, IMIN + 1i64];
+    j = 0usize;
+    while j < 3usize { let a: i64 = lt[j]; line(format!("i64 lt {}", ilab(a)), one(&rows(i_lt(&mi, a))), iwalk(&ki, IMIN, if a == IMIN { a } else { a - 1i64 }, a == IMIN)); j = j + 1usize; }
+    let eq: [i64; 3] = [7i64, 8i64, IMIN];
+    j = 0usize;
+    while j < 3usize { let a: i64 = eq[j]; line(format!("i64 eq {}", ilab(a)), one(&rows(i_eq(&mi, a))), iwalk(&ki, a, a, false)); j = j + 1usize; }
+    let rl: [i64; 3] = [-100i64, 100i64, IMIN];
+    let rh: [i64; 3] = [100i64, -100i64, IMAX];
+    j = 0usize;
+    while j < 3usize { line(format!("i64 rng {} {}", ilab(rl[j]), ilab(rh[j])), one(&rows(i_rng(&mi, rl[j], rh[j]))), iwalk(&ki, rl[j], rh[j], rl[j] > rh[j])); j = j + 1usize; }
+    let ol: [i64; 2] = [IMIN, -8i64];
+    let oh: [i64; 2] = [IMAX, 8i64];
+    j = 0usize;
+    while j < 2usize { line(format!("i64 open {} {}", ilab(ol[j]), ilab(oh[j])), one(&rows(i_open(&mi, ol[j], oh[j]))), iwalk(&ki, ol[j] + 1i64, oh[j] - 1i64, false)); j = j + 1usize; }
+    line(String::from("i64 lit -3500..<0"), one(&rows(i_lit(&mi))), iwalk(&ki, -3500i64, -1i64, false));
+
+    let mut mu = create_ctr::<typeof(KU)>(&snap, 2u64).unwrap();
+    let mut ku: Vec<u64> = Vec::<u64>::new();
+    let mut n: u64 = 0u64;
+    while n < 3000u64 { ku.push(n * 1000003u64 + 5u64); n = n + 1u64; }
+    ku.push(0u64); ku.push(UMAX);
+    j = 0usize;
+    while j < ku.len() { mu.insert(ku.get(j), j as u64).unwrap(); j = j + 1usize; }
+    line(String::from("u64 all"), one(&rows(u_all(&mu))), uwalk(&ku, 0u64, UMAX, false));
+    line(String::from("u64 ge 5"), one(&rows(u_ge(&mu, 5u64))), uwalk(&ku, 5u64, UMAX, false));
+    let ugt: [u64; 3] = [5u64, UMAX, UMAX - 1u64];
+    j = 0usize;
+    while j < 3usize { let a: u64 = ugt[j]; line(format!("u64 gt {}", ulab(a)), one(&rows(u_gt(&mu, a))), uwalk(&ku, if a == UMAX { a } else { a + 1u64 }, UMAX, a == UMAX)); j = j + 1usize; }
+    let ule: [u64; 2] = [1000008u64, UMAX];
+    j = 0usize;
+    while j < 2usize { let a: u64 = ule[j]; line(format!("u64 le {}", ulab(a)), one(&rows(u_le(&mu, a))), uwalk(&ku, 0u64, a, false)); j = j + 1usize; }
+    let ult: [u64; 3] = [0u64, 1u64, UMAX];
+    j = 0usize;
+    while j < 3usize { let a: u64 = ult[j]; line(format!("u64 lt {}", ulab(a)), one(&rows(u_lt(&mu, a))), uwalk(&ku, 0u64, if a == 0u64 { a } else { a - 1u64 }, a == 0u64)); j = j + 1usize; }
+    let ueq: [u64; 2] = [UMAX, 6u64];
+    j = 0usize;
+    while j < 2usize { let a: u64 = ueq[j]; line(format!("u64 eq {}", ulab(a)), one(&rows(u_eq(&mu, a))), uwalk(&ku, a, a, false)); j = j + 1usize; }
+    let url: [u64; 3] = [0u64, 2000000000u64, 9u64];
+    let urh: [u64; 3] = [0u64, 3000000000u64, 8u64];
+    j = 0usize;
+    while j < 3usize { line(format!("u64 rng {} {}", ulab(url[j]), ulab(urh[j])), one(&rows(u_rng(&mu, url[j], urh[j]))), uwalk(&ku, url[j], urh[j], url[j] > urh[j])); j = j + 1usize; }
+    let uol: [u64; 2] = [0u64, 5u64];
+    let uoh: [u64; 2] = [UMAX, 1000008u64];
+    j = 0usize;
+    while j < 2usize { line(format!("u64 open {} {}", ulab(uol[j]), ulab(uoh[j])), one(&rows(u_open(&mu, uol[j], uoh[j]))), uwalk(&ku, uol[j] + 1u64, uoh[j] - 1u64, false)); j = j + 1usize; }
+    return 0i32;
+}

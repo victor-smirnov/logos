@@ -23,12 +23,12 @@
 // ⚠ THE DYNAMIC HALF NO LONGER GOES THROUGH THE QUERY INTERPRETER, AND THAT IS
 // THE POINT OF THE REWRITE (2026-08-09). Until now every route into `ts_scan`
 // in this corpus was `QEnv::bind_source_tree` + `Query::compile`/`Query::run`,
-// and `Query` (stdlib/mem/deem/query.logos) is on the P5 deletion list together
+// and `Query` (stdlib/mem/wql/deem/query.logos) is on the P5 deletion list together
 // with `exec.logos`, whose `QB_TSRC` arm was `ts_scan`'s ONLY caller. So the
 // parity claim this file exists to hold was not held by the walker at all — it
 // was held by the interpreter, and would have died with it, leaving the
 // vocabulary single-sourced and this file measuring one implementation against
-// itself. The walker now lives in `stdlib/mem/deem/graphsrc.logos` and has its
+// itself. The walker now lives in `stdlib/mem/wql/deem/graphsrc.logos` and has its
 // own entry point, `dyn_graph_edges(root, scratch) -> Vec<WritEdgeRow>` — the
 // same row type `writ_graph_edges` returns — so the two producers are compared
 // directly, with no query engine on either side of the comparison.

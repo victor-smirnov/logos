@@ -1,0 +1,19 @@
+// IR snapshot (ADR 0053 R3, D4): a fn item is zero-sized and unique to its
+// item, so the generic instance of `apply` over it calls the item DIRECTLY,
+// and receives no pointer for it. A fn pointer argument still is one.
+
+package main;
+
+fn add9(x: i32) -> i32 { return x + 9; }
+
+fn apply<F: Fn(i32) -> i32>(f: F, x: i32) -> i32 {
+    return f(x);
+}
+
+fn applyp(f: fn(i32) -> i32, x: i32) -> i32 {
+    return f(x);
+}
+
+fn main() -> i32 {
+    return apply(add9, 5) + applyp(add9, 1) - 24;
+}

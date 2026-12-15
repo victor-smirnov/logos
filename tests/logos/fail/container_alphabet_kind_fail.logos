@@ -1,0 +1,8 @@
+// ADR 0048 R6.1 — `alphabet` belongs to a sequence; on a vector Canon refuses it.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container V { kind vector; entry { val: u64 } measure count; alphabet 4; }
+
+fn main() -> i32 { return 0i32; }

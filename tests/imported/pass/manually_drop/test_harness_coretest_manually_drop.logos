@@ -1,7 +1,7 @@
 // Imported from rust-lang/rust@4b0c9d76ae7d387229caea55cfa73c280b08b8a7:
 //   library/coretests/tests/manually_drop.rs (subset).
 //
-// Ported (the ManuallyDrop surface Logos provides — stdlib/mem/manually_drop):
+// Ported (the ManuallyDrop surface Logos provides — stdlib/mem/core/manually_drop):
 //   - smoke (suppression half): `ManuallyDrop::new(t); drop(x)` does NOT run
 //     T's Drop — exercised by a Drop that writes a flag through a raw ptr;
 //     the flag stays untouched.

@@ -109,6 +109,7 @@ struct Rvalue {
     Place                place;           // Ref, RawAddr
     bool                 mut_ = false;    // Ref
     bool                 two_phase = false;
+    bool                 unique = false;  // Ref: rustc's unique borrow (a closure capture) — no `mut` asked of the place
     // A FAKE borrow (Ref): MIR's shallow borrow that exists only to forbid a
     // change — 1 of an indexed place while its index is computed, 2 of what a
     // match tests while a guard runs. It decides the SENTENCE (E0510).
@@ -382,8 +383,10 @@ static bool bir_type_carries_loans(TypeRef t, const lir::LProgram& prog, const T
             for (auto& lt : t.lifetime_args())
                 if (statics || (lt != "'static" && lt != "static")) return true;
             return false;
-        case LogosType::Kind::Closure:
-            return !(static_erased && t.dyn_callable() && !t.borrowed_dyn_callable());
+        case LogosType::Kind::Closure:   // a literal's loans are its captures' (an erased form: any)
+            if (!t.closure_literal_id()) return true;
+            for (auto& e : t.closure_captures()) if (bir_type_carries_loans(e, prog, ts, depth + 1, seen, statics, static_erased)) return true;
+            return false;
         case LogosType::Kind::Ptr: {
             // A raw pointer carries a loan only when it points AT a reference
             // (`*const &'a T`). `*mut dyn Trait` is `*mut (dyn Trait + 'static)`
@@ -1036,8 +1039,8 @@ private:
                     bir::Proj pr(bir::Proj::K::Field, std::to_string(v.index()));
                     TypeRef rt2 = v.receiver().type(pool_);
                     if (rt2 && is_pointer_kind(rt2)) rt2 = rt2.pointee();
-                    if (rt2 && rt2.kind() == LogosType::Kind::Tuple) {
-                        auto el = rt2.tuple_elems();
+                    if (rt2 && (rt2.kind() == LogosType::Kind::Tuple || rt2.kind() == LogosType::Kind::Closure)) {
+                        auto el = rt2.kind() == LogosType::Kind::Closure ? rt2.closure_captures() : rt2.tuple_elems();
                         if (v.index() < el.size()) pr.ty = el[v.index()];
                     }
                     return p.with(std::move(pr));
@@ -1383,7 +1386,7 @@ private:
                 // `r as *mut T` with r: &mut T reborrows r (Rust); r stays usable.
                 lir_view::ExprRef op = lir_view::ECastView{e}.operand();
                 bir::Operand o = operand(op);
-                if (op && op.type(pool_) && op.type(pool_).kind() == LogosType::Kind::MutRef)
+                if (op && op.type(pool_) && op.type(pool_).exclusive_borrow())
                     o = as_read(std::move(o));
                 rv.ops.push_back(std::move(o));
                 assign(dest, std::move(rv));
@@ -1565,25 +1568,34 @@ private:
                 });
                 for (uint64_t i = 0; i < caps.size(); ++i) {
                     // R0: the capture is taken from its SOURCE place.
+                    // ADR 0053 R8b: a narrow capture's source is its place, through derefs too.
                     auto src = v.capture_source(i);
+                    TypeRef leaf = v.capture_field_type(pool_, i);
                     auto sp = src ? place_of(src) : std::nullopt;
-                    if (!sp || !sp->proj.empty()) {
+                    if (!sp || (!leaf && !sp->proj.empty())) {
                         unsupported("closure: a capture's source is no binding in scope");
                         assign(dest, bir::Rvalue(bir::Rvalue::K::Use));
                         return;
                     }
-                    bir::LocalId root = sp->local;
-                    bir::Place p{root, {}};
+                    bir::Place p = leaf ? *sp : bir::Place{sp->local, {}};
                     // CAPTURE_PATHS is `root.f.g`; the tail after the root is a
-                    // chain of field projections on the place.
+                    // chain of field projections on the place (`*` a deref).
                     std::string_view path = v.capture_path(i);
                     TypeRef cur = caps[i].second;
-                    if (path.size() > caps[i].first.size() &&
+                    if (!leaf && path.size() > caps[i].first.size() &&
                         path.substr(0, caps[i].first.size()) == caps[i].first) {
                         std::string_view tail = path.substr(caps[i].first.size() + 1);
                         while (!tail.empty()) {
                             auto dot = tail.find('.');
                             std::string_view f = dot == std::string_view::npos ? tail : tail.substr(0, dot);
+                            tail = dot == std::string_view::npos ? std::string_view{} : tail.substr(dot + 1);
+                            if (f == "*") {
+                                bir::Proj dr(bir::Proj::K::Deref);
+                                cur = cur.kind() == LogosType::Kind::Struct ? cur.type_args()[0] : cur.pointee();
+                                dr.ty = cur;
+                                p = p.with(std::move(dr));
+                                continue;
+                            }
                             // A FIELD REACHED THROUGH A REFERENCE IS REACHED BY
                             // DEREFERENCING IT, and the place has to say so. The
                             // capture path is a DOTTED STRING (`this.x`), which
@@ -1609,10 +1621,8 @@ private:
                             cur = field_type(cur, f);
                             pr.ty = cur;
                             p = p.with(std::move(pr));
-                            tail = dot == std::string_view::npos ? std::string_view{} : tail.substr(dot + 1);
                         }
                     }
-                    TypeRef leaf = v.capture_field_type(pool_, i);
                     if (leaf) cur = leaf;
                     const uint8_t mode = v.capture_mode(i);
                     // (The guard that used to stand here — refusing a move-type
@@ -1635,7 +1645,8 @@ private:
                     // ⚠ SHARED ONLY. A `&mut` is not Copy: rustc REBORROWS it,
                     // and the reborrow is a real loan of the place that holds it.
                     const bool copy_shared_ref =
-                        mode == 0 && cur && cur.kind() == LogosType::Kind::Ref;
+                        mode == 0 && cur && (cur.kind() == LogosType::Kind::Ref ||
+                                             (cur.fat_borrow() && v.capture_field_repr(i) == 0));
                     if (mode == 2 || copy_shared_ref) {    // ByValue, or a Copy of a `&T`
                         rv.ops.push_back(read_place(std::move(p), cur));
                     } else {
@@ -1645,8 +1656,23 @@ private:
                         // folded `mut_captures` bit used to encode, now stated
                         // rather than implied.
                         const bool m = mode == 1 && !v.capture_widened(i);
+                        // A `&mut` the body writes only THROUGH is rustc's UNIQUE
+                        // borrow of the place holding it: exclusive, but that place
+                        // need not be `mut`. Held as its reborrow (CAPTURE_FIELD_REPRS
+                        // 0), the loan is `&mut *p`; held by address (a field path),
+                        // it is `&mut p` marked unique.
+                        const bool uniq = m && cur && cur.exclusive_borrow() &&
+                                          !v.capture_binding_stored(i);
+                        if (uniq && v.capture_field_repr(i) == 0) {
+                            bir::Proj dr(bir::Proj::K::Deref);
+                            cur = cur.pointee();
+                            dr.ty = cur;
+                            p = p.with(std::move(dr));
+                        }
                         bir::LocalId tmp = synth_ref_temp(cur, m);
-                        assign({tmp, {}}, ref_of(std::move(p), m, /*two_phase=*/false));
+                        bir::Rvalue rr = ref_of(std::move(p), m, /*two_phase=*/false);
+                        rr.unique = uniq;
+                        assign({tmp, {}}, std::move(rr));
                         bir::Operand o;
                         o.k = bir::Operand::K::Move;
                         o.place = {tmp, {}};
@@ -1950,7 +1976,7 @@ private:
                             bir::Proj d(bir::Proj::K::Deref);
                             d.ty = pointee;
                             p = p.with(std::move(d));
-                        } else if (ct && ct.borrowed_dyn_callable()) {
+                        } else if (ct && ct.handle_kind().borrowed()) {
                             // `&dyn Fn*` / `&mut dyn Fn*`: the value IS the fat
                             // borrow, so the autoref is a reborrow of `*f` and
                             // not a borrow of the binding `f`. Its pointee is
@@ -1981,7 +2007,10 @@ private:
                         // the argument dropped both, so `fn get() -> &i64 { let
                         // l = 5; (|| &l)() }` compiled clean. One origin is the
                         // autoref; the rest are the closure's, and they relate.
-                        t.closure_recv = 1;
+                        // A `dyn Fn*` object holds no visible capture: its Output is
+                        // fixed by the trait's arguments, which the written signature
+                        // relates below; the object's own region cannot reach it.
+                        t.closure_recv = ct && ct.handle_kind().fn != TypeRef::FnFamily::Unstated ? -1 : 1;
                         break;
                     }
                     case CM::Once:
@@ -1991,17 +2020,16 @@ private:
                         t.args.push_back(as_read(operand(c)));
                         break;
                 }
-                // An ERASED callable (`&dyn Fn(&'q i64) -> &'q i64`, `|T| -> R`)
-                // has a signature its author WROTE, as a fn pointer's is, so the
-                // call is related by that type exactly like a FnPtrCall. A
-                // closure LITERAL's type keeps the old path: its signature is
-                // the literal's own, and its captures ride in the receiver.
+                // A `dyn Fn*` object (`&dyn Fn(&'q i64) -> &'q i64`) has a
+                // signature its author WROTE, as a fn pointer's is, so the call
+                // is related by that type exactly like a FnPtrCall. A closure
+                // LITERAL's type keeps the old path: its signature is the
+                // literal's own, and its captures ride in the receiver.
                 if (c) {
                     TypeRef ct = c.type(pool_);
                     while (ct && (ct.kind() == LogosType::Kind::Ref || ct.kind() == LogosType::Kind::MutRef))
                         ct = ct.pointee();
-                    if (ct && ct.kind() == LogosType::Kind::Closure && !ct.closure_literal_id())
-                        t.callee_fty = ct;
+                    if (ct && ct.handle_kind().fn != TypeRef::FnFamily::Unstated) t.callee_fty = ct;
                 }
                 v.each_arg(arg_value);
                 break;
@@ -2122,7 +2150,8 @@ private:
                 return;
             }
             case LogosType::Kind::Closure:
-                elided = true;
+                if (!t.closure_literal_id()) { elided = true; return; }
+                for (auto& e : t.closure_captures()) lifetimes_in(e, names, elided, depth + 1);
                 return;
             case LogosType::Kind::AssocType:
                 // A generic associated type's lifetime arguments (`Self::Batch<'_>`)
@@ -4217,6 +4246,11 @@ private:
                     OList own;
                     walk_scratch_(t, own);
                     if (own.inv.size() == cur.inv.size()) cur.inv = own.inv;
+                } else if (k == LogosType::Kind::Slice && t.raw_fat()) {
+                    // `*const [T]` carries no region of its own (walk_type lays
+                    // out none): its elements are untracked, as behind `*const T`.
+                    OList fresh; walk_type(t.elem(), false, fresh);
+                    cur = fresh; t = TypeRef{};
                 } else if (k == LogosType::Kind::Slice && !t.owning_slice()) {
                     cur.os.erase(cur.os.begin()); cur.inv.erase(cur.inv.begin());
                     t = TypeRef{};   // the unsized [T]: its element list follows
@@ -4733,6 +4767,7 @@ private:
         walk_scratch_(t, tmp);
         n = tmp.os.size();
     }
+    bool label_elided_dst_ = false;   // see the DstRef arm of labels
     void labels(TypeRef decl, TypeRef actual, std::vector<std::string>& out, int depth = 0) {
         if (!actual || depth > 16) return;
         size_t n = 0;
@@ -4814,9 +4849,15 @@ private:
                     // Falling through to "?" is what those callees had before
                     // and what they still get; the contract-honouring part is
                     // the WRITTEN `'a`, which is all this case is here for.
+                    // A CLOSURE's signature is the exception (label_elided_dst_):
+                    // it has no elision, so an elided region there is its own
+                    // and "?" let `|s: &S<D>| -> &S<dyn Tr> { s }` through.
                     std::string lt(decl.lifetime());
-                    if (lt.empty() || lt == "'_") break;
                     if (actual.owning_dst() || actual.raw_fat()) break;
+                    if (lt.empty() || lt == "'_") {
+                        if (!label_elided_dst_) break;
+                        lt.clear();
+                    }
                     out.push_back(lt);
                 }
                 return;
@@ -4969,8 +5010,12 @@ private:
             ract  = t.callee_fn.ret_type(pool_);
             for (auto& pv : ps) { pdecl.push_back(pv.decl_type(pool_)); pact.push_back(pv.type(pool_)); }
         } else {
-            rdecl = ract = t.callee_fty.closure_ret();
-            for (auto pt : t.callee_fty.closure_params()) { pdecl.push_back(pt); pact.push_back(pt); }
+            const HandleKind h = t.callee_fty.handle_kind();   // ADR 0052 D5: a `dyn Fn*` object's signature
+            rdecl = ract = h.fn != TypeRef::FnFamily::Unstated ? object_binding(h.object, "Output") : t.callee_fty.closure_ret();
+            for (auto pt : h.fn != TypeRef::FnFamily::Unstated ? TypeRef(h.object).type_args() : t.callee_fty.closure_params()) {
+                pdecl.push_back(pt);
+                pact.push_back(pt);
+            }
             arg_off = 1;
         }
         std::vector<std::string> lret;
@@ -4990,6 +5035,9 @@ private:
         for (size_t i = 0; i < t.args.size(); ++i) {
             const auto& a = t.args[i];
             if (a.k == bir::Operand::K::Const || !a.place.valid()) continue;
+            // The callee of an indirect call is no parameter of the signature it is
+            // related by: its regions (a `dyn Fn*` object's `+ 'r`) do not reach the result.
+            if (i < arg_off) continue;
             OList ao = place_origins(a.place);
             std::vector<std::string> pl;
             size_t pi = i >= arg_off ? i - arg_off : ~size_t(0);
@@ -5408,7 +5456,7 @@ private:
 
     // ── accesses ──
     enum class Access : uint8_t { Read, WriteShallow, WriteDeep, StorageDead, DropNoGlue, ReadShallow };
-    struct Acc { uint32_t point; bir::Place place; Access kind; int32_t self_loan; };
+    struct Acc { uint32_t point; bir::Place place; Access kind; int32_t self_loan; bool mut_only = false; };
     std::vector<Acc> accesses_;
     // (loan, point) -> the access that invalidated it; see invalidations().
     std::map<std::pair<uint32_t, uint32_t>, Acc> why_;
@@ -5590,7 +5638,7 @@ private:
             if (!t) return false;
             if (pj.k == bir::Proj::K::Deref) {
                 const bool shared = t.kind() == LogosType::Kind::Ref ||
-                                    (t.borrowed_dyn_callable() && !t.mut_borrowed_dyn_callable());
+                                    (t.handle_kind().borrowed() && !t.handle_kind().mut);
                 if (shared && k >= shorter.proj.size()) return true;
                 if (t.kind() == LogosType::Kind::Ptr) return false;   // raw: outside the borrow system
                 t = pj.ty ? pj.ty : t.pointee();
@@ -5607,6 +5655,15 @@ private:
         if (longer.proj.size() < shorter.proj.size()) return false;
         for (size_t k = shorter.proj.size(); k < longer.proj.size(); ++k)
             if (longer.proj[k].k == bir::Proj::K::Deref) return false;
+        return true;
+    }
+    // The same, but a deref of an OWNING fat pointer (`Box<dyn Tr>`, `Box<[T]>`, a
+    // boxed DST) is part of its owner: the owner's storage ending ends the pointee.
+    bool extends_without_borrowing_deref(const bir::Place& longer, const bir::Place& shorter) const {
+        if (longer.proj.size() < shorter.proj.size()) return false;
+        for (size_t k = shorter.proj.size(); k < longer.proj.size(); ++k)
+            if (longer.proj[k].k == bir::Proj::K::Deref &&
+                !is_owning_fat(k ? longer.proj[k - 1].ty : b_.locals[longer.local].type)) return false;
         return true;
     }
     void invalidations() {
@@ -5657,12 +5714,14 @@ private:
                         hit = !extends_through_shared_deref(L.place, a.place);
                         break;
                     case Access::StorageDead:
+                        if (a.mut_only && !L.mut_) break;   // see the Return arm
+                        [[fallthrough]];
                     // A DROP WITH NO DESTRUCTOR THAT CAN SEE A BORROW does not
                     // reach behind a reference (rustc's AccessDepth::Drop):
                     // `Pin<&mut T>` dropped after `&mut *self.pointer` was
                     // returned touches nothing the reborrow points at.
                     case Access::DropNoGlue:
-                        hit = extends_without_deref(L.place, a.place);
+                        hit = extends_without_borrowing_deref(L.place, a.place);
                         break;
                 }
                 if (hit) {
@@ -5735,10 +5794,10 @@ private:
             if (pj.k == bir::Proj::K::Deref) {
                 if (t.kind() == LogosType::Kind::Ref) out |= 1u;
                 else if (t.kind() == LogosType::Kind::MutRef) out |= 2u;
-                // A `dyn Fn*` written as a reference is a reference: the fat
+                // A borrowed trait object (`&dyn Fn*`) is a reference: the fat
                 // borrow IS the value, so its deref is a borrowing one and its
                 // strength is the borrow's own.
-                else if (t.borrowed_dyn_callable()) out |= t.mut_borrowed_dyn_callable() ? 2u : 1u;
+                else if (t.handle_kind().borrowed()) out |= t.handle_kind().mut ? 2u : 1u;
                 // A borrowed `&[T]` / `&mut [T]` (the fat Slice kind) likewise.
                 else if (t.kind() == LogosType::Kind::Slice && !t.owning_slice() && !t.raw_fat()) {
                     out |= t.mut_ptr() ? 2u : 1u;
@@ -6285,7 +6344,9 @@ void BirFacts::emit(dl::Database& db, dl::Symbols& syms) {
             if (L.kind != bir::LocalKind::Param && L.kind != bir::LocalKind::Return) continue;
             const OList& os = local_origins(li);
             std::vector<std::string> ls;
+            label_elided_dst_ = b_.is_closure;
             labels(L.decl_type ? L.decl_type : L.type, L.type, ls);
+            label_elided_dst_ = false;
             if (ls.size() != os.os.size()) ls.assign(os.os.size(), "?");
             std::vector<bool> cm;
             claim_mask(L.type, true, cm, 0, false);
@@ -6624,10 +6685,9 @@ void BirFacts::emit(dl::Database& db, dl::Symbols& syms) {
                     } else if (s.rv.k == bir::Rvalue::K::Ref) {
                         const Loan& L = loans_[loan_at[bi][si]];
                         row("loan_issued_at", {o(L.origin), l(uint32_t(loan_at[bi][si])), pt(p)});
-                        // A borrow of this body's own storage (no deref on the way):
+                        // A borrow of this body's own storage (no borrowing deref on the way):
                         // it dies before any region of the caller ends.
-                        if (std::none_of(L.place.proj.begin(), L.place.proj.end(),
-                                         [](const bir::Proj& pj) { return pj.k == bir::Proj::K::Deref; }) &&
+                        if (extends_without_borrowing_deref(L.place, bir::Place{L.place.local, {}}) &&
                             !b_.locals[L.place.local].is_capture && !b_.locals[L.place.local].static_addr)
                             row("local_storage_loan", {l(uint32_t(loan_at[bi][si]))});
                         use_place(s.rv.place, p);
@@ -6639,7 +6699,7 @@ void BirFacts::emit(dl::Database& db, dl::Symbols& syms) {
                                loan_at[bi][si]);
                         if (s.rv.mut_ && (derefs_through(s.rv.place) & 1u))
                             row("shared_deref_write", {var(s.rv.place.local), pt(p)});
-                        if (s.rv.mut_ && !has_borrowing_deref(s.rv.place) &&
+                        if (s.rv.mut_ && !s.rv.unique && !has_borrowing_deref(s.rv.place) &&
                             !b_.locals[s.rv.place.local].is_mut &&
                             b_.locals[s.rv.place.local].kind != bir::LocalKind::Temp)
                             row("immutable_write", {var(s.rv.place.local), pt(p)});
@@ -6965,13 +7025,19 @@ void BirFacts::emit(dl::Database& db, dl::Symbols& syms) {
                 // StorageDead does not reach.
                 // A reborrow through a captured `&mut` (`&'env mut &'a mut T`) lives
                 // at `'env` too, unless the body is `FnOnce` and owns its environment.
+                // ⚠ WHATEVER THE CAPTURE'S MODE. Sema records ImmBorrow for a
+                // `&mut` the body only reborrows (`o = Some(&mut *q)`), but a
+                // MUTABLE reborrow needs the capture uniquely (rustc's unique
+                // borrow), so it is bounded by `'env` all the same; a shared
+                // reborrow of an ImmBorrow capture is not (`&*q` copies out).
                 if (b_.is_closure)
-                    for (bir::LocalId li = 1; li <= b_.n_captures && li < b_.locals.size(); ++li)
-                        if (b_.locals[li].capture_mode != 0) {
-                            access(p, {li, {}}, Access::StorageDead);
-                            if (!b_.fn_once && b_.locals[li].type && b_.locals[li].type.exclusive_borrow())
-                                access(p, {li, {bir::Proj(bir::Proj::K::Deref)}}, Access::StorageDead);
-                        }
+                    for (bir::LocalId li = 1; li <= b_.n_captures && li < b_.locals.size(); ++li) {
+                        const uint8_t mode = b_.locals[li].capture_mode;
+                        if (mode != 0) access(p, {li, {}}, Access::StorageDead);
+                        if (!b_.fn_once && b_.locals[li].type && b_.locals[li].type.exclusive_borrow())
+                            accesses_.push_back({p, {li, {bir::Proj(bir::Proj::K::Deref)}}, Access::StorageDead,
+                                                 -1, /*mut_only=*/mode == 0});
+                    }
                 break;
             case bir::Term::K::Call: {
                 for (auto& a : t.args) read_operand(a, p);
@@ -7355,7 +7421,7 @@ struct BirVerdict {
 
 // The two rule programs over ONE symbol table, so one fact emission serves
 // either: logos_bc.dl (precise) and logos_bc_pre.dl (the location-insensitive
-// pre-pass, ADR 0028 O1).
+// pre-pass, ADR 0028 O1). The rules' constants are interned here at parse time.
 static dl::Symbols& bc_symbols() { static dl::Symbols syms; return syms; }
 static dl::Program bc_parse_(const char* file) {
     dl::IncludeResolver inc = [](std::string_view n) -> std::optional<std::string> {
@@ -7368,14 +7434,24 @@ static dl::Program bc_parse_(const char* file) {
     if (!p) { std::fprintf(stderr, "logosc: internal: %s\n", p.error().str().c_str()); std::abort(); }
     return std::move(*p);
 }
-static const dl::Program& bc_rules(dl::Symbols*& syms_out) {
-    static const dl::Program prog = bc_parse_("logos_bc.dl");
-    syms_out = &bc_symbols();
-    return prog;
-}
 static const dl::Program& bc_rules_pre() {
     static const dl::Program prog = bc_parse_("logos_bc_pre.dl");
     return prog;
+}
+static const dl::Program& bc_rules_full() {
+    static const dl::Program prog = bc_parse_("logos_bc.dl");
+    return prog;
+}
+// Each thread's facts are interned into its own copy of the rules' table
+// (ADR 0049 R4), cut back to the rules' strings before each function: a
+// symbol's id is a function of the body alone, never of the schedule.
+static dl::Symbols& bc_thread_symbols() {
+    thread_local dl::Symbols syms = (bc_rules_pre(), bc_rules_full(), bc_symbols());
+    return syms;
+}
+static const dl::Program& bc_rules(dl::Symbols*& syms_out) {
+    syms_out = &bc_thread_symbols();
+    return bc_rules_full();
 }
 
 // `LOGOS_BC_SLOW=<ms>` names every function whose check costs more than that,
@@ -7931,6 +8007,7 @@ static void bir_check_body(bir::Body& body, const lir::LProgram& prog,
 static BirVerdict bir_check(lir_view::FunctionView fn, const lir::LProgram& prog,
                             const TypeSets& ts, const FnIndex& idx,
                             const FlowSummaryMap* flows) {
+    bc_thread_symbols().truncate(bc_symbols().size());
     BirVerdict v;
     BirBuilder builder(prog, ts, idx, flows);
     bir::Body body = builder.build(fn);
@@ -7961,8 +8038,9 @@ static BirVerdict bir_check(lir_view::FunctionView fn, const lir::LProgram& prog
         }
         bir::Body cbody = cb.build_closure(cit->second);
         const TypeRef lit_t = queue[qi].type(prog.type_pool.impl());
-        cbody.fn_once = lit_t && lit_t.kind() == LogosType::Kind::Closure &&
-                        lit_t.closure_fn_family() == TypeRef::FnFamily::FnOnce;
+        cbody.fn_once = (lit_t && lit_t.kind() == LogosType::Kind::Closure &&
+                         lit_t.closure_fn_family() == TypeRef::FnFamily::FnOnce) ||
+                        qv.once_bound();
         // ⚠ «CONSERVATIVE» HAS A DIRECTION. A closure body this lowering cannot
         // express makes the ENCLOSING function's verdict incomplete too, so the
         // whole function falls back to the old checker rather than reporting a

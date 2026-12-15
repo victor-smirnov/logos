@@ -25,62 +25,92 @@ set(PUB_LIB     ${CMAKE_CURRENT_SOURCE_DIR}/pub_lib)
 # into the std layer 2026-05-20: stdlib/std now holds ALL logos.std.* packages
 # (io/http/persistent/metaprog/fmt/sync/process + thread/time/crypto/...).
 set(STDLIB_BIN_DIR ${LOGOS_BUILD_LIB_DIR})
-set(LOGOS_LANG_MANIFEST ${CMAKE_SOURCE_DIR}/stdlib/lang/logos.module)
-set(LOGOS_MEM_MANIFEST  ${CMAKE_SOURCE_DIR}/stdlib/mem/logos.module)
-set(LOGOS_LCM_MANIFEST  ${CMAKE_SOURCE_DIR}/stdlib/lcm/logos.module)
-set(LOGOS_STD_MANIFEST  ${CMAKE_SOURCE_DIR}/stdlib/std/logos.module)
-set(LOGOS_LANG_BIN ${STDLIB_BIN_DIR}/liblogos-lang.a)
-set(LOGOS_MEM_BIN  ${STDLIB_BIN_DIR}/liblogos-mem.a)
-set(LOGOS_LCM_BIN  ${STDLIB_BIN_DIR}/liblogos-lcm.a)
-set(LOGOS_STD_BIN  ${STDLIB_BIN_DIR}/liblogos-std.a)
-file(GLOB_RECURSE LOGOS_LANG_SOURCES ${CMAKE_SOURCE_DIR}/stdlib/lang/*.logos)
-file(GLOB_RECURSE LOGOS_MEM_SOURCES  ${CMAKE_SOURCE_DIR}/stdlib/mem/*.logos)
-file(GLOB_RECURSE LOGOS_LCM_SOURCES  ${CMAKE_SOURCE_DIR}/stdlib/lcm/*.logos)
-file(GLOB_RECURSE LOGOS_STD_SOURCES  ${CMAKE_SOURCE_DIR}/stdlib/std/*.logos)
-add_custom_command(
-    OUTPUT  ${LOGOS_LANG_BIN}
-    COMMAND $<TARGET_FILE:logosc>
-            ${LOGOS_LIB_OPT}
-            --emit-module ${LOGOS_LANG_MANIFEST}
-            -o ${LOGOS_LANG_BIN}
-    DEPENDS $<TARGET_FILE:logosc> ${LOGOS_LANG_MANIFEST} ${LOGOS_LANG_SOURCES} logos_rt logos_fibers
-    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-    COMMENT "Building stdlib layer: liblogos-lang.a"
-)
-add_custom_command(
-    OUTPUT  ${LOGOS_MEM_BIN}
-    COMMAND $<TARGET_FILE:logosc>
-            ${LOGOS_LIB_OPT}
-            --emit-module ${LOGOS_MEM_MANIFEST}
-            --extern logos-lang=${LOGOS_LANG_BIN}
-            -o ${LOGOS_MEM_BIN}
-    DEPENDS $<TARGET_FILE:logosc> ${LOGOS_MEM_MANIFEST} ${LOGOS_MEM_SOURCES} ${LOGOS_LANG_BIN} logos_rt logos_fibers
-    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-    COMMENT "Building stdlib layer: liblogos-mem.a (depends logos-lang via manifest)"
-)
-add_custom_command(
-    OUTPUT  ${LOGOS_LCM_BIN}
-    COMMAND $<TARGET_FILE:logosc>
-            ${LOGOS_LIB_OPT}
-            --emit-module ${LOGOS_LCM_MANIFEST}
-            --extern logos-lang=${LOGOS_LANG_BIN} --extern logos-mem=${LOGOS_MEM_BIN}
-            -o ${LOGOS_LCM_BIN}
-    DEPENDS $<TARGET_FILE:logosc> ${LOGOS_LCM_MANIFEST} ${LOGOS_LCM_SOURCES} ${LOGOS_MEM_BIN} ${LOGOS_LANG_BIN} logos_rt logos_fibers
-    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-    COMMENT "Building stdlib layer: liblogos-lcm.a (depends logos-mem + logos-lang via manifest)"
-)
-add_custom_command(
-    OUTPUT  ${LOGOS_STD_BIN}
-    COMMAND $<TARGET_FILE:logosc>
-            ${LOGOS_LIB_OPT}
-            --emit-module ${LOGOS_STD_MANIFEST}
-            --extern logos-lang=${LOGOS_LANG_BIN} --extern logos-mem=${LOGOS_MEM_BIN}
-            --extern logos-lcm=${LOGOS_LCM_BIN}
-            -o ${LOGOS_STD_BIN}
-    DEPENDS $<TARGET_FILE:logosc> ${LOGOS_STD_MANIFEST} ${LOGOS_STD_SOURCES} ${LOGOS_LCM_BIN} ${LOGOS_MEM_BIN} ${LOGOS_LANG_BIN} logos_rt logos_fibers
-    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-    COMMENT "Building stdlib layer: liblogos-std.a (depends logos-lcm + logos-mem + logos-lang via manifest)"
-)
+# ADR 0049 R3: a pipelined build, as cargo's with `.rmeta`. Each layer is two edges.
+# The compile edge writes the layer's metadata archive (stdlib-meta/lib<layer>.a:
+# .wr0 .pkgi .imp .symx .abi-* and the -O0 JIT objects a dependent's metaprograms
+# run) and exits; a detached child finishes the codegen and the archive. The wait
+# edge (`--wait-archive`) produces the archive with the child's result. A
+# dependent's compile edge needs only its dependencies' metadata archives.
+set(LOGOS_META_DIR ${CMAKE_CURRENT_BINARY_DIR}/stdlib-meta)
+file(MAKE_DIRECTORY ${LOGOS_META_DIR})
+# ADR 0050: each stdlib module is a member of a group (lang, mem, lcm, std), with
+# its own archive and its two edges. The member's dependencies are read from its
+# manifest's `depends` lines; a group dependency (`depends logos-mem`) is passed
+# as the group file plus every member's metadata archive, as the compiler expands it.
+function(logos_stdlib_externs out_externs out_metas name)
+    set(externs "") 
+    set(metas "")
+    set(gf ${CMAKE_SOURCE_DIR}/stdlib/${name}/logos.group)
+    if(EXISTS ${gf})
+        file(STRINGS ${gf} members REGEX "^member ")
+        list(APPEND externs --extern logos-${name}=${gf})
+    else()
+        set(members "member logos-${name}")
+    endif()
+    foreach(m ${members})
+        string(REGEX REPLACE "^member logos-" "" m "${m}")
+        list(APPEND externs --extern logos-${m}=${LOGOS_META_DIR}/liblogos-${m}.a)
+        list(APPEND metas ${LOGOS_META_DIR}/liblogos-${m}.a)
+    endforeach()
+    set(${out_externs} ${externs} PARENT_SCOPE)
+    set(${out_metas} ${metas} PARENT_SCOPE)
+endfunction()
+function(logos_stdlib_layer layer)
+    string(REPLACE "-" "/" dir ${layer})
+    set(meta ${LOGOS_META_DIR}/liblogos-${layer}.a)
+    set(out  ${STDLIB_BIN_DIR}/liblogos-${layer}.a)
+    set(manifest ${CMAKE_SOURCE_DIR}/stdlib/${dir}/logos.module)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${manifest})
+    file(GLOB_RECURSE sources ${CMAKE_SOURCE_DIR}/stdlib/${dir}/*.logos)
+    file(STRINGS ${manifest} deps REGEX "^depends logos-")
+    set(externs "")
+    set(metas "")
+    foreach(d ${deps})
+        string(REGEX REPLACE "^depends logos-" "" d "${d}")
+        logos_stdlib_externs(e m ${d})
+        list(APPEND externs ${e})
+        list(APPEND metas ${m})
+    endforeach()
+    add_custom_command(
+        OUTPUT  ${meta}
+        COMMAND $<TARGET_FILE:logosc> ${LOGOS_LIB_OPT} --emit-module ${manifest} ${externs}
+                --pipeline ${meta} -o ${out}
+        DEPENDS $<TARGET_FILE:logosc> ${manifest} ${sources} ${metas} logos_rt logos_fibers
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        COMMENT "Building stdlib module: liblogos-${layer}.a (metadata)")
+    add_custom_command(
+        OUTPUT  ${out}
+        COMMAND $<TARGET_FILE:logosc> --wait-archive ${out} --pipeline ${meta}
+        DEPENDS ${meta}
+        COMMENT "Building stdlib module: liblogos-${layer}.a (codegen)")
+endfunction()
+# The guard of D5: the roots of a group's members do not nest, so a member's
+# walk never reaches another member's sources.
+file(GLOB LOGOS_GROUP_FILES ${CMAKE_SOURCE_DIR}/stdlib/*/logos.group)
+foreach(gf ${LOGOS_GROUP_FILES})
+    get_filename_component(g ${gf} DIRECTORY)
+    get_filename_component(g ${g} NAME)
+    file(STRINGS ${gf} members REGEX "^member ")
+    set(roots "")
+    foreach(m ${members})
+        string(REGEX REPLACE "^member logos-" "" m "${m}")
+        string(REPLACE "-" "/" d ${m})
+        file(STRINGS ${CMAKE_SOURCE_DIR}/stdlib/${d}/logos.module r REGEX "^root ")
+        string(REGEX REPLACE "^root +" "" r "${r}")
+        foreach(o ${roots})
+            string(FIND "${r}" "${o}" a)
+            string(FIND "${o}" "${r}" b)
+            if(a EQUAL 0 OR b EQUAL 0)
+                message(FATAL_ERROR "stdlib group ${g}: member roots ${o} and ${r} nest (ADR 0050 D5)")
+            endif()
+        endforeach()
+        list(APPEND roots ${r})
+    endforeach()
+    configure_file(${CMAKE_SOURCE_DIR}/stdlib/${g}/logos.group ${STDLIB_BIN_DIR}/logos-${g}.group COPYONLY)
+endforeach()
+foreach(m ${LOGOS_STDLIB_MODULES})
+    logos_stdlib_layer(${m})
+endforeach()
 add_custom_target(stdlib_layers ALL DEPENDS
     ${LOGOS_STDLIB_ARCHIVES})
 

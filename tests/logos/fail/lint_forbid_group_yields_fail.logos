@@ -1,0 +1,10 @@
+// Under a group's `forbid` a lower level warns (forbidden_lint_groups) and APPLIES: `r(1);` under
+// `#[allow(unused_must_use)]` is silent; the dropped `r(2)` keeps the compile failing so the warning is asserted.
+// rustc 1.98.1 --edition 2024 under `#![deny(unused_must_use)]`: warning: allow(unused_must_use) incompatible with
+// previous forbid (8:9), error: unused `Result` that must be used at 10:20 only.
+#![forbid(unused)]
+package lint_forbid_group_yields_fail;
+fn r(x: i32) -> Result<i32, i32> { if x > 0 { return Ok(x); } return Err(x); }
+#[allow(unused_must_use)]
+fn quiet() { r(1); }
+fn main() -> i32 { r(2); quiet(); return 0; }

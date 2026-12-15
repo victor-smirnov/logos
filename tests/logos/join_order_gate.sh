@@ -122,12 +122,15 @@ fi
 
 # The sort is TOTAL: equal keys fall back to the row-index tuple, lexicographic
 # in query source order. This is the licence for two nests to exist.
-if ! grep -Fq '__ix0.get((__b - 1)) > __iv0' "${DUMPS[@]}"; then
+# ⚠ SENSOR RE-AIMED (deem: the insertion sort became a merge sort,
+# `sort_perm_frag`): the tiebreak compares two rows' tuples, `__i` before `__j`,
+# where it compared the shifted row with the saved one (`__b - 1` vs `__iv0`).
+if ! grep -Fq '__ix0.get(__i) < __ix0.get(__j)' "${DUMPS[@]}"; then
     echo "FAIL: the sort has no row-index tiebreak — equal keys would keep collection order"
-    grep -n '__b - 1' "${DUMPS[@]}" | head -5 || true
+    grep -n '__ix0' "${DUMPS[@]}" | head -5 || true
     fail=1
 fi
-if ! grep -Fq '__ix0.get((__b - 1)) == __iv0' "${DUMPS[@]}"; then
+if ! grep -Fq '__ix0.get(__i) == __ix0.get(__j)' "${DUMPS[@]}"; then
     echo "FAIL: the tiebreak is not lexicographic (no equal-component descent)"
     fail=1
 fi

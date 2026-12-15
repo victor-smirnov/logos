@@ -1,0 +1,31 @@
+package a52_r3b_nested_dyn_tail;
+use logos.lang.rc; use logos.mem.sync; use logos.std.fmt; use logos.mem.string;
+trait Tr { fn get(&self) -> u64; }
+struct A1 { x: u8 }
+struct W { x: u128 }
+impl Tr for A1 { fn get(&self) -> u64 { return self.x as u64; } }
+impl Tr for W { fn get(&self) -> u64 { return self.x as u64; } }
+impl Drop for A1 { fn drop(&mut self) { println!("drop A1 {}", self.x); } }
+impl Drop for W { fn drop(&mut self) { println!("drop W {}", self.x as u64); } }
+struct S<T: ?Sized> { tag: u8, name: String, t: T }
+struct O<T: ?Sized> { k: u32, s: S<T> }
+fn show(r: &S<dyn Tr>) { println!("{} {} {}", r.tag, r.name, r.t.get()); }
+fn main() {
+    let a: Rc<S<dyn Tr>> = Rc::new(S { tag: 1, name: String::from("a1"), t: A1 { x: 11 } });
+    let b: Rc<S<dyn Tr>> = Rc::new(S { tag: 2, name: String::from("w"), t: W { x: 22 } });
+    let w = Rc::downgrade(&b);
+    show(&*a);
+    show(&b);
+    println!("strong {} weak {}", Rc::strong_count(&b), Rc::weak_count(&b));
+    match w.upgrade() { Some(x) => { println!("up {}", x.t.get()); } None => { println!("up none"); } }
+    drop(b);
+    match w.upgrade() { Some(x) => { println!("up2 {}", x.t.get()); } None => { println!("up2 none"); } }
+    let c: Arc<S<dyn Tr>> = Arc::new(S { tag: 3, name: String::from("arc"), t: W { x: 33 } });
+    let c2 = c.clone();
+    show(&c2);
+    drop(c);
+    let o: Rc<O<dyn Tr>> = Rc::new(O { k: 7, s: S { tag: 4, name: String::from("o"), t: A1 { x: 44 } } });
+    println!("o {} {}", o.k, o.s.t.get());
+    show(&o.s);
+    drop(a);
+}

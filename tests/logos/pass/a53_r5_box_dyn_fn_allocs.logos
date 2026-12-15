@@ -1,0 +1,44 @@
+// ADR 0053 R5 (D5, D8): heap bytes as rustc's unoptimised run. A `Box<dyn Fn>` of a closure capturing an `i64`
+// is ONE 8-byte block (a 32-byte glibc chunk: no env cell, no pair); an `impl Fn` return, a call and a closure
+// passed by value to `F: Fn` allocate nothing. The capture-free row is R5b's. The measure is glibc's in-use
+// bytes (`mallinfo2().uordblks`) read before any print, after the small-chunk caches are drained (a block served
+// from a cache is not counted as a new one); the drained blocks are freed at the end.
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text; its extern block is `unsafe extern "C"`).
+package a53_r5_box_dyn_fn_allocs;
+use logos.std.fmt; use logos.mem.boxed; use logos.mem.collections.vec;
+struct MallInfo2 { arena: usize, ordblks: usize, smblks: usize, hblks: usize, hblkhd: usize, usmblks: usize, fsmblks: usize, uordblks: usize, fordblks: usize, keepcost: usize }
+extern "C" { fn mallinfo2() -> MallInfo2; fn malloc(n: usize) -> *mut u8; fn free(p: *mut u8); }
+fn count() -> i64 { unsafe { let m = mallinfo2(); return m.uordblks as i64; } }
+fn drain(keep: &mut Vec<*mut u8>) {
+    let mut i = 0;
+    while i < 64 { unsafe { keep.push(malloc(8)); keep.push(malloc(24)); keep.push(malloc(40)); keep.push(malloc(56)); } i += 1; }
+}
+fn mk(k: i64) -> impl Fn(i64) -> i64 { move |x: i64| -> i64 { x * k } }
+fn boxed(k: i64) -> Box<dyn Fn(i64) -> i64> { Box::new(move |x: i64| -> i64 { x + k }) }
+fn apply<F: Fn(i64) -> i64>(f: F, x: i64) -> i64 { f(x) }
+fn main() {
+    let k = 7i64;
+    let mut keep: Vec<*mut u8> = Vec::with_capacity(256);
+    drain(&mut keep);
+    let a0 = count();
+    let b: Box<dyn Fn(i64) -> i64> = Box::new(move |x: i64| -> i64 { x + k });
+    let a1 = count();
+    let r1 = b(1);
+    let a2 = count();
+    let f = mk(3);
+    let r2 = f(5);
+    let a3 = count();
+    let b2 = boxed(10);
+    let b3 = boxed(20);
+    let a4 = count();
+    let r3 = b2(1) + b3(1);
+    let r4 = apply(move |x: i64| -> i64 { x - k }, 50);
+    let a5 = count();
+    println!("box {} {}", a1 - a0, r1);
+    println!("call {}", a2 - a1);
+    println!("impl {} {}", a3 - a2, r2);
+    println!("two {} {}", a4 - a3, r3);
+    println!("byvalue {} {}", a5 - a4, r4);
+    let mut i = 0;
+    while i < keep.len() { unsafe { free(keep[i]); } i += 1; }
+}

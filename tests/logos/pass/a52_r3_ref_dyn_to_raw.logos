@@ -1,0 +1,20 @@
+// ADR 0052 R3 (W13): a `&dyn Tr` coerces to `*const dyn Tr`, a `&mut dyn Tr` to `*mut dyn Tr` / `*const dyn Tr`,
+// auto traits dropped; the raw pointer is the same pair, and `&mut *w` reborrows its pointee, not the binding `w`. Expected output: rustc 1.98.1 --edition 2024 on the twin.
+package a52_r3_ref_dyn_to_raw;
+use logos.mem.boxed; use logos.std.fmt;
+trait Tr { fn get(&self) -> i64; fn bump(&mut self); }
+struct S { n: i64 }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } fn bump(&mut self) { self.n = self.n + 10; } }
+fn through(p: *const dyn Tr) -> i64 { unsafe { return (*p).get(); } }
+fn main() {
+    let b: Box<dyn Tr + Send> = Box::new(S { n: 4 });
+    let q: &(dyn Tr + Send) = &*b;
+    let r: *const dyn Tr = q;
+    let r2: *const (dyn Tr + Send) = &*b;
+    let mut s = S { n: 6 };
+    let m: &mut dyn Tr = &mut s;
+    let w: *mut dyn Tr = m;
+    unsafe { (*w).bump(); (&mut *w).bump(); }
+    let c: *const dyn Tr = &mut s as &mut dyn Tr;
+    unsafe { println!("{} {} {} {}", (*r).get(), (&*r2).get(), (*c).get(), through(&s)); }
+}

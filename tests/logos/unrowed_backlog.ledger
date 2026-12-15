@@ -372,8 +372,8 @@ stream_plane_batch_region_unnamed  defect  2  ADR 0028 blocker, priced 2026-09-2
     # the alias (`pub type RowsBatch<'a, R> = &'a [R];`) makes EVERY mention of it
     # require a lifetime argument, which forces `'a` into every enclosing signature and
     # type — `Buffer<R>`, `WritWalk`, `DeltaBatch<R>` and their users in turn. 37 alias
-    # mentions and 64 `SliceStream` mentions across stdlib/lang/stream, stdlib/mem/stream,
-    # stdlib/mem/wql/{writ_graph,params,rexpr_walk}. A first attempt was made and
+    # mentions and 64 `SliceStream` mentions across stdlib/lang/stream, stdlib/mem/core/stream,
+    # stdlib/mem/core/wql/writ_graph, stdlib/mem/wql/{params,rexpr_walk}. A first attempt was made and
     # REVERTED at the first build: the shape is mechanical but it cascades, and a
     # half-threaded region is worse than none.
     # WHAT IT NEEDS TO BECOME A ROUND: thread `'a` through the stream plane in one pass,
@@ -402,7 +402,7 @@ e0106_hidden_result_regions  defect  2  ADR 0028 — E0106 does not see a HIDDEN
     # and every call through it falls back to "?", which matches every source.
     # ORDER: align an ADT's region LAYOUT between declaration and instance; then
     # E0106 over hidden result regions; then `QFn` names its two and the laundering
-    # in stdlib/mem/deem/tpl.logos comes out.
+    # in stdlib/mem/wql/deem/tpl.logos comes out.
 
 e0373_closure_may_outlive_borrowed_local 2026-09-22 diagnostics tests/imported/fail/regions/regions-nested-fns
 
@@ -446,4 +446,4 @@ link_attr_absent  feature    1  tests/logos/fail/attr_link_unsupported_fail
     # with lld and logosc emits `.deplibs` (GNU ld ignores it).
 
 # TOTAL 29
-# SYNC-HASH 571089ca06ac463b2e965777e8ebef5b
+# SYNC-HASH f2a1688ec0cf49d62dbe9576ec62567d

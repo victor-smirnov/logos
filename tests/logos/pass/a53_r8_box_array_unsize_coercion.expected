@@ -1,0 +1,9 @@
+exit: 0
+stdout:
+empty 0
+three 3 3
+arg 10
+ret 2 15
+ds 2
+drop D1
+drop D2

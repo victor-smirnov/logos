@@ -1,0 +1,1 @@
+lint_forbid_group_yields_fail.logos:8:9: warning [#[allow]]: allow(unused_must_use) incompatible with previous forbid (forbidden_lint_groups)

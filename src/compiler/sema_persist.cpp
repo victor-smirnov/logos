@@ -133,7 +133,7 @@ FIELDS(A::TraitRelCol, F(name), F(ty), F(node));
 FIELDS(A::TraitRelSig, F(rel), F(cols), F(file), F(line));
 FIELDS(A::SourceRelOp, F(col), F(cmp), F(fn), F(exact));
 FIELDS(A::SourceRelBind, F(trait_name), F(trait_key), F(rel), F(mat_fn), F(mat_module), F(ops),
-       F(size_fn), F(ord_col), F(uniq_cols), F(ndv), F(cols));
+       F(size_fn), F(ord_col), F(uniq_cols), F(ndv), F(aggs), F(est_cols), F(est_fn), F(cols));
 FIELDS(A::MappingInfo, F(src_param_name), F(src_param_type), F(body_text), F(nrels), F(pub_mask),
        F(enrichable), F(type_param), F(bound), F(is_pub), F(is_module_only), F(package), F(module_id),
        F(scalars));
@@ -919,7 +919,7 @@ namespace {
 // key -> [fragment index, record], with the indexes a consumer's sweeps would
 // build: name -> [fragment index, generic, key]*.
 enum SemaRootKey : uint8_t { SR_VERSION = 1, SR_DEPS, SR_FRAGS, SR_PKGS, SR_FUNCS, SR_GFUNCS, SR_INDEX, SR_DECLS };
-constexpr int64_t kSemaVersion = 9;   // 9: a trait's must_use; 8: deps carry digests (ADR 0046 D4); 7: decl_symbols in place (R5o); 6: archive-wide function maps and index (R5l-c); 5: a Writ tree; 4: LEB128
+constexpr int64_t kSemaVersion = 11;  // 11: a source rel's estimate (ADR 0048 R11.3); 10: a source rel's aggs (ADR 0048 R9.3); 9: a trait's must_use; 8: deps carry digests (ADR 0046 D4); 7: decl_symbols in place (R5o); 6: archive-wide function maps and index (R5l-c); 5: a Writ tree; 4: LEB128
 using FuncInfo = A::FuncInfo;
 
 [[noreturn]] void fn_ice(const std::string& why) {

@@ -275,6 +275,19 @@ lir_view::ExprRef LirBuilder::ptr_arith(lir::EPtrArith::Op op,
         });
 }
 
+lir_view::ExprRef LirBuilder::dyn_tail_addr(lir_view::ExprRef fat, uint64_t prefix_end, TypeRef u8p) {
+    LogosTypeBuilder ib; ib.kind = LogosType::Kind::I64;
+    const TypeRef i64t = prog_.type_pool.alloc(std::move(ib));
+    LogosTypeBuilder pb; pb.kind = LogosType::Kind::Ptr; pb.mut_ptr = false; pb.pointee = i64t;
+    const TypeRef i64p = prog_.type_pool.alloc(std::move(pb));
+    auto lit = [&](int64_t v) { return lit_int(v, i64t); };
+    auto vt = cast(slice_len(fat, i64t), u8p);
+    auto align = deref(cast(ptr_arith(lir::EPtrArith::Op::ByteAdd, vt, lit(16), u8p), i64p), i64t);
+    auto off = bin_op("&", bin_op("+", lit(int64_t(prefix_end) - 1), align, i64t),
+                      bin_op("-", lit(0), align, i64t), i64t);
+    return ptr_arith(lir::EPtrArith::Op::ByteAdd, slice_ptr(fat, u8p), off, u8p);
+}
+
 lir_view::ExprRef LirBuilder::ptr_diff(bool by_byte,
                                     lir::LExprPtr lhs, lir::LExprPtr rhs,
                                     TypeRef ty) {

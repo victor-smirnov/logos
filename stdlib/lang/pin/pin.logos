@@ -127,6 +127,6 @@ impl<T: Unpin> DerefMut<T> for Pin<&mut T> {
 }
 
 // Pin<Box<T>> (heap-pinning, Rust's alloc Box::pin) lives in the mem tier
-// next to Box — see logos.mem.boxed (stdlib/mem/boxed/pin_box.logos). It
+// next to Box — see logos.mem.boxed (stdlib/mem/core/boxed/pin_box.logos). It
 // reaches Pin's private pointer through the generic accessors above, so the
 // lang tier does not depend on mem.

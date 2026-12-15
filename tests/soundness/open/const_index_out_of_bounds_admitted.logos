@@ -1,0 +1,13 @@
+// SOUNDNESS QUEUE row const_index_out_of_bounds_admitted (tier 2, `admits`). An array index that is out of bounds
+// at every run, `a[i]` with `let i: usize = 3;` and `a: [i64; 3]` (a local array or a `const`), compiles; the
+// binary traps at the bounds check. rustc refuses it at compile time: "this operation will panic at runtime"
+// (lint unconditional_panic, deny by default — its const propagation knows `i`).
+// rustc 1.98.1 --edition 2024: error, unconditional_panic.
+// Found by the const-array battery of squeue const_array_index_fmt_arg_ice; rowed with reason 3: it is a
+// const-propagation lint Logos does not have, not mlir-gen's index of a const array.
+package const_index_out_of_bounds_admitted;
+fn main() -> i32 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    return a[i] as i32;
+}

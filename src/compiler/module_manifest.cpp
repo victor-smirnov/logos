@@ -47,6 +47,13 @@ std::optional<ModuleManifest> parse_module_manifest(const std::string& path,
             else if (val == "eager") m.lazy = false;
             else { err_out = "manifest: 'lowering' must be 'lazy' or 'eager', got '" + val + "'"; return {}; }
         }
+        else if (key == "group") {
+            if (group_rank(val) < 0) {
+                err_out = "manifest: 'group' must be 'lang', 'mem', 'lcm', or 'std', got '" + val + "'";
+                return {};
+            }
+            m.group = m.tier = val;
+        }
         else if (key == "tier") {
             // Four-tier runtime stratification (2026-07-14): lang → mem → lcm → std.
             //   lang — synthesizable, static memory only.
@@ -79,6 +86,14 @@ std::optional<ModuleManifest> parse_module_manifest(const std::string& path,
     if (m.version.empty()) m.version = "0.0";
 
     return m;
+}
+
+int group_rank(std::string_view g) {
+    if (g == "lang") return 0;
+    if (g == "mem")  return 1;
+    if (g == "lcm")  return 2;
+    if (g == "std")  return 3;
+    return -1;
 }
 
 // Reduce an arbitrary string to a mangle-legal token ([A-Za-z0-9_]).

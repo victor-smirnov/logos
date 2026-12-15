@@ -1,0 +1,15 @@
+// ADR 0052 R5a: `Output` belongs to `FnOnce`; an `impl Fn` that writes it is refused (rustc 1.98.1: E0437).
+package a52_r5a_output_not_on_fn_fail;
+struct P { k: i64 }
+impl FnOnce<i64> for P {
+    type Output = i64;
+    fn call_once(self: P, x: i64) -> i64 { return self.k + x; }
+}
+impl FnMut<i64> for P {
+    fn call_mut(&mut self, x: i64) -> i64 { return self.k + x; }
+}
+impl Fn<i64> for P {
+    type Output = i64;
+    fn call(&self, x: i64) -> i64 { return self.k + x; }
+}
+fn main() -> i32 { return 0; }

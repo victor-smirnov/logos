@@ -1,5 +1,5 @@
 package closure_capture_pair_and_reborrow;
-fn apply_twice(f: |i64| -> i64, x: i64) -> i64 {
+fn apply_twice(f: impl Fn(i64) -> i64, x: i64) -> i64 {
     let g = || -> i64 { return f(f(x)); };
     return g();
 }

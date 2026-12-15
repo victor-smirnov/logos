@@ -1,0 +1,1 @@
+static 'GD': `&dyn Tr` cannot be shared between threads safely

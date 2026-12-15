@@ -5,7 +5,7 @@ fn main() -> i32 {
     let mut c: i64 = 0;
     let bump = || -> i64 { c += 1; return c; };
     let get = || -> i64 { return 7; };
-    let a = apply::<|| -> i64>(get);
-    let b = apply_mut::<|| -> i64>(bump);
+    let a = apply(get);
+    let b = apply_mut(bump);
     return (a * 10 + b) as i32;
 }

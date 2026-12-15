@@ -1,0 +1,7 @@
+// The refusal twin of pass/empty_array_elem_inferred_every_use: nothing fixes the element type of `[]`, which is
+// E0282 at the end of the body (rustc 1.98.1 --edition 2024: "type annotations needed for `[_; 0]`").
+package empty_array_elem_unsolved_fail;
+fn main() -> i32 {
+    let a = [];
+    return a.len() as i32;
+}

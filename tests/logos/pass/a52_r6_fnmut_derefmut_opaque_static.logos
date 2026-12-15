@@ -1,0 +1,22 @@
+// ADR 0052 R6: W10, an `FnMut` callee reached through `Deref` takes `DerefMut` (`(cell.borrow_mut())(1)` over
+// `RefCell<Box<dyn FnMut>>`, and through a `mut` binding of the `RefMut`; an `Fn` one keeps `Deref`); W11, an opaque
+// type defined with no lifetime in scope is 'static, so `Box::new(mkimpl(3))` unsizes to `Box<dyn Fn>`.
+// Expected = rustc 1.98.1 --edition 2024 stdout of the twin. Both refused before R6.
+package a52_r6_fnmut_derefmut_opaque_static;
+use logos.std.fmt; use logos.mem.boxed; use logos.lang.cell;
+fn mkimpl(k: i64) -> impl Fn(i64) -> i64 { return move |x: i64| -> i64 { return x + k; }; }
+fn main() {
+    let mut n = 100i64;
+    let cell: RefCell<Box<dyn FnMut(i64) -> i64>> = RefCell::new(Box::new(move |x: i64| -> i64 { n = n + x; return n; }));
+    println!("cell {}", (cell.borrow_mut())(1));
+    println!("cell {}", (cell.borrow_mut())(2));
+    let fc: RefCell<Box<dyn Fn(i64) -> i64>> = RefCell::new(Box::new(|x: i64| -> i64 { return x * 2; }));
+    let g = fc.borrow_mut();
+    println!("fn {}", (g)(4));
+    let mut k = 0i64;
+    let mc: RefCell<Box<dyn FnMut(i64) -> i64>> = RefCell::new(Box::new(move |x: i64| -> i64 { k = k + x; return k; }));
+    let mut h = mc.borrow_mut();
+    println!("mut {} {}", (h)(4), (h)(5));
+    let bb: Box<dyn Fn(i64) -> i64> = Box::new(mkimpl(3));
+    println!("bb {}", bb(5));
+}

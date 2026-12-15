@@ -1,0 +1,13 @@
+// Closed squeue row closure_move_generic_field_enum_write_ice (tier 3): `move || { o.r = Some(5); }` with `o: H<i64>`,
+// `struct H<T> { r: Option<T> }`, failed in mlir-gen: "drop glue asks for 'Option$..$G1$T'". The closure captures the
+// field `o.r` by value (RFC 2229) and sema typed that narrow capture by the field's DECLARED `Option<T>`, not the
+// instance's `Option<i64>`. rustc 1.98.1 --edition 2024: compiles, prints 5.
+package closure_move_generic_field_enum_write_ice;
+use logos.std.fmt;
+struct H<T> { r: Option<T> }
+fn main() -> i32 {
+    let mut o: H<i64> = H { r: None };
+    let mut c = move || { o.r = Some(5); match o.r { Some(v) => { println!("{}", v); } None => {} } };
+    c();
+    return 0;
+}

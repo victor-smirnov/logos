@@ -112,7 +112,7 @@ struct FlowSummary {
     //
     // For the RETURN-escape channel it is not. MEASURED on the stdlib build:
     // `fn intern(scratch: &Writ, s: &String) -> str { let ws =
-    // scratch.wstring(sstr(s)); return ws.as_str(); }` (stdlib/mem/deem/
+    // scratch.wstring(sstr(s)); return ws.as_str(); }` (stdlib/mem/wql/deem/
     // deem.logos:1062) summarises `result<-0x3` — it claims to retain `s` —
     // ONLY because `Writ::wstring` lives in logos_lang and is UNAVAILABLE
     // here. `wstring` copies the bytes into the arena (copy_bytes, wstring.
@@ -1063,8 +1063,14 @@ private:
                 // R0: each capture's taint is its source place's.
                 EClosureBoxView cv{e};
                 uint64_t m = 0, i = 0;
+                // ADR 0053 R8b: a narrow capture's source is its place; the env holds what its root does.
                 cv.each_capture_name([&](std::string_view cap){
-                    auto src = cv.capture_source(i++);
+                    auto src = cv.capture_source(i);
+                    while (src && cv.capture_field_type(prog_.type_pool.impl(), i) &&
+                           (src.kind() == Code::FieldRead || src.kind() == Code::TupleIndex || src.kind() == Code::Deref))
+                        src = src.kind() == Code::FieldRead ? EFieldReadView{src}.receiver()
+                            : src.kind() == Code::TupleIndex ? ETupleIndexView{src}.receiver() : EDerefView{src}.operand();
+                    ++i;
                     m |= src ? taint_of(src) : taint_of_name(std::string(cap));
                 });
                 return m;
@@ -1130,7 +1136,9 @@ private:
                 // #77 round 2: neither a fn pointer nor a closure VALUE —
                 // an indirect callee this walker cannot name at all. Silence
                 // here is a guess in the permissive direction; say so.
-                if (!ct || ct.kind() != LogosType::Kind::Closure) return 0;
+                // A `dyn Fn*` object (ADR 0052 D5) is called like the closure it erases.
+                if (!ct || (ct.kind() != LogosType::Kind::Closure &&
+                            ct.handle_kind().fn == TypeRef::FnFamily::Unstated)) return 0;
                 if (!can_carry(t)) return 0;
                 uint64_t m = taint_of(callee);
                 auto add_arg = [&](ExprRef a) {

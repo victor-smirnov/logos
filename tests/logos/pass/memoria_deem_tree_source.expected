@@ -1,0 +1,187 @@
+hand nodes 7 wide 0
+hand all: 6 56
+hand child== 0: 0 0
+hand child== 1: 1 1
+hand child== 6: 1 27
+hand child== 7: 0 0
+hand child>= 3: 4 53
+hand child<= 2: 2 3
+hand child in 2..4: 3 16
+hand child> 3: 3 50
+hand parent== -1: 0 0
+hand parent== 0: 3 6
+hand parent== 0: 3 6
+hand parent== 6: 0 0
+hand parent== 7: 0 0
+hand parent== 0 child>= 2: 2 5
+hand fanout 0: 3
+hand fanout 0: 3
+hand fanout 6: none
+hand fanout 0 child<= 2: 2
+hand count all: 6
+hand count child in 2..4: 3
+hand by parent: 3 4000018
+hand-l nodes 7 wide 0
+hand-l all: 6 56 81
+hand-l child== 0: 0 0 0
+hand-l child== 1: 1 1 11
+hand-l child== 6: 1 27 16
+hand-l child== 7: 0 0 0
+hand-l child>= 3: 4 53 58
+hand-l child<= 2: 2 3 23
+hand-l child in 2..4: 3 16 39
+hand-l child> 3: 3 50 45
+hand-l parent== -1: 0 0 0
+hand-l parent== 0: 3 6 36
+hand-l parent== 0: 3 6 36
+hand-l parent== 6: 0 0 0
+hand-l parent== 7: 0 0 0
+hand-l parent== 0 child>= 2: 2 5 25
+hand-l fanout 0: 3
+hand-l fanout 0: 3
+hand-l fanout 6: none
+hand-l fanout 0 child<= 2: 2
+hand-l count all: 6
+hand-l count child in 2..4: 3
+hand-l by parent: 3 4000018
+hand-l label< 100: 6 56 81
+empty nodes 0 wide 0
+empty all: 0 0
+empty child== 0: 0 0
+empty child== 1: 0 0
+empty child== -1: 0 0
+empty child== 0: 0 0
+empty child>= 0: 0 0
+empty child<= 0: 0 0
+empty child in 0..0: 0 0
+empty child> 0: 0 0
+empty parent== -1: 0 0
+empty parent== 0: 0 0
+empty parent== 0: 0 0
+empty parent== -1: 0 0
+empty parent== 0: 0 0
+empty parent== 0 child>= 0: 0 0
+empty fanout 0: none
+empty fanout 0: none
+empty fanout -1: none
+empty fanout 0 child<= 0: none
+empty count all: none
+empty count child in 0..0: none
+empty by parent: 0 0
+one nodes 1 wide 0
+one all: 0 0
+one child== 0: 0 0
+one child== 1: 0 0
+one child== 0: 0 0
+one child== 1: 0 0
+one child>= 0: 0 0
+one child<= 0: 0 0
+one child in 0..0: 0 0
+one child> 0: 0 0
+one parent== -1: 0 0
+one parent== 0: 0 0
+one parent== 0: 0 0
+one parent== 0: 0 0
+one parent== 1: 0 0
+one parent== 0 child>= 0: 0 0
+one fanout 0: none
+one fanout 0: none
+one fanout 0: none
+one fanout 0 child<= 0: none
+one count all: none
+one count child in 0..0: none
+one by parent: 0 0
+big nodes 20000 wide 1108
+big all: 19999 828950450000
+big child== 0: 0 0
+big child== 1: 1 1
+big child== 19999: 1 82259999
+big child== 20000: 0 0
+big child>= 10000: 10000 610065235000
+big child<= 6666: 6666 102824101111
+big child in 6666..13333: 6668 273015476666
+big child> 10000: 9999 610023165000
+big parent== -1: 0 0
+big parent== 0: 1 1
+big parent== 1108: 500 11082398250
+big parent== 19999: 0 0
+big parent== 20000: 0 0
+big parent== 1108 child>= 4797: 250 5541230375
+big fanout 0: 1
+big fanout 1108: 500
+big fanout 19999: none
+big fanout 1108 child<= 4797: 251
+big count all: 19999
+big count child in 6666..13333: 6668
+big by parent: 3667 7529889609600
+big-e nodes 20090 wide 1112
+big-e all: 20089 858806064375
+big-e child== 0: 0 0
+big-e child== 1: 1 1
+big-e child== 20089: 1 399650369
+big-e child== 20090: 0 0
+big-e child>= 10045: 10045 636372316615
+big-e child<= 6696: 6696 104357867736
+big-e child in 6696..13393: 6698 277649220951
+big-e child> 10045: 10044 636329715770
+big-e parent== -1: 0 0
+big-e parent== 0: 1 1
+big-e parent== 1112: 498 11127752481
+big-e parent== 20089: 0 0
+big-e parent== 20090: 0 0
+big-e parent== 1112 child>= 4805: 249 5563907241
+big-e fanout 0: 1
+big-e fanout 1112: 498
+big-e fanout 20089: none
+big-e fanout 1112 child<= 4805: 250
+big-e count all: 20089
+big-e count child in 6696..13393: 6698
+big-e by parent: 3772 8771931335804
+lab nodes 20000 wide 954
+lab all: 19999 881001870000 9940960
+lab child== 0: 0 0 0
+lab child== 1: 1 1 241
+lab child== 19999: 1 88859999 716
+lab child== 20000: 0 0 0
+lab child>= 10000: 10000 660362535000 4988590
+lab child<= 6666: 6666 99915761111 3285888
+lab child in 6666..13333: 6668 287468816666 3346985
+lab child> 10000: 9999 660318945000 4988135
+lab parent== -1: 0 0 0
+lab parent== 0: 1 1 241
+lab parent== 954: 500 9542040250 246218
+lab parent== 19999: 0 0 0
+lab parent== 20000: 0 0 0
+lab parent== 954 child>= 4081: 250 4771051375 126655
+lab fanout 0: 1
+lab fanout 954: 500
+lab fanout 19999: none
+lab fanout 954 child<= 4081: 251
+lab count all: 19999
+lab count child in 6666..13333: 6668
+lab by parent: 3968 8811020452981
+lab label< 100: 2073 89625074775 104769
+lab-e nodes 20096 wide 956
+lab-e all: 20095 910005108160 9985652
+lab-e child== 0: 0 0 0
+lab-e child== 1: 1 1 241
+lab-e child== 20095: 1 402743935 265
+lab-e child== 20096: 0 0 0
+lab-e child>= 10048: 10048 685941485536 5010342
+lab-e child<= 6698: 6698 101423937031 3300219
+lab-e child in 6698..13397: 6700 292098913642 3362747
+lab-e child> 10048: 10047 685897626016 5010242
+lab-e parent== -1: 0 0 0
+lab-e parent== 0: 1 1 241
+lab-e parent== 956: 500 9607931250 246218
+lab-e parent== 20095: 0 0 0
+lab-e parent== 20096: 0 0 0
+lab-e parent== 956 child>= 4087: 250 4803996875 126655
+lab-e fanout 0: 1
+lab-e fanout 956: 500
+lab-e fanout 20095: none
+lab-e fanout 956 child<= 4087: 251
+lab-e count all: 20095
+lab-e count child in 6698..13397: 6700
+lab-e by parent: 4073 10018980076945
+lab-e label< 100: 2080 92099596036 105058

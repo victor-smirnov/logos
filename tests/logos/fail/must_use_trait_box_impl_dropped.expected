@@ -1,0 +1,1 @@
+must_use_trait_box_impl_dropped.logos:10:20: error [fn main]: unused boxed implementer of `Tr` that must be used: a critter (unused_must_use)

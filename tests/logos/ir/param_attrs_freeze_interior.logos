@@ -11,7 +11,7 @@
 // used to census exactly ONE file — stdlib/lang/atomic/atomic.logos — and print
 // "12 interior-mutability primitives, all UnsafeCell-wrapped", which reads as a
 // total. The real root population is 19. Strip `UnsafeCell` out of `Mutex<T>`
-// and `RwLock<T>` in stdlib/lcm/sync/sync.logos and both become Freeze — every
+// and `RwLock<T>` in stdlib/lcm/rt/sync/sync.logos and both become Freeze — every
 // `&Mutex<T>` in the tree would earn noalias+readonly — and that lint exited 0.
 // The lint now derives the population from the whole of stdlib; this file is the
 // other half of the answer, because a census held against SOURCE TEXT is still

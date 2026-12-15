@@ -598,7 +598,6 @@ impl<T: Clone> SliceCloneMethods<T> for [T] {
             let p: *mut T = self.as_ptr() as *mut T;
             let mut i: usize = 0;
             while i < n {
-                let _old: T = p[i];
                 p[i] = value.clone();
                 i = i + 1;
             }
@@ -612,7 +611,6 @@ impl<T: Clone> SliceCloneMethods<T> for [T] {
             let q: *const T = src.as_ptr() as *const T;
             let mut i: usize = 0;
             while i < n {
-                let _old: T = p[i];
                 p[i] = (&*q.add(i)).clone();
                 i = i + 1;
             }

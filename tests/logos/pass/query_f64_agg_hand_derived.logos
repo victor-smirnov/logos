@@ -3,7 +3,7 @@
 //
 // ⚠ THIS FILE WAS `query_incr_f64_agg_three_engines` AND IS RENAMED BECAUSE ITS
 // SUBJECT NO LONGER EXISTS. It was written for the THIRD engine and for nothing
-// else. `AggState` (`stdlib/mem/deem/incr.logos`) was integer THROUGHOUT —
+// else. `AggState` (`stdlib/mem/wql/deem/incr.logos`) was integer THROUGHOUT —
 // `gsum: Vec<i64>` for sum/avg, `vbest: Vec<i64>` + `vmap: Vec<HashMap<i64,i64>>`
 // for min/max — and every argument entered it through `rt_i`, which is `x as i64`
 // for a float. So the incremental engine answered, on exactly the rows below:

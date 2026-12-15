@@ -289,17 +289,21 @@ struct Solver {
 
     // The callable's parameters and result against the bound's `Fn(A…) -> R`.
     bool sig_matches(TypeRef callable) const {
+        return callable.kind() == K::Closure || callable.kind() == K::FnPtr || callable.kind() == K::FnItem
+            ? sig_matches(callable.closure_params(), callable.closure_ret())
+            : sig_matches(callable.type_args(), object_binding(callable, "Output"));
+    }
+    bool sig_matches(const std::vector<TypeRef>& got, TypeRef ret) const {
         if (!sig || !env.same_shape) return true;
-        auto got = callable.closure_params();
         auto tv = [&](TypeRef t) { return !t || (env.mentions_tv && env.mentions_tv(t)); };
         for (auto w : sig->params) if (tv(w)) return true;
         if (sig->ret && tv(sig->ret)) return true;
         for (auto g : got) if (tv(g)) return true;
-        if (callable.closure_ret() && tv(callable.closure_ret())) return true;
+        if (ret && tv(ret)) return true;
         if (got.size() != sig->params.size()) return false;
         for (size_t i = 0; i < got.size(); ++i)
             if (!env.same_shape(got[i], sig->params[i])) return false;
-        if (sig->ret && callable.closure_ret() && !env.same_shape(callable.closure_ret(), sig->ret)) return false;
+        if (sig->ret && ret && !env.same_shape(ret, sig->ret)) return false;
         return true;
     }
 
@@ -328,20 +332,35 @@ struct Solver {
             if (k == K::TraitObject) return self.trait_object_copy();
             if (k == K::Tuple) return all_hold(trait, self.tuple_elems());
             if (k == K::Array) return all_hold(trait, {self.elem()});
+            if (k == K::Closure && self.closure_literal_id()) return all_hold(trait, self.closure_captures());
             return std::nullopt;
         }
+        // ADR 0053 D6: a closure is Clone iff every capture field is (rustc's builtin
+        // impl; mono builds the field-wise `clone`), a fn item or fn pointer always.
+        // An erased closure form records no fields.
+        if (!l.clone.empty() && trait == l.clone && (k == K::FnPtr || k == K::FnItem)) return true;
+        if (k == K::Closure && self.closure_literal_id() && !l.clone.empty() && trait == l.clone)
+            return all_hold(trait, self.closure_captures());
         const bool fn = !l.fn.empty() && trait == l.fn;
         const bool fn_mut = !l.fn_mut.empty() && trait == l.fn_mut;
         const bool fn_once = !l.fn_once.empty() && trait == l.fn_once;
         if (fn || fn_mut || fn_once) {
             if (k == K::FnPtr || k == K::FnItem) return sig_matches(self);
+            const int need = fn ? 0 : fn_mut ? 1 : 2;
+            // ADR 0052 D5: a `dyn Fn*` object. The pointee and an owning Box are the
+            // object's family (`Box<F>: Fn*` as `F`); `&F` is `Fn*` when F is `Fn`,
+            // `&mut F` is `FnMut` / `FnOnce` when F is `FnMut` (A06). A raw pointer is none.
+            if (const HandleKind h = self.handle_kind(); h.fn != TypeRef::FnFamily::Unstated && !h.smart) {
+                if (h.form == HandleKind::Form::Raw || !sig_matches(h.object)) return false;
+                const int has = static_cast<int>(h.fn) - 1;
+                if (h.form == HandleKind::Form::Ref) return has == 0;
+                if (h.form == HandleKind::Form::RefMut) return has <= 1 && need >= 1;
+                return has <= need;
+            }
             if (k == K::Closure) {
                 if (!sig_matches(self)) return false;
-                // `&mut dyn Fn*` is `&mut F`: FnMut / FnOnce at most, never Fn (A06).
-                if (fn && self.mut_borrowed_dyn_callable()) return false;
                 // The family the closure's body admits: Fn ⊂ FnMut ⊂ FnOnce.
                 using F = TypeRef::FnFamily;
-                const int need = fn ? 0 : fn_mut ? 1 : 2;
                 if (env.closure_level) return env.closure_level(self) <= need;
                 const F fam = self.closure_fn_family();
                 return fam == F::Unstated || static_cast<int>(fam) - 1 <= need;
@@ -499,17 +518,14 @@ struct Solver {
                                    std::string_view name, const std::vector<TypeRef>& item_args = {},
                                    const std::vector<std::string>& item_lts = {}) {
         // `<dyn Tr<Out = X> as Tr>::Out` is X: the object candidate, its own binding.
-        if (self.kind() == K::UnsizedDyn && env.object_implements && env.object_implements(self, trait)) {
-            const std::string_view names = self.assoc_type_name();
-            const auto vals = self.gat_args();
-            size_t pos = 0;
-            for (TypeRef v : vals) {
-                if (pos > names.size()) break;
-                const size_t c = std::min(names.find(',', pos), names.size());
-                if (names.substr(pos, c - pos) == name) return v;
-                pos = c + 1;
-            }
-        }
+        if (self.kind() == K::UnsizedDyn && env.object_implements && env.object_implements(self, trait))
+            if (TypeRef v = object_binding(self, name)) return v;
+        // `<F as FnOnce<A>>::Output` of a closure, fn item or fn pointer: its result.
+        const LangIds& l = env.lang;
+        if (name == "Output" && (self.kind() == K::Closure || self.kind() == K::FnPtr || self.kind() == K::FnItem) &&
+            ((!l.fn.empty() && trait == l.fn) || (!l.fn_mut.empty() && trait == l.fn_mut) ||
+             (!l.fn_once.empty() && trait == l.fn_once)))
+            return self.closure_ret();
         TypeRef best{};
         bool ambiguous = false;
         for (auto& c : candidates(trait, self, args))

@@ -1,0 +1,12 @@
+// `|| { o.push(q); }` pushes a reborrow of the captured `q: &mut i64` into a captured `Vec<&mut i64>`. rustc 1.98.1: E0521 borrowed data escapes outside of closure.
+package closure_mut_ref_store_vec_push_fail;
+use logos.std.fmt; use logos.mem.collections.vec;
+fn main() -> i32 {
+    let mut x1: i64 = 40;
+    let q: &mut i64 = &mut x1;
+    let mut o: Vec<&mut i64> = Vec::new();
+    let mut c = || { o.push(q); };
+    c();
+    println!("{}", o.len());
+    return 0;
+}

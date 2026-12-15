@@ -7,7 +7,7 @@ fn alloc(size: i64) -> *mut u8 {
     unsafe { return malloc(size); }
 }
 
-fn apply(f: |i32| -> i32, x: i32) -> i32 { return f(x); }
+fn apply(f: impl Fn(i32) -> i32, x: i32) -> i32 { return f(x); }
 
 fn main() -> i32 { unsafe {
     let p: *mut i32 = alloc(4) as *mut i32;

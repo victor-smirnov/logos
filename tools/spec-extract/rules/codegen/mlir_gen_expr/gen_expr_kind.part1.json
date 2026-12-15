@@ -109,8 +109,10 @@
       "id": "expr.deref.fatslice-pointer-identity",
       "domain": "expr",
       "title": "*p on a fat-slice pointee (str / &[T]) is a no-op reinterpret",
-      "statement": "`*p` where p's reference-representation kind is FatSlice (a `str`/`&[T]` pointee) yields the same pointer (no load): the slice value convention is pointer-to-{data,len}-pair storage, so the pair's address IS the dereferenced value. Restricted to FatSlice among fat kinds: a Closure value is a distinct 8-byte pointer-to-{fn,env} handle and still loads; TraitObject has its own identity rule; other fat kinds (RelOffset, FatCustomDst, FatZoneMut) remain on the load branch as unexercised.",
-      "evidence": ["src/compiler/mlir_gen_expr.cpp#L1827-L1845"],
+      "statement": "`*p` where p's reference-representation kind is FatSlice (a `str`/`&[T]` pointee) yields the same pointer (no load): the slice value convention is pointer-to-{data,len}-pair storage, so the pair's address IS the dereferenced value. Restricted to FatSlice among fat kinds: a closure is an aggregate, read through `*p` as a tuple is; TraitObject has its own identity rule; other fat kinds (RelOffset, FatCustomDst, FatZoneMut) remain on the load branch as unexercised.",
+      "evidence": [
+        "src/compiler/mlir_gen_expr.cpp (gen_expr_kind EDerefView)"
+      ],
       "testability": "behavioral"
     },
     {

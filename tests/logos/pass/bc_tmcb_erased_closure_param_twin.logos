@@ -3,7 +3,7 @@
 // which outlives the call, instead of the local `v`.
 package bc_tmcb_erased_closure_param_twin;
 
-fn mk(q: &i64) -> || -> i64 {
+fn mk(q: &i64) -> impl Fn() -> i64 {
     let v: i64 = 7i64;
     let r: &i64 = q;
     let c = move || -> i64 { return *r; };

@@ -1,0 +1,140 @@
+// memoria_zhist — ADR 0048 R11.1: the multiscale count tree (logos.mem.bt.zhist)
+// as a box-count estimator. Five data sets of u64 rows: uniform 2-D (100000),
+// skewed 2-D (90% of the rows in the corner below 2^57), correlated 2-D (y = x
+// with its low 40 bits scrambled), uniform 3-D and 4-D (20000 each); leaf
+// threshold 64. Per set: the node and leaf counts; per box, the bounds, the
+// point estimate and the true count (by a scan of the rows) with lo ≤ true ≤ hi
+// checked; quantiles at 1/10, 5/10, 9/10 per column; the tree's own check.
+// Expected text from an independent model (sandbox/r11/zhist_model.py: nested
+// dicts by recursive partition, no sort, no LOUDS), written before the module.
+package test;
+
+use logos.mem.bt.zhist;
+use logos.mem.bt.btvec;
+use logos.mem.bt.node;   // CowProfile
+use logos.mem.bt.memstore;
+use logos.lang.arith;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+const MAXK: u64 = 0xFFFFFFFFFFFFFFFFu64;
+
+struct Lcg { s: u64 }
+
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 {
+        self.s = wrapping_add::<u64>(wrapping_mul::<u64>(self.s, 6364136223846793005u64), 1442695040888963407u64);
+        return self.s >> 33u64;
+    }
+    fn key64(self: &mut Lcg) -> u64 {
+        let a: u64 = self.next();
+        let b: u64 = self.next();
+        return (a << 32u64) | b;
+    }
+}
+
+/// kind 0 uniform, 1 skewed, 2 correlated (d = 2).
+fn gen(kind: u64, d: u64, n: u64, seed: u64) -> Vec<u64> {
+    let mut r: Lcg = Lcg { s: seed };
+    let mut v: Vec<u64> = Vec::<u64>::new();
+    let mut i: u64 = 0u64;
+    while i < n {
+        if kind == 0u64 {
+            let mut c: u64 = 0u64;
+            while c < d { v.push(r.key64()); c = c + 1u64; }
+        } else if kind == 1u64 {
+            let corner: bool = r.next() % 10u64 < 9u64;
+            let mut c: u64 = 0u64;
+            while c < d { let k: u64 = r.key64(); v.push(if corner { k >> 7u64 } else { k }); c = c + 1u64; }
+        } else {
+            let x: u64 = r.key64();
+            v.push(x);
+            v.push(x ^ (r.next() & 0xFFFFFFFFFFu64));
+        }
+        i = i + 1u64;
+    }
+    return v;
+}
+
+fn truth(rows: &Vec<u64>, d: u64, lo: &Vec<u64>, hi: &Vec<u64>) -> u64 {
+    let n: u64 = (rows.len() as u64) / d;
+    let mut t: u64 = 0u64;
+    let mut i: u64 = 0u64;
+    while i < n {
+        let mut ok: bool = true;
+        let mut c: u64 = 0u64;
+        while c < d {
+            let x: u64 = rows.get((i * d + c) as usize);
+            if x < lo.get(c as usize) || x > hi.get(c as usize) { ok = false; }
+            c = c + 1u64;
+        }
+        if ok { t = t + 1u64; }
+        i = i + 1u64;
+    }
+    return t;
+}
+
+fn leaves(snap: &MemorySnapshot, z: &ZHist<CowProfile>) -> u64 {
+    let n: u64 = zhist_nodes::<CowProfile>(z);
+    let mut l: u64 = 0u64;
+    let mut v: u64 = 0u64;
+    while v < n { if (btvec_get::<CowProfile>(snap, &z.labels, v) >> 48u64) == 0u64 { l = l + 1u64; } v = v + 1u64; }
+    return l;
+}
+
+fn fill(v: &mut Vec<u64>, d: u64, x: u64) { v.clear(); let mut c: u64 = 0u64; while c < d { v.push(x); c = c + 1u64; } }
+
+fn one(snap: &MemorySnapshot, tag: &str, kind: u64, d: u64, n: u64, seed: u64) -> bool {
+    let rows: Vec<u64> = gen(kind, d, n, seed);
+    let z: ZHist<CowProfile> = zhist_build::<CowProfile>(snap, 1024u32, 512u32, d as u32, 64u64, &rows);
+    let ok: bool = zhist_check::<CowProfile>(snap, &z);
+    println!("{} nodes {} leaves {}", tag, zhist_nodes::<CowProfile>(&z), leaves(snap, &z));
+    let mut r: Lcg = Lcg { s: seed + 100u64 };
+    let mut k: u64 = 0u64;
+    let mut lo: Vec<u64> = Vec::<u64>::new();
+    let mut hi: Vec<u64> = Vec::<u64>::new();
+    while k < 6u64 {
+        if k == 0u64 { fill(&mut lo, d, 0u64); fill(&mut hi, d, (1u64 << 62u64) - 1u64); }
+        else if k == 5u64 { fill(&mut lo, d, 0u64); fill(&mut hi, d, MAXK >> 7u64); }
+        else {
+            lo.clear(); hi.clear();
+            let mut c: u64 = 0u64;
+            while c < d {
+                let a: u64 = r.key64();
+                let b: u64 = r.key64();
+                if a > b { lo.push(b); hi.push(a); } else { lo.push(a); hi.push(b); }
+                c = c + 1u64;
+            }
+        }
+        let e: ZEst = zhist_estimate::<CowProfile>(snap, &z, lo.as_slice(), hi.as_slice());
+        let t: u64 = truth(&rows, d, &lo, &hi);
+        println!("{} box {}: {} {} {} true {} {}", tag, k, e.lo, e.est, e.hi, t, if e.lo <= t && t <= e.hi { "ok" } else { "BAD" });
+        k = k + 1u64;
+    }
+    let mut c: u32 = 0u32;
+    while (c as u64) < d {
+        let nums: [u64; 3] = [1u64, 5u64, 9u64];
+        let mut j: usize = 0usize;
+        while j < 3usize {
+            println!("{} q col {} {}/10: {}", tag, c, nums[j], zhist_quantile::<CowProfile>(snap, &z, c, nums[j], 10u64));
+            j = j + 1usize;
+        }
+        c = c + 1u32;
+    }
+    zhist_drop::<CowProfile>(snap, &z);
+    return ok;
+}
+
+fn main() -> i32 {
+    let snap: MemorySnapshot = MemorySnapshot::with_id(93u64);
+    let mut bad: i32 = 0i32;
+    if !one(&snap, "uni2", 0u64, 2u64, 100000u64, 3u64) { bad = bad + 1i32; }
+    if !one(&snap, "skew2", 1u64, 2u64, 100000u64, 5u64) { bad = bad + 1i32; }
+    if !one(&snap, "corr2", 2u64, 2u64, 100000u64, 7u64) { bad = bad + 1i32; }
+    if !one(&snap, "uni3", 0u64, 3u64, 20000u64, 9u64) { bad = bad + 1i32; }
+    if !one(&snap, "uni4", 0u64, 4u64, 20000u64, 11u64) { bad = bad + 1i32; }
+    if bad != 0i32 { println!("check failed: {}", bad); return 1i32; }
+    return 0i32;
+}

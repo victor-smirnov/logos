@@ -241,7 +241,7 @@
       "id": "expr.closure.infer-through-wrapped-callable",
       "domain": "expr",
       "title": "Closure-literal Fn-bound inference peels through Ref/MutRef and single-arg generic wrappers",
-      "statement": "When the expected type for an untyped closure literal is not itself a bare Fn-bounded TypeVar but a Ref/MutRef or a single-type-arg generic wrapper around a callable (e.g. `Box<dyn Fn(..)>`), the compiler first peels the reference and the wrapper to expose the inner Closure/FnPtr signature, then applies Fn-bound parameter inference (rule expr.closure.infer-params-from-fn-bound) against that inner signature — e.g. inferring closure param types for `box_new(|x| ..)` where the enclosing fn's return type is `Box<dyn Fn(..)>`.",
+      "statement": "When the expected type for an untyped closure literal is not itself a bare Fn-bounded TypeVar but a Ref/MutRef or a single-type-arg generic wrapper around a callable (e.g. `Box<dyn Fn(..)>`), the compiler first peels the reference and the wrapper to expose the inner Closure/FnPtr signature or `dyn Fn*` object (its parameters and `Output`), then applies Fn-bound parameter inference (rule expr.closure.infer-params-from-fn-bound) against that signature — e.g. inferring closure param types for `box_new(|x| ..)` where the enclosing fn's return type is `Box<dyn Fn(..)>`.",
       "evidence": [
         "src/compiler/sema_impl.hpp#L4000-L4005"
       ],

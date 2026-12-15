@@ -2,7 +2,7 @@
 # root_coord_lint.sh — the virtual-root COORDINATE has exactly one definition,
 # and every site that writes or reads it must consume that definition.
 #
-# WHY. `WG_ROOT_PARENT/KEY/IDX/ORD` (stdlib/mem/wql/writ_graph.logos) collapsed
+# WHY. `WG_ROOT_PARENT/KEY/IDX/ORD` (stdlib/mem/core/wql/writ_graph.logos) collapsed
 # four hand-written spellings of one rule into one. That collapsed the VALUE.
 # It did not collapse the MEMBERSHIP: nothing stopped a fifth producer, or a
 # second reader, from open-coding `0i64, "", -1i64` again — and the failure mode
@@ -45,8 +45,8 @@ FAIL=0
 # own consumers, not listed by hand: whoever imports writ_graph is in scope.
 SCOPE=(
   "$ROOT/stdlib/mem/wql"
-  "$ROOT/stdlib/mem/deem"
-  "$ROOT/stdlib/mem/compiler/metaprog"
+  "$ROOT/stdlib/mem/core/wql"
+  "$ROOT/stdlib/mem/core/compiler/metaprog"
 )
 
 strip_comments() { sed 's://.*$::' "$1"; }

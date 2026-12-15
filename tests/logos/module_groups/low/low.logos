@@ -1,0 +1,5 @@
+package mg.low;
+
+use mg.hi;
+
+pub fn flow() -> i64 { return fhi(); }

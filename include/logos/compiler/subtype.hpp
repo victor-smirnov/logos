@@ -253,7 +253,21 @@ inline bool types_equal_with_lifetimes(TypeRef a, TypeRef b,
             return true;
         }
         case K::TraitObject:
+        case K::UnsizedDyn:
         case K::DstRef:
+            // A trait object is INVARIANT in its trait's arguments and bindings
+            // (`dyn Fn(&'a T) -> &'b U`, `dyn Tr<&'a T>`), as rustc has it.
+            if (a.kind() != K::DstRef && b.kind() == a.kind()) {
+                auto inv = [&](const std::vector<TypeRef>& x, const std::vector<TypeRef>& y) {
+                    if (x.size() != y.size()) return true;   // the shape is types_equal's below
+                    for (size_t i = 0; i < x.size(); ++i)
+                        if (!types_equal_with_lifetimes(x[i], y[i], adj, permissive_minted) ||
+                            !types_equal_with_lifetimes(y[i], x[i], adj, permissive_minted)) return false;
+                    return true;
+                };
+                if (!inv(a.type_args(), b.type_args()) || !inv(a.gat_args(), b.gat_args())) return false;
+                if (a.kind() == K::UnsizedDyn) return types_equal(a, b);
+            }
             // PROBES ltdyneq / ltdynlt — `&dyn Tr` and `&DstStruct` are their
             // own KINDS carrying their own region and have never had an arm
             // here: they fall to lifetime-ERASED TypeUID identity. TWIN of the
@@ -592,7 +606,16 @@ inline bool subtype(TypeRef sub, TypeRef sup,
             return true;
         }
         case K::TraitObject:
+        case K::UnsizedDyn:
         case K::DstRef: {
+            // The trait's arguments and bindings: invariant (detail::types_equal_with_lifetimes).
+            if (sub.kind() != K::DstRef && sub.kind() == sup.kind()) {
+                auto ta = sub.type_args(), pa = sup.type_args(), tg = sub.gat_args(), pg = sup.gat_args();
+                for (size_t i = 0; i < ta.size() && i < pa.size(); ++i)
+                    if (!detail::subtype_at(Variance::Inv, ta[i], pa[i], adj, vars, depth, permissive_empty)) return false;
+                for (size_t i = 0; i < tg.size() && i < pg.size(); ++i)
+                    if (!detail::subtype_at(Variance::Inv, tg[i], pg[i], adj, vars, depth, permissive_empty)) return false;
+            }
             // PROBES ltdynvar / ltdynlt — variance half; both kinds fall to
             // `default: true` today, so `&'static dyn Tr` accepts any region.
             if ((logos::probe::on("ltdynvar") || logos::probe::on("ltdynlt")) &&

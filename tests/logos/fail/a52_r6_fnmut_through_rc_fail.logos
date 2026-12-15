@@ -1,0 +1,10 @@
+// ADR 0052 R6, W10's refusal twin: an `FnMut` callee behind an `Rc` (`Deref` only, no `DerefMut`) cannot be called;
+// rustc 1.98.1 refuses the twin (E0596 cannot borrow data in an `Rc` as mutable). The `DerefMut` step W10 asks
+// degrades to `Deref` here, and the call through it stays refused.
+package a52_r6_fnmut_through_rc_fail;
+use logos.mem.boxed; use logos.lang.rc;
+fn main() -> i32 {
+    let mut n = 0i64;
+    let r: Rc<Box<dyn FnMut(i64) -> i64>> = Rc::new(Box::new(move |x: i64| -> i64 { n = n + x; return n; }));
+    return (r)(1) as i32;
+}

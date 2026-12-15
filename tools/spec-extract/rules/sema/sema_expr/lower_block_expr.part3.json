@@ -38,11 +38,10 @@
     {
       "id": "expr.closure.capture-disjoint-fields",
       "domain": "expr",
-      "title": "Disjoint closure capture by precise field path (RFC 2229)",
-      "statement": "When a closure body accesses fields of a variable through a pure `root.field*` dotted chain, the capture is the precise path rather than the whole root; multiple paths off the same root are widened to their lowest-common-ancestor path. If the access head is not a pure VarRef/FieldRead chain (e.g. `(*box).x`), the whole root is captured instead.",
+      "title": "Disjoint closure capture by precise place (RFC 2229)",
+      "statement": "When a closure body accesses a variable through a place chain (fields, tuple elements, derefs through `&mut` / `Box`, spelt `r.*.a` for `(*r).a`), the capture is that place rather than the whole root; several places off one root are kept as several captures, the shortest ancestor covering any place under it. Where the chain is cut (`expr.closure.disjoint-field-capture`), the capture is the place up to the cut.",
       "evidence": [
-        "src/compiler/sema_expr.cpp#L14563-L14569",
-        "src/compiler/sema_expr.cpp#L14805"
+        "src/compiler/sema_expr.cpp (place_walk, add_capture_path)"
       ],
       "related": [
         "expr.closure.capture-free-vars"
@@ -78,19 +77,20 @@
       "id": "expr.closure.move-marks-moved",
       "domain": "expr",
       "title": "move closure consumes its move-type captures at the capture site",
-      "statement": "In a `move` closure, each captured variable (or, for an escaping narrow capture, the captured field path) whose type is a move type is marked moved at the closure site, making subsequent use of that variable/path a use-after-move error. Copy-type captures are not consumed.",
+      "statement": "In a `move` closure, each captured place whose type is a move type is marked moved at the closure site, making a later use of that place (or of the whole variable) a use-after-move error, while its disjoint siblings stay usable. Copy-type captures are copied, not consumed.",
       "evidence": [
-        "src/compiler/sema_expr.cpp#L14811-L14848"
+        "src/compiler/sema_expr.cpp (SemaChecker::lower_closure_expr)"
       ],
       "testability": "transitive"
     },
     {
       "id": "expr.closure.escaping-env-owns-captures",
       "domain": "expr",
-      "title": "Escaping move closure owns droppable captures in its environment",
-      "statement": "An escaping (heap-environment / boxed) `move` closure that captures a droppable struct/array/tuple/enum moves it into the closure environment by value; the environment's drop glue drops it, so the originating scope does not. A non-escaping (stack-environment) `move` closure borrows the source storage, so the source scope still drops the value unless the body itself already moved the capture onward.",
+      "title": "A closure owns its by-value captures, wherever it goes",
+      "statement": "A closure moves each by-value capture (a `move` closure's captures, or a place the body consumes) into its own field: the closure value owns it, the originating scope does not drop it, and the closure's drop glue does. This holds for every closure, whatever carries it (a local, a struct field, a `Vec`, an `Option`, an array, a `Box`, an `impl Fn` return); a by-reference capture is a borrow held by the closure value. The id is historical: there is no escape analysis.",
       "evidence": [
-        "src/compiler/sema_expr.cpp#L14855-L14888"
+        "src/compiler/sema_expr.cpp (SemaChecker::lower_closure_expr)",
+        "src/compiler/mlir_gen_dyn.cpp (MLIRGenImpl::gen_closure)"
       ],
       "related": [
         "expr.closure.boxing-escapes"
@@ -99,20 +99,21 @@
     {
       "id": "expr.closure.boxing-escapes",
       "domain": "expr",
-      "title": "A closure assigned to a Box<...Fn...> escapes",
-      "statement": "A closure lowered against an expected type that peels (through a Box / struct wrapper) to a callable Fn type is treated as escaping: its captured environment lives on the heap. A bare or reference-wrapped Fn expectation (e.g. an iterator-adapter argument) does not escape and keeps a stack environment.",
+      "title": "Boxing a closure boxes its struct",
+      "statement": "A closure lowered against an expected `Box<..>` / struct / `dyn Fn*` type is built as its capture struct, as everywhere; `Box::new(c)` moves the struct into one heap block (none for a capture-free closure: `Box::new` of a zero-sized value allocates nothing and holds a dangling aligned pointer, as Rust's), and `Box<dyn Fn*>` points its data half at that block. A closure's expected type decides its signature, never where its captures live. The id is historical.",
       "evidence": [
-        "src/compiler/sema_expr.cpp#L14787-L14793"
+        "stdlib/mem/core/boxed/boxed.logos (box_new)",
+        "src/compiler/sema_expr.cpp (SemaChecker::lower_closure_expr)"
       ],
       "testability": "transitive"
     },
     {
       "id": "expr.closure.narrow-move-requires-escape",
       "domain": "expr",
-      "title": "Narrow (field) move capture applies only to escaping closures; user Drop on root forces whole-var",
-      "statement": "RFC-2229 narrow move capture (moving only a field path, leaving sibling fields usable) applies only when the closure escapes; a non-escaping narrow capture moves nothing and the root keeps ownership. However, a `move` closure capturing a path whose root type has a user `impl Drop` captures the whole variable (so the value drops with the closure); mere drop glue from droppable fields keeps disjoint capture.",
+      "title": "Precise (place) captures apply to every closure; a Drop type ends a by-value place",
+      "statement": "Every closure captures places, not variables (edition-2021 precise captures, rustc's min-captures): `move || a.d` moves only `a.d`, the rest of `a` stays usable and drops at its scope end. A by-value place is cut at its first deref and at a type with a user `impl Drop` (moving a field out of it is not allowed, so the closure captures the `Drop` ancestor whole); a place is also cut at an index, a union field or a raw-pointer deref. The id is historical.",
       "evidence": [
-        "src/compiler/sema_expr.cpp#L14820-L14854"
+        "src/compiler/sema_expr.cpp (place_walk, add_capture_path, SemaChecker::lower_closure_expr)"
       ],
       "related": [
         "expr.closure.capture-disjoint-fields",
@@ -123,10 +124,11 @@
     {
       "id": "expr.closure.capture-drop-order",
       "domain": "expr",
-      "title": "Source-scope-dropped captures drop with the closure in capture order",
-      "statement": "Captures whose destructor the source scope still runs are dropped at the closure binding's slot in capture order, not at their own variable-order slots, matching Rust's closure capture drop order.",
+      "title": "A closure's by-value captures drop in capture order",
+      "statement": "When a closure value is dropped, its by-value captures drop in field order, which is capture order: roots in order of first mention in the body, one root's places together, ordered by their field indices (`move` over `(&b.z, &a.y, &a.x, &b.x)` drops `b.x b.z a.x a.y`), as rustc.",
       "evidence": [
-        "src/compiler/sema_expr.cpp#L14892-L14897"
+        "src/compiler/sema_expr.cpp (add_capture_path)",
+        "src/compiler/mlir_gen_stmt.cpp (MLIRGenImpl::gen_drop_value)"
       ],
       "testability": "transitive"
     },
@@ -134,9 +136,9 @@
       "id": "trait.auto.closure-over-captures",
       "domain": "trait",
       "title": "Closure auto-trait membership is computed over capture types",
-      "statement": "A closure type's auto-trait (Send/Sync) membership is determined by its captured values' types, not its parameter types. By-reference captures enter as `&T`/`&mut T` (so the reference auto-trait rules apply: `&T: Send` iff `T: Sync`); owned (move) captures enter as `T`; narrow captures use the captured field's type. Since closure types intern by signature, the recorded capture set is the union across all same-signature literals, so the type is `!Send`/`!Sync` if any such literal captures a `!Send`/`!Sync` value.",
+      "statement": "A closure type's auto-trait (Send/Sync) membership is determined by its capture fields' types, not its parameter types. By-reference captures enter as `&T`/`&mut T` (so the reference auto-trait rules apply: `&T: Send` iff `T: Sync`); owned (move) captures enter as `T`; precise captures use the captured place's type. Each literal is its own type with its own captures, so one literal's `!Send` capture does not affect another's.",
       "evidence": [
-        "src/compiler/sema_expr.cpp#L14900-L14925"
+        "src/compiler/sema_auto_trait.cpp (SemaChecker::is_auto_trait_satisfied)"
       ],
       "testability": "untestable"
     }

@@ -1,0 +1,13 @@
+// Closed squeue row (tier 2): a closure's elided return region is its own (no elision), so returning
+// the parameter unsized to `&S<dyn Tr>` is refused. rustc 1.98.1: lifetime may not live long enough.
+package closure_dst_unsize_return_region_admitted;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct S<T: ?Sized> { a: i64, t: T }
+fn main() -> i32 {
+    let sd = S { a: 40, t: D { k: 30 } };
+    let c = |s: &S<D>| -> &S<dyn Tr> { return s; };
+    let r = c(&sd);
+    return (r.a + r.t.get()) as i32;
+}

@@ -11,7 +11,7 @@
 // WORTH RECORDING BECAUSE IT IS THE KIND OF THING A PLAN MISSES. `run_spine`
 // drove its rows through a `FactStore` (`store.insert` / `store.retract` /
 // `take_delta` / `build_present` / `arena_ptr`), and `FactStore` is defined in
-// `stdlib/mem/deem/incr.logos` — IN THE CUT. The store existed only to feed the
+// `stdlib/mem/wql/deem/incr.logos` — IN THE CUT. The store existed only to feed the
 // interpreter's `ZBatch` pumps, so it went with them and the driver now applies
 // each delta to `rows` alone, through the same `apply_insert`/`apply_retract`
 // that were already there. No assertion moved with it.
@@ -68,7 +68,7 @@
 // that engine, MAINTAINED across the epoch table rather than recomputed.
 //
 // ⚠ THE BATCH ARM DID NOT BECOME REDUNDANT AND IS RETAINED AS `arm_batch`.
-// `stdlib/mem/deem/incr_rec.logos:58` states the law — "the incremental result
+// `stdlib/mem/wql/deem/incr_rec.logos:58` states the law — "the incremental result
 // equals the batch recompute by construction" — and a law that nothing evaluates
 // is a sentence. It is checked ONCE, after the last epoch.
 // ⚠ AND THE REASON IT IS ONCE CHANGED ON 2026-08-07 — SAID HERE RATHER THAN
@@ -1331,7 +1331,7 @@ fn cells_of(r1: &Vec<(i64, i64, i64)>,
 // ═══════════════════════════════════════════════════════════════════════════
 // §3c  ARM (2) — THE INTERPRETER. DELETED BY P5, AS PLANNED. `Q1_TEXT`..
 // `Q5_TEXT`, `arm_dyn` and `arm_dyn_r` lived here and are gone with
-// `stdlib/mem/deem/query.logos`. The two comparisons they fed — hand-vs-interp
+// `stdlib/mem/wql/deem/query.logos`. The two comparisons they fed — hand-vs-interp
 // and static-vs-interp, at every epoch of both phases — are LOST, and they were
 // the only cross-IMPLEMENTATION evidence in this file. What is left is arm (3)
 // (the hand table) against arm (1) (the maintained static engine) plus arm

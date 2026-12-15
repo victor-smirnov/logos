@@ -103,7 +103,8 @@
 # guarded regions are pinned so a comparison moving between them is seen; the
 # third is the one that matters most — a bare-name intrinsic comparison written
 # outside BOTH guards is the wrong-answer instance regrowing.
-#GUARD sema_expr_callee_eq_in_lower_call_guard 14
+# 14 -> 16, ADR 0053 R8 N1: `sizeof_val` / `alignof_val`, inside the guard beside `pdep_u64`.
+#GUARD sema_expr_callee_eq_in_lower_call_guard 16
 # 2026-09-29, ADR 0030 S4.5: 66 -> 68 — `slice_from_raw_mut` (intercept + flag), inside the
 #   type-intrinsic guard beside `slice_from_raw`.
 # 2026-10-14, #745: 68 -> 65 — the three `slice_from_raw`/`slice_from_raw_mut` tests left for
@@ -242,6 +243,11 @@
 #     how big it is in the negated half alone. It is recorded, not fixed: the
 #     fix is a hand-kept list of names, which is the drift this class is made of.
 #SCAN borrow_flow_summary.inc 1 b14a7b80
+#, ADR 0052 R5b: obligation.cpp 0 -> 1, `name == "Output"` in `project`: the name of an ASSOCIATED TYPE,
+# not an entity, asked only after the trait is the lang `fn`/`fn_mut`/`fn_once` item by identity (LangIds), for
+# `<closure | fn item | fn pointer as Fn*>::Output`, which no impl carries (the built-in impl). A user trait named
+# `Fn` fails the identity test first.
+#SCAN obligation.cpp 1 29c2c02a
 #, ADR 0029 S6: closure_kind_ RETIRED, both rows (sema_collect.cpp D, sema_expr.cpp B#90 2):
 # the signature-keyed Fn-family map is deleted; an explicit bare `|T| -> R` type argument takes the
 # argument closure's type (finish_generic_call), an erased slot meets any Fn bound. #90 closes.
@@ -347,7 +353,10 @@
 # instantiation's own bound loops (auto traits matched by `td.name() == trait_name`, the HRTB impl lookup by
 # `cand.trait_name() == tb.trait_name`, the `&[u8]`->`str` rewrite) are deleted: an instantiation's
 # obligations are C-OBL selections by the bound's identity (bound_holds_).
-#SCAN mono_clone.cpp 94 6808f6ab
+# 94 -> 96, ADR 0053 R8 N1: collect_struct_needs_from_expr's `c.callee() == "sizeof_val"` /
+#   `"alignof_val"`: the ECall sema's intrinsic intercept builds carries the bare name (a user fn's call
+#   carries its qualified symbol); it demands the unsized instance whose prefix mlir-gen lays out.
+#SCAN mono_clone.cpp 96 d713877a
 # 2026-09-27, ADR 0030 L0 slice 2a: UnsafeCell / PhantomPinned / Box / Rc / Arc / the atomic Ordering
 # are asked by lang identity (type_is_lang_item[_exact]); the bare-name tests leave: mono_impl.hpp 15 -> 14
 # (is_stdlib_box).
@@ -444,7 +453,9 @@
 #   code-generation hints, beside `target_feature` and `no_mangle`; no user item is looked up by them.
 # 43 -> 44: must_use_attr_ compares an ATTRIBUTE name (`#[must_use]`), as every attribute is
 # read; not an entity name, nothing a user declaration can spell into it. Carried decision.
-#SCAN sema_collect.cpp 44 ad83ee1c
+# 44 -> 45, ADR 0053 R8 W6: check_type_bounds' impl-Trait-argument arm skips a `Sized` bound by
+#   `bound.trait_name == "Sized"`, the same carried decision as the bound loop after it in the same function.
+#SCAN sema_collect.cpp 45 8e55a44b
 #: +1 `nm != "_"` — the wildcard pattern name in the E0415 parameter-list check, not an entity name.
 #SCAN sema_decl.cpp 3 2def26da
 # sema_expr.cpp 162 -> 160, 2026-09-10h. The Deref/DerefMut bound-autoderef
@@ -520,7 +531,11 @@
 #   `prelude_variant_enum_`'s four comparisons moved into sema_impl.hpp (below) so the pattern routes
 #   read the same table; no comparison added or dropped.
 #: +1 `nm != "_"` — the wildcard pattern name in the closure E0415 check, not an entity name.
-#SCAN sema_expr.cpp 130 d38420b8
+# 130 -> 132, ADR 0053 R8 N1: `callee == "sizeof_val"` / `"alignof_val"`, the stdlib intrinsic
+#   intercepts beside `pdep_u64` inside lower_call's intrinsic guard (a user fn of that name is a function).
+# 132 -> 134, ADR 0053 R8b: `fname == "*"` (place_walk) and `seg == "*"` (the capture source
+#   builder) read a capture path's deref step `*`, a path spelling, not an entity name.
+#SCAN sema_expr.cpp 134 58bcbe80
 # sema_impl.hpp 29 -> 32, 2026-09-07s. THREE new comparisons of a trait name
 # against a literal, all inside `typevar_only_fn_once` / `callable_is_fn_once`,
 # the predicate that answers "is this callable consumed by its call?":
@@ -657,11 +672,13 @@
 # defining a synth's names). Nothing replaced them: the tester binds those sub-patterns.
 # (`if let` match guards): sema_stmt.cpp 20 -> 22, roster 01487839 -> 5059542b — lower_guard_let_commit_ reads the `Some` / `None` discriminants off the variants of the LANG enum lang_enum_("Option") returned (v.name over that enum's own variant list), as get_annotation does in sema_expr.cpp; no name is resolved in scope.
 # ADR 0047 R7 (D5): sema_stmt.cpp 22 -> 21, roster 5059542b -> 682b0488 — the writ `Rc<Writ>` pattern root asks `type_is_lang_item(.., "rc")`, not the bare name.
-#SCAN sema_stmt.cpp 21 682b0488
+# A19 unfulfilled_lint_expectations: sema_stmt.cpp 21 -> 23, roster 682b0488 -> 4ffcbc74, REGEX ONLY (a rustc lint
+#   name, no entity key): check_lint_expectations_ asks whether the expected lint is `unused_must_use` (the one sema judges)
+#   or `unfulfilled_lint_expectations` (which rustc reports as never expectable); `e.name` is the attribute's lint name.
+#SCAN sema_stmt.cpp 23 4ffcbc74
 borrow_bir.inc	const_packs_	D	1	v.var_name()
-mlir_gen_dyn.cpp	all_struct_defs_	O	1	std::string(TypeRef(cur_t).struct_name())
-mlir_gen_dyn.cpp	struct_types_	B#98	1	concrete_struct_name(tv)
-mlir_gen_dyn.cpp	struct_types_	O	1	std::string(TypeRef(cur_t).struct_name())
+# ADR 0053 R8b: mlir_gen_dyn.cpp all_struct_defs_ / struct_types_ (gep_field_chain's bare struct-name
+#   lookups) retired with it: a narrow capture's creation-site source is its place, read by gen_lvalue_addr.
 mlir_gen_expr.cpp	struct_types_	O	1	std::string(TypeRef(ret_type).struct_name())
 # 2026-09-27, ADR 0030 S1: fn_param_arg_index_ 1 -> 2 — apply_param_attrs reads the recorded argument map
 # (keyed by the link name, which is qualified) instead of re-walking make_fn_type's slots.
@@ -711,15 +728,20 @@ sema_expr.cpp	current_type_bounds_	D	1	std::string(TypeRef(tv).type_var_name())
 # 2026-10-09: expect_type asks whether a projection's base is one of THIS fn's own type
 # parameters (an opaque `T::Item`, rustc E0308) — a type-parameter name in the signature scope.
 sema_expr.cpp	current_type_params_	D	1	std::string(TypeRef(TypeRef(expected).assoc_base()).type_var_name())
-sema_expr.cpp	current_type_relaxed_sized_	D	1	std::string(TypeRef(t).type_var_name())
+#: ADR 0052 R4 pointee_width_ asks whether a pointee's type parameter is `?Sized` in the signature scope.
+sema_expr.cpp	current_type_relaxed_sized_	D	2	std::string(TypeRef(t).type_var_name())
 sema_expr.cpp	infer_solved_	D	1	std::string(TypeRef(t).type_var_name())
 sema_stmt.cpp	current_type_bounds_	D	1	std::string(TypeRef(t).type_var_name())
 sema_stmt.cpp	current_type_relaxed_sized_	D	1	std::string(TypeRef(ann).type_var_name())
 #: must_use_type_desc_ reads an opaque type's bounds by its key `impl#<qualified defining fn>#n`
 # (make_opaque_ minted it), an identity, not an entity name.
 sema_stmt.cpp	opaque_defs_	D	1	std::string(TypeRef(t).struct_name())
+#, ADR 0052 R6 (W11): the object-lifetime walk reads an opaque's definition by the same key.
+sema_expr.cpp	opaque_defs_	D	1	std::string(TypeRef(t).struct_name())
 sema_impl.hpp	current_type_bounds_	D	2	std::string(TypeRef(t).type_var_name())
-sema_impl.hpp	current_type_bounds_	D	2	std::string(TypeRef(tv).type_var_name())
+#, ADR 0052 R5b: 2 -> 1, `fn_bound_fits_` (a closure against a `dyn Fn*` by the bound set) deleted with the
+# erased-closure model; the remaining read is typevar_only_fn_once's.
+sema_impl.hpp	current_type_bounds_	D	1	std::string(TypeRef(tv).type_var_name())
 
 # ── FACT 5 (task #106) — BARE ENTITY NAME IN CALL-ARGUMENT POSITION ─────────
 # One row per CALLEE: how many nominal-entity-shaped string literals it is
@@ -751,6 +773,10 @@ sema_impl.hpp	current_type_bounds_	D	2	std::string(TypeRef(tv).type_var_name())
 # no new site: the literals moved into the loop's array, where this ARGSCAN
 # does not look. The three that remain are trait_engine_test.cpp.
 #ARGSCAN at 3 7a506430
+#, ADR 0052 R5b: emplace_back 0 -> 1, `dyn_binds.emplace_back("Output", ..)` in resolve_type: the
+# `dyn Fn(A) -> R` sugar's binding of the ASSOCIATED TYPE `Output` (as `dyn Fn<A, Output = R>` binds it), only after
+# `trait_key_is_lang_item` proved the trait the lang Fn family; no entity is resolved by the string.
+#ARGSCAN emplace_back 1 29c2c02a
 # 2026-09-26: count() 9 -> 10: lower_impl_block's default-method loop saves `current_type_params_.count("Self")` to
 #   restore it after each default — `Self` is the type-parameter slot's own name, the same key the struct-method
 #   save/restore in the same file already reads; no entity is resolved by it.

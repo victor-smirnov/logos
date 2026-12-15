@@ -1,0 +1,20 @@
+// ADR 0052 R4: `fetch_sub` on `AtomicU32` / `AtomicU64` / `AtomicUsize` (plain and `_ordered`) returns the
+// previous value and wraps, as in Rust; it negated the delta in the unsigned type, which trapped for
+// any delta but 0. `ArcInner`'s counters are `AtomicUsize`. Expected output: rustc 1.98.1 --edition 2024
+// on the twin (`AtomicU32::new` for `atomic_u32_new`, and so on).
+package a52_r4_atomic_unsigned_fetch_sub;
+use logos.lang.atomic; use logos.std.fmt;
+fn main() {
+    let a: AtomicU32 = atomic_u32_new(5u32);
+    let a1 = a.fetch_sub(2u32);
+    let a2 = a.fetch_sub_ordered(4u32, Ordering::SeqCst);
+    println!("u32 {} {} {}", a1, a2, a.load());
+    let b: AtomicU64 = atomic_u64_new(7u64);
+    let b1 = b.fetch_sub(7u64);
+    let b2 = b.fetch_sub_ordered(1u64, Ordering::Relaxed);
+    println!("u64 {} {} {}", b1, b2, b.load());
+    let c: AtomicUsize = atomic_usize_new(2usize);
+    let c1 = c.fetch_sub(1usize);
+    let c2 = c.fetch_sub_ordered(3usize, Ordering::AcqRel);
+    println!("usize {} {} {}", c1, c2, c.load());
+}

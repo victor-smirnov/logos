@@ -2,7 +2,7 @@
 
 Cross-cutting view over the extracted rule corpus (`tools/spec-extract/rules/**`): every spec rule whose `divergence` field is non-empty, grouped by divergence tag/kind. This register is *derived from compiler evidence*; the policy source of truth is [`docs/DIVERGENCES.md`](../DIVERGENCES.md) — a tag here that matches a §A/§B row there is registered; anything without a matching row is flagged **unregistered — needs triage** per the "no silent divergence" rule.
 
-**495 divergence-carrying rules** — §A blessed: 165 · §B catch-up refs: 18 · baghunt G156-1: 3 · Logos-specific additions: 203 · unregistered (triage): 67 · conformance notes: 39.
+**491 divergence-carrying rules** — §A blessed: 161 · §B catch-up refs: 18 · baghunt G156-1: 3 · Logos-specific additions: 203 · unregistered (triage): 67 · conformance notes: 39.
 
 ---
 
@@ -189,7 +189,7 @@ Registered: `docs/DIVERGENCES.md` §A row **A5** (replaced/N-A). 1 rule(s).
 
 ## A6 — Logos-only additions (variadics, Writ fabric, metaprog/metacall, fibres)
 
-Registered: `docs/DIVERGENCES.md` §A row **A6** (addition). 85 rule(s).
+Registered: `docs/DIVERGENCES.md` §A row **A6** (addition). 84 rule(s).
 
 ### `coerce.writ.mapslice-to-typed-map` — MapSlice as &lt;K,AnyVal&gt;{} builds a typed Writ map
 - **Divergence**: A6
@@ -381,9 +381,9 @@ Registered: `docs/DIVERGENCES.md` §A row **A6** (addition). 85 rule(s).
 - **Rule**: For an enum flagged `zoned2`, the low-bit-niche pointer arm additionally accepts any raw `*T`/`&T`/`&mut T` regardless of the pointee's declared alignment (the zoned2 allocator's invariant that all Writ zone objects are &gt;= 2-aligned is trusted directly), and the integer arm additionally accepts a full 64-bit `i64`/`u64` stored RAW (no `<<1` shift) -- because the producer of such a `zoned2` value has already baked a low-bit-1 tag into the raw word itself.
 - **Source**: `src/compiler/mlir_gen_types.cpp#L899-L924`
 
-### `layout.enum.null-pointer-niche-nonnull-wrapper` — A `#[non_null]` single-8-byte-pointer wrapper struct also qualifies for the null-pointer niche
+### `layout.enum.null-pointer-niche-nonnull-wrapper` — A `#[non_null]` pointer wrapper struct (8 or 16 bytes) also qualifies for the null-pointer niche
 - **Divergence**: A6
-- **Rule**: In the two-variant fieldless+single-field niche shape, the single payload field also qualifies for the null-pointer niche when its type is a struct/zoned-struct flagged `non_null` whose total ABI byte size is exactly 8 (a Box/Rc/Arc-style single-pointer wrapper) -- its type invariant guarantees the pointer at offset 0 is never zero, so the same null-vs-non-null discriminant encoding applies.
+- **Rule**: In the two-variant fieldless+single-field niche shape, the single payload field also qualifies for the null-pointer niche when its type is a struct/zoned-struct flagged `non_null` whose total ABI byte size is 8 or 16 (`lay::nonnull_wrapper_size`: a thin Box/Rc/Arc/Weak/NonNull, or a fat `Rc<dyn Tr>` / `Weak<dyn Tr>`) -- its type invariant guarantees the pointer at offset 0 is never zero, so the same null-vs-non-null discriminant encoding applies.
 - **Source**: `src/compiler/mlir_gen_types.cpp#L844-L868`
 
 ### `layout.enum.zoned-niche-self-relative` — #[zoned2] niche enum: self-relative at rest, absolute in compute
@@ -551,11 +551,6 @@ Registered: `docs/DIVERGENCES.md` §A row **A6** (addition). 85 rule(s).
 - **Rule**: `<type:CFG.path>` projects, at mono-time, the type stored at a path within a WritStatic-typed type-level binding. Path steps are `.IDENT` (string key), `.INTEGER` (int key) and `.[INTEGER]` (array index). At least one path step is required. `<type:CFG.SLOT>::Assoc` projects an associated type on the slot base.
 - **Source**: `tools/peg_gen_cpp/grammars/logos.peg#L1428-L1449`
 
-### `type.closure.type` — Closure type
-- **Divergence**: A6: Rust spells closures via Fn-family bounds; Logos has a dedicated `|..|->R` closure type syntax.
-- **Rule**: `|T1, T2| -> R` is a closure type used in parameter annotations; the zero-arg form `|| -> R` is accepted (the `||` token is split).
-- **Source**: `tools/peg_gen_cpp/grammars/logos.peg#L1657-L1664`
-
 ### `type.datatype.data-plain-inference` — DataPlain flag propagates through nested datatype fields
 - **Divergence**: A6: Writ datatype DataPlain/DataNode classification is Logos-only.
 - **Rule**: A datatype is DataPlain (info.is_data_plain) unless disproved by a field: for a (possibly array-wrapped) ZonedStruct field, if its type is generic (non-empty type_args) or its base name is not yet found in datatypes_ (forward reference / cross-package), the outer type is conservatively marked non-DataPlain (DataNode); if the nested type IS found and itself is_data_plain, embedding it by value does not clear the outer type's DataPlain flag. Array wrapping is stripped before the check, so a DataNode array element also demotes the owner.
@@ -718,25 +713,6 @@ Registered: `docs/DIVERGENCES.md` §A row **A9** (design model). 13 rule(s).
 - **Rule**: A fully-qualified non-generic type in type position is written `pkg.path.Type` (dotted); the last path segment is the type name (QUAL_PARTS holds the prefix). Matched before bare-IDENT alternatives so the whole dotted form is claimed as one type reference. The generic dotted form `pkg.path.Type<A>` is not accepted here (use a `use` import + short name instead).
 - **Source**: `tools/peg_gen_cpp/grammars/logos.peg#L1805-L1813`, `tools/peg_gen_cpp/grammars/logos.peg#L1865-L1873`
 
-## A10 — `dyn Fn*` collapses to the bare Closure pair
-
-Registered: `docs/DIVERGENCES.md` §A row **A10** (replaced). 3 rule(s).
-
-### `layout.closure.fn-env-pair` — Closure value is a {fn_ptr, env_ptr} pair
-- **Divergence**: A10
-- **Rule**: A closure value is represented as a struct with field 0 = function pointer and field 1 = environment pointer. Calling a closure loads both fields and invokes the function indirectly with env_ptr prepended as the first argument, ahead of the user-supplied arguments.
-- **Source**: `src/compiler/mlir_gen_expr.cpp#L4819-L4845`
-
-### `type.closure.fat-fn-env-repr` — Closures represent uniformly as a 16-byte {fn,env} fat pair
-- **Divergence**: A10
-- **Rule**: Every closure value (the `Closure` kind, which also covers `dyn Fn`/`FnMut`/`FnOnce`) has a FIXED 16-byte {fn-ptr, env-ptr} storage representation — not a per-closure anonymous capture struct sized by its captures. Stored inline in aggregates/arrays exactly like a Slice; a plain closure value elsewhere is a pointer to this 16-byte storage.
-- **Source**: `src/compiler/mlir_gen_types.cpp#L111-L112`, `src/compiler/mlir_gen_types.cpp#L130`, `src/compiler/mlir_gen_types.cpp#L314-L321`, `src/compiler/mlir_gen_types.cpp#L468-L469`
-
-### `type.dyn.fn-family-is-closure` — dyn Fn/FnMut/FnOnce resolves to Closure
-- **Divergence**: A10
-- **Rule**: `dyn Fn(P...) -> R`, `dyn FnMut(...)`, `dyn FnOnce(...)` resolve directly to the Closure type {fn_ptr, env_ptr}; there is no distinct Fn-trait-object vtable layer.
-- **Source**: `src/compiler/sema.cpp#L5928-L5952`
-
 ## A11 — extra integer widths `I24`/`U24`/`I56`/`U56`
 
 Registered: `docs/DIVERGENCES.md` §A row **A11** (addition). 10 rule(s).
@@ -758,8 +734,8 @@ Registered: `docs/DIVERGENCES.md` §A row **A11** (addition). 10 rule(s).
 
 ### `layout.abi.scalar-sizes` — Scalar ABI byte sizes
 - **Divergence**: A11 (I24/U24/I56/U56 are Logos-only widths)
-- **Rule**: ABI size: void/never = 0; bool/u8/i8 = 1; i16/u16 = 2; i24/u24 = 3; i32/u32/f32/char = 4; i56/u56 = 7; i64/u64/f64/usize/isize/pointer/&/&mut/fnptr/fn-item/tagged-ptr = 8; i128/u128 = 16. The Writ-fabric widths I24/U24/I56/U56 occupy their narrow byte sizes (3 and 7).
-- **Source**: `src/compiler/mono_clone.cpp#L348-L361`
+- **Rule**: ABI size: void/never = 0; a fn item = 0; bool/u8/i8 = 1; i16/u16 = 2; i24/u24 = 3; i32/u32/f32/char = 4; i56/u56 = 7; i64/u64/f64/usize/isize/pointer/&/&mut/fnptr/tagged-ptr = 8; i128/u128 = 16. The Writ-fabric widths I24/U24/I56/U56 occupy their narrow byte sizes (3 and 7).
+- **Source**: `LogosType::scalar_layout` (`include/logos/compiler/sema.hpp`), `Mono::mono_abi_layout` (`src/compiler/mono_clone.cpp`)
 
 ### `layout.int.fixed-widths` — Fixed-width scalar sizes/alignments
 - **Divergence**: A11
@@ -860,7 +836,7 @@ These divergence notes claim blessed (§A) status with a bare `A:` prefix but ci
 
 ### `type.struct.non-null-niche` — non_null single-pointer wrapper yields Option niche
 - **Divergence**: A: #[non_null] attribute is a Logos addition mirroring Rust NonNull niche.
-- **Rule**: A struct annotated `#[non_null]` wrapping a single non-null pointer makes `Option<T>` use the null-pointer value as the None niche (no discriminant overhead).
+- **Rule**: A struct annotated `#[non_null]` wrapping a single non-null pointer, thin or fat, makes `Option<T>` use the null-pointer value as the None niche (no discriminant overhead).
 - **Source**: `src/compiler/sema_decl.cpp#L1229-L1230`
 
 ### `type.struct.rel-ptr-offset-storage` — rel_ptr struct is a self-relative pointer
@@ -908,7 +884,7 @@ Registered: `docs/DIVERGENCES.md` §B row **B2** — custom-DST tail-slice + own
 
 ### `expr.field.dst-ref-unsafe` — Field read through a custom-DST fat-pointer reference requires unsafe unless self-describing
 - **Divergence**: B2 — custom-DST raw-pointer-shaped field access (see DIVERGENCES.md).
-- **Rule**: Reading any field through a fat-pointer (DstRef) receiver `&CustomDstStruct` requires an enclosing `unsafe` context, UNLESS the struct is declared `#[self_describing]` — its tail length is recovered in-band, making the borrow a complete, safe reference. Otherwise the program is rejected with: "field read through `&DstStruct` requires unsafe context (custom-DST field access is raw-pointer-shaped)".
+- **Rule**: Reading any field through a fat-pointer (DstRef) receiver `&CustomDstStruct` requires an enclosing `unsafe` context, UNLESS the struct is declared `#[self_describing]` — its tail length is recovered in-band, making the borrow a complete, safe reference. Otherwise the program is rejected with: "field read through `&DstStruct` requires unsafe context (custom-DST field access is raw-pointer-shaped)". A `dyn`-tail reference (`&S<dyn Tr>`, `Box<S<dyn Tr>>`) is complete — its metadata is the vtable — and is read safely, as in Rust (ADR 0052 W12); only its raw pointer needs `unsafe`.
 - **Source**: `src/compiler/sema_expr.cpp#L9275-L9281`, `src/compiler/sema_expr.cpp#L9564-L9569`
 
 ### `expr.field.dst-tail-dyn` — DST dyn-tail field projection shares the DstRef's carried vtable
@@ -1013,7 +989,7 @@ Registered: `docs/DIVERGENCES.md` §B row **B-assoc** and `docs/baghunt/README.m
 
 ## Logos-specific additions
 
-Untagged divergence notes whose text marks a Logos-only capability (Writ fabric, zones, metaprog/reflection, tag-dispatch, variadics, self-relative pointers, …). Registered *by kind* under the blanket **A6** addition row of `docs/DIVERGENCES.md` (kind (c): "Logos has it, Rust doesn't"); no per-item row exists or is required. 203 rule(s).
+Untagged divergence notes whose text marks a Logos-only capability (Writ fabric, zones, metaprog/reflection, tag-dispatch, variadics, self-relative pointers, …). Registered *by kind* under the blanket **A6** addition row of `docs/DIVERGENCES.md` (kind (c): "Logos has it, Rust doesn't"); no per-item row exists or is required. 202 rule(s).
 
 ### `borrow.conflict.tpb-reservation-shared-read` — A mut reservation passed as a call argument tolerates concurrent shared reads of the same target
 - **Divergence**: Logos-specific carve-out with no Rust equivalent: Rust's borrow checker rejects a mutable borrow of a place that overlaps a concurrent shared borrow of the same place (E0502-style); Logos permits this specific pattern for TPB call-argument reservations.
@@ -1029,11 +1005,6 @@ Untagged divergence notes whose text marks a Logos-only capability (Writ fabric,
 - **Divergence**: AnyVal itself is a Logos addition with no Rust equivalent (not a tracked DIVERGENCES.md tag).
 - **Rule**: `let name: AnyVal = expr;` numerically coerces expr's value to a 32-bit integer before storing; the binding's storage is a single i32-sized scalar slot.
 - **Source**: `src/compiler/mlir_gen_stmt.cpp#L1465-L1474`
-
-### `coerce.cast.int-null-to-trait-object` — Integer (null) cast to trait object yields zeroed fat pair
-- **Divergence**: Logos uniform-fat model: `*mut dyn`/`&dyn` are both 16-byte {data,vtable}; integer-to-dyn null cast is a Logos extension for null sentinels (no Rust analog).
-- **Rule**: `E as T` where T is a trait object (`*mut dyn`/`&dyn`) and E has an integer type (IntLit/i32/u32/i64/u64/isize/usize) produces a 16-byte {data,vtable} fat pair with both halves null. This makes null-handle sentinels (`0 as *mut dyn`) and `… as *mut u64 == 0` null checks behave under the uniform-fat dyn model.
-- **Source**: `src/compiler/mlir_gen_expr.cpp#L3236-L3253`
 
 ### `coerce.writ-anyval.scalar-helpers` — Implicit coercion of comprehension element to AnyVal
 - **Divergence**: Logos-specific Writ value model.
@@ -2212,14 +2183,14 @@ Untagged behavioral differences from Rust that are neither marked as additions n
 - **Rule**: Item visibility is `pub` (fully exported) or `pub(IDENT)` where IDENT is a contextual keyword validated == "module" in sema, meaning module-linkage: visible to other packages of the SAME module but not exported to consumers.
 - **Source**: `tools/peg_gen_cpp/grammars/logos.peg#L1273-L1284`
 
-### `layout.dstref.fat-only-with-slice-tail` — Custom-DST reference is a 16-byte fat slot only with a literal slice tail
-- **Divergence**: Logos custom-DST representation split (slice-tail fat vs dyn-tail/self-describing thin).
-- **Rule**: A custom-DST reference (&Foo/&mut Foo where Foo has a tail) is a 16-byte {data,len} fat pointer ONLY when the pointee has a literal `[T]` slice tail (len carried inline) and is not #[self_describing]. A `dyn`-tail DST ref or a #[self_describing] DST is physically THIN (8-byte pointer; tail length recovered in-band, e.g. sizeof(Rc&lt;dyn&gt;)==8) and is not copied as a 16-byte fat slot.
-- **Source**: `src/compiler/mlir_gen_stmt.cpp#L1330-L1351`
+### `layout.dstref.fat-only-with-slice-tail` — Custom-DST reference is a 16-byte fat slot unless #[self_describing]
+- **Divergence**: Logos `#[self_describing]` custom DST: its reference is thin.
+- **Rule**: A custom-DST reference (`&Foo`, `&mut Foo`, `*const Foo`, `*mut Foo`, `Box<Foo>`, the `inner` of `Rc<Foo>`/`Arc<Foo>`/`Weak<Foo>`) is a 16-byte `{data, meta}` fat pointer, stored and copied as its pair wherever it is stored: `meta` is the tail length for a `[T]` tail and the vtable for a `dyn` tail, also through a nested struct (`Rc<S<dyn Tr>>`). `size_of::<Rc<dyn Tr>>()` is 16, as rustc. Only a `#[self_describing]` DST is physically thin (8-byte pointer; tail length recovered in-band).
+- **Source**: `MLIRGenImpl::ref_repr_of`, `MLIRGenImpl::fat_pair_value_`
 
-### `layout.enum.niche-nullptr-nonnull-wrapper` — Null-pointer niche for #[non_null] 8-byte wrapper
+### `layout.enum.niche-nullptr-nonnull-wrapper` — Null-pointer niche for a #[non_null] pointer wrapper
 - **Divergence**: Logos `#[non_null]` attribute exposes Rust's NonNull niche to user wrapper types.
-- **Rule**: The null-pointer niche also applies when the single-field variant's field is a `#[non_null]` struct that is exactly an 8-byte pointer wrapper (Box/Rc/Arc-shape), whose invariant guarantees offset-0 is non-zero.
+- **Rule**: The null-pointer niche also applies when the single-field variant's field is a `#[non_null]` struct that is a thin (8-byte) or fat (16-byte: `Rc<dyn Tr>`, `Weak<dyn Tr>`) pointer wrapper (Box/Rc/Arc/Weak/NonNull shape), whose invariant guarantees offset-0 is non-zero.
 - **Source**: `src/compiler/mlir_gen_types.cpp#L769-L795`
 
 ### `layout.union.max-of-fields` — Union layout is max-size at max-alignment
@@ -2508,8 +2479,8 @@ Rules whose `divergence` field carries a Rust-conformance or spec-citation note 
 
 ### `mono.subst.closure-substitution` — Closure substitution rewrites param/return/capture types
 - **Divergence**: RFC-2229 disjoint-closure-capture metadata preserved through mono
-- **Rule**: Substituting a closure applies the type substitution to each parameter type, the return type, and each capture type, while preserving the closure id, move-ness, fn-pointer-ness, escape (heap-env) flag, capture names, per-capture mutability flags, per-capture field paths (RFC-2229), and per-capture narrow field types (also substituted).
-- **Source**: `src/compiler/mono_clone.cpp#L4236-L4269`
+- **Rule**: Substituting a closure applies the type substitution to each parameter type, the return type, each capture type and the parent's type arguments the closure type carries (so each instance of a generic parent has its own closure type), while preserving the closure id and def-path, move-ness, fn-pointer-ness, capture names, per-capture modes, per-capture places (RFC-2229), and per-capture place types (also substituted).
+- **Source**: `Mono::subst_expr` (the ClosureBox arm), `Mono::subst_type` (`src/compiler/mono_subst.cpp`)
 
 ### `pat.bind.default-binding-mode-struct` — Default binding modes for struct shorthand fields under a reference scrutinee
 - **Divergence**: RFC 2005 default binding modes (Rust-conformant intent).

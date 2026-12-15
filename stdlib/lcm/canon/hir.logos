@@ -4,18 +4,26 @@ package logos.lcm.canon.hir;
 // (`props` rows, desugared from today's clauses by spec.logos:hir_desugar);
 // these rules derive the MIR decisions from them:
 //   form      sequence    ← positional
+//             ordered_tree over sequence ← ordered_tree   (ADR 0048 R6b: LOUDS;
+//               the inner sequence's words come from spec.logos:tree_encoding)
 //             sequence    ← ordered_by(k) ∧ unique_by(k) ∧ ¬value_spans
 //             interleaved ← value_spans ∨ many_per_key
-//   measures  count       ← a sequence ∧ ¬declared count   (implicit)
+//   measures  count       ← a sequence ∧ ¬declared count ∧ ¬alphabet   (implicit)
+//             counts(c)   ← alphabet(c, σ)   (count^σ, implicit; ADR 0048 R6)
 //   searches  seek, range (count)  ← positional
 //             seek, range (sum(k)) ← ordered_by(k) ∧ unique_by(k) ∧ declared sum(k)
 //             seek, range (max(k)) ← ordered_by(k) ∧ unique_by(k) ∧ ¬declared sum(k)
 //             rank (count)         ← a sequence map
 //             rank (count)         ← unique_by ∧ declared count ∧ value_spans
 //             a declared seek/rank/select/range op of a multimap is kept
-//   encodings fse  ← fixed_width(c) ∧ ¬value_spans(c)
-//             vle  ← variable_width(c) ∨ value_spans(c)
+//             seek, rank, select (counts(c)) ← alphabet(c, σ)
+//               (seek by position replaces positional's count searches)
+//   encodings fse  ← fixed_width(c) ∧ ¬value_spans(c) ∧ ¬alphabet(c)
+//             ssrle ← alphabet(c, σ)
+//             rowkey ← tuple(c, n) ∧ ordered_by(c)   (ADR 0048 R7: RowKey bytes)
+//             vle  ← (variable_width(c) ∧ ¬rowkey(c)) ∨ value_spans(c)
 //             none ← unit(c)
+//   parts     labels(c) vector ← ordered_tree ∧ label(c)   (ADR 0048 R8)
 // hir_derive runs them and returns the decision document mir.logos assembles.
 // A decision is a set; two different values for one decision are a
 // hir_conflict row in its `errors` section (OQ12).
@@ -28,16 +36,19 @@ use logos.lang.writ.array;
 use logos.lang.writ.anyval;
 use logos.lang.writ.wstring;
 use logos.mem.string;
+use logos.mem.fmt;                 // fmt_display_to_string
 use logos.mem.collections.vec;
 use logos.std.wql.wql;
 use logos.std.wql.mapping_item;
 use logos.lcm.canon.vocab;
 
 pub const H_FORMS:    &str = "forms";
+pub const H_PARTS:    &str = "parts";    // ADR 0048 R8: (role, col, family) of a part container
 pub const H_IMPLICIT: &str = "implicit";
 pub const H_SEARCHES: &str = "searches";
 pub const H_ENCS:     &str = "encs";
 pub const H_FORM:     &str = "form";
+pub const H_OVER:     &str = "over";   // ADR 0048 R6b: the form this one is encoded over; "" = none
 pub const H_ENC:      &str = "enc";
 pub const H_ERRORS:   &str = "errors";
 pub const ERR_HIR_CONFLICT: &str = "hir_conflict";
@@ -71,6 +82,15 @@ mapping CanonHir(g: &Writ) {
     pub rel spans_col(ctr: str, stream: str, arg: str) {
         from prop_fact p where p.prop == P_VALUE_SPANS select (p.ctr, p.stream, p.arg);
     }
+    pub rel alpha_col(ctr: str, stream: str, arg: str) {
+        from prop_fact p where p.prop == P_ALPHABET select (p.ctr, p.stream, p.arg);
+    }
+    // R7: an ordered tuple column, the key of its container.
+    pub rel rowkey_col(ctr: str, stream: str, arg: str) {
+        from prop_fact o join prop_fact t on t.ctr == o.ctr && t.stream == o.stream && t.arg == o.arg
+        where o.prop == P_ORDERED_BY && t.prop == P_TUPLE
+        select (o.ctr, o.stream, o.arg);
+    }
     pub rel seq_map(ctr: str) {
         from prop_fact o join prop_fact u on u.ctr == o.ctr && u.arg == o.arg
              anti join spans_col s on s.ctr == o.ctr
@@ -96,6 +116,12 @@ mapping CanonHirOps(g: &Writ) {
     }
 }
 
+deem hir_tree(w: CanonHir) {
+    from prop_fact p where p.prop == P_ORDERED_TREE select p.ctr : str
+}
+deem hir_label(w: CanonHir) {
+    from prop_fact p where p.prop == P_LABEL select p.arg : str
+}
 deem hir_seq_pos(w: CanonHir) {
     from prop_fact p where p.prop == P_POSITIONAL select p.ctr : str
 }
@@ -107,6 +133,7 @@ deem hir_interleaved(w: CanonHir) {
 }
 deem hir_count_pos(w: CanonHir) {
     from prop_fact p anti join cnt_decl c on c.ctr == p.ctr
+         anti join alpha_col a on a.ctr == p.ctr
     where p.prop == P_POSITIONAL
     select p.ctr : str
 }
@@ -133,11 +160,16 @@ deem hir_rank_decl(w: CanonHir) {
 }
 deem hir_enc_fse(w: CanonHir) {
     from prop_fact p anti join spans_col s on s.ctr == p.ctr && s.stream == p.stream && s.arg == p.arg
+         anti join alpha_col a on a.ctr == p.ctr && a.stream == p.stream && a.arg == p.arg
     where p.prop == P_FIXED_WIDTH
     select (p.ctr, p.stream, p.arg)
 }
 deem hir_enc_vle(w: CanonHir) {
-    from prop_fact p where p.prop == P_VARIABLE_WIDTH select (p.ctr, p.stream, p.arg)
+    from prop_fact p anti join rowkey_col k on k.ctr == p.ctr && k.stream == p.stream && k.arg == p.arg
+    where p.prop == P_VARIABLE_WIDTH select (p.ctr, p.stream, p.arg)
+}
+deem hir_enc_rowkey(w: CanonHir) {
+    from rowkey_col k select (k.ctr, k.stream, k.arg)
 }
 deem hir_enc_span(w: CanonHir) {
     from spans_col s select (s.ctr, s.stream, s.arg)
@@ -145,15 +177,19 @@ deem hir_enc_span(w: CanonHir) {
 deem hir_enc_none(w: CanonHir) {
     from prop_fact p where p.prop == P_UNIT select (p.ctr, p.stream, p.arg)
 }
+deem hir_alpha(w: CanonHir) {
+    from alpha_col a select (a.ctr, a.stream, a.arg)
+}
 deem hir_search_decl(w: CanonHirOps) {
     from ops_fact o join mm_ctr m on m.ctr == o.ctr
     where o.verb == OP_SEEK || o.verb == OP_RANK || o.verb == OP_SELECT || o.verb == OP_RANGE
     select (o.stream, o.verb)
 }
 
-fn push_form(doc: &Writ, a: &mut WArray<WAny>, form: &str) {
-    let r: &mut WMap<WString, WAny> = doc.map(1i64);
+fn push_form(doc: &Writ, a: &mut WArray<WAny>, form: &str, over: &str) {
+    let r: &mut WMap<WString, WAny> = doc.map(2i64);
     r.set(H_FORM, form);
+    r.set(H_OVER, over);
     a.push(WAny::from(&*r));
 }
 
@@ -249,6 +285,7 @@ pub fn hir_derive(facts: &Writ) -> Result<Writ, String> {
     // A malformed spec has no facts (a NULL root); its diagnostic is the
     // parser's, so the rules decide nothing.
     if !facts.root().is_map() { return Result::Ok(hir_derive_none()); }
+    let tree: Vec<&str> = match hir_tree(facts) { Result::Ok(v) => { v } Result::Err(_e) => { return Result::Err(hir_fail("hir_tree")); } };
     let spos: Vec<&str> = match hir_seq_pos(facts) { Result::Ok(v) => { v } Result::Err(_e) => { return Result::Err(hir_fail("hir_seq_pos")); } };
     let smap: Vec<&str> = match hir_seq_map(facts) { Result::Ok(v) => { v } Result::Err(_e) => { return Result::Err(hir_fail("hir_seq_map")); } };
     let intl: Vec<&str> = match hir_interleaved(facts) { Result::Ok(v) => { v } Result::Err(_e) => { return Result::Err(hir_fail("hir_interleaved")); } };
@@ -258,9 +295,12 @@ pub fn hir_derive(facts: &Writ) -> Result<Writ, String> {
     let kmax: Vec<(&str, &str)> = match hir_seek_max(facts) { Result::Ok(v) => { v } Result::Err(_e) => { return Result::Err(hir_fail("hir_seek_max")); } };
     let rdec: Vec<&str> = match hir_rank_decl(facts) { Result::Ok(v) => { v } Result::Err(_e) => { return Result::Err(hir_fail("hir_rank_decl")); } };
     let efse: Vec<(&str, &str, &str)> = match hir_enc_fse(facts) { Result::Ok(v) => { v } Result::Err(_e) => { return Result::Err(hir_fail("hir_enc_fse")); } };
+    let erow: Vec<(&str, &str, &str)> = match hir_enc_rowkey(facts) { Result::Ok(v) => { v } Result::Err(_e) => { return Result::Err(hir_fail("hir_enc_rowkey")); } };
     let evle: Vec<(&str, &str, &str)> = match hir_enc_vle(facts) { Result::Ok(v) => { v } Result::Err(_e) => { return Result::Err(hir_fail("hir_enc_vle")); } };
     let espn: Vec<(&str, &str, &str)> = match hir_enc_span(facts) { Result::Ok(v) => { v } Result::Err(_e) => { return Result::Err(hir_fail("hir_enc_span")); } };
     let enon: Vec<(&str, &str, &str)> = match hir_enc_none(facts) { Result::Ok(v) => { v } Result::Err(_e) => { return Result::Err(hir_fail("hir_enc_none")); } };
+    let alph: Vec<(&str, &str, &str)> = match hir_alpha(facts) { Result::Ok(v) => { v } Result::Err(_e) => { return Result::Err(hir_fail("hir_alpha")); } };
+    let lbl: Vec<&str> = match hir_label(facts) { Result::Ok(v) => { v } Result::Err(_e) => { return Result::Err(hir_fail("hir_label")); } };
     let sdec: Vec<(&str, &str)> = match hir_search_decl(facts) { Result::Ok(v) => { v } Result::Err(_e) => { return Result::Err(hir_fail("hir_search_decl")); } };
 
     let root: &mut WMap<WString, WAny> = doc.map(4i64);
@@ -269,20 +309,31 @@ pub fn hir_derive(facts: &Writ) -> Result<Writ, String> {
     if (spos.len() > 0 || smap.len() > 0) && intl.len() > 0 {
         push_err(&doc, errs, "the form is both sequence and interleaved");
     }
-    if spos.len() > 0 || smap.len() > 0 { push_form(&doc, forms, FORM_SEQUENCE); }
-    if intl.len() > 0 { push_form(&doc, forms, FORM_INTERLEAVED); }
+    if tree.len() > 0 { push_form(&doc, forms, FORM_ORDERED_TREE, FORM_SEQUENCE); }
+    else if spos.len() > 0 || smap.len() > 0 { push_form(&doc, forms, FORM_SEQUENCE, ""); }
+    if intl.len() > 0 { push_form(&doc, forms, FORM_INTERLEAVED, ""); }
     let impl_: &mut WArray<WAny> = doc.array(1i64);
     if cpos.len() > 0 || cmap.len() > 0 {
         let r: &mut WMap<WString, WAny> = doc.map(1i64);
         r.set(K_MFN, MFN_COUNT);
         impl_.push(WAny::from(&*r));
     }
+    let mut i: usize = 0;
+    while i < alph.len() {
+        let a: (&str, &str, &str) = alph.get(i);
+        let r: &mut WMap<WString, WAny> = doc.map(3i64);
+        r.set(K_STREAM, a.1);
+        r.set(K_MFN, MFN_COUNTS);
+        r.set(K_ARG, a.2);
+        impl_.push(WAny::from(&*r));
+        i = i + 1;
+    }
     let srch: &mut WArray<WAny> = doc.array(4i64);
-    if spos.len() > 0 {
+    if spos.len() > 0 && alph.len() == 0 {
         push_search(&doc, srch, "", OP_SEEK, MFN_COUNT, "");
         push_search(&doc, srch, "", OP_RANGE, MFN_COUNT, "");
     }
-    let mut i: usize = 0;
+    i = 0;
     while i < ksum.len() {
         let k: (&str, &str) = ksum.get(i);
         push_search(&doc, srch, "", OP_SEEK, MFN_SUM, k.1);
@@ -318,11 +369,30 @@ pub fn hir_derive(facts: &Writ) -> Result<Writ, String> {
             j = j + 1i64;
         }
     }
+    i = 0;
+    while i < alph.len() {
+        let a: (&str, &str, &str) = alph.get(i);
+        push_search(&doc, srch, a.1, OP_SEEK, MFN_COUNTS, a.2);
+        push_search(&doc, srch, a.1, OP_RANK, MFN_COUNTS, a.2);
+        push_search(&doc, srch, a.1, OP_SELECT, MFN_COUNTS, a.2);
+        i = i + 1;
+    }
     let encs: &mut WArray<WAny> = doc.array(4i64);
     push_enc(&doc, encs, errs, &efse, ENC_FSE);
+    push_enc(&doc, encs, errs, &erow, ENC_ROWKEY);
     push_enc(&doc, encs, errs, &evle, ENC_VLE);
     push_enc(&doc, encs, errs, &espn, ENC_VLE);
     push_enc(&doc, encs, errs, &enon, ENC_NONE);
+    push_enc(&doc, encs, errs, &alph, ENC_SSRLE);
+    let parts: &mut WArray<WAny> = doc.array(1i64);
+    if tree.len() > 0 && lbl.len() > 0 {
+        let r: &mut WMap<WString, WAny> = doc.map(3i64);
+        r.set(K_ROLE, PART_LABELS);
+        r.set(K_COL, lbl.get(0));
+        r.set(K_PART_FAMILY, KIND_VECTOR);
+        parts.push(WAny::from(&*r));
+    }
+    root.set(H_PARTS, &*parts);
     root.set(H_FORMS, &*forms);
     root.set(H_IMPLICIT, &*impl_);
     root.set(H_SEARCHES, &*srch);
@@ -357,6 +427,12 @@ pub fn hir_print(name: &str, facts: &Writ, d: &Writ) -> String {
         if row_s(r, K_ARG).len() > 0 {
             out.push_str("(");
             hir_ref(&mut out, row_s(r, K_STREAM), row_s(r, K_ARG));
+            let n: WAny = if r.get(K_ARITY).is_int() { r.get(K_ARITY) } else { r.get(K_ALPHABET) };
+            if n.is_int() {
+                let t: String = fmt_display_to_string(&n.as_i64());
+                out.push_str(", ");
+                out.push_str(t.as_str());
+            }
             out.push_str(")");
         }
         i = i + 1i64;
@@ -370,6 +446,10 @@ pub fn hir_print(name: &str, facts: &Writ, d: &Writ) -> String {
     while i < fs.len() {
         if i > 0i64 { out.push_str(", "); }
         out.push_str(row_s(fs.get(i).as_map(), H_FORM));
+        if row_s(fs.get(i).as_map(), H_OVER).len() > 0 {
+            out.push_str(" over ");
+            out.push_str(row_s(fs.get(i).as_map(), H_OVER));
+        }
         i = i + 1i64;
     }
     out.push_str("; implicit ");
@@ -378,7 +458,13 @@ pub fn hir_print(name: &str, facts: &Writ, d: &Writ) -> String {
     i = 0i64;
     while i < im.len() {
         if i > 0i64 { out.push_str(", "); }
-        out.push_str(row_s(im.get(i).as_map(), K_MFN));
+        let r: &WMap<WString, WAny> = im.get(i).as_map();
+        out.push_str(row_s(r, K_MFN));
+        if row_s(r, K_ARG).len() > 0 {
+            out.push_str("(");
+            hir_ref(&mut out, row_s(r, K_STREAM), row_s(r, K_ARG));
+            out.push_str(")");
+        }
         i = i + 1i64;
     }
     out.push_str("; search ");
@@ -416,6 +502,18 @@ pub fn hir_print(name: &str, facts: &Writ, d: &Writ) -> String {
             j = j + 1i64;
         }
         if hit == 0i64 { out.push_str("?"); }
+        i = i + 1i64;
+    }
+    let pa: &WArray<WAny> = hir_sec(d, H_PARTS);
+    i = 0i64;
+    while i < pa.len() {
+        let p: &WMap<WString, WAny> = pa.get(i).as_map();
+        out.push_str("; part ");
+        out.push_str(row_s(p, K_ROLE));
+        out.push_str("(");
+        out.push_str(row_s(p, K_COL));
+        out.push_str(") ");
+        out.push_str(row_s(p, K_PART_FAMILY));
         i = i + 1i64;
     }
     out.push_str("\n");

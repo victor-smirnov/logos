@@ -1,0 +1,184 @@
+// logos.mem.bt.louds — the ordered tree encoded over a searchable bit
+// sequence (ADR 0048 R6b.2): Jacobson's LOUDS on logos.mem.bt.symseq at σ = 2.
+//
+//   B = 1 0, then for each node in BFS order 1^d 0 (d = its child count).
+//   Node v (the root is 0) is the v-th 1 (0-based); the zero with index k
+//   ends node k − 1's block, so node v's block starts at select0(v) + 1.
+//
+// Navigation is one to three rank/select descents of the sequence; a node id
+// is its BFS rank, and it shifts when a node before it is inserted or removed.
+//
+// C++ floor: the packed, single-block PackedLoudsTree (removed upstream in
+// c2ff505ff); this tree is a B+tree of any size.
+
+package logos.mem.bt.louds;
+
+use logos.lang.panic;
+use logos.lang.option;
+use logos.mem.collections.vec;
+use logos.mem.bt.node;           // NodeProfile
+use logos.mem.bt.map;            // StoreProfile
+use logos.mem.bt.symwalk;        // SymLoc
+use logos.mem.bt.symseq;
+
+// The position of the k-th (0-based) `bit`.
+fn lo_sel<P: StoreProfile>(snap: &P::Store, t: &SymSeq<P>, bit: u64, k: u64) -> u64 {
+    let l: SymLoc = symseq_select::<P>(snap, t, bit, k);
+    assert(l.found, "louds: a node outside the tree");
+    return l.pos;
+}
+
+fn lo_bits(n: u64, bit: u64) -> Vec<u64> {
+    let mut v: Vec<u64> = Vec::<u64>::new();
+    let mut i: u64 = 0u64;
+    while i < n { v.push(bit); i = i + 1u64; }
+    return v;
+}
+
+/// A bit sequence over σ = 2 for a tree: empty, with no nodes.
+pub fn louds_create<P: StoreProfile>(snap: &P::Store, leaf_bytes: u32, branch_bytes: u32) -> SymSeq<P> {
+    return symseq_create::<P>(snap, leaf_bytes, branch_bytes, 2u32);
+}
+
+/// The number of nodes.
+pub fn louds_nodes<P: NodeProfile>(t: &SymSeq<P>) -> u64 {
+    return symseq_count::<P>(t, 1u64);
+}
+
+/// The children of `v`.
+pub fn louds_child_count<P: StoreProfile>(snap: &P::Store, t: &SymSeq<P>, v: u64) -> u64 {
+    return lo_sel::<P>(snap, t, 0u64, v + 1u64) - lo_sel::<P>(snap, t, 0u64, v) - 1u64;
+}
+
+pub fn louds_is_leaf<P: StoreProfile>(snap: &P::Store, t: &SymSeq<P>, v: u64) -> bool {
+    return louds_child_count::<P>(snap, t, v) == 0u64;
+}
+
+/// The `i`-th (0-based) child of `v`.
+pub fn louds_child<P: StoreProfile>(snap: &P::Store, t: &SymSeq<P>, v: u64, i: u64) -> Option<u64> {
+    let p: u64 = lo_sel::<P>(snap, t, 0u64, v) + 1u64;
+    if p + i >= symseq_size::<P>(t) || symseq_access::<P>(snap, t, p + i) != 1u64 { return Option::None; }
+    return Option::Some(symseq_rank::<P>(snap, t, p, 1u64) + i);
+}
+
+pub fn louds_first_child<P: StoreProfile>(snap: &P::Store, t: &SymSeq<P>, v: u64) -> Option<u64> {
+    return louds_child::<P>(snap, t, v, 0u64);
+}
+
+pub fn louds_last_child<P: StoreProfile>(snap: &P::Store, t: &SymSeq<P>, v: u64) -> Option<u64> {
+    let d: u64 = louds_child_count::<P>(snap, t, v);
+    if d == 0u64 { return Option::None; }
+    return louds_child::<P>(snap, t, v, d - 1u64);
+}
+
+/// The parent of `v`; none for the root.
+pub fn louds_parent<P: StoreProfile>(snap: &P::Store, t: &SymSeq<P>, v: u64) -> Option<u64> {
+    if v == 0u64 { return Option::None; }
+    return Option::Some(symseq_rank::<P>(snap, t, lo_sel::<P>(snap, t, 1u64, v), 0u64) - 1u64);
+}
+
+pub fn louds_next_sibling<P: StoreProfile>(snap: &P::Store, t: &SymSeq<P>, v: u64) -> Option<u64> {
+    let p: u64 = lo_sel::<P>(snap, t, 1u64, v) + 1u64;
+    if v == 0u64 || symseq_access::<P>(snap, t, p) != 1u64 { return Option::None; }
+    return Option::Some(v + 1u64);
+}
+
+pub fn louds_prev_sibling<P: StoreProfile>(snap: &P::Store, t: &SymSeq<P>, v: u64) -> Option<u64> {
+    if v == 0u64 { return Option::None; }
+    let p: u64 = lo_sel::<P>(snap, t, 1u64, v);
+    if symseq_access::<P>(snap, t, p - 1u64) != 1u64 { return Option::None; }
+    return Option::Some(v - 1u64);
+}
+
+/// The children of `v`, in order.
+pub fn louds_children<P: StoreProfile>(snap: &P::Store, t: &SymSeq<P>, v: u64) -> Vec<u64> {
+    let mut out: Vec<u64> = Vec::<u64>::new();
+    let d: u64 = louds_child_count::<P>(snap, t, v);
+    if d == 0u64 { return out; }
+    let f: u64 = symseq_rank::<P>(snap, t, lo_sel::<P>(snap, t, 0u64, v) + 1u64, 1u64);
+    let mut i: u64 = 0u64;
+    while i < d { out.push(f + i); i = i + 1u64; }
+    return out;
+}
+
+/// Bulk load in BFS order: the next node has `d` children. The first call
+/// makes the root.
+pub fn louds_append_node<P: StoreProfile>(snap: &P::Store, t: &mut SymSeq<P>, d: u64) {
+    if symseq_size::<P>(t) == 0u64 {
+        let mut sr: Vec<u64> = Vec::<u64>::new();
+        sr.push(1u64);
+        sr.push(0u64);
+        symseq_append::<P>(snap, t, &sr);
+    }
+    let mut b: Vec<u64> = lo_bits(d, 1u64);
+    b.push(0u64);
+    symseq_append::<P>(snap, t, &b);
+}
+
+/// A new leaf as the `i`-th child of `v` (0 ≤ i ≤ child_count(v)); returns
+/// its id. Nodes from that id on shift by one. On an empty tree (v and i
+/// ignored) it makes the root.
+pub fn louds_insert_leaf<P: StoreProfile>(snap: &P::Store, t: &mut SymSeq<P>, v: u64, i: u64) -> u64 {
+    if louds_nodes::<P>(t) == 0u64 {
+        louds_append_node::<P>(snap, t, 0u64);
+        return 0u64;
+    }
+    assert(v < louds_nodes::<P>(t), "louds: insert under a node outside the tree");
+    assert(i <= louds_child_count::<P>(snap, t, v), "louds: insert past the last child");
+    // the new node's 1 in v's block, then its empty block before node c's
+    let q: u64 = lo_sel::<P>(snap, t, 0u64, v) + 1u64 + i;
+    let c: u64 = symseq_rank::<P>(snap, t, q, 1u64);
+    symseq_insert::<P>(snap, t, q, &lo_bits(1u64, 1u64));
+    let z: u64 = lo_sel::<P>(snap, t, 0u64, c) + 1u64;
+    symseq_insert::<P>(snap, t, z, &lo_bits(1u64, 0u64));
+    return c;
+}
+
+/// Removes the leaf `v`; a node with children is refused (a trap). Nodes
+/// after it shift down by one. Removing the only node empties the tree.
+pub fn louds_remove_leaf<P: StoreProfile>(snap: &P::Store, t: &mut SymSeq<P>, v: u64) {
+    let n: u64 = louds_nodes::<P>(t);
+    assert(v < n, "louds: remove of a node outside the tree");
+    assert(louds_child_count::<P>(snap, t, v) == 0u64, "louds: remove of a node with children");
+    if n == 1u64 {
+        let all: u64 = symseq_size::<P>(t);
+        symseq_remove::<P>(snap, t, 0u64, all);
+        return;
+    }
+    // its block (one 0) first: it lies after its 1, in the parent's block
+    let z: u64 = lo_sel::<P>(snap, t, 0u64, v + 1u64);
+    symseq_remove::<P>(snap, t, z, z + 1u64);
+    let o: u64 = lo_sel::<P>(snap, t, 1u64, v);
+    symseq_remove::<P>(snap, t, o, o + 1u64);
+}
+
+/// The bits form a tree: n ones and n + 1 zeros, and every node's 1 comes
+/// before its block (the zero with index k, k < n, has k + 1 ones before it).
+/// Also the sequence's own check.
+pub fn louds_check<P: StoreProfile>(snap: &P::Store, t: &SymSeq<P>) -> bool {
+    if !symseq_check::<P>(snap, t) { return false; }
+    let size: u64 = symseq_size::<P>(t);
+    if size == 0u64 { return true; }
+    let n: u64 = symseq_count::<P>(t, 1u64);
+    if symseq_count::<P>(t, 0u64) != n + 1u64 { return false; }
+    let runs: Vec<SymRun> = symseq_read::<P>(snap, t, 0u64, size);
+    let mut ones: u64 = 0u64;
+    let mut zeros: u64 = 0u64;
+    let mut i: usize = 0usize;
+    while i < runs.len() {
+        let r: SymRun = runs.get(i);
+        if r.sym == 1u64 {
+            ones = ones + r.len;
+        } else {
+            // the run holds zero indices [zeros, zeros + len); the last one
+            // that is bound (index < n) needs that many ones plus one before it
+            if zeros < n {
+                let last: u64 = if zeros + r.len - 1u64 < n { zeros + r.len - 1u64 } else { n - 1u64 };
+                if ones < last + 1u64 { return false; }
+            }
+            zeros = zeros + r.len;
+        }
+        i = i + 1usize;
+    }
+    return true;
+}

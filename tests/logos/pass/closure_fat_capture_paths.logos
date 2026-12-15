@@ -1,0 +1,66 @@
+// squeue closure_byref_capture_dst_ref_crash, the paths beside the census (pass/closure_fat_capture_modes): a
+// parameter captured by `&` / `&mut` only inside an `if` or a loop body and read after it (the capture gives the
+// binding its own 16-byte slot), a scalar twin, and `move` closures over `&S<dyn Tr>` / `&[i64]` that escape the
+// fn holding the binding, called after another call has reused that frame (the env must own the pair: it held a
+// pointer to the creator's slot). Expected = the stdout of rustc 1.98.1 --edition 2024.
+package closure_fat_capture_paths;
+use logos.std.fmt;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct S<T: ?Sized> { a: i64, t: T }
+fn f1(q: &S<dyn Tr>, b: bool) -> i64 {
+    let mut n = 0;
+    if b { let c = || -> i64 { return q.a; }; n = c(); }
+    return n * 1000 + q.a * 10 + q.t.get();
+}
+fn f2<'a>(mut q: &'a S<dyn Tr>, q2: &'a S<dyn Tr>, b: bool) -> i64 {
+    if b { let mut c = || -> i64 { q = q2; return q.a; }; c(); }
+    return q.a * 10 + q.t.get();
+}
+fn f3(mut x: i64, b: bool) -> i64 {
+    if b { let mut c = || -> i64 { x = x + 5; return x; }; c(); }
+    return x;
+}
+fn f4<'a>(mut q: &'a [i64], q2: &'a [i64], b: bool) -> i64 {
+    if b { let mut c = || -> i64 { q = q2; return q[0]; }; c(); }
+    return q[0] * 10 + q.len() as i64;
+}
+fn f5<'a>(mut q: &'a S<dyn Tr>, q2: &'a S<dyn Tr>, n: i64) -> i64 {
+    let mut i = 0;
+    let mut acc = 0;
+    while i < n {
+        let mut c = || -> i64 { let r = q.a; q = q2; return r; };
+        acc = acc + c();
+        i = i + 1;
+    }
+    return acc * 100 + q.a;
+}
+fn mkd<'a>(q: &'a S<dyn Tr>) -> Box<dyn Fn() -> i64 + 'a> {
+    return Box::new(move || -> i64 { return q.a * 100 + q.t.get(); });
+}
+fn mks<'a>(a: &'a [i64]) -> Box<dyn Fn() -> i64 + 'a> {
+    let q: &[i64] = a;
+    return Box::new(move || -> i64 { return q[1] * 10 + q.len() as i64; });
+}
+fn clobber(n: i64) -> i64 {
+    let mut arr: [i64; 64] = [0; 64];
+    let mut i: i64 = 0;
+    while i < 64 { arr[i as usize] = n + i; i = i + 1; }
+    return arr[(n % 64) as usize];
+}
+fn main() {
+    let s1 = S { a: 40, t: D { k: 30 } };
+    let s2 = S { a: 41, t: D { k: 31 } };
+    println!("{} {}", f1(&s1, true), f1(&s1, false));
+    println!("{} {}", f2(&s1, &s2, true), f2(&s1, &s2, false));
+    println!("{} {}", f3(7, true), f3(7, false));
+    let a1: [i64; 3] = [11, 22, 33];
+    let a2: [i64; 2] = [44, 55];
+    println!("{} {}", f4(&a1, &a2, true), f4(&a1, &a2, false));
+    println!("{} {}", f5(&s1, &s2, 3), f5(&s1, &s2, 0));
+    let c = mkd(&s2);
+    let d = mks(&a1);
+    let z = clobber(7);
+    println!("{} {} {}", c(), d(), z);
+}

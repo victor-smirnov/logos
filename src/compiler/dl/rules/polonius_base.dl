@@ -74,11 +74,16 @@ move_errors(X, Q) :- path_accessed_shallow_at_base(X, Q), path_maybe_uninitializ
 cfg_node(P) :- cfg_edge(P, _).
 cfg_node(Q) :- cfg_edge(_, Q).
 
+// Liveness only of the variables whose use or drop touches an origin (rustc's
+// "relevant live locals"): origin_live_on_entry is the only consumer and joins
+// on exactly those, so the result is unchanged. Without the restriction the
+// relation holds a row per (variable, point) of every live range, e.g. 16.8 M
+// rows for the N element temporaries of a `[0 as u8; 4096]` literal.
 .decl var_live_on_entry(v: Variable, p: Point)
-var_live_on_entry(V, P) :- var_used_at(V, P).
+var_live_on_entry(V, P) :- var_used_at(V, P), use_of_var_derefs_origin(V, _).
 var_live_on_entry(V, P) :- var_live_on_entry(V, Q), cfg_edge(P, Q), !var_defined_at(V, P).
 .decl var_drop_live_on_entry(v: Variable, p: Point)
-var_drop_live_on_entry(V, P) :- var_dropped_at(V, P).
+var_drop_live_on_entry(V, P) :- var_dropped_at(V, P), drop_of_var_derefs_origin(V, _).
 var_drop_live_on_entry(V, P) :-
     var_drop_live_on_entry(V, Q), cfg_edge(P, Q), !var_defined_at(V, P),
     var_maybe_partly_initialized_on_exit(V, P).

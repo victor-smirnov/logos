@@ -13,7 +13,7 @@
 //   trim                     — str_trim_start, str_trim_end, str_trim
 //
 // Display/ToString and the owned String type live in
-// [logos.mem.string](../../mem/string/string.logos).
+// [logos.mem.string](../../mem/core/string/string.logos).
 
 package logos.lang.str;
 

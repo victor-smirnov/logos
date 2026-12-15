@@ -1,0 +1,15 @@
+exit: 0
+stdout:
+set 106 207
+mk 308 106
+slice 313 414
+pat 308 106
+for 313
+clo 313
+sl 308 308 3
+sumsl 5
+rc 11 22 2
+mut 2 53
+ms3 50
+ov 313
+tup 308 2

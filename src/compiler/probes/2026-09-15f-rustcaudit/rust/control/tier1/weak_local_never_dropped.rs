@@ -16,7 +16,7 @@
 //   * `let b = a.clone();` — two strong handles, the refcount protocol closes.
 // So the leak is not the allocator, not `arc_new`, and not the Drop machinery
 // for the structurally identical `Arc<T>` in the SAME stdlib file
-// (stdlib/mem/sync/arc.logos: `impl<T: ?Sized> Drop for Weak<T>` at the
+// (stdlib/mem/core/sync/arc.logos: `impl<T: ?Sized> Drop for Weak<T>` at the
 // declaration ABOVE `impl<T: ?Sized> Drop for Arc<T>`, same shape, one raw
 // pointer field each).
 // SCOPE IS NOT THE DISCRIMINATOR: `{ let w = a.downgrade(); }` in an inner block

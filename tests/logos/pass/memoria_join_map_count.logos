@@ -1,0 +1,135 @@
+// memoria_join_map_count — ADR 0048 R13: an ordered map WITHOUT a statistic
+// declares `agg entry count`, so a join prices the map's position by the
+// exact count of its key range (two `rank_of` descents) instead of its whole
+// size. Plain, a map of 100000 entries (key 3·i, val (i·7919) % 5000), joins
+// Small (1000) on the value, and Small joins Tag (3000) on its position.
+// Before R13 Plain was 100000 under every filter; a 1% key range at either
+// end, a strict range and no range at all. Sizes, the four admissible orders'
+// costs (sorted) and the rows from an independent model
+// (sandbox/r13/joincount_model.py: bisect over the keys, the cost formula as
+// join_cost.logos documents it, rows by comprehension).
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.std.wql.source;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.panic;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+pub container Plain {
+    kind ordered_map;
+    entry { key: u64, val: u64 }
+    measure max(key);
+}
+
+pub struct SmallT { pub v: Vec<u64> }
+pub fn small_rows(t: &SmallT) -> Vec<(i64, u64)> {
+    let mut out: Vec<(i64, u64)> = Vec::<(i64, u64)>::new();
+    let mut i: usize = 0usize;
+    while i < t.v.len() { out.push((i as i64, t.v.get(i))); i = i + 1usize; }
+    return out;
+}
+pub fn small_len(t: &SmallT) -> u64 { return t.v.len() as u64; }
+impl PositionalSource<u64> for SmallT {
+    rel row = small_rows;
+    size row = small_len;
+}
+
+pub struct TagT { pub n: i64 }
+pub trait TagSource { rel ent(k: i64, t: u64); }
+pub fn tag_rows(t: &TagT) -> Vec<(i64, u64)> {
+    let mut out: Vec<(i64, u64)> = Vec::<(i64, u64)>::new();
+    let mut m: i64 = 0i64;
+    while m < t.n { out.push((m % 1000i64, m as u64)); m = m + 1i64; }
+    return out;
+}
+pub fn tag_len(t: &TagT) -> u64 { return t.n as u64; }
+impl TagSource for TagT {
+    rel ent = tag_rows;
+    size ent = tag_len;
+}
+
+pub deem closed(b: Plain, s: &SmallT, t: &TagT, kl: u64, kh: u64) {
+    from b x join s y on y.val == x.val join t z on z.k == y.pos
+    where x.key >= kl && x.key <= kh
+    select (x.key, y.pos, z.t) order by x.key
+}
+
+pub deem open(b: Plain, s: &SmallT, t: &TagT, kl: u64, kh: u64) {
+    from b x join s y on y.val == x.val join t z on z.k == y.pos
+    where x.key > kl && x.key < kh
+    select (x.key, y.pos, z.t) order by x.key
+}
+
+fn cs(v: &Vec<(u64, i64, u64)>) -> String {
+    let mut acc: u64 = 0u64;
+    let mut i: usize = 0usize;
+    while i < v.len() { let r: (u64, i64, u64) = v.get(i); acc = acc + r.0 * 1000000u64 + (r.1 as u64) * 1000u64 + r.2 % 1000u64; i = i + 1usize; }
+    return format!("{} {}", v.len(), acc);
+}
+
+fn rows<T, E>(r: Result<Vec<T>, E>) -> Vec<T> {
+    return match r { Result::Ok(v) => v, Result::Err(_e) => { panic("deem query failed"); } };
+}
+
+/// The costs of the considered orders, ascending, and whether the chosen one is the least.
+fn costs(k: i64, ix: i64, c: &Vec<i64>) -> String {
+    let mut v: Vec<i64> = Vec::<i64>::new();
+    let mut i: usize = 0usize;
+    while i < c.len() {
+        let x: i64 = c.get(i);
+        let mut j: usize = v.len();
+        v.push(x);
+        while j > 0usize && v.get(j - 1usize) > x { v.set(j, v.get(j - 1usize)); j = j - 1usize; }
+        v.set(j, x);
+        i = i + 1usize;
+    }
+    let mut s: String = format!("considered {}, costs", k);
+    i = 0usize;
+    while i < v.len() { s.push_str(format!(" {}", v.get(i)).as_str()); i = i + 1usize; }
+    s.push_str(if c.get(ix as usize) == v.get(0usize) { ", min ok" } else { ", min WRONG" });
+    return s;
+}
+
+fn lab(x: u64) -> String { return if x == 0xFFFFFFFFFFFFFFFFu64 { String::from("max") } else { format!("{}", x) }; }
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut b = create_ctr::<typeof(Plain)>(&snap, 1u64).unwrap();
+    let mut s: SmallT = SmallT { v: Vec::<u64>::new() };
+    let t: TagT = TagT { n: 3000i64 };
+    let mut i: u64 = 0u64;
+    while i < 100000u64 { b.insert(3u64 * i, (i * 7919u64) % 5000u64).unwrap(); i = i + 1u64; }
+    let mut j: u64 = 0u64;
+    while j < 1000u64 { s.v.push(j * 5u64); j = j + 1u64; }
+    let mx: u64 = 0xFFFFFFFFFFFFFFFFu64;
+    let kls: [u64; 3] = [0u64, 297000u64, 0u64];
+    let khs: [u64; 3] = [2999u64, mx, mx];
+    let mut k: usize = 0usize;
+    while k < 3usize {
+        let p: ClosedPlan = closed_prepare(&b, &s, &t, kls[k], khs[k]);
+        let mut c: Vec<i64> = Vec::<i64>::new();
+        let mut q: i64 = 0i64;
+        while q < p.considered() { c.push(p.cost_of(q)); q = q + 1i64; }
+        println!("closed {}..{}: n {} {} {}, {}, rows {}", kls[k], lab(khs[k]), p.base_n, p.step_n, p.n2,
+                 costs(p.considered(), p.order_ix, &c), cs(&rows(closed(&b, &s, &t, kls[k], khs[k]))));
+        k = k + 1usize;
+    }
+    let p: OpenPlan = open_prepare(&b, &s, &t, 2999u64, 6001u64);
+    let mut c: Vec<i64> = Vec::<i64>::new();
+    let mut q: i64 = 0i64;
+    while q < p.considered() { c.push(p.cost_of(q)); q = q + 1i64; }
+    println!("open 2999..6001: n {} {} {}, {}, rows {}", p.base_n, p.step_n, p.n2,
+             costs(p.considered(), p.order_ix, &c), cs(&rows(open(&b, &s, &t, 2999u64, 6001u64))));
+    return 0i32;
+}

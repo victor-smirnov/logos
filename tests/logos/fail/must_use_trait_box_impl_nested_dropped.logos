@@ -1,0 +1,12 @@
+// `Box<impl Tr>` inside an array, a tuple and a Box, as rustc words them (A19).
+// rustc 1.98.1 --edition 2024 under `#![deny(unused_must_use)]`: unused array of boxed implementers of `Tr`,
+// unused boxed implementer of `Tr` in tuple element 1, unused boxed boxed implementer of `Tr` (lines 12-14).
+package must_use_trait_box_impl_nested_dropped;
+#[must_use]
+trait Tr { fn v(&self) -> i32; }
+struct S { a: i32 }
+impl Tr for S { fn v(&self) -> i32 { return self.a; } }
+fn mk2() -> [Box<impl Tr>; 2] { return [Box::new(S { a: 1 }), Box::new(S { a: 2 })]; }
+fn mk3() -> (i32, Box<impl Tr>) { return (1, Box::new(S { a: 3 })); }
+fn mk4() -> Box<Box<impl Tr>> { return Box::new(Box::new(S { a: 4 })); }
+fn main() -> i32 { mk2(); mk3(); mk4(); return 0; }

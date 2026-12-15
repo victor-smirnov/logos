@@ -209,6 +209,9 @@ pub struct MacroParams<'d> {
     /// ADR 0031 R5.1 — the plan retired the entry's whole `where` (an exact
     /// access op answers it); the entry's lowering builds no filter.
     pub plan_where_retired: bool,
+    /// ADR 0048 R9.3 — the entry aggregate is answered by ONE reporter call:
+    /// its text (`<fn>(<src>, k, lo, hi)`), "" = fold the rows as usual.
+    pub plan_agg_call: String,
     /// ADR 0031 R5.1 — the entry aggregate's group frame is PURE (`dplan::plan_group_pure`).
     pub plan_group_pure: bool,
     /// ADR 0031 R5 — the PLANNED core: the program the walker emits, lowered
@@ -247,6 +250,10 @@ pub struct MacroParams<'d> {
     /// compiler refuses the declaration when the type disagrees — so a reader
     /// may test this field alone for "is there a usable order fact here".
     pub rel_ordcol: Vec<&'d str>,
+    /// ADR 0048 R11.3: the source's declared box estimate — its columns
+    /// ("c1,c2") and reporter fn; "" = none.
+    pub rel_est_cols: Vec<&'d str>,
+    pub rel_est_fn: Vec<&'d str>,
     /// ADR 0025 S3 — THE PLAN'S ANSWER, not a fact about the source: this
     /// query's `order by` is already true of this rel's rows, so the emitter
     /// must not build the sort phase. Written by `plan_apply_access` from
@@ -339,6 +346,14 @@ pub struct MacroParams<'d> {
     pub ndvc_fn: Vec<&'d str>,
     pub ndvc_ty: Vec<&'d str>,
     pub ndv_n:    i64,
+    /// ADR 0048 R9.3 — declared aggregate reporters (`agg <rel>.<col> count = <fn>`),
+    /// per rel, laid out as the ndv table.
+    pub agg_off: Vec<i64>,
+    pub agg_cnt: Vec<i64>,
+    pub aggc_col: Vec<&'d str>,
+    pub aggc_fn: Vec<&'d str>,
+    pub aggc_ty: Vec<&'d str>,
+    pub agg_n:    i64,
     pub op_off: Vec<i64>,
     pub op_cnt: Vec<i64>,
     pub opc_col: Vec<&'d str>,
@@ -413,6 +428,7 @@ pub fn macro_params_new<'d>(view: &'d OView, tparams: &'d str) -> MacroParams<'d
         rel_batch:   Vec::<bool>::new(),
         rel_rowmaj:  Vec::<bool>::new(),
         plan_where_retired: false,
+        plan_agg_call: String::new(),
         plan_group_pure: false,
         plan_core: core_empty(),
         plan_tys:    Vec::<ElTypes>::new(),
@@ -422,6 +438,8 @@ pub fn macro_params_new<'d>(view: &'d OView, tparams: &'d str) -> MacroParams<'d
         rel_bidir:   Vec::<bool>::new(),
         rel_randacc: Vec::<bool>::new(),
         rel_ordcol:  Vec::<&str>::new(),
+        rel_est_cols: Vec::<&str>::new(),
+        rel_est_fn:  Vec::<&str>::new(),
         rel_ord_noop: Vec::<bool>::new(),
         rel_ord_rev:  Vec::<bool>::new(),
         rel_ssrc:    Vec::<String>::new(),
@@ -441,6 +459,12 @@ pub fn macro_params_new<'d>(view: &'d OView, tparams: &'d str) -> MacroParams<'d
         ndvc_fn:  Vec::<&str>::new(),
         ndvc_ty:  Vec::<&str>::new(),
         ndv_n:    0i64,
+        agg_off:  Vec::<i64>::new(),
+        agg_cnt:  Vec::<i64>::new(),
+        aggc_col: Vec::<&str>::new(),
+        aggc_fn:  Vec::<&str>::new(),
+        aggc_ty:  Vec::<&str>::new(),
+        agg_n:    0i64,
         op_off:   Vec::<i64>::new(),
         op_cnt:   Vec::<i64>::new(),
         opc_col:  Vec::<&str>::new(),
@@ -625,6 +649,8 @@ impl<'d> MacroParams<'d> {
         self.rel_bidir.push(false);
         self.rel_randacc.push(false);
         self.rel_ordcol.push("");
+        self.rel_est_cols.push("");
+        self.rel_est_fn.push("");
         self.rel_ord_noop.push(false);
         self.rel_ord_rev.push(false);
         self.rel_ssrc.push(String::new());
@@ -637,6 +663,8 @@ impl<'d> MacroParams<'d> {
         self.rel_size_at.push(String::new());
         self.ndv_off.push(0i64);
         self.ndv_cnt.push(0i64);
+        self.agg_off.push(0i64);
+        self.agg_cnt.push(0i64);
         self.op_off.push(0i64);
         self.op_cnt.push(0i64);
         self.rel_names[i] = name;
@@ -684,6 +712,30 @@ impl<'d> MacroParams<'d> {
         let end: usize = k + self.ndv_cnt[r as usize] as usize;
         while k < end {
             if str_eq(self.ndvc_col[k], col) { return self.ndvc_fn[k]; }
+            k = k + 1;
+        }
+        return "";
+    }
+
+    /// Record a `count` reporter for a column of the LAST registered rel (ADR 0048 R9.3).
+    pub fn rel_add_agg(self: &mut Self, col: &'d str, fn_name: &'d str, ty: &'d str) {
+        if self.rel_n <= 0i64 { return; }
+        let r: usize = (self.rel_n - 1i64) as usize;
+        if self.agg_cnt[r] == 0i64 { self.agg_off[r] = self.agg_n; }
+        self.aggc_col.push(col);
+        self.aggc_fn.push(fn_name);
+        self.aggc_ty.push(ty);
+        self.agg_n = self.agg_n + 1i64;
+        self.agg_cnt[r] = self.agg_cnt[r] + 1i64;
+    }
+
+    /// The `count` reporter rel `r` declared for column `col`, "" = none.
+    pub fn rel_agg_fn(self: &Self, r: i64, col: &str) -> &str {
+        if r < 0i64 || r >= self.rel_n { return ""; }
+        let mut k: usize = self.agg_off[r as usize] as usize;
+        let end: usize = k + self.agg_cnt[r as usize] as usize;
+        while k < end {
+            if str_eq(self.aggc_col[k], col) { return self.aggc_fn[k]; }
             k = k + 1;
         }
         return "";

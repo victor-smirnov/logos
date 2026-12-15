@@ -1,0 +1,1 @@
+the trait `Send` is not implemented for `|| -> i64` (required for the unsize to `Box<dyn Fn() -> i64 + Send>`, E0277)

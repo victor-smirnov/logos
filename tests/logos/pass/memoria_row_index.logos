@@ -1,5 +1,6 @@
-// row_index — ADR 0027 S12(a): the two index shapes (User), over
-// unbounded maps with codec keys. Checks:
+// row_index — ADR 0027 S12(a): the two index shapes (User): the
+// unique one over a bounded tuple-keyed set (ADR 0048 R7.3), the non-unique
+// one over an unbounded map with a codec key. Checks:
 //   * a UNIQUE index (a set of (value, identity)) on an i64 column with u64
 //     identities: 1500 values added scrambled, negatives and the extremes
 //     included; lookup hit; a miss between two present values; a second
@@ -29,8 +30,8 @@ use logos.lang.result;
 use logos.std.io;
 use logos.std.fmt;
 
-container UQty { kind ordered_map; entry { key: (i64, u64), val: str } value unbounded; measure max(key); }
-container UName { kind ordered_map; entry { key: (str, i64), val: str } value unbounded; measure max(key); }
+container UQty { kind ordered_map; entry { key: (i64, u64), val: () } measure max(key); }
+container UName { kind ordered_map; entry { key: (str, i64), val: () } measure max(key); }
 container MQty { kind ordered_map; entry { key: i64, val: str } value unbounded; measure max(key); }
 container MName { kind ordered_map; entry { key: str, val: str } value unbounded; measure max(key); }
 

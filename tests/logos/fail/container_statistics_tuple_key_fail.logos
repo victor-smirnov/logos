@@ -1,0 +1,8 @@
+// ADR 0048 R12 — Canon: a tuple key is one column of a tuple type; its components as statistic columns are OQ46.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container M { kind ordered_map; entry { key: (i64, u64), val: u64 } measure max(key); statistics (key); }
+
+fn main() -> i32 { return 0i32; }

@@ -1,0 +1,5 @@
+exit: 0
+stdout:
+tag 3 len 2 log 12
+after 123
+heap 9 len 2

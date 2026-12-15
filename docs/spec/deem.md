@@ -1,6 +1,6 @@
 # Deem
 
-> Scope: Deem — Logos's native query facility over Writ data. Two surfaces share one Writ-schema IR (SExpr scalar tier + RExpr relational/graph tier): the STATIC `deem` LANGUAGE ITEM (`pub? deem q(params) { query }` — metacall → native fn, sqlx-style prepared statement; the historical `deem!` macro is RETIRED, its spelling errors with the replacement written out), which since P5 is the ONLY query surface, and the runtime TEMPLATE engine (`Tpl`, specced in `docs/spec/trama.md`). The DYNAMIC `Query::compile(text,&cat)?.run(&env)?` query API was deleted at P5 with the interpreter (`deem.exec.dynamic-api`). This spec is ALSO the canonical home of EL (rule domain `el.*`), the CEL-class expression sublanguage embedded by both Deem clauses and Trama (`docs/spec/trama.md` links these `el.*` ids). Deem ships/versions with the language but is a metaprogramming/stdlib surface, so it has its own spec. Source layers: `stdlib/mem/wql/grammars/{wql,el}.peg` (PEG surfaces, schema-emission mode), `stdlib/mem/wql/*.logos` (engine — ABI-excluded internals), `stdlib/mem/deem/deem.logos` (package `logos.mem.deem`, ABI-carried: `SchemaCatalog`, `QEnv`, `RtVal`, `QError` — the runtime binding types the template engine `stdlib/mem/deem/tpl.logos` reads; no query API), ADR 0012 (`docs/adr/0012-writ-query-language.md`) + ADR 0012-queue2 (`docs/adr/0012-queue2-interpreter.md`; the design of the deleted interpreter, whose template half survives). Each rule's `id` is its permanent linkable address; the domain is `deem` for the query surface and `el` for the shared expression language.
+> Scope: Deem — Logos's native query facility over Writ data. Two surfaces share one Writ-schema IR (SExpr scalar tier + RExpr relational/graph tier): the STATIC `deem` LANGUAGE ITEM (`pub? deem q(params) { query }` — metacall → native fn, sqlx-style prepared statement; the historical `deem!` macro is RETIRED, its spelling errors with the replacement written out), which since P5 is the ONLY query surface, and the runtime TEMPLATE engine (`Tpl`, specced in `docs/spec/trama.md`). The DYNAMIC `Query::compile(text,&cat)?.run(&env)?` query API was deleted at P5 with the interpreter (`deem.exec.dynamic-api`). This spec is ALSO the canonical home of EL (rule domain `el.*`), the CEL-class expression sublanguage embedded by both Deem clauses and Trama (`docs/spec/trama.md` links these `el.*` ids). Deem ships/versions with the language but is a metaprogramming/stdlib surface, so it has its own spec. Source layers: `stdlib/mem/wql/grammars/{wql,el}.peg` (PEG surfaces, schema-emission mode), `stdlib/mem/wql/*.logos` (engine — ABI-excluded internals), `stdlib/mem/wql/deem/deem.logos` (package `logos.mem.deem`, ABI-carried: `SchemaCatalog`, `QEnv`, `RtVal`, `QError` — the runtime binding types the template engine `stdlib/mem/wql/deem/tpl.logos` reads; no query API), ADR 0012 (`docs/adr/0012-writ-query-language.md`) + ADR 0012-queue2 (`docs/adr/0012-queue2-interpreter.md`; the design of the deleted interpreter, whose template half survives). Each rule's `id` is its permanent linkable address; the domain is `deem` for the query surface and `el` for the shared expression language.
 
 ## Surfaces and execution model
 
@@ -330,8 +330,8 @@ A NON-CONTAINER node's `child` id is not its value word (equal ints share a Pod 
 
 The VIRTUAL ROOT EDGE's coordinates (`parent == 0`, `key == ""`, `idx == -1`, ordinal `0`) are ONE named constant set — `WG_ROOT_PARENT`/`WG_ROOT_KEY`/`WG_ROOT_IDX`/`WG_ROOT_ORD` in `logos.std.wql.writ_graph` — consumed by all three producers (the static Writ walker, the runtime tree scan, and the `#[derive_graph_source]` materializer, which emits them into the user's module through the `use` its quote already carries) and by the ONE reader, the graph-path anchor in the lowering. `0` is available as "no parent node" because no real node id is `0`: a Writ container id is a live handle and a derived struct id is its address.
 
-*Evidence:* `stdlib/mem/wql/writ_graph.logos` (wg_emit, `WG_ROOT_*`), `stdlib/mem/deem/graphsrc.logos` (the runtime tree scan: `ts_scan`/`ts_walk`, entry points `dyn_graph_edges`/`dyn_graph_edge_rows`; the edge-rows scan `es_scan` died with `stdlib/mem/deem/exec.logos`), `tests/logos/pass/wql_native_graph_e2e.logos` (f64 bits, executed), `tests/logos/pass/wql_graph_null_root_row.logos` (root id, both engines, hand-derived), `tests/logos/pass/derive_graph_source_root_row.logos` (the derive's root row, all eight columns + the three producers and the reader on one coordinate), `tests/logos/pass/wql_graph_root_id_cross_document.logos` (the collision, as a tripwire — it asserts the DEFECT and goes red when the ruling lands)
-<!-- spec-gone: stdlib/mem/deem/exec.logos — deleted at P5: the dynamic EXECUTOR (rt_cmp, exec_root, RelCtx, OutTab) -->
+*Evidence:* `stdlib/mem/core/wql/writ_graph.logos` (wg_emit, `WG_ROOT_*`), `stdlib/mem/wql/deem/graphsrc.logos` (the runtime tree scan: `ts_scan`/`ts_walk`, entry points `dyn_graph_edges`/`dyn_graph_edge_rows`; the edge-rows scan `es_scan` died with `stdlib/mem/wql/deem/exec.logos`), `tests/logos/pass/wql_native_graph_e2e.logos` (f64 bits, executed), `tests/logos/pass/wql_graph_null_root_row.logos` (root id, both engines, hand-derived), `tests/logos/pass/derive_graph_source_root_row.logos` (the derive's root row, all eight columns + the three producers and the reader on one coordinate), `tests/logos/pass/wql_graph_root_id_cross_document.logos` (the collision, as a tripwire — it asserts the DEFECT and goes red when the ruling lands)
+<!-- spec-gone: stdlib/mem/wql/deem/exec.logos — deleted at P5: the dynamic EXECUTOR (rt_cmp, exec_root, RelCtx, OutTab) -->
 
 ### `deem.graph.writ-param` — `g: &Writ` is a graph source
 
@@ -339,7 +339,7 @@ A deem param typed `&Writ` registers the edge relation under the param's own nam
 
 The root edge is UNCONDITIONAL: EVERY document is a row of the relation, including a null-rooted (empty) one, whose whole relation is that single row (`kind == "null"`, `tag == 0`, canonical payload fillers `0`/`""`). The relation's CARDINALITY is therefore binding-time independent — the static walker and the runtime tree scan return the same count for the same document. An empty document does not have an empty graph; it has a one-row graph.
 
-*Evidence:* `stdlib/mem/wql/writ_graph.logos`, `tests/logos/pass/wql_writ_graph_e2e.logos`, `tests/logos/pass/wql_graph_null_root_row.logos` (null root, both engines, all eight columns)
+*Evidence:* `stdlib/mem/core/wql/writ_graph.logos`, `tests/logos/pass/wql_writ_graph_e2e.logos`, `tests/logos/pass/wql_graph_null_root_row.logos` (null root, both engines, all eight columns)
 
 ### `deem.graph.path-sugar` — `from g .key [*] * {kind} ** v` graph paths
 
@@ -351,7 +351,7 @@ The root edge is UNCONDITIONAL: EVERY document is a row of the relation, includi
 
 Native Logos objects are deliberately UNTAGGED (types are known statically or via dyn Trait/TypeId; the tag system is a Writ-style special case), so their traversal is GENERATED at compile time by reflection: per annotated struct the derive emits a walker + a materializer `__gs_edges_<T>` + `impl GraphSource for T` — the same vocabulary (node id = address, `tag = 0`, Vec fields as a container node with `idx`-ed elements). Field classes v1: i64/bool/str/f64, `Vec<i64|str|Struct>`, nested annotated structs; dyn-Trait fields (vtable + TypeId) are the named v2.
 
-*Evidence:* `stdlib/mem/compiler/metaprog/derive_graph_source.logos`, `tests/logos/pass/wql_native_graph_e2e.logos`
+*Evidence:* `stdlib/mem/core/compiler/metaprog/derive_graph_source.logos`, `tests/logos/pass/wql_native_graph_e2e.logos`
 
 ## Source traits
 
@@ -361,7 +361,7 @@ A trait may declare `rel` members (`rel edge(parent: i64, …);` — a column ty
 
 The mechanism is OPEN: any user type may implement a source trait. The stdlib declares `Writ` (`impl GraphSource for Writ`, `rel edge = writ_graph_edges;`) and the `mem` collections `HashMap` and `BTreeMap` (`deem.source.members`) — the `IncrRec`/`EngineState` instance was withdrawn with the interpreter, see `deem.source.engine-state` below.
 
-*Evidence:* `src/compiler/sema_collect.cpp` (`SemaChecker::check_rel_column_types`), `src/compiler/sema_impl.hpp` (`rel_col_type_hashable`), `tests/logos/fail/deem_rel_col_hashable_fail.logos`, `tests/logos/fail/wql_source_trait_f64_col_fail.logos`; `stdlib/mem/wql/writ_graph.logos` (the `Writ` instance); `tests/logos/pass/wql_source_trait_e2e.logos` exercises the OPEN mechanism with user types (`MyGraph`, `Timetable`) and never names `Writ`; the built-in instance is exercised by `tests/logos/pass/wql_writ_graph_e2e.logos` and `tests/logos/pass/wql_gpath_e2e.logos`.
+*Evidence:* `src/compiler/sema_collect.cpp` (`SemaChecker::check_rel_column_types`), `src/compiler/sema_impl.hpp` (`rel_col_type_hashable`), `tests/logos/fail/deem_rel_col_hashable_fail.logos`, `tests/logos/fail/wql_source_trait_f64_col_fail.logos`; `stdlib/mem/core/wql/writ_graph.logos` (the `Writ` instance); `tests/logos/pass/wql_source_trait_e2e.logos` exercises the OPEN mechanism with user types (`MyGraph`, `Timetable`) and never names `Writ`; the built-in instance is exercised by `tests/logos/pass/wql_writ_graph_e2e.logos` and `tests/logos/pass/wql_gpath_e2e.logos`.
 
 ### `deem.source.members` — what an impl declares about its relation
 
@@ -377,7 +377,7 @@ An impl of a source trait states, per relation, what the planner may rely on; ev
 
 *Divergence:* none in Rust terms (a declaration the type cannot express, stated by the implementor as an invariant — `unique` broken by the source is a logic error, as a non-total `Ord` is for a `BTreeMap`); Datalog/SQL analogue: declared keys and access paths.
 
-*Evidence:* `src/compiler/sema_collect.cpp` (the impl-member leads `rel`/`op`/`size`/`order`/`distinct`/`unique`), `src/compiler/sema_expr.cpp` (`native_source_spec`); `stdlib/mem/wql/plan_walker.logos` (`register_native_rels`), `stdlib/mem/wql/rexpr_walk.logos` (`build_phase_frag`, `step_wrap` — the unique index); `stdlib/mem/collections/btree/btree.logos`, `stdlib/mem/collections/hashmap/hashmap.logos` (stdlib instances); `tests/logos/pass/deem_source_wide_e2e.logos`, `tests/logos/pass/deem_source_unique_e2e.logos`, `tests/logos/pass/deem_source_option_col_e2e.logos`, `tests/logos/pass/deem_source_unique_violated_abort.logos`, `tests/logos/pass/deem_order_elision.logos`, `tests/logos/pass/deem_source_size.logos`, `tests/logos/pass/deem_source_size_asked_once.logos`, `tests/logos/fail/deem_source_unique_bad_col.logos`, `tests/logos/fail/canon_ordered_map_three_cols_fail.logos`
+*Evidence:* `src/compiler/sema_collect.cpp` (the impl-member leads `rel`/`op`/`size`/`order`/`distinct`/`unique`), `src/compiler/sema_expr.cpp` (`native_source_spec`); `stdlib/mem/wql/plan_walker.logos` (`register_native_rels`), `stdlib/mem/wql/rexpr_walk.logos` (`build_phase_frag`, `step_wrap` — the unique index); `stdlib/mem/core/collections/btree/btree.logos`, `stdlib/mem/core/collections/hashmap/hashmap.logos` (stdlib instances); `tests/logos/pass/deem_source_wide_e2e.logos`, `tests/logos/pass/deem_source_unique_e2e.logos`, `tests/logos/pass/deem_source_option_col_e2e.logos`, `tests/logos/pass/deem_source_unique_violated_abort.logos`, `tests/logos/pass/deem_order_elision.logos`, `tests/logos/pass/deem_source_size.logos`, `tests/logos/pass/deem_source_size_asked_once.logos`, `tests/logos/fail/deem_source_unique_bad_col.logos`, `tests/logos/fail/canon_ordered_map_three_cols_fail.logos`
 
 ### `deem.source.engine-state` — WITHDRAWN at P5
 
@@ -387,7 +387,7 @@ It read: a deem param typed `&IncrRec` carries the `EngineState` vocabulary (`im
 
 P5 deleted the Deem interpreter, and `IncrRec` with it. The SEAM survives — `deem.source.trait` is generic and source-type-blind — but the language has no engine to point it at, so nothing implements `EngineState` and the capability is gone rather than merely untested. It is census §6 row L9, and the C++ fallback in `SemaChecker::seed_builtin_source_impls` that would have silently re-admitted the vocabulary was deleted in the same commit; `logos_00_census_pin` FACT 6(i) reds if any `CUT-SYMBOL` returns as a definition under `stdlib/` or as a string literal under `src/`.
 
-⚠ This entry stood in the spec describing a live rule for the length of the deletion round, with `*Evidence:*` naming two files that no longer exist (and one path that had been wrong — `stdlib/mem/deem/` for a file that lived in `stdlib/mem/deem/`). **No fact of any gate reads `docs/spec/`**, which is why prose in the spec outlived prose in the census.
+⚠ This entry stood in the spec describing a live rule for the length of the deletion round, with `*Evidence:*` naming two files that no longer exist (and one path that had been wrong — `stdlib/mem/wql/deem/` for a file that lived in `stdlib/mem/wql/deem/`). **No fact of any gate reads `docs/spec/`**, which is why prose in the spec outlived prose in the census.
 
 ## Mappings (consumption; the item is specced in items.md)
 
@@ -636,11 +636,11 @@ Sorting by a key that const-folds to a literal orders nothing (every row compare
 
 *Divergence:* EXTENSION — one optimizer, two consumers (the schemas-as-IR payoff).
 
-*Evidence:* `stdlib/mem/wql/optimize.logos` (`simplify_sexpr`, `simplify_rexpr_ref`, `split_and_terms`, `refs_mask`); `stdlib/mem/wql/join_sel.logos` (`step_terms`, `step_equi_key`); runtime consumer `stdlib/mem/deem/tpl.logos` (`Tpl::compile`, `simplify_all`); ADR 0012-queue2 §1
+*Evidence:* `stdlib/mem/wql/optimize.logos` (`simplify_sexpr`, `simplify_rexpr_ref`, `split_and_terms`, `refs_mask`); `stdlib/mem/wql/join_sel.logos` (`step_terms`, `step_equi_key`); runtime consumer `stdlib/mem/wql/deem/tpl.logos` (`Tpl::compile`, `simplify_all`); ADR 0012-queue2 §1
 
 ## Static vs dynamic surfaces
 
-Since P5 (`e1dd0ac5e`, "DELETE THE DEEM INTERPRETER") the static item is the ONLY query surface. What survives of the runtime side is the TEMPLATE engine (`Tpl`, specced in `docs/spec/trama.md` as `trama.dynamic.*`) and the binding types it reads — `SchemaCatalog`, `QEnv`, `RtVal`, `QError` in package `logos.mem.deem` (`stdlib/mem/deem/deem.logos`, `stdlib/mem/deem/tpl.logos`). The `deem.exec.*` ids below that described the runtime query API are kept as permanent addresses and marked withdrawn; the rest are restated against the code that carries them today.
+Since P5 (`e1dd0ac5e`, "DELETE THE DEEM INTERPRETER") the static item is the ONLY query surface. What survives of the runtime side is the TEMPLATE engine (`Tpl`, specced in `docs/spec/trama.md` as `trama.dynamic.*`) and the binding types it reads — `SchemaCatalog`, `QEnv`, `RtVal`, `QError` in package `logos.mem.deem` (`stdlib/mem/wql/deem/deem.logos`, `stdlib/mem/wql/deem/tpl.logos`). The `deem.exec.*` ids below that described the runtime query API are kept as permanent addresses and marked withdrawn; the rest are restated against the code that carries them today.
 
 ### `deem.exec.static` — the static `deem` item (metacall → native, compile diagnostics)
 
@@ -653,7 +653,7 @@ The static surface parses, type-checks, optimizes and lowers at COMPILE time via
 ### `deem.exec.dynamic-api` — WITHDRAWN at P5
 
 Withdrawn with the interpreter. `Query::compile(text,&cat)?.run(&env)?` — query TEXT parsed, checked, optimized and tree-walked at run time, errors as values, results as `QRows` — was deleted at P5 (census §6 L10); no `Query` or `QRows` exists in the tree. Runtime TEXT is still accepted for templates only (`Tpl::compile`, `trama.dynamic.compile-render`).
-<!-- spec-gone: stdlib/mem/deem/query.logos — deleted at P5: Query / QRows, the runtime query-compilation entry point -->
+<!-- spec-gone: stdlib/mem/wql/deem/query.logos — deleted at P5: Query / QRows, the runtime query-compilation entry point -->
 
 ### `deem.exec.reuse` — WITHDRAWN at P5
 
@@ -665,7 +665,7 @@ Withdrawn with the interpreter. It stated that the dynamic query surface re-host
 
 *Divergence:* EXTENSION — queue-1 serving the runtime over the designated `annotation → metaprog hook → rodata Writ blob → runtime view` channel; no global registry, no link-time magic.
 
-*Evidence:* macro `stdlib/mem/wql/catalog_macro.logos` (`schema_catalog`, `emit_schema_entry`); runtime view `stdlib/mem/deem/deem.logos` (`SchemaCatalog`, `SchemaCatalog::from_static`/`merge_static`, probes `schema_code`/`field_key`/`field_ty`); readers `stdlib/mem/deem/tpl.logos` (`check_root`, `field_read`); ADR 0012-queue2 §5
+*Evidence:* macro `stdlib/mem/wql/catalog_macro.logos` (`schema_catalog`, `emit_schema_entry`); runtime view `stdlib/mem/wql/deem/deem.logos` (`SchemaCatalog`, `SchemaCatalog::from_static`/`merge_static`, probes `schema_code`/`field_key`/`field_ty`); readers `stdlib/mem/wql/deem/tpl.logos` (`check_root`, `field_read`); ADR 0012-queue2 §5
 
 ### `deem.exec.env` — the runtime env: bindings and the UDF registry
 
@@ -673,14 +673,14 @@ Withdrawn with the interpreter. It stated that the dynamic query surface re-host
 
 *Divergence:* EXTENSION — the runtime binding/registry surface (`QEnv`), analogous to a prepared-statement parameter set plus a UDF registry.
 
-*Evidence:* `stdlib/mem/deem/deem.logos` (`QEnv`, `QEnv::bind_node`/`bind_source`/`bind_i64`/…, `register_fn`, `register_agg`, `QENV_CAP`, `QENV_FN_ARGS`); readers `stdlib/mem/deem/tpl.logos` (`env_val`, `check_root`, the `SExpr::Call` arm of `eval_sexpr`); `tests/logos/pass/query_reg_errors_e2e.logos` (the `bool` contract); ADR 0012-queue2 §6
+*Evidence:* `stdlib/mem/wql/deem/deem.logos` (`QEnv`, `QEnv::bind_node`/`bind_source`/`bind_i64`/…, `register_fn`, `register_agg`, `QENV_CAP`, `QENV_FN_ARGS`); readers `stdlib/mem/wql/deem/tpl.logos` (`env_val`, `check_root`, the `SExpr::Call` arm of `eval_sexpr`); `tests/logos/pass/query_reg_errors_e2e.logos` (the `bool` contract); ADR 0012-queue2 §6
 
 ### `deem.exec.bind-kinds` — source binding kinds
 
 Two SOURCE bindings remain. `bind_source` (a Writ array of schema'd rows, `QB_SRC`) is read by the template engine. `bind_edge_rows` (PRE-MATERIALIZED rows in the eight-column edge vocabulary, `QB_EDGE`) is still exported and still writes its kind code, but nothing reads `QB_EDGE`: its reader was the executor's scan, deleted at P5, so the binding is accepted and inert. `bind_source_erased` / `bind_node_erased` / `bind_source_tree` were removed (census §5 C3, ABI 0.38.0 → 0.39.0). The dynamic graph walk survives without a binding: `dyn_graph_edges` / `dyn_graph_edge_rows` take a raw `WAny` root (`deem.graph.vocabulary`).
 
-*Evidence:* `stdlib/mem/deem/deem.logos` (`QB_SRC`, `QB_EDGE`, `QEnv::bind_source`, `QEnv::bind_edge_rows`); `stdlib/mem/deem/tpl.logos` (`env_val`, `check_root`, `src_elem_ty` — no `QB_EDGE` arm); `stdlib/mem/deem/graphsrc.logos` (`dyn_graph_edges`, `dyn_graph_edge_rows`)
-<!-- spec-gone: stdlib/mem/deem/check.logos — deleted at P5: the dynamic query CHECKER; its template half had already been ported to stdlib/mem/deem/tpl.logos -->
+*Evidence:* `stdlib/mem/wql/deem/deem.logos` (`QB_SRC`, `QB_EDGE`, `QEnv::bind_source`, `QEnv::bind_edge_rows`); `stdlib/mem/wql/deem/tpl.logos` (`env_val`, `check_root`, `src_elem_ty` — no `QB_EDGE` arm); `stdlib/mem/wql/deem/graphsrc.logos` (`dyn_graph_edges`, `dyn_graph_edge_rows`)
+<!-- spec-gone: stdlib/mem/wql/deem/check.logos — deleted at P5: the dynamic query CHECKER; its template half had already been ported to stdlib/mem/wql/deem/tpl.logos -->
 
 ### `deem.exec.incremental` — the DBSP circuit of an entry
 
@@ -706,14 +706,14 @@ Admission is the translation succeeding. A query that does not translate gets no
 
 *Divergence:* EXTENSION — materialized-view maintenance of a query under weighted ticks (DBSP); no Rust analogue. The compiled incremental handle that preceded it (`<q>_incremental` / `_epoch` / `_retract` / `_apply` / `_snapshot`, admission by a list of 24 shapes, DRed for recursion) is deleted at ADR 0033 I5.
 
-*Evidence:* `stdlib/mem/wql/circuit.logos` (`translate_program`, `circuit_emit_gap`, `emit_circuit`, `circuit_facts`); `stdlib/mem/collections/zset/zset.logos` (`ZSet`, `Delta`); `stdlib/lang/num/float.logos` (`F64Data`, `F32Data`); `stdlib/mem/wql/el.logos` (`ElError`); `tests/logos/pass/deem_circuit_group_e2e.logos`, `tests/logos/pass/deem_circuit_rec_e2e.logos`, `tests/logos/pass/deem_circuit_f64_out_e2e.logos`, `tests/logos/pass/deem_circuit_rederived_refusals_e2e.logos`, `tests/logos/pass/deem_circuit_unit_source_e2e.logos`, `tests/logos/pass/deem_circuit_keyed_anti_e2e.logos`, `tests/logos/deem_circuit_tick_scale_gate.sh`, `tests/logos/pass/wql_incr_eligibility_matrix.logos`; `tests/logos/plan_ground_facts_gate.sh`; ADR 0033
+*Evidence:* `stdlib/mem/wql/circuit.logos` (`translate_program`, `circuit_emit_gap`, `emit_circuit`, `circuit_facts`); `stdlib/mem/core/collections/zset/zset.logos` (`ZSet`, `Delta`); `stdlib/lang/num/float.logos` (`F64Data`, `F32Data`); `stdlib/mem/wql/el.logos` (`ElError`); `tests/logos/pass/deem_circuit_group_e2e.logos`, `tests/logos/pass/deem_circuit_rec_e2e.logos`, `tests/logos/pass/deem_circuit_f64_out_e2e.logos`, `tests/logos/pass/deem_circuit_rederived_refusals_e2e.logos`, `tests/logos/pass/deem_circuit_unit_source_e2e.logos`, `tests/logos/pass/deem_circuit_keyed_anti_e2e.logos`, `tests/logos/deem_circuit_tick_scale_gate.sh`, `tests/logos/pass/wql_incr_eligibility_matrix.logos`; `tests/logos/plan_ground_facts_gate.sh`; ADR 0033
 <!-- spec-gone: tests/logos/fail/wql_incr_rel_no_retract_float.logos — deleted at ADR 0033 I5: the circuit answers it -->
 <!-- spec-gone: tests/logos/fail/wql_incr_rel_no_retract_minmax.logos — deleted at ADR 0033 I5: the circuit answers it -->
 <!-- spec-gone: tests/logos/fail/wql_incr_mutrec_outside_rel.logos — deleted at ADR 0033 I5: the circuit answers it -->
 <!-- spec-gone: tests/logos/incr_eligibility_gate.sh — deleted at ADR 0033 I5 -->
 <!-- spec-gone: tests/logos/incr_retraction_gate.sh — deleted at ADR 0033 I5: every circuit retracts (D2, D5); wql_incr_retract_matrix runs on the circuit -->
-<!-- spec-gone: stdlib/mem/deem/incr.logos — deleted at P5: the DBSP incremental engine (IncrJoin, FactStore, AggState) -->
-<!-- spec-gone: stdlib/mem/deem/incr_rec.logos — deleted at P5: the recursive incremental engine (IncrRec, dred) -->
+<!-- spec-gone: stdlib/mem/wql/deem/incr.logos — deleted at P5: the DBSP incremental engine (IncrJoin, FactStore, AggState) -->
+<!-- spec-gone: stdlib/mem/wql/deem/incr_rec.logos — deleted at P5: the recursive incremental engine (IncrRec, dred) -->
 
 ### `deem.exec.rtval` — the RtVal runtime scalar
 
@@ -721,7 +721,7 @@ The runtime scalar is `RtVal<'d> { I(i64) | F(f64) | B(bool) | S(&'d str) | Node
 
 *Divergence:* EXTENSION — the dynamic value model; tag dispatch on `RtVal` is strong-typing-as-selector, runtime edition.
 
-*Evidence:* `stdlib/mem/deem/deem.logos` (`RtVal`, `rt_kind`, `rt_i`/`rt_f`/`rt_b`/`rt_s`, `rt_eq`, `wany_to_rt`); `stdlib/mem/deem/tpl.logos` (`eval_sexpr`, `eval_sx` — the Error → `QError` boundary); ADR 0012-queue2 §2
+*Evidence:* `stdlib/mem/wql/deem/deem.logos` (`RtVal`, `rt_kind`, `rt_i`/`rt_f`/`rt_b`/`rt_s`, `rt_eq`, `wany_to_rt`); `stdlib/mem/wql/deem/tpl.logos` (`eval_sexpr`, `eval_sx` — the Error → `QError` boundary); ADR 0012-queue2 §2
 
 ### `deem.exec.qerror` — errors are QError values
 
@@ -729,7 +729,7 @@ The runtime scalar is `RtVal<'d> { I(i64) | F(f64) | B(bool) | S(&'d str) | Node
 
 *Divergence:* EXTENSION — errors-as-values, the dynamic dual of the static surface's compile diagnostics.
 
-*Evidence:* `stdlib/mem/deem/deem.logos` (`QError`, `QError::message`, `qerr`/`qfail`); `stdlib/mem/deem/tpl.logos` (`Tpl::compile`, `Tpl::render`, `chk_err`); ADR 0012-queue2 §3
+*Evidence:* `stdlib/mem/wql/deem/deem.logos` (`QError`, `QError::message`, `qerr`/`qfail`); `stdlib/mem/wql/deem/tpl.logos` (`Tpl::compile`, `Tpl::render`, `chk_err`); ADR 0012-queue2 §3
 
 ### `deem.exec.strict` — strict-on-schema typing at render
 
@@ -737,11 +737,11 @@ Every template root name must resolve to a `QEnv` binding and every `e.field` to
 
 *Divergence:* mirrors the static surface's strict schema typing (D4 strict-on-schema).
 
-*Evidence:* `stdlib/mem/deem/tpl.logos` (`Tpl::render` → `check_stmts` with `strict = true`, `check_root`, `check_expr`); catalog probes `stdlib/mem/deem/deem.logos` (`schema_code`/`field_key`/`field_ty`); ADR 0012-queue2 §4
+*Evidence:* `stdlib/mem/wql/deem/tpl.logos` (`Tpl::render` → `check_stmts` with `strict = true`, `check_root`, `check_expr`); catalog probes `stdlib/mem/wql/deem/deem.logos` (`schema_code`/`field_key`/`field_ty`); ADR 0012-queue2 §4
 
 ### `deem.exec.lenient-null` — WITHDRAWN at P5
 
-Withdrawn with the interpreter (census §5 C3). Erased bindings — `bind_source_erased` / `bind_node_erased`, which typed a binding `dyn` and gave its rows CEL-style `Null` propagation — were removed, and no query surface has a `dyn` column: a `deem` item's rel columns are stamped concretely (`SemaChecker::native_source_spec`) and must implement `Hash`, and an item whose source parameter carries an erased Writ slot (`&WAny`, `&[WAny]`) is REFUSED, naming the ground (`SemaChecker::enrich_deem_params`, `names_erased_writ_slot_` in `src/compiler/sema_expr.cpp`; doors `tests/logos/fail/deem_erased_source_fail.logos`, `tests/logos/fail/deem_erased_node_fail.logos`). The one lenient route left is in the template engine: a `WAny`-typed field on a strict schema (`FK_ANY`, checked `CT_DYN`) reads as `RtVal::Null` when absent and `Null` propagates through EL operators there (`stdlib/mem/deem/tpl.logos`: `field_read`, `eval_sexpr`); that is a template rule, `trama.dynamic.*`.
+Withdrawn with the interpreter (census §5 C3). Erased bindings — `bind_source_erased` / `bind_node_erased`, which typed a binding `dyn` and gave its rows CEL-style `Null` propagation — were removed, and no query surface has a `dyn` column: a `deem` item's rel columns are stamped concretely (`SemaChecker::native_source_spec`) and must implement `Hash`, and an item whose source parameter carries an erased Writ slot (`&WAny`, `&[WAny]`) is REFUSED, naming the ground (`SemaChecker::enrich_deem_params`, `names_erased_writ_slot_` in `src/compiler/sema_expr.cpp`; doors `tests/logos/fail/deem_erased_source_fail.logos`, `tests/logos/fail/deem_erased_node_fail.logos`). The one lenient route left is in the template engine: a `WAny`-typed field on a strict schema (`FK_ANY`, checked `CT_DYN`) reads as `RtVal::Null` when absent and `Null` propagates through EL operators there (`stdlib/mem/wql/deem/tpl.logos`: `field_read`, `eval_sexpr`); that is a template rule, `trama.dynamic.*`.
 
 ### `deem.exec.lenient-bool-one` — a bool is worth ONE wherever a lenient value is read as a number
 
@@ -751,7 +751,7 @@ A runtime `bool` reached through a lenient path is worth `1`/`0` in EVERY numeri
 
 *Divergence:* EXTENSION — CEL has no bool→number coercion at all; the lenient path admits it and fixes the value at one, matching the ruling that `avg` admits `bool` with `true` worth `1.0`. The STRICT tier is unaffected: there a bool operand is typed and refused where the EL's rule table refuses it.
 
-*Evidence:* `stdlib/mem/deem/deem.logos` (`rt_i` / `rt_f` `B` arms — `rt_i`'s dates to c00b2888 2026-07-02, `rt_f`'s to ce973c17; `rt_kind`, `ct_is_open`); `stdlib/mem/deem/tpl.logos` (`check_expr`, `field_read`); `stdlib/mem/wql/el.logos` (`agg_result_ty`, `el_quot_ty`); `tests/logos/pass/wql_domain_bool_one_tpl.logos` drives BOTH `B` arms through `Tpl::render` over a `WAny` (FK_ANY) column — an int literal on the other side takes `rt_i` and a float literal takes `rt_f`, because `rt_kind(RtVal::B)` is 3 and not 2 — and pins the WAIVER as its ground: the identical `+ 1` over a statically-typed `bool` column is refused with `'+' needs numeric operands`, at RENDER, not at `Tpl::compile` (which checks with an empty env, where an unbound root is `CT_UNKNOWN` and `ct_is_open` admits it)
+*Evidence:* `stdlib/mem/wql/deem/deem.logos` (`rt_i` / `rt_f` `B` arms — `rt_i`'s dates to c00b2888, `rt_f`'s to ce973c17; `rt_kind`, `ct_is_open`); `stdlib/mem/wql/deem/tpl.logos` (`check_expr`, `field_read`); `stdlib/mem/wql/el.logos` (`agg_result_ty`, `el_quot_ty`); `tests/logos/pass/wql_domain_bool_one_tpl.logos` drives BOTH `B` arms through `Tpl::render` over a `WAny` (FK_ANY) column — an int literal on the other side takes `rt_i` and a float literal takes `rt_f`, because `rt_kind(RtVal::B)` is 3 and not 2 — and pins the WAIVER as its ground: the identical `+ 1` over a statically-typed `bool` column is refused with `'+' needs numeric operands`, at RENDER, not at `Tpl::compile` (which checks with an empty env, where an unbound root is `CT_UNKNOWN` and `ct_is_open` admits it)
 
 ### `deem.exec.dyn-cascade` — WITHDRAWN at P5
 
@@ -848,7 +848,7 @@ Primary literals are integer (`SLit` int, token→i64 decode), float (`FLOAT = [
 
 *Divergence:* CEL has no `$` param; this is a Deem/EL prepared-argument extension, retired on the deem surface (`deem.surface.scalar-param`).
 
-*Evidence:* `stdlib/mem/wql/grammars/el.peg` (`primary`, `DOLLAR`); `SParam` `stdlib/mem/wql/ir.logos` (`SParam`); readers `stdlib/mem/wql/codegen.logos` (`emit_sexpr_as`), `stdlib/mem/deem/tpl.logos` (`eval_sexpr`, `check_expr` `SExpr::Param` arms)
+*Evidence:* `stdlib/mem/wql/grammars/el.peg` (`primary`, `DOLLAR`); `SParam` `stdlib/mem/wql/ir.logos` (`SParam`); readers `stdlib/mem/wql/codegen.logos` (`emit_sexpr_as`), `stdlib/mem/wql/deem/tpl.logos` (`eval_sexpr`, `check_expr` `SExpr::Param` arms)
 
 ### `el.primary.call` — function/filter call
 

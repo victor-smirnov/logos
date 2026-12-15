@@ -1,0 +1,11 @@
+// SOUNDNESS QUEUE row static_variant_ctor_init_refused (tier 3, `refuses`). `static O: Option<i64> = Some(5);` is
+// refused: "const 'O': initializer must be a literal expression, ..." — B-ca-03's const-evaluable whitelist
+// (sema_collect) reads a tuple-variant constructor as a call. `static P: Option<&[i64]> = Some(&[11, 22, 33]);` and
+// a `const` of either are refused the same way. rustc 1.98.1 --edition 2024: compiles, exit 5.
+// Found by the fat-initializer battery of squeue static_dyn_ref_init_crash; rowed with reason 3: it is the
+// const-evaluable whitelist at collection, not the initializer's coercion or its codegen.
+package static_variant_ctor_init_refused;
+static O: Option<i64> = Some(5);
+fn main() -> i32 {
+    return match O { Some(v) => v as i32, None => 1 };
+}

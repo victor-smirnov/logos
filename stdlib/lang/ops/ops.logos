@@ -477,15 +477,6 @@ impl Neg for f64 { type Output = f64; fn neg(self: f64) -> f64 { return -self; }
 //   Fn      — shared reuse (closure only reads its captures). Receiver:
 //             `&self`.
 //
-// In Rust these form a supertrait chain `Fn: FnMut: FnOnce`. Logos
-// trait supertraits exist, but enforcing the chain here forces every
-// implementor (closures, fn ptrs) to provide all three method bodies,
-// which the compiler can't auto-derive yet. They're declared as
-// independent traits now; Step B will add the supertrait relations
-// once closure / fn-ptr blanket impls are wired and the auto-derive
-// of weaker-from-stronger methods (`call_mut` from `call`, etc.) is
-// in place.
-
 /// Overloads call syntax for callables consumed by the call (by-value receiver).
 #[lang = "fn_once"]
 pub trait FnOnce<A...> {
@@ -496,16 +487,14 @@ pub trait FnOnce<A...> {
 
 /// Overloads call syntax for callables that may mutate captured state.
 #[lang = "fn_mut"]
-pub trait FnMut<A...> {
-    type Output;
+pub trait FnMut<A...>: FnOnce<A...> {
     /// Performs the call, mutably borrowing `self`.
     fn call_mut(&mut self, args: A...) -> Self::Output;
 }
 
 /// Overloads call syntax for callables that only read captured state.
 #[lang = "fn"]
-pub trait Fn<A...> {
-    type Output;
+pub trait Fn<A...>: FnMut<A...> {
     /// Performs the call, immutably borrowing `self`.
     fn call(&self, args: A...) -> Self::Output;
 }

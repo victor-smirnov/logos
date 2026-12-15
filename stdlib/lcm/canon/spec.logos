@@ -85,13 +85,18 @@ pub struct ContainerSpec<'d> {
     pub ops:         &'d str,   // BTFL 8b: "keys.seek(max(key)),keys.insert,values.scan(val),…"; unqualified for BTSS sugar; "" = none
     pub value:       &'d str,   // ADR 0027 S5: "unbounded" (`value unbounded;`); "" = the value fits a block
     pub codec:       &'d str,   // ADR 0027 S5(e2d): the key codec (`codec OrdRow;`); "" = the key type's default
+    pub alphabet:    &'d str,   // ADR 0048 R6: a sequence's σ as written (`alphabet 4;`); "" = absent
+    pub encoding:    &'d str,   // ADR 0048 R6b: "louds" for a tree the encoding rule took; "" otherwise
+    pub label:       &'d str,   // ADR 0048 R8: a labelled tree's declared column, raw "name:ty:p"; "" = none
+    pub statistics:  &'d str,   // ADR 0048 R11.2: `statistics (c1, …);` as "c1,c2"; "" = absent
 }
 
 pub fn container_spec_new<'d>() -> ContainerSpec<'d> {
     return ContainerSpec {
         is_pub: false, generics: "", gnames: "", backing: "",
         backing_pkg: "", kind: "", entry: "", measures: "", pkg: "",
-        streams: "", ops: "", value: "", codec: "",
+        streams: "", ops: "", value: "", codec: "", alphabet: "", encoding: "", label: "",
+        statistics: "",
     };
 }
 
@@ -151,6 +156,12 @@ pub fn parse_container_spec<'d>(spec: &'d str, out: &mut ContainerSpec<'d>) -> b
         else if str_eq(key, "codec") {
             out.codec = val;
         }
+        else if str_eq(key, "alphabet") {
+            out.alphabet = val;
+        }
+        else if str_eq(key, "statistics") {
+            out.statistics = val;
+        }
         else {
             return false;
         }
@@ -162,7 +173,25 @@ pub fn parse_container_spec<'d>(spec: &'d str, out: &mut ContainerSpec<'d>) -> b
     // multistream segments (emitted only when present, so BTSS-sugar spec
     // lines stay byte-identical); +value (ADR 0027 S5) likewise.
     // kind+entry are the load-bearing fields.
-    return seen >= 8i64 && seen <= 12i64 && out.kind.len() > 0 && out.entry.len() > 0;
+    tree_encoding(out);
+    return seen >= 8i64 && seen <= 14i64 && out.kind.len() > 0;
+}
+
+// ADR 0048 R6b, the encoding rule for the ordered tree form: a tree with no
+// clauses of its own is LOUDS, a sequence over the bit column `louds: u8`
+// with alphabet 2, and from here on every rule sees that sequence's
+// declaration. A tree that declared an entry, a measure or an alphabet keeps
+// what it wrote, and Canon's verdicts refuse it.
+// R8: one declared column is the node label, a vector part beside the bits.
+fn tree_encoding<'d>(out: &mut ContainerSpec<'d>) {
+    if !str_eq(out.kind, KIND_TREE) { return; }
+    if out.measures.len() > 0 || out.alphabet.len() > 0 { return; }
+    let ne: i64 = out.entry.len() as i64;
+    if ne > 0i64 && cf_next_comma(out.entry, 0i64, ne) != ne { return; }
+    out.label = out.entry;
+    out.entry = "louds:u8:0";
+    out.alphabet = "2";
+    out.encoding = ENCODING_LOUDS;
 }
 
 // Index of the '.' splitting a stream-qualified name in s[from, to), or -1
@@ -204,12 +233,17 @@ pub fn container_facts<'d>(name: &str, spec: &'d str) -> Writ {
 
     let ctrs: &mut WArray<WAny> = doc.array(1i64);
     {
-        let c0: &mut WMap<WString, WAny> = doc.map(8i64);
+        let c0: &mut WMap<WString, WAny> = doc.map(10i64);
         c0.set(K_NAME, name);
         c0.set("pub", cs.is_pub);
         c0.set("generics", cs.gnames);
         c0.set("backing", cs.backing);
         c0.set(K_KIND, cs.kind);
+        c0.set(K_ALPHABET, cs.alphabet);
+        c0.set(K_ENCODING, cs.encoding);
+        c0.set(K_LABEL, label_part(cs.label, false));
+        c0.set(K_LABEL_TY, label_part(cs.label, true));
+        c0.set(K_STATISTICS, cs.statistics);
         ctrs.push(WAny::from(&*c0));
     }
     root.set(SEC_CONTAINERS, &*ctrs);
@@ -358,6 +392,22 @@ pub fn container_facts<'d>(name: &str, spec: &'d str) -> Writ {
     return doc;
 }
 
+/// σ of `alphabet N;`: N for a plain decimal, -1 for anything else (a
+/// suffix, a sign, a non-digit), 0 when absent. Capped so it cannot overflow.
+pub fn alphabet_of(s: &str) -> i64 {
+    let n: i64 = s.len() as i64;
+    let mut v: i64 = 0i64;
+    let mut i: i64 = 0i64;
+    while i < n {
+        let b: u8 = str_byte_at(s, i);
+        if b < 48u8 || b > 57u8 { return -1i64; }
+        v = v * 10i64 + ((b - 48u8) as i64);
+        if v > 1000000i64 { v = 1000000i64; }
+        i = i + 1i64;
+    }
+    return v;
+}
+
 /// A fixed-width scalar type: the one copy of the list (ADR 0048 R4). A type
 /// parameter is treated as fixed width too; it is monomorphized later.
 pub fn ty_fixed_width(ty: &str) -> bool {
@@ -365,6 +415,17 @@ pub fn ty_fixed_width(ty: &str) -> bool {
         || str_eq(ty, "u8") || str_eq(ty, "u16") || str_eq(ty, "u32") || str_eq(ty, "u64")
         || str_eq(ty, "usize") || str_eq(ty, "isize") || str_eq(ty, "bool")
         || str_eq(ty, "f32") || str_eq(ty, "f64") || str_eq(ty, "char");
+}
+
+/// A signed integer type (ADR 0048 R11.2: its statistic key flips the sign bit).
+pub fn ty_signed_int(ty: &str) -> bool {
+    return str_eq(ty, "i8") || str_eq(ty, "i16") || str_eq(ty, "i32") || str_eq(ty, "i64") || str_eq(ty, "isize");
+}
+
+/// An integer type, signed or not (ADR 0048 R11.2: a statistic column).
+pub fn ty_integer(ty: &str) -> bool {
+    return ty_signed_int(ty) || str_eq(ty, "u8") || str_eq(ty, "u16") || str_eq(ty, "u32") || str_eq(ty, "u64")
+        || str_eq(ty, "usize");
 }
 
 fn push_prop(doc: &Writ, props: &mut WArray<WAny>, name: &str, prop: &str, stream: &str, arg: &str) {
@@ -401,11 +462,82 @@ fn hir_desugar<'d>(doc: &Writ, props: &mut WArray<WAny>, name: &str, cs: &Contai
             push_prop(doc, props, name, P_MANY_PER_KEY, row_s(k, K_STREAM), row_s(k, K_NAME));
         }
     }
+    // A sequence (ADR 0048 R6) is positional over its symbol column, whose
+    // alphabet is σ; σ's range is a verdict, so the word carries what was written.
+    let tree_k: bool = str_eq(cs.encoding, ENCODING_LOUDS);
+    if tree_k { push_prop(doc, props, name, P_ORDERED_TREE, "", ""); }
+    if str_eq(cs.kind, KIND_SEQUENCE) || tree_k {
+        push_prop(doc, props, name, P_POSITIONAL, "", "");
+        if n > 0i64 && cs.alphabet.len() > 0 {
+            let c: &WMap<WString, WAny> = cols.get(0i64).as_map();
+            let r: &mut WMap<WString, WAny> = doc.map(5i64);
+            r.set(K_CTR, name);
+            r.set(K_PROP, P_ALPHABET);
+            r.set(K_STREAM, row_s(c, K_STREAM));
+            r.set(K_ARG, row_s(c, K_NAME));
+            r.set(K_ALPHABET, alphabet_of(cs.alphabet));
+            props.push(WAny::from(&*r));
+        }
+    }
     if map_k && str_eq(cs.value, "unbounded") && n > 1i64 {
         let v: &WMap<WString, WAny> = cols.get(1i64).as_map();
         push_prop(doc, props, name, P_VALUE_SPANS, row_s(v, K_STREAM), row_s(v, K_NAME));
     }
     hir_width_props(doc, props, cols);
+    if cs.label.len() > 0 { push_prop(doc, props, name, P_LABEL, "", label_part(cs.label, false)); }
+}
+
+/// A labelled tree's label column (R8), from the raw `name:ty:p`: its name,
+/// or with `ty` its type; "" when the tree has no label.
+pub fn label_part<'d>(raw: &'d str, ty: bool) -> &'d str {
+    let n: i64 = raw.len() as i64;
+    if n == 0i64 { return ""; }
+    let c1: i64 = cf_find(raw, 0i64, 58u8);
+    let mut c2: i64 = n - 1i64;
+    while c2 > c1 && str_byte_at(raw, c2) != 58u8 { c2 = c2 - 1i64; }
+    if c1 < 0i64 || c2 <= c1 { return ""; }
+    return unsafe { if ty { cf_sub(raw, c1 + 1i64, c2) } else { cf_sub(raw, 0i64, c1) } };
+}
+
+// ADR 0048 R7: a tuple type's components. `ty` without its outer parens is
+// split at the top-level commas, each part trimmed. -1 when `ty` is not a
+// tuple (no outer parens, or the unit `()`).
+fn ty_tuple_arity(ty: &str) -> i64 {
+    let n: i64 = ty.len() as i64;
+    if n < 3i64 || str_byte_at(ty, 0i64) != 40u8 || str_byte_at(ty, n - 1i64) != 41u8 { return -1i64; }
+    if cf_next_comma(ty, 0i64, n) != n { return -1i64; }   // `(a), (b)` is not one tuple
+    let mut k: i64 = 0i64;
+    let mut a: i64 = 1i64;
+    while a < n - 1i64 {
+        let b: i64 = cf_next_comma(ty, a, n - 1i64);
+        k = k + 1i64;
+        a = b + 1i64;
+    }
+    return k;
+}
+
+fn ty_trim<'d>(ty: &'d str, a: i64, b: i64) -> &'d str {
+    let mut x: i64 = a;
+    let mut y: i64 = b;
+    while x < y && str_byte_at(ty, x) == 32u8 { x = x + 1i64; }
+    while y > x && str_byte_at(ty, y - 1i64) == 32u8 { y = y - 1i64; }
+    return unsafe { cf_sub(ty, x, y) };
+}
+
+/// Whether Canon sees an order for every component of `ty` (R7): an integer,
+/// `bool`, `char`, `str`/`String`, a float (refused as a key by `float_key`,
+/// not here), or a tuple of these. A user type is not seen (OQ27).
+pub fn ty_key_ordered(ty: &str) -> bool {
+    if ty_fixed_width(ty) || str_eq(ty, "str") || str_eq(ty, "String") { return true; }
+    let n: i64 = ty.len() as i64;
+    if ty_tuple_arity(ty) < 1i64 { return false; }
+    let mut a: i64 = 1i64;
+    while a < n - 1i64 {
+        let b: i64 = cf_next_comma(ty, a, n - 1i64);
+        if !ty_key_ordered(ty_trim(ty, a, b)) { return false; }
+        a = b + 1i64;
+    }
+    return true;
 }
 
 /// The width word of each `cols` row: unit, fixed_width (a type parameter or
@@ -420,6 +552,19 @@ pub fn hir_width_props(doc: &Writ, props: &mut WArray<WAny>, cols: &WArray<WAny>
                          else if (prm.is_bool() && prm.as_bool()) || ty_fixed_width(ty) { P_FIXED_WIDTH }
                          else { P_VARIABLE_WIDTH };
         push_prop(doc, props, row_s(c, K_CTR), word, row_s(c, K_STREAM), row_s(c, K_NAME));
+        let ar: i64 = ty_tuple_arity(ty);
+        if ar > 0i64 {
+            let r: &mut WMap<WString, WAny> = doc.map(5i64);
+            r.set(K_CTR, row_s(c, K_CTR));
+            r.set(K_PROP, P_TUPLE);
+            r.set(K_STREAM, row_s(c, K_STREAM));
+            r.set(K_ARG, row_s(c, K_NAME));
+            r.set(K_ARITY, ar);
+            props.push(WAny::from(&*r));
+            if !ty_key_ordered(ty) {
+                push_prop(doc, props, row_s(c, K_CTR), P_UNORDERED, row_s(c, K_STREAM), row_s(c, K_NAME));
+            }
+        }
         if ty_has_float(ty) {
             push_prop(doc, props, row_s(c, K_CTR), P_FLOAT_BEARING, row_s(c, K_STREAM), row_s(c, K_NAME));
         }
@@ -433,6 +578,23 @@ fn is_ident_byte(b: u8) -> bool {
 
 /// Whether a type spelling names f32 or f64 as a whole word: the float
 /// itself, or a tuple or array holding one. Such a type has no total order.
+/// Does the type spelling hold `str` as a whole word (an unsized element, as
+/// in a tuple key `(str, i64)`)? Such a type cannot ride a type literal.
+pub fn ty_has_str(ty: &str) -> bool {
+    let b: &[u8] = ty.as_bytes();
+    let n: usize = b.len();
+    let mut i: usize = 0;
+    while i + 3 <= n {
+        if b[i] == 115u8 && b[i + 1] == 116u8 && b[i + 2] == 114u8 {
+            let before: bool = i > 0 && is_ident_byte(b[i - 1]);
+            let after: bool = i + 3 < n && is_ident_byte(b[i + 3]);
+            if !before && !after { return true; }
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
 pub fn ty_has_float(ty: &str) -> bool {
     let b: &[u8] = ty.as_bytes();
     let n: usize = b.len();

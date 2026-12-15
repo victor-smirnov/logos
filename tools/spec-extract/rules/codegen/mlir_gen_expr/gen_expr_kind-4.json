@@ -8,8 +8,10 @@
       "id": "layout.fnptr.bare-call-no-env",
       "domain": "layout",
       "title": "Bare fn-ptr call passes no environment",
-      "statement": "A bare function-pointer call `fn_ptr(args...)` (EFnPtrCall) invokes the callee with exactly the user arguments, no hidden environment operand. This is distinct from a closure call (EClosureCall), which loads {fn_ptr, env_ptr} from the closure value and prepends env_ptr to the argument list before the indirect call.",
-      "evidence": ["src/compiler/mlir_gen_expr.cpp#L4868-L4890", "src/compiler/mlir_gen_expr.cpp#L4830-L4845"],
+      "statement": "A bare function-pointer call `fn_ptr(args...)` (EFnPtrCall) invokes the callee with exactly the user arguments, no hidden environment operand; a call of a fn-item value is a direct call of the item. A closure call (EClosureCall) is a direct call of the literal's body with the closure value as `self` (`layout.closure.fn-env-pair`).",
+      "evidence": [
+        "src/compiler/mlir_gen_expr.cpp (gen_expr_kind EFnPtrCallView, EClosureCallView)"
+      ],
       "related": ["layout.closure.fn-env-pair"],
       "testability": "transitive"
     },
@@ -82,8 +84,8 @@
     {
       "id": "layout.dst.fat-when-slice-tail",
       "domain": "layout",
-      "title": "DstRef is fat only when the pointee's tail is a literal slice",
-      "statement": "A `DstRef` is genuinely fat (16-byte {data,len}) only when the pointee struct's final field is a literal `[T]`/unsized-slice kind; a DstRef whose tail is `dyn`-typed or a generic type-variable is physically thin.",
+      "title": "DstRef is fat unless the pointee is #[self_describing]",
+      "statement": "A `DstRef` is a 16-byte pair whatever its tail: `{data, len}` for a literal `[T]` tail, `{data, vtable}` for a `dyn` tail, direct or nested. Only a `#[self_describing]` pointee makes it thin (`layout.dst.self-describing-thin`). The id is historical (ADR 0052 D1).",
       "evidence": ["src/compiler/mlir_gen_expr.cpp#L5056-L5066"],
       "testability": "transitive"
     },
@@ -139,10 +141,11 @@
     {
       "id": "layout.closure.fn-env-pair",
       "domain": "layout",
-      "title": "Closure value is a {fn_ptr, env_ptr} pair",
-      "statement": "A closure value is represented as a struct with field 0 = function pointer and field 1 = environment pointer. Calling a closure loads both fields and invokes the function indirectly with env_ptr prepended as the first argument, ahead of the user-supplied arguments.",
-      "evidence": ["src/compiler/mlir_gen_expr.cpp#L4819-L4845"],
-      "divergence": "A10",
+      "title": "A closure call is a direct call of the literal's body",
+      "statement": "A closure literal's body is one function per closure type, `(self, args..)`, taking `self` as `&Self` for `Fn`, `&mut Self` for `FnMut` and `Self` for `FnOnce` (rustc's `call` / `call_mut` / `call_once`). Calling a value of a concrete closure type (`f(x)`, or through an `F: Fn*` bound in a generic instance) is a direct call of that body with the closure value as `self`; no function pointer is loaded. An indirect call happens only through a `dyn Fn*` object or a `fn` pointer. The id is historical.",
+      "evidence": [
+        "src/compiler/mlir_gen_dyn.cpp (MLIRGenImpl::call_closure_body_, MLIRGenImpl::closure_body_decl_)"
+      ],
       "related": ["layout.fnptr.bare-call-no-env"],
       "testability": "behavioral"
     }

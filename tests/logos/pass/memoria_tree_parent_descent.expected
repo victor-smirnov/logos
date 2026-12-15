@@ -1,0 +1,12 @@
+s nodes 2000 wide 450
+s kids 0: 7 28
+s kids 450: 206 185790679
+s fan 0: 7
+s fan 450: 206
+s fan 450 child<= 1897: 104
+l nodes 20000 wide 141
+l kids 0: 7 28
+l kids 141: 500 1410444250
+l fan 0: 7
+l fan 141: 500
+l fan 141 child<= 889: 251

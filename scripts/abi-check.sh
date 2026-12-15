@@ -81,7 +81,7 @@ BASE="${1:-origin/main}"
 # ⚠ MIN_SYM LOWERED 12368 -> 12061 on 2026-08-09, DELIBERATELY, AND THIS IS THE
 # "say why" the paragraph above demands. P5 deleted the Deem interpreter and the
 # DBSP incremental engine — seven stdlib files, 7199 lines
-# (`stdlib/mem/deem/{check,exec,query,incr,incr_rec,mapping_state}.logos`,
+# (`stdlib/mem/wql/deem/{check,exec,query,incr,incr_rec,mapping_state}.logos`,
 # `stdlib/lcm/deem/facthistory.logos`) — so the emitted spec legitimately lost
 # 307 `sym` records. The floor is a "this is not a blob" bound, not a coverage
 # claim: it exists so that a spec emitted from a broken or empty build cannot
@@ -92,7 +92,7 @@ BASE="${1:-origin/main}"
 # others to go silent.
 # ⚠ MIN_SYM LOWERED 12061 -> 12058 on 2026-08-09, and this is its "say why".
 # TASK 24 removed the three erased/virtual `QEnv` binds — `bind_node_erased`,
-# `bind_source_erased`, `bind_source_tree` (`stdlib/mem/deem/deem.logos`) — which
+# `bind_source_erased`, `bind_source_tree` (`stdlib/mem/wql/deem/deem.logos`) — which
 # were exported, had ZERO callers anywhere in the tree, and were the only writers
 # of the kind codes their `tpl.logos` reader arms switched on (census §5 C3). The
 # emitted spec therefore loses exactly 3 `sym` records, MEASURED, one per removed
@@ -144,8 +144,8 @@ spec_floor() {   # spec_floor <file> <what-it-is>
 # ── 0. build age ──────────────────────────────────────────────────────────────
 # An archive older than logosc means the build did not catch up with the
 # compiler; the spec emitted from it is the old surface wearing a new name.
-for a in "$LIB_DIR"/liblogos-lang.a "$LIB_DIR"/liblogos-mem.a \
-         "$LIB_DIR"/liblogos-lcm.a  "$LIB_DIR"/liblogos-std.a; do
+for a in "$LIB_DIR"/liblogos-lang.a "$LIB_DIR"/liblogos-mem-core.a "$LIB_DIR"/liblogos-mem-bt.a "$LIB_DIR"/liblogos-mem-wql.a \
+         "$LIB_DIR"/liblogos-lcm-rt.a "$LIB_DIR"/liblogos-lcm-canon.a "$LIB_DIR"/liblogos-std.a; do
     [ -f "$a" ] || { echo "abi-check: missing archive $a — build first"; exit 2; }
     if [ "$LOGOSC" -nt "$a" ]; then
         echo "::error:: $a is older than $LOGOSC — the spec would describe the"

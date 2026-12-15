@@ -1,0 +1,1 @@
+'HT': type 'impl Clone' does not implement trait 'Tr' required by parameter 'T' (E0277)

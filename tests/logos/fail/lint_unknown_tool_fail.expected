@@ -1,0 +1,1 @@
+error [#[warn]]: unknown tool name `bogus` found in scoped lint: `bogus::thing` (E0710)

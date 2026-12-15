@@ -1,0 +1,8 @@
+// ADR 0048 R6 — the kind vocabulary is Canon's: an unknown kind is its verdict, not sema's.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container H { kind heap; entry { val: u64 } }
+
+fn main() -> i32 { return 0i32; }

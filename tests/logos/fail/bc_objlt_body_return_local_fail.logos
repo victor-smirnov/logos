@@ -1,0 +1,8 @@
+// The inferred object lifetime of a body-local `Box<dyn Get>` (squeue dyn_trait_ref_type_arg_box_refused) still meets the borrow checker: returned as the fn's `-> Box<dyn Get>` ('static) it carries a borrow of the local 'x'. rustc 1.98.1 refuses (E0515).
+package bc_objlt_body_return_local_fail;
+use logos.mem.boxed;
+trait Get { fn get(&self) -> i64; }
+struct S<'a> { r: &'a i64 }
+impl<'a> Get for S<'a> { fn get(&self) -> i64 { return *self.r; } }
+fn f() -> Box<dyn Get> { let x: i64 = 9; let b: Box<dyn Get> = Box::new(S { r: &x }); return b; }
+fn main() { let b = f(); let _ = b.get(); }

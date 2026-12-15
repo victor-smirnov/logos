@@ -34,7 +34,7 @@ use logos.std.io;
 use logos.std.fmt;
 
 container Orders { kind ordered_map; entry { key: i64, val: WritObjectData } value unbounded; measure max(key); }
-container UEmail { kind ordered_map; entry { key: (str, i64), val: str } value unbounded; measure max(key); }
+container UEmail { kind ordered_map; entry { key: (str, i64), val: () } measure max(key); }
 container MQty { kind ordered_map; entry { key: i64, val: str } value unbounded; measure max(key); }
 
 type OrdersH = <typeof(Orders) as CtrFamily>::Handle;

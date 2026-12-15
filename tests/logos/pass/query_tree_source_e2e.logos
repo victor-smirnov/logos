@@ -6,14 +6,14 @@
 //
 // ⚠⚠ REWRITTEN 2026-08-09 — WHAT THIS FILE USED TO MEASURE AND WHY THAT DIED.
 // Every leg below used to be `QEnv::bind_source_tree` + `Query::compile` +
-// `Query::run`. `QEnv` and `Query` live in stdlib/mem/deem/query.logos and the
+// `Query::run`. `QEnv` and `Query` live in stdlib/mem/wql/deem/query.logos and the
 // walker's ONLY caller was the `QB_TSRC` arm of `exec_rexpr` (exec.logos) —
 // both on the P5 deletion list. So this file did not measure the WALKER; it
 // measured the INTERPRETER'S ROUTE TO the walker, and the cut would have taken
 // every assertion in it with the route.
 //
 // The walk itself survives, at `dyn_graph_edges` / `dyn_graph_edge_rows`
-// (stdlib/mem/deem/graphsrc.logos), so each leg is rewritten as a `deem` over
+// (stdlib/mem/wql/deem/graphsrc.logos), so each leg is rewritten as a `deem` over
 // the materialized walk — a `&[DynEdge]` slice whose column NAMES are the
 // vocabulary's own, which is why the query text below is the query text above
 // the cut, modulo the source. Two things changed and both are gains:

@@ -1,0 +1,16 @@
+// SOUNDNESS QUEUE row box_slice_field_deref_coerce_refused (tier 3, `refuses`). `rsl(&h.f)` with a struct field
+// `f: Box<[i64]>` and `fn rsl(y: &[i64])` is refused: "cannot move out of '_t…', which is behind a reference". The
+// same borrow of a `Box<[i64]>` local (`rsl(&b)`) compiles. Rust deref-coerces `&Box<[i64]>` to `&[i64]` at the
+// argument; nothing moves. Suspect: the owning-slice arm of lower_addr_of (squeue
+// addr_of_box_dst_to_ref_box_param_refused) re-types the borrow of a FIELD as a copy of the box.
+// rustc 1.98.1 --edition 2024: compiles, exit 58.
+// Found by the narrow-capture battery of squeue closure_byref_capture_dst_ref_crash (the closure is not
+// needed); rowed with reason 3: it is sema's deref coercion of a borrowed owning-slice field, not closure-env
+// codegen.
+package box_slice_field_deref_coerce_refused;
+fn rsl(y: &[i64]) -> i64 { return y[0] * 5 + y.len() as i64; }
+struct H { x: i64, f: Box<[i64]>, y: i64 }
+fn main() -> i32 {
+    let h = H { x: 3, f: Box::new([11i64, 22, 33]) as Box<[i64]>, y: 4 };
+    return rsl(&h.f) as i32;
+}

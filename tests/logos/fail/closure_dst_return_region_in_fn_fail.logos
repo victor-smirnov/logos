@@ -1,0 +1,16 @@
+// The closure inside a fn, returning a reborrowed local derived from its parameter.
+// rustc 1.98.1: lifetime may not live long enough.
+package closure_dst_return_region_in_fn_fail;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct S<T: ?Sized> { a: i64, t: T }
+fn outer(sd: &S<D>) -> i64 {
+    let c = |s: &S<D>| -> &S<dyn Tr> { let q: &S<D> = &*s; return q; };
+    let r = c(sd);
+    return r.a;
+}
+fn main() -> i32 {
+    let sd = S { a: 40, t: D { k: 30 } };
+    return outer(&sd) as i32;
+}

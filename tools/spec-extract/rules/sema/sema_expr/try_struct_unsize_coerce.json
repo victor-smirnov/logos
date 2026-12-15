@@ -62,6 +62,14 @@
       "examples": ["let b: bool = (i as bool);  // error"]
     },
     {
+      "id": "coerce.cast.int-null-to-trait-object",
+      "domain": "coerce",
+      "title": "An integer does not cast to a wide raw pointer (E0606)",
+      "statement": "`E as *const P` / `E as *mut P` with E of any integer type is refused when P is unsized — `dyn Tr`, `[T]`, `str`, or a struct whose tail is one (`S<dyn Tr>`, `S<[T]>`): \"cannot cast `E` to a pointer that is wide (E0606)\", as rustc; a `?Sized` type-parameter tail is \"may be wide\". An integer casts only to a thin raw pointer. A null wide pointer is `Option<*mut dyn Tr>::None`. The id is historical: until this rule `0 as *mut dyn Tr` built a zeroed `{data, vtable}` pair.",
+      "evidence": ["src/compiler/sema_expr.cpp"],
+      "examples": ["let p = 0 as *mut dyn Tr;  // error"]
+    },
+    {
       "id": "coerce.cast.str-to-mut-ptr-forbidden",
       "domain": "coerce",
       "title": "str as *mut u8 is forbidden",

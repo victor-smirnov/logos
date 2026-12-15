@@ -8,9 +8,7 @@
 #include "logos/compiler/version.hpp"
 #include <algorithm>
 #include <map>
-#include <llvm/Support/TargetSelect.h>
 #include <thread>
-#include <atomic>
 #include <chrono>
 #include <optional>
 #include <utility>
@@ -18,6 +16,7 @@
 #include "sema_persist.hpp"
 #include <logos/writ/arena_publish.hpp>
 #include "compile_pipeline.hpp"
+#include "jobserver.hpp"
 #include "line_reader.hpp"
 #include "metaprog_dispatch.hpp"
 #include "module_loader.hpp"
@@ -26,6 +25,9 @@
 
 #include <climits>
 #include <unistd.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/file.h>
 
 #include <logos/compiler/borrow_check.hpp>
 #include <logos/compiler/unit_graph.hpp>
@@ -703,10 +705,6 @@ static void emit_docs_facts(lir::LProgram& prog,
 static bool                                 g_emit_stats = false;
 static std::vector<std::pair<std::string, int64_t>> g_emit_phases;
 static CompileStats                          g_dispatch_stats;
-// Objects produced by a sharded emission, in shard order. File-static for the
-// same reason the phase timings are: written once by the emitter, read once by
-// the archive step, and the compile path is single-threaded at the point that
-// matters (which is precisely the thing being measured).
 // `objcopy -I binary` names its symbols after the INPUT PATH
 // (`_binary_<path>_start`); run from the input's directory so they carry the
 // file name only, and an archive does not depend on where it was staged.
@@ -723,7 +721,45 @@ static std::string objcopy_binary_cmd(const std::string& section, const std::str
            section + " --wildcard --localize-symbol='_binary_*' '" + ip.filename().string() + "' '" +
            op.string() + "'";
 }
-static std::vector<std::string>              shard_objs;
+// The codegen units' objects, in unit order (empty = one object at obj_path):
+// written by the emitter, read by the archive step.
+static std::vector<std::string>              unit_objs;
+// ADR 0049 R3 (P1): the module's exported symbols, fixed when it is lowered
+// (before any optimisation), sorted; the `.symx` of the archive holds them.
+static std::vector<std::string>              own_exports;
+// ADR 0049 R3 (P3/P4): the units lowered but not yet optimised, with what their
+// check needs; `jit_objs` = the -O0 objects a pipelined build's metadata carries.
+static LoweredUnitsPtr                       pending_units;
+static SharedStrSet                          pending_deps;
+static std::vector<std::string>              pending_discardable, jit_objs;
+static bool                                  want_jit_objs = false;
+static int                                   cli_codegen_units = 0;   // -C codegen-units=N
+
+bool seal_archive(const std::string& path, const std::string& stem, const std::vector<std::string>* exports) {
+    auto read_all = [&] {
+        std::error_code ec;
+        std::ifstream f(path, std::ios::binary);
+        std::string a(fs::file_size(path, ec), '\0');
+        f.read(a.data(), std::streamsize(a.size()));
+        return a;
+    };
+    auto bytes = [](const std::string& a) {
+        return std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(a.data()), a.size());
+    };
+    auto put = [&](const char* section, const char* sfx, const std::string& d) {
+        const std::string raw = stem + sfx + ".bin", obj = stem + sfx;
+        std::ofstream(raw, std::ios::binary) << d;
+        return std::system(objcopy_binary_cmd(section, raw, obj).c_str()) == 0 &&
+               std::system(("ar r '" + path + "' '" + obj + "'").c_str()) == 0;
+    };
+    // An archive another tool assembled has no list: its armap names stand in.
+    const std::vector<std::string> names = exports ? *exports : armap_names(bytes(read_all()), path);
+    if (!put(".lsymx", ".symx", build_symbol_index(names))) return false;
+    const std::string before = read_all(), dig = archive_digest_record(bytes(before));
+    if (dig.empty() || !put(".ldigest", ".dig", dig)) return false;
+    const std::string after = read_all();
+    return symbol_index_answers(bytes(after), path, names) && same_checked_members(bytes(before), bytes(after));
+}
 
 namespace {
 struct PhaseTimer {
@@ -741,7 +777,7 @@ struct PhaseTimer {
 }  // namespace
 
 // The symbols an archive (its index, in place: ADR 0046 R2) or an object (`nm`) defines, into `out`.
-template <class Out> static void nm_defined(const std::string& path, Out& out) {
+template <class Out> static void nm_defined(const std::string& path, Out& out, bool externs_only = false) {
     if (path.ends_with(".a")) {
         if constexpr (std::is_same_v<Out, SharedStrSet>) out.add_archive(archive_symbol_index(path));
         else {
@@ -750,7 +786,8 @@ template <class Out> static void nm_defined(const std::string& path, Out& out) {
         }
         return;
     }
-    FILE* pipe = ::popen(("nm --defined-only -j " + path + " 2>/dev/null").c_str(), "r");
+    FILE* pipe = ::popen(("nm --defined-only " + std::string(externs_only ? "-g " : "") + "-j " + path +
+                          " 2>/dev/null").c_str(), "r");
     if (!pipe) return;
     auto add = [&](std::string_view sv) {
         while (!sv.empty() && sv.back() == ' ') sv.remove_suffix(1);
@@ -771,12 +808,47 @@ template <class Out> static void nm_defined(const std::string& path, Out& out) {
         // Skipping a thunk's body is never right: it belongs to THIS
         // compile's JIT and nothing links it. An object's thunks are
         // excluded here, an archive's at lookup (SharedStrSet::has).
+        // A local ThinLTO promoted between codegen units (`<name>.llvm.<digits>`)
+        // is not a symbol of the module: one object would have kept it local.
+        if (auto p = sv.rfind(".llvm."); p != std::string_view::npos && p + 6 < sv.size() &&
+            sv.find_first_not_of("0123456789", p + 6) == std::string_view::npos)
+            return true;
         if (!sv.empty() && sv.front() != '/' && sv.find("__metacall_thunk_") == std::string_view::npos)
             out.emplace(sv);
         return true;
     };
     for_each_line(pipe, add);
     ::pclose(pipe);
+}
+
+// ADR 0049 R3 (P1). `own_exports` as the objects will publish it: sorted, without a
+// dependency's symbol. It must be exactly the external names the objects define,
+// less the locals ThinLTO promotes, the metacall thunks (as nm_defined reads them)
+// and the `discardable` linkonce constants: every user emits its own copy of one,
+// and whether LLVM keeps a copy depends on what it inlined.
+static void trim_exports(const SharedStrSet& dep_symbols) {
+    std::erase_if(own_exports, [&](const std::string& k) { return dep_symbols.has(k) > 0; });
+    std::sort(own_exports.begin(), own_exports.end());
+    own_exports.erase(std::unique(own_exports.begin(), own_exports.end()), own_exports.end());
+}
+static bool settle_exports(const SharedStrSet& dep_symbols, const std::vector<std::string>& objs,
+                           const std::vector<std::string>& discardable) {
+    StrSet ext;
+    for (const auto& o : objs) nm_defined(o, ext, /*externs_only=*/true);   // drops `.llvm.<n>` and thunks
+    const std::unordered_set<std::string> optional(discardable.begin(), discardable.end());
+    std::erase_if(ext, [&](const std::string& k) { return dep_symbols.has(k) > 0 || optional.count(k); });
+    std::vector<std::string> want;
+    for (const auto& k : own_exports) if (k.find("__metacall_thunk_") == std::string::npos) want.push_back(k);
+    std::vector<std::string> got(ext.begin(), ext.end());
+    std::sort(got.begin(), got.end());
+    if (got == want) return true;
+    std::vector<std::string> only_list, only_obj;
+    std::set_difference(want.begin(), want.end(), got.begin(), got.end(), std::back_inserter(only_list));
+    std::set_difference(got.begin(), got.end(), want.begin(), want.end(), std::back_inserter(only_obj));
+    std::fprintf(stderr, "logosc: internal compiler error: the exported symbols fixed before codegen are not what "
+                 "the objects define (%zu only listed, %zu only defined); first: %s\n", only_list.size(),
+                 only_obj.size(), (only_list.empty() ? only_obj : only_list).front().c_str());
+    return false;
 }
 
 static bool compile_to_object(std::vector<writ::Writ>& asts,
@@ -803,6 +875,7 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
                                    provenance_out = nullptr,
                                const std::string& units_path = "",
                                const std::string& self_archive_path = "") {
+    set_borrow_check_workers(emit_workers());
     std::optional<PhaseTimer> _pt_meta;
     _pt_meta.emplace("pre-dispatch prep");
     // Run metaprog discovery loop (#21 closure) so #[derive_*] hooks
@@ -883,41 +956,32 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
         mopts.module_prelude = module_prelude;
         mopts.implicit_prelude = implicit_prelude;   // the module's own prelude (manifest)
         mopts.provenance_out = provenance_out;  // synth-chunk → source-file attribution
-        // Stdlib build chicken-and-egg: dispatch needs to JIT-compile
-        // handler fns whose bodies reach into stdlib (Vec, AnyVal, etc.).
-        // The metaprog mlir module spans the whole stdlib, so JIT lookup
-        // of the hook fn transitively materializes deep stdlib symbols
-        // including externs (clock_gettime, IoRing, etc.) that aren't
-        // bound in JIT setup. Resolve those via the *prior* build's
-        // liblstdlib*.a (still on disk at dispatch time — emit_module
-        // overwrites only after compile_to_object returns).
-        //
-        // Cold-build limitation: when no prior .a exists (first build,
-        // clean tree), this falls through and dispatch fails on the
-        // first derive trigger that demands stdlib symbol resolution.
-        // Bootstrap: build once without stdlib-side derives, then with.
-        // The archive this compile writes. Never loaded: this compile defines
-        // every symbol in it afresh, so the prior build's copy can only collide
-        // with them (MEASURED: a prior mem archive, pulled in for one symbol,
-        // failed the JIT with "Unexpected definitions" for the rest of its member).
+        // The dispatch JIT runs handler code that reaches into the dependencies
+        // and the native runtime. ADR 0049 R3 (P5): from the lib dir it takes only
+        // the native runtime archives (`liblstdlib_*.a`); Logos archives come from
+        // the loader's enumerated population below. A `liblogos-*.a` that merely
+        // sits in the dir (a stale upper layer, a half-written one) is never opened.
+        // The archive this compile writes is never loaded either: this compile
+        // defines every symbol in it afresh (MEASURED: a prior mem archive, pulled
+        // in for one symbol, failed the JIT with "Unexpected definitions").
         const fs::path self_archive = self_archive_path;
         auto add_archive_dir = [&](const fs::path& d) {
             std::error_code dec;
             if (!fs::is_directory(d, dec)) return;
+            std::vector<std::string> native;
             for (auto& ent : fs::directory_iterator(d, dec)) {
                 if (!ent.is_regular_file()) continue;
                 auto fn = ent.path().filename().string();
-                if (!self_archive.empty() && fs::equivalent(ent.path(), self_archive, dec)) continue;
-                // Exclude *_fibers.a: fiber_ctx.S carries initial-exec
-                // TLS relocations (R_X86_64_GOTTPOFF) that ORC's
-                // RuntimeDyld can't relocate. The metaprog JIT resolves
-                // the fiber hooks from liblstdlib_rt.a's weak stubs
-                // (metaprog_stubs.c) instead. (Mirrors is_jit_unsafe_archive
-                // in main.cpp — the metacall path filtered, this one didn't.)
-                if ((fn.rfind("liblstdlib", 0) == 0 || fn.rfind("liblogos-", 0) == 0) &&
-                    ent.path().extension() == ".a" && fn.find("_fibers.a") == std::string::npos)
-                    mopts.archive_paths.push_back(ent.path().string());
+                // Exclude *_fibers.a: fiber_ctx.S carries initial-exec TLS
+                // relocations (R_X86_64_GOTTPOFF) that ORC's RuntimeDyld can't
+                // relocate; the fiber hooks resolve from liblstdlib_rt.a's weak
+                // stubs (metaprog_stubs.c). Mirrors is_jit_unsafe_archive in main.cpp.
+                if (fn.rfind("liblstdlib", 0) == 0 && ent.path().extension() == ".a" &&
+                    fn.find("_fibers.a") == std::string::npos)
+                    native.push_back(ent.path().string());
             }
+            std::sort(native.begin(), native.end());   // directory order is not an order
+            for (auto& a : native) mopts.archive_paths.push_back(std::move(a));
         };
         if (const char* dir = std::getenv("LOGOS_LIB_DIR")) add_archive_dir(dir);
         // Fallback: argv[0]-relative. Mirrors main.cpp's resolve_system_lib_dir.
@@ -958,6 +1022,8 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
         // that happens inside it was invisible. Same shape as `--stats` itself
         // being ignored here: the instrument existed, the path did not reach it.
         if (g_emit_stats) mopts.stats_out = &g_dispatch_stats;
+        for (size_t i = 0; i < ast_only_flags.size() && i < filenames.size(); ++i)
+            if (ast_only_flags[i]) mopts.round_only_files.insert(filenames[i]);
         // ⚠ MEASURE THE CALL, NOT ITS NEIGHBOURHOOD. The first cut of this
         // instrumentation timed everything from function entry to the final
         // sema under one label, "metaprog discovery" — but ~200 lines of
@@ -1426,13 +1492,23 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
 
     // Mono (also emits L-IR Writ mirror; borrow_check reads via mirror)
     _pt.emplace("mono");
-    prog = mono_pass(std::move(prog));
+    prog.share_generics = opt_level == 0 || std::getenv("LOGOS_SHARE_GENERICS");  // ADR 0050 D9; env = the A/B
+    {
+        // ADR 0046 D1, library form (largelib row 8): the roots are this module's own
+        // non-generic functions, as rustc's collector; an upstream generic is instantiated
+        // only where they reach it. LOGOS_MONO_ALL_ROOTS=1: the eager walk (the A/B).
+        MonoOpts mo;
+        mo.program_roots = !std::getenv("LOGOS_MONO_ALL_ROOTS");
+        prog = mono_pass(std::move(prog), std::move(mo));
+    }
     _pt.reset();
     prog.print_diags(stderr);
     if (!prog.ok()) return false;
 
     // Borrow check
+    _pt.emplace("borrow_check (instances)");
     prog = borrow_check(std::move(prog));
+    _pt.reset();
     prog.print_diags(stderr);
     if (!prog.ok()) return false;
 
@@ -1829,177 +1905,179 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
     lopts.target_cpu = target_cpu;            // honor -C target-cpu=
     lopts.function_sections = true; // per-fn sections for --gc-sections
     PhaseTimer _pt_codegen("mlir+llvm+object");
+    own_exports.clear();
+    std::vector<std::string> discardable;
+    lopts.defined_out = &own_exports;
+    lopts.discardable_out = &discardable;
 
-    // ── SHARDED EMISSION ────────────────────────────────────────────────────
-    // N passes, each emitting only the bodies its shard owns and forward-
-    // declaring the rest. Sequential here ON PURPOSE: the first question is not
-    // "is it faster" but "what does DIVIDING cost", because each pass repeats
-    // the per-module setup (MLIR context, dialects, type registration). The
-    // per-file experiment earlier today turned a 3x speed-up into a 3x slowdown
-    // for exactly this reason — the repeated part was bigger than the divided
-    // part. Threads come after that number exists, not before.
-    // OFF by default — see the `int shards` line below and the ⚠ note on it.
-    // Measured on the stdlib `mem` layer. The archive is byte-identical across
-    // WORKER counts at a fixed shard count (verified W=1 vs W=8), because the
-    // partition is a pure function of the link names. It is NOT byte-identical
-    // across SHARD counts, and an earlier version of this comment claimed it
-    // was: a different split means different private-symbol numbering. Only the
-    // function BODIES are invariant.
-    //     1 object (previous behaviour)          115.6 s
-    //     32 shards / 1 worker  (divide only)    108.6 s   - dividing is FREE
-    //     32 shards / 16 workers                  50.7 s   - 2.28x, peak 2.35 GB
-    // Sequential sharding costing nothing is the load-bearing part: the per-pass
-    // setup (MLIR context, dialects, type registration) is small next to what it
-    // divides. That is the OPPOSITE of the per-FILE experiment earlier today,
-    // where each pass redid the whole front-end and 103 of them were 3x SLOWER.
-    //
-    // Workers stop paying above about half the hardware threads (32/30 measured
-    // 51.7 s and 3.07 GB against 32/16 at 50.7 s and 2.35 GB): what remains is
-    // the serial front-end and memory bandwidth, not idle cores.
-    //
-    // LOGOS_EMIT_SHARDS=1 restores ONE object for the whole module - the knob for
-    // when generated-code quality matters more than build time, because splitting
-    // gives up inlining across shard boundaries and the stdlib is built -O2
-    // precisely because optimised library code is measurably worth it.
-    unsigned hw = std::thread::hardware_concurrency();
-    int workers_default = int(hw ? (hw > 2 ? hw / 2 : 1) : 4);
-    // ⚠ OFF BY DEFAULT. It used to be off for a CORRECTNESS signal; that signal
-    // was chased down and is gone. It is off now for a PRICE, and the price has
-    // been measured rather than suspected.
-    //
-    // The old signal, for the record: at 3+ shards query_f64_avg_nan_fuzz FAILED
-    // while 1 and 2 passed. Sharding was the SENSOR, not the cause — it moved
-    // the inlining, and the answer was already a function of the optimiser. Two
-    // latent defects, both fixed and pinned (`6346fb4d`, `8372381b`): a dynamic
-    // sort comparator built from partial `<`, and a NaN bit pattern reaching a
-    // sort key. All four float tests now pass at 1, 2, 4 and 32 shards, and the
-    // FULL suite has been run against a 4-shard stdlib: 6828/6830, zero new
-    // failures.
-    //
-    // The price. Splitting gives up inlining ACROSS shard boundaries, and the
-    // stdlib is built -O2 precisely because optimised library code is measurably
-    // worth it. MEASURED 2026-08-04 on the dynamic Deem aggregate loop — the
-    // exact seam the f64 defect ran through, so the worst case by construction
-    // and chosen deliberately. 2000 runs of `group by … aggregate avg`, the
-    // query compiled ONCE outside the loop so this times execution and not the
-    // WQL parser; four binaries differing ONLY in the stdlib archive; runs
-    // interleaved, 3 reps each, all within 0.06 s:
-    //     unsharded  1.52 s          (the default)
-    //     2 shards   2.26 s   +48%
-    //     4 shards   2.74 s   +80%
-    //    32 shards   3.16 s  +107%
-    // Monotone in the shard count, which is what losing inlining predicts.
-    // Against that, 32 shards take the `mem` layer 115.6 s -> 49.9 s and the
-    // whole stdlib 170 s -> 103 s.
-    //
-    // So sharding buys BUILD time and sells RUN time, roughly one for one, and
-    // the run time is what we ship. It is an opt-in for iteration, not a default
-    // for any artifact that gets measured or shipped.
-    //
-    // ⚠ One thing still unpinned: NOTHING in the corpus sets LOGOS_EMIT_SHARDS.
-    // The sweeps above were run by hand, so a regression in sharded emission is
-    // invisible to every tier. Pin it before anyone leans on this path.
-    //
-    //   LOGOS_EMIT_SHARDS=<n>   enable, n objects (measured best: 2*workers)
-    //   LOGOS_EMIT_WORKERS=<w>  threads over them (default: half the hw threads)
-    int shards = 1;
-    // PER-FILE MODE IS NEVER SHARDED. `--only-file` has a CONTRACT: produce
-    // exactly "<output>.o", which the orchestrator (lforge) then merges into its
-    // archive. Sharding it writes "<output>.s0.o ... .sN.o" and the caller finds
-    // nothing where it looked - measured: every lforge test went red the moment
-    // sharding became the default. There is also nothing to divide there, since
-    // that invocation already emits one file's bodies and forward-declares the
-    // rest; the division it wants is the one lforge is already doing itself.
-    if (!only_file.empty()) shards = 1;
+    // ── CODEGEN UNITS (ADR 0049 R1) ─────────────────────────────────────────
+    // At -O1+ the module is N units with ThinLTO across them (rustc's thin local
+    // LTO): bodies partitioned by link-name hash, imports by the combined summary.
+    // The archive depends on N, never on the worker count.
+    //   -C codegen-units=<n>    units, over LOGOS_EMIT_SHARDS=<n>, over the default: the
+    //                           physical cores at -O1+ (ADR 0051 Rn+1), 1 at -O0; 1 = one
+    //                           object, no LTO. Never the token count (D4).
+    //   LOGOS_EMIT_WORKERS=<w>  threads (default half the hardware threads, the
+    //                           measured knee: above it the serial front end and
+    //                           memory bandwidth bound the build)
+    // `--only-file` is one object by contract: lforge merges "<output>.o" itself.
+    int units = opt_level > 0 ? physical_cores() : 1;
     if (const char* e = std::getenv("LOGOS_EMIT_SHARDS")) {
         int v = std::atoi(e);
-        if (v >= 1) shards = v;
+        if (v >= 1) units = v;
     }
-    if (shards <= 1)
-        return lower_and_emit_object(prog, obj_path, lopts) == 0;
-
-    // Workers. Default = as many as shards, capped by the machine. W=1 is the
-    // sequential control and MUST produce the same archive as W=N — that is the
-    // property checked, not merely "it got faster".
-    int workers = workers_default;
-    if (const char* e = std::getenv("LOGOS_EMIT_WORKERS")) {
-        int v = std::atoi(e);
-        if (v >= 1) workers = v;
-    }
-    if (workers > shards) workers = shards;
-    {
-        unsigned hw = std::thread::hardware_concurrency();
-        if (hw && workers > int(hw)) workers = int(hw);
+    if (cli_codegen_units >= 1) units = cli_codegen_units;
+    if (!only_file.empty()) units = 1;
+    if (units <= 1) {
+        if (lower_and_emit_object(prog, obj_path, lopts) != 0) return false;
+        trim_exports(prog.binary_symbols);
+        return settle_exports(prog.binary_symbols, {obj_path}, discardable);
     }
 
-    shard_objs.assign(size_t(shards), std::string{});
-    for (int i = 0; i < shards; ++i)
-        shard_objs[size_t(i)] = obj_path + ".s" + std::to_string(i) + ".o";
+    const int workers = emit_workers();
 
-    // LLVM's target registry is process-global. Initialising it from several
-    // threads at once is not a race worth discovering later, so it happens ONCE
-    // here; lower_and_emit_object's own idempotent calls then find it ready.
-    llvm::InitializeNativeTarget();
-    llvm::InitializeNativeTargetAsmPrinter();
-    llvm::InitializeNativeTargetAsmParser();   // inline asm (asm!) is parsed by the object streamer
+    unit_objs.assign(size_t(units), std::string{});
+    for (int i = 0; i < units; ++i)
+        unit_objs[size_t(i)] = obj_path + ".s" + std::to_string(i) + ".o";
+    jit_objs.clear();
+    for (int i = 0; want_jit_objs && i < units; ++i) jit_objs.push_back(obj_path + ".j" + std::to_string(i) + ".o");
+    pending_units = lower_codegen_units(prog, unit_objs, lopts, module_id.empty() ? module_name : module_id,
+                                        workers, jit_objs);
+    if (!pending_units) {
+        std::fprintf(stderr, "emit_module: codegen units failed\n");
+        unit_objs.clear();
+        return false;
+    }
+    trim_exports(prog.binary_symbols);
+    pending_deps = prog.binary_symbols;
+    pending_discardable = std::move(discardable);
+    return true;
+}
 
-    std::atomic<int>  next{0};
-    std::atomic<bool> failed{false};
-    auto run = [&]() {
-        for (;;) {
-            int i = next.fetch_add(1);
-            if (i >= shards || failed.load()) return;
-            LowerEmitOpts sopts = lopts;
-            sopts.shard_index = i;
-            sopts.shard_count = shards;
-            // `prog` is shared by reference. Verified read-only on this path:
-            // nothing in mlir_gen or the lowering tail assigns to prog.* — the
-            // non-const parameter is historical.
-            if (lower_and_emit_object(prog, shard_objs[size_t(i)], sopts) != 0) {
-                std::fprintf(stderr, "emit_module: shard %d/%d failed\n", i, shards);
-                failed.store(true);
-                return;
-            }
-        }
+// ADR 0049 R3 (P6). Ninja marks an edge done when its process exits, so a pipelined
+// compile forks once its metadata archive is written: the parent exits 0 and the
+// dependents start; the child finishes the codegen and the archive. `<archive>.lock`
+// is held (flock) from the start of the compile to the child's exit, so a new
+// compile of the same archive waits for an old child. `<archive>.status` reads
+// "running <pid>", then "ok" or "failed"; the child's output is `<archive>.log`.
+static int g_pipe_lock = -1, g_base_tok = -1;
+static std::string g_pipe_out;
+static void write_status(const std::string& out, const std::string& st) {
+    std::ofstream(out + ".status", std::ios::trunc) << st << "\n";
+}
+static bool pipeline_lock(const std::string& out) {
+    g_pipe_lock = ::open((out + ".lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (g_pipe_lock < 0 || ::flock(g_pipe_lock, LOCK_EX) != 0) {
+        std::fprintf(stderr, "emit_module: cannot lock %s.lock\n", out.c_str());
+        return false;
+    }
+    g_pipe_out = out;
+    write_status(out, "running " + std::to_string(::getpid()));
+    std::ofstream(out + ".log", std::ios::trunc);
+    return true;
+}
+static bool pipeline_detach() {
+    // fork copies only the calling thread: with another one alive, finish in-process.
+    size_t threads = 0;
+    std::error_code ec;
+    for (auto it = fs::directory_iterator("/proc/self/task", ec); !ec && it != fs::directory_iterator(); it.increment(ec))
+        ++threads;
+    if (threads != 1) {
+        std::fprintf(stderr, "emit_module: %zu threads alive; finishing %s without detaching\n", threads,
+                     g_pipe_out.c_str());
+        return true;
+    }
+    // ADR 0051 D5(b): under a pool the child runs on a token of its own; with none
+    // free the machine is full, detaching buys nothing, and the bytes are the same.
+    int tok = -1;
+    if (jobserver::inherited() && (tok = jobserver::try_acquire()) < 0) {
+        std::fprintf(stderr, "emit_module: no jobserver token free; finishing %s without detaching\n",
+                     g_pipe_out.c_str());
+        return true;
+    }
+    std::fflush(stdout);
+    std::fflush(stderr);
+    const pid_t pid = ::fork();
+    if (pid < 0) {
+        if (tok >= 0) jobserver::release(tok);
+        return true;
+    }
+    if (pid > 0) {
+        write_status(g_pipe_out, "running " + std::to_string(pid));
+        ::_exit(0);   // the child owns the lock and the temporary files
+    }
+    ::setsid();       // off the edge's process group: ninja is done with it
+    g_base_tok = tok; // written back at the end, or by the signal handler (jobserver.cpp)
+    const int log = ::open((g_pipe_out + ".log").c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (log >= 0) { ::dup2(log, 1); ::dup2(log, 2); ::close(log); }
+    return true;
+}
+void pipeline_finish(bool ok) {
+    if (g_pipe_lock >= 0) write_status(g_pipe_out, ok ? "ok" : "failed");
+    if (g_base_tok >= 0) jobserver::release(g_base_tok);
+}
+
+static pid_t g_wait_child = 0;
+static std::string g_wait_meta;
+static void wait_interrupted(int sig) {
+    if (g_wait_child > 0) ::kill(g_wait_child, SIGTERM);
+    jobserver::reclaim_implicit(40);   // the child writes its tokens back, the lent one among them
+    ::unlink(g_wait_meta.c_str());   // the next build reruns the compile
+    ::_exit(128 + sig);
+}
+int wait_archive(const std::string& archive, const std::string& meta) {
+    std::string st;
+    auto read_status = [&] {
+        std::ifstream f(archive + ".status");
+        std::getline(f, st);
     };
-    if (workers <= 1) {
-        run();
-    } else {
-        std::vector<std::thread> pool;
-        pool.reserve(size_t(workers));
-        for (int w = 0; w < workers; ++w) pool.emplace_back(run);
-        for (auto& t : pool) t.join();
+    read_status();
+    if (st.starts_with("running ")) g_wait_child = pid_t(std::atol(st.c_str() + 8));
+    g_wait_meta = meta;
+    for (int sig : {SIGINT, SIGTERM, SIGHUP}) ::signal(sig, wait_interrupted);
+    const int fd = ::open((archive + ".lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    jobserver::lend_implicit();   // a waiting edge costs no slot (ADR 0051 D5 c)
+    while (fd >= 0 && ::flock(fd, LOCK_SH) != 0 && errno == EINTR) {}
+    jobserver::reclaim_implicit(-1);
+    for (int sig : {SIGINT, SIGTERM, SIGHUP}) ::signal(sig, SIG_DFL);
+    {
+        std::ifstream f(archive + ".log", std::ios::binary);
+        std::string log((std::istreambuf_iterator<char>(f)), {});
+        std::fputs(log.c_str(), stderr);
     }
-    if (failed.load()) { shard_objs.clear(); return false; }
+    read_status();
+    std::error_code ec;
+    if (fd >= 0 && st == "ok" && fs::exists(archive, ec)) return 0;
+    std::fprintf(stderr, "logosc: error: the pipelined compile of %s did not finish (status `%s`); "
+                 "its metadata %s is removed so that the next build reruns it\n",
+                 archive.c_str(), st.c_str(), meta.c_str());
+    ::unlink(meta.c_str());
+    return 1;
+}
 
-    // ⚠ A ZERO return from the emitter is NOT evidence that an object was
-    // written. OBSERVED ONCE, 2026-08-03, at 4 shards: two of the four objects
-    // came out zero bytes, every emitter call returned 0, this function returned
-    // true, `ar` archived the empty members without complaint, and the archive
-    // held 4606 defined symbols where it should have held 9383. Half a module
-    // vanished and the build was green; it surfaced far downstream as a bogus
-    // SEMA error in a consumer, which is the most expensive shape a defect can
-    // take. Not reproduced in four retries and NOT diagnosed — so this does not
-    // pretend to fix it, it makes it impossible to MISS.
-    //
-    // The check is existence and a floor: an ELF64 file header alone is 64
-    // bytes, so anything under that is not an object file whatever else it is.
-    // A shard that legitimately received no functions still emits a valid
-    // (non-empty) object, so this cannot fire on an uneven hash split.
-    for (int i = 0; i < shards; ++i) {
+// ADR 0049 R3 (P3): the units' optimisation and objects, after the metadata is out.
+static bool finish_codegen() {
+    if (!pending_units) return true;
+    const int units = int(unit_objs.size());
+    const bool ok = finish_codegen_units(*pending_units) == 0;
+    pending_units.reset();
+    if (!ok) {
+        std::fprintf(stderr, "emit_module: codegen units failed\n");
+        return false;
+    }
+    // A success code is not an object: an ELF header alone is 64 bytes, and a unit
+    // with no bodies still emits one. A short file here would archive half a module.
+    for (int i = 0; i < units; ++i) {
         std::error_code ec;
-        auto sz = fs::file_size(shard_objs[size_t(i)], ec);
+        auto sz = fs::file_size(unit_objs[size_t(i)], ec);
         if (ec || sz < 64) {
-            std::fprintf(stderr,
-                "emit_module: shard %d/%d reported success but produced %s: %s — "
-                "refusing to archive a truncated module\n",
-                i, shards, ec ? "no file" : "a file too small to be an object",
-                shard_objs[size_t(i)].c_str());
-            shard_objs.clear();
+            std::fprintf(stderr, "emit_module: unit %d/%d produced %s: %s\n", i, units,
+                         ec ? "no file" : "a file too small to be an object",
+                         unit_objs[size_t(i)].c_str());
             return false;
         }
     }
-    return true;
+    return settle_exports(pending_deps, unit_objs, pending_discardable);
 }
 
 // ---------------------------------------------------------------------------
@@ -2026,24 +2104,26 @@ resolve_manifest_depends(const ModuleManifest& manifest,
     std::vector<std::pair<std::string, std::string>> out;
     // As a Rust crate depends on std unless `no_std`: the stdlib layers of the
     // module's tier are implicit dependencies (never with `prelude none`).
+    // ADR 0050 D2: a group member lists its dependencies; none is implicit.
     std::vector<std::string> deps = manifest.depends;
-    if (manifest.prelude != "-")
+    if (manifest.prelude != "-" && manifest.group.empty())
         for (auto& d : tier_libraries(manifest.tier))
             if (d != manifest.name && std::find(deps.begin(), deps.end(), d) == deps.end()) deps.push_back(d);
-    for (const auto& dep : deps) {
-        std::string found = find_library(dep, lib_dirs);
-        if (!found.empty()) { out.emplace_back(dep, found); continue; }
-        if (&dep - deps.data() >= std::ptrdiff_t(manifest.depends.size())) continue;   // implicit
-        err_out = "error: can't find library for `" + dep + "` (manifest `depends " + dep
-                + "`): no `--extern " + dep + "=<path>`, and no lib" + dep + ".a in:";
-        for (const auto& d : lib_dirs) err_out += " " + d;
-        if (lib_dirs.empty()) err_out += " (no -L directory)";
-        return {};
-    }
+    for (const auto& dep : deps)
+        for (auto& [name, found] : resolve_library(dep, lib_dirs)) {
+            if (!found.empty()) { out.emplace_back(name, found); continue; }
+            if (&dep - deps.data() >= std::ptrdiff_t(manifest.depends.size())) continue;   // implicit
+            err_out = "error: can't find library for `" + name + "` (manifest `depends " + dep
+                    + "`): no `--extern " + name + "=<path>`, and no lib" + name + ".a in:";
+            for (const auto& d : lib_dirs) err_out += " " + d;
+            if (lib_dirs.empty()) err_out += " (no -L directory)";
+            return {};
+        }
     // A --extern names a dependency even without a `depends` line, as Cargo's do.
     for (const auto& [name, path] : externs)
-        if (std::none_of(out.begin(), out.end(), [&](const auto& d) { return d.first == name; }))
-            out.emplace_back(name, find_library(name, lib_dirs));
+        for (auto& [n, found] : resolve_library(name, lib_dirs))
+            if (std::none_of(out.begin(), out.end(), [&](const auto& d) { return d.first == n; }))
+                out.emplace_back(n, found);
     return out;
 }
 
@@ -2073,6 +2153,8 @@ struct EmitStatsReport {
                      (long long)(total - named),
                      total ? 100.0 * double(total - named) / double(total) : 0.0);
         std::fprintf(stderr, "  %-22s %8lld ms\n", "TOTAL", (long long)total);
+        const auto pc = source_parse_count();
+        std::fprintf(stderr, "  parse: %zu files, %zu parses\n", pc.files, pc.parses);
         if (!g_dispatch_stats.samples.empty()) {
             // Inside "metaprog discovery": per-LABEL totals and the iteration
             // count. Rendered as a SUBSET, not added to the total — these
@@ -2080,10 +2162,12 @@ struct EmitStatsReport {
             // table whose rows sum past 100%% is a table nobody trusts.
             std::map<std::string, int64_t> by_label;
             std::map<std::string, int>     hits;
+            std::set<std::string>          counts;   // a count, not a time
             int max_iter = -1;
             for (auto& sm : g_dispatch_stats.samples) {
                 by_label[sm.label] += sm.ms;
                 ++hits[sm.label];
+                if (sm.count) counts.insert(sm.label);
                 if (sm.iter > max_iter) max_iter = sm.iter;
             }
             std::fprintf(stderr,
@@ -2093,9 +2177,14 @@ struct EmitStatsReport {
             std::sort(rows.begin(), rows.end(),
                       [](auto& a, auto& b) { return a.second > b.second; });
             for (auto& [l, ms] : rows)
-                std::fprintf(stderr, "     %-19s %8lld ms  x%-4d %5.1f%% of total\n",
-                             l.c_str(), (long long)ms, hits[l],
-                             total ? 100.0 * double(ms) / double(total) : 0.0);
+                if (!counts.count(l))
+                    std::fprintf(stderr, "     %-19s %8lld ms  x%-4d %5.1f%% of total\n",
+                                 l.c_str(), (long long)ms, hits[l],
+                                 total ? 100.0 * double(ms) / double(total) : 0.0);
+            for (auto& [l, n] : by_label)   // summed over iterations
+                if (counts.count(l))
+                    std::fprintf(stderr, "     %-19s %8lld     x%-4d (count)\n",
+                                 l.c_str(), (long long)n, hits[l]);
         }
     }
 };
@@ -2107,6 +2196,9 @@ bool emit_module(const ModuleManifest& manifest,
 {
     g_emit_stats = opts.stats;
     g_emit_phases.clear();
+    want_jit_objs = !opts.pipeline_meta.empty();
+    cli_codegen_units = opts.codegen_units;
+    if (want_jit_objs && !opts.pipeline_notify && !pipeline_lock(output_path)) return false;   // no child: no lock
     EmitStatsReport _stats_report;
     // Progress output is noisy on every build; gate it behind LOGOS_EMIT_VERBOSE=1.
     bool verbose = false;
@@ -2193,27 +2285,17 @@ bool emit_module(const ModuleManifest& manifest,
         }
     }
 
-    // Parse all files. load_modules follows `use`-deps transitively from
-    // each entry; we load both buckets, dedup by path. ast_only files
-    // load LAST so transitive deps reachable from codegen files surface
+    // Parse all files: one load over every file as a root, which follows
+    // `use`-deps transitively and parses each file once. ast_only files
+    // come LAST so transitive deps reachable from codegen files surface
     // in the codegen bucket first.
     std::vector<ParsedModule> modules;
     {
         PhaseTimer _pt_parse("parse (load_modules)");
-        std::unordered_set<std::string> seen;
-        auto load_bucket = [&](const std::vector<std::string>& bucket) {
-            for (auto& file : bucket) {
-                auto mods = load_modules(file, search_paths, opts.lib_dirs, nullptr,
-                                         all_lib_files, manifest.effective_prelude(),
-                                         abs_excludes);
-                for (auto& m : mods) {
-                    if (seen.insert(m.path).second)
-                        modules.push_back(std::move(m));
-                }
-            }
-        };
-        load_bucket(codegen_files);
-        load_bucket(ast_only_files);
+        std::vector<std::string> roots = codegen_files;
+        roots.insert(roots.end(), ast_only_files.begin(), ast_only_files.end());
+        modules = load_modules(roots, search_paths, opts.lib_dirs, nullptr, all_lib_files,
+                               manifest.effective_prelude(), abs_excludes);
 
         // Stamp this module's OWN (source) files with the manifest identity so
         // downstream sema mangles their symbols under this module. Binary deps
@@ -2231,6 +2313,19 @@ bool emit_module(const ModuleManifest& manifest,
         std::fprintf(stderr, "emit_module: failed to load any modules\n");
         return false;
     }
+    // ADR 0050 D4: a member of group g reads only archives of groups <= g.
+    if (!manifest.group.empty())
+        for (const auto& a : loaded_archive_population()) {
+            if (archive_module_name(a).empty()) continue;   // native: no `.pkgi`
+            std::string g = archive_group(a);
+            if (group_rank(g) < 0 || group_rank(g) > group_rank(manifest.group)) {
+                std::fprintf(stderr, "emit_module: error: `%s` (group %s) depends on `%s` (%s); a member "
+                             "depends only on its own group and the groups below it (lang < mem < lcm < std)\n",
+                             manifest.name.c_str(), manifest.group.c_str(), archive_module_name(a).c_str(),
+                             g.empty() ? "no group" : ("group " + g).c_str());
+                return false;
+            }
+        }
     if (verbose) {
         std::fprintf(stderr, "emit_module: loaded %zu module(s) total\n", modules.size());
     }
@@ -2553,10 +2648,11 @@ bool emit_module(const ModuleManifest& manifest,
     if (!manifest.lazy && !manifest.name.empty()) {
         const std::string self_id = module_effective_id(manifest, output_path);
         SharedStrSet syms;
-        StrSet own_syms;
         for (const auto& a : all_lib_files) nm_defined(a, syms);
-        if (shard_objs.empty()) nm_defined(obj_path, own_syms);
-        for (const auto& so : shard_objs) nm_defined(so, own_syms);
+        // The symbols this archive's `.symx` will publish, as a consumer sees them.
+        StrSet own_syms;
+        for (const auto& sy : own_exports)
+            if (sy.find("__metacall_thunk_") == std::string::npos) own_syms.emplace(sy);
         // A symbol only this module defines: its mangle prefix (glue may be defined by many).
         sema_persist::producer_probe().clear();
         for (const auto& sy : own_syms)
@@ -2683,6 +2779,7 @@ bool emit_module(const ModuleManifest& manifest,
         // resolves a name in an archived file in the same scope.
         if (!manifest.effective_prelude().empty())
             f << "@prelude " << manifest.effective_prelude() << "\n";
+        if (!manifest.group.empty()) f << "@group " << manifest.group << "\n";
         for (size_t i = 0; i < modules_for_h0.size(); ++i) {
             auto& m = modules_for_h0[i];
             // Skip dependency modules embedded from a lower-layer archive.
@@ -2776,13 +2873,17 @@ bool emit_module(const ModuleManifest& manifest,
     // indexes packages first-wins by member order, so a stale package set can
     // shadow the fresh one and stale `.o`/`.wr0` bytes get linked — silently,
     // with exit 0. The archive must be exactly the members we wrote.
-    {
+    // The archive at `path` with `objs` as its objects: the final one, or (ADR 0049 R3)
+    // a pipelined build's metadata archive, whose objects are the -O0 JIT objects.
+    // Its .wr0 images are placed for its own offsets; the D4 digest ignores the pads.
+    uint32_t h0_base = 0;
+    auto assemble = [&](const std::string& path, const std::vector<std::string>& objs) -> bool {
         std::error_code rm_ec;
-        fs::remove(output_path, rm_ec);
+        fs::remove(path, rm_ec);
         if (rm_ec) {
             std::fprintf(stderr,
                 "emit_module: cannot remove stale archive '%s': %s\n",
-                output_path.c_str(), rm_ec.message().c_str());
+                path.c_str(), rm_ec.message().c_str());
             return false;
         }
         // ADR 0045 R5m: the digest member goes in now, zeroed, so its name is in
@@ -2805,13 +2906,8 @@ bool emit_module(const ModuleManifest& manifest,
             return false;
         }
         std::ostringstream cmd;
-        cmd << "ar rcs " << output_path;
-        if (!manifest.lazy) {
-            // A sharded emission produced N objects instead of one; the archive
-            // takes them all. The single-object path is unchanged.
-            if (shard_objs.empty()) cmd << " " << obj_path;
-            else for (const auto& so : shard_objs) cmd << " " << so;
-        }
+        cmd << "ar rcs " << path;
+        for (const auto& o : objs) cmd << " " << o;   // one member per codegen unit, in unit order
         cmd << " " << h0_obj_path << " " << pkgi_obj_path << " " << imp_obj_path << " " << dig_obj;
         // ADR 0045 R6: the ABI records are members, staged as `abi/<name>.abi-*`.
         for (const char* sfx : {".abi-layout", ".abi-closure", ".abi-pub"}) {
@@ -2835,47 +2931,44 @@ bool emit_module(const ModuleManifest& manifest,
         // Place the .writ0 images: rewrite it for where `ar` put its payload.
         // The members before it do not change with its size, so one rewrite
         // lands; the check after it is the proof.
-        const int64_t at = archive_member_payload_offset(output_path, ".wr0", ".lwrit");
+        const int64_t at = archive_member_payload_offset(path, ".wr0", ".lwrit");
         if (at < 0) {
-            std::fprintf(stderr, "emit_module: %s has no .wr0 payload after ar\n", output_path.c_str());
+            std::fprintf(stderr, "emit_module: %s has no .wr0 payload after ar\n", path.c_str());
             return false;
         }
-        if (at % 16 != 0) {
-            fs::remove(output_path, rm_ec);
-            if (!write_h0(uint32_t(at % 16)) ||
+        if (uint32_t(at % 16) != h0_base) {
+            fs::remove(path, rm_ec);
+            h0_base = uint32_t(at % 16);
+            if (!write_h0(h0_base) ||
                 std::system(objcopy_binary_cmd(".lwrit", h0_path, h0_obj_path).c_str()) != 0 ||
                 std::system(cmd.str().c_str()) != 0 ||
-                archive_member_payload_offset(output_path, ".wr0", ".lwrit") != at) {
-                std::fprintf(stderr, "emit_module: cannot place the .writ0 images of %s\n", output_path.c_str());
+                archive_member_payload_offset(path, ".wr0", ".lwrit") != at) {
+                std::fprintf(stderr, "emit_module: cannot place the .writ0 images of %s\n", path.c_str());
                 return false;
             }
         }
-        // The payloads' digest and the symbol index replace their placeholders; then the
-        // finished archive's `.symx` must answer every name of its `ar` index.
-        {
-            auto read_all = [&] {
-                std::ifstream f(output_path, std::ios::binary);
-                std::string a(fs::file_size(output_path, rm_ec), '\0');
-                f.read(a.data(), std::streamsize(a.size()));
-                return a;
-            };
-            auto bytes = [](const std::string& a) {
-                return std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(a.data()), a.size());
-            };
-            // ADR 0046 R0c: the `.dig` record covers the final `.symx`, so `.symx` goes in first.
-            const bool symx_in = write_symx(build_symbol_index(bytes(read_all()), output_path)) &&
-                                 std::system(("ar r " + output_path + " " + symx_obj).c_str()) == 0;
-            const std::string dig = symx_in ? archive_digest_record(bytes(read_all())) : std::string();
-            if (dig.empty() || !write_dig(dig) || std::system(("ar r " + output_path + " " + dig_obj).c_str()) != 0 ||
-                archive_member_payload_offset(output_path, ".wr0", ".lwrit") != at ||
-                !symbol_index_answers_armap(bytes(read_all()), output_path) ||
-                archive_digest_record(bytes(read_all())) != dig) {
-                std::fprintf(stderr, "emit_module: cannot add the digest and symbol index members to %s\n",
-                             output_path.c_str());
-                return false;
-            }
+        // The symbol index and the payloads' digest replace their placeholders.
+        if (!seal_archive(path, dig_stem, manifest.lazy ? nullptr : &own_exports) ||
+            archive_member_payload_offset(path, ".wr0", ".lwrit") != at) {
+            std::fprintf(stderr, "emit_module: cannot add the digest and symbol index members to %s\n",
+                         path.c_str());
+            return false;
+        }
+        return true;
+    };
+
+    std::vector<std::string> final_objs;
+    if (!manifest.lazy) final_objs = unit_objs.empty() ? std::vector<std::string>{obj_path} : unit_objs;
+    if (!opts.pipeline_meta.empty()) {
+        if (!assemble(opts.pipeline_meta, pending_units ? jit_objs : final_objs)) return false;
+        if (opts.pipeline_notify) {
+            std::printf("logosc: artifact metadata %s\n", opts.pipeline_meta.c_str());
+            std::fflush(stdout);
+        } else if (!pipeline_detach()) {
+            return false;
         }
     }
+    if (!finish_codegen() || !assemble(output_path, final_objs)) return false;
 
     // Read the finished archive back through the CONSUMER's reader and prove
     // every package we set out to publish is actually there. A package that

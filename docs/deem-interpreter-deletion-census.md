@@ -49,7 +49,7 @@ The pin does not judge prose: whether a class letter was the right judgement is
 still a human question, and the class column is now HISTORY — it records how each
 row was priced BEFORE the cut, which is what makes the loss ledger readable.
 
-Scope statement being tested (P5 as written): delete `stdlib/mem/deem/check.logos`, `stdlib/mem/deem/exec.logos`, `stdlib/mem/deem/query.logos`
+Scope statement being tested (P5 as written): delete `stdlib/mem/wql/deem/check.logos`, `stdlib/mem/wql/deem/exec.logos`, `stdlib/mem/wql/deem/query.logos`
 (as written it also named `eval.logos`, which the C2 port has since deleted outright — §1c)
 (4713 lines as written), keep `incr.logos` and `incr_rec.logos`, triage ~80 fixtures.
 ⚠ `eval.logos` no longer exists (the template port, `8c5ad0ea`); the three surviving named files are
@@ -65,21 +65,21 @@ Every symbol below has exactly ONE definition in `stdlib/`:
 
 | symbol | sole definition | in the cut? |
 |---|---|---|
-| `qplan_new` `check_rexpr` `struct QPlan` | `stdlib/mem/deem/check.logos` (three files in the tree carry that basename, so this census always writes this one with its path) | yes |
-| `relctx_new` `exec_root` `rt_key_hash` `es_scan` `struct RelCtx` `struct OutTab` | `stdlib/mem/deem/exec.logos` | yes |
-| `struct Query` `struct QRows` | `stdlib/mem/deem/query.logos` | yes |
-| `rbinds_new` `eval_sexpr` `struct RBinds` `struct Tpl` `chk_new` `sx_of` `struct Chk` | `stdlib/mem/deem/tpl.logos` | **NO** — ported at `8c5ad0ea` out of `eval.logos`/`stdlib/mem/deem/check.logos`/`exec.logos`, survives the cut (§1c) |
-| `ts_scan` `h_step` `struct RowSet` `dyn_graph_edges` `dyn_graph_edge_rows` `struct DynEdge` | `stdlib/mem/deem/graphsrc.logos` | **NO** — ported at `4569535c` out of `exec.logos`, survives the cut (§5 C4). ⚠ `es_scan` came BACK to `exec.logos`: it walks nothing and its only caller is the `QB_EDGE` arm, so here it would have been unreachable and unsensored after the cut (§5 C4 (3)) |
+| `qplan_new` `check_rexpr` `struct QPlan` | `stdlib/mem/wql/deem/check.logos` (three files in the tree carry that basename, so this census always writes this one with its path) | yes |
+| `relctx_new` `exec_root` `rt_key_hash` `es_scan` `struct RelCtx` `struct OutTab` | `stdlib/mem/wql/deem/exec.logos` | yes |
+| `struct Query` `struct QRows` | `stdlib/mem/wql/deem/query.logos` | yes |
+| `rbinds_new` `eval_sexpr` `struct RBinds` `struct Tpl` `chk_new` `sx_of` `struct Chk` | `stdlib/mem/wql/deem/tpl.logos` | **NO** — ported at `8c5ad0ea` out of `eval.logos`/`stdlib/mem/wql/deem/check.logos`/`exec.logos`, survives the cut (§1c) |
+| `ts_scan` `h_step` `struct RowSet` `dyn_graph_edges` `dyn_graph_edge_rows` `struct DynEdge` | `stdlib/mem/wql/deem/graphsrc.logos` | **NO** — ported at `4569535c` out of `exec.logos`, survives the cut (§5 C4). ⚠ `es_scan` came BACK to `exec.logos`: it walks nothing and its only caller is the `QB_EDGE` arm, so here it would have been unreachable and unsensored after the cut (§5 C4 (3)) |
 
-⚠ The last two rows USED to read `eval.logos` + `stdlib/mem/deem/check.logos` + `exec.logos`, i.e. doomed. Two ports
+⚠ The last two rows USED to read `eval.logos` + `stdlib/mem/wql/deem/check.logos` + `exec.logos`, i.e. doomed. Two ports
 moved those twelve names to files that are not in the cut, so the blocker below now rests on the first
 three rows ONLY. `chk_new` / `sx_of` / `Chk` / `ts_scan` / `h_step` are no longer evidence for it.
 
 Real (non-comment) call/type uses in the two files P5 says it keeps — counted by
 `grep -cE "\b(qplan_new|chk_new|sx_of|check_rexpr|relctx_new|exec_root|rt_key_hash|h_step|rbinds_new|eval_sexpr)\("`:
 
-* `stdlib/mem/deem/incr.logos` — **44**
-* `stdlib/mem/deem/incr_rec.logos` — **25**
+* `stdlib/mem/wql/deem/incr.logos` — **44**
+* `stdlib/mem/wql/deem/incr_rec.logos` — **25**
 
 Re-counted TWICE, because the doomed set shrank twice:
 
@@ -104,7 +104,7 @@ figure, so §1a's conclusion holds a fortiori. A re-measure reported elsewhere a
 reproduce by any of the four readings and is not carried here.
 
 And the loop closes at the entry point: `Query { … }` is CONSTRUCTED at exactly one site in the tree —
-inside `Query::compile` in `stdlib/mem/deem/query.logos`. `impl Query` exists in three files
+inside `Query::compile` in `stdlib/mem/wql/deem/query.logos`. `impl Query` exists in three files
 (`query.logos`, `incr.logos` for `Query::incremental`, `incr_rec.logos` for `Query::incremental_rec`),
 so deleting `query.logos` removes the only way to OBTAIN an `IncrJoin` or an `IncrRec` even if they
 still compiled.
@@ -113,7 +113,7 @@ still compiled.
 
 ### 1b. `mapping_state.logos` is `impl EngineState for IncrRec`
 
-`stdlib/mem/deem/mapping_state.logos` (92 lines, not on any list) is nothing but
+`stdlib/mem/wql/deem/mapping_state.logos` (92 lines, not on any list) is nothing but
 `pub trait EngineState`, `impl EngineState for IncrRec`, and the four materializers
 `deem_state_trace` / `deem_state_epochs` / `deem_state_tail` / `deem_state_controls`, each taking
 `e: &IncrRec`. It dies with `incr_rec.logos`.
@@ -135,9 +135,9 @@ is generic (natspec `rel_mod`), so the compiler does not break — the VOCABULAR
 
 ### 1c. the Trama TEMPLATE engine lived in the cut — RESOLVED by the port at `8c5ad0ea`
 
-`pub struct Tpl`, `Tpl::compile`, `Tpl::render` USED to live in `eval.logos` and reach `stdlib/mem/deem/check.logos`
+`pub struct Tpl`, `Tpl::compile`, `Tpl::render` USED to live in `eval.logos` and reach `stdlib/mem/wql/deem/check.logos`
 (`check_stmts`, `cbinds_new`, `chk_new`, `simplify_all`, `chk_err`) and `eval.logos`
-(`render_stmts`, `rbinds_new`). They now live, whole, in `stdlib/mem/deem/tpl.logos`
+(`render_stmts`, `rbinds_new`). They now live, whole, in `stdlib/mem/wql/deem/tpl.logos`
 (`eval.logos` no longer exists), so this refusal no longer blocks the cut. It is kept because the
 REASON stands: this is a separate SHIPPED public capability, not part of the Datalog
 arc: five fixtures use `Tpl` and never mention `Query` (`query_rtval_ops_e2e`, `query_tpl_udf_e2e`,
@@ -153,38 +153,38 @@ replaced runtime templating and has no plan to.
 | file | lines | why it is in the cut |
 |---|---|---|
 Line counts RE-MEASURED by `wc -l` on the MERGED tree, after both ports (`8c5ad0ea` template,
-`4569535c` graph walker) shrank `stdlib/mem/deem/check.logos` and `exec.logos` and deleted `eval.logos`:
+`4569535c` graph walker) shrank `stdlib/mem/wql/deem/check.logos` and `exec.logos` and deleted `eval.logos`:
 
 | file | lines | why it is in the cut |
 |---|---|---|
-| `stdlib/mem/deem/check.logos` | 974 | on the list (was 1672; the EL/template checker left for `tpl.logos`) |
-| `stdlib/mem/deem/exec.logos` | 1212 | on the list (1472 → 1450, `eval_sx` left; → 1167, `ts_scan` and its closure left for `graphsrc.logos`; → 1212, `es_scan` came BACK from `graphsrc.logos` beside its only caller — see §5 C4 (3)) |
-| `stdlib/mem/deem/query.logos` | 963 | on the list |
-| `stdlib/mem/deem/incr.logos` | 1978 | §1a; also holds `pub struct FactStore`, `IncrJoin` |
-| `stdlib/mem/deem/incr_rec.logos` | 1466 | §1a; `IncrRec` |
-| `stdlib/mem/deem/mapping_state.logos` | 92 | §1b |
+| `stdlib/mem/wql/deem/check.logos` | 974 | on the list (was 1672; the EL/template checker left for `tpl.logos`) |
+| `stdlib/mem/wql/deem/exec.logos` | 1212 | on the list (1472 → 1450, `eval_sx` left; → 1167, `ts_scan` and its closure left for `graphsrc.logos`; → 1212, `es_scan` came BACK from `graphsrc.logos` beside its only caller — see §5 C4 (3)) |
+| `stdlib/mem/wql/deem/query.logos` | 963 | on the list |
+| `stdlib/mem/wql/deem/incr.logos` | 1978 | §1a; also holds `pub struct FactStore`, `IncrJoin` |
+| `stdlib/mem/wql/deem/incr_rec.logos` | 1466 | §1a; `IncrRec` |
+| `stdlib/mem/wql/deem/mapping_state.logos` | 92 | §1b |
 | `stdlib/lcm/deem/facthistory.logos` | 514 | `FactHistory::new` composes `FactStore::new`; sole non-test constructor of `FactStore` |
 | **total** | **7199** | 974+1212+963+1978+1466+92+514, `wc -l` on the merged tree |
 
 Two files are NOT in this table and NOT in the cut, each ported out of it precisely so it outlives it:
-`stdlib/mem/deem/tpl.logos` (1339, the template engine, §1c) and `stdlib/mem/deem/graphsrc.logos`
+`stdlib/mem/wql/deem/tpl.logos` (1339, the template engine, §1c) and `stdlib/mem/wql/deem/graphsrc.logos`
 (389, the graph walker + `DynEdge`/`dyn_graph_edge_rows`, §5 C4). `eval.logos` no longer exists.
 
 ⚠ **This total has now been wrong three times** (8763 → 8480/7437 → 7154), each time because a port
 moved lines out from under a recorded number. Do not copy it: run `wc -l` over the seven rows.
 The three-file "interpreter proper" cut is 974+1167+963 = **3104**.
 
-`stdlib/mem/deem/deem.logos` (1279) SURVIVES as a file — it holds `RtVal`, `rt_kind`, `rt_eq`,
+`stdlib/mem/wql/deem/deem.logos` (1279) SURVIVES as a file — it holds `RtVal`, `rt_kind`, `rt_eq`,
 `SchemaCatalog`, `QEnv` — but its `QEnv` half loses every consumer: `QEnv` is named in real code only in
 the eight deem files above (`stdlib/mem/wql/rexpr_walk.logos`'s single `QEnv` mention is a comment), and
 `bind_source_erased` / `bind_node_erased` / `bind_source_tree` are `QEnv` methods with no other caller.
 The residue inside `deem.logos` is NOT measured here.
 
 Outside `tests/` and outside the deem package there are ZERO real uses: every hit in
-`stdlib/mem/wql/{catalog_macro,el,lower,mapping_item,plan_walker,rexpr_walk,writ_graph,trama,trama_render}.logos`,
+`stdlib/mem/wql/{catalog_macro,el,lower,mapping_item,plan_walker,rexpr_walk,trama,trama_render}.logos`, `stdlib/mem/core/wql/writ_graph.logos`,
 `tools/peg_gen_cpp/CMakeLists.txt` and `tools/peg_gen_cpp/oracle/run_wql.sh` is a COMMENT.
 (`resolve_source` in `plan_walker.logos` is a local definition with a different signature, not a
-reference to `stdlib/mem/deem/check.logos`'s.) `catalog_macro.logos` really does `use logos.mem.deem`, but only for
+reference to `stdlib/mem/wql/deem/check.logos`'s.) `catalog_macro.logos` really does `use logos.mem.deem`, but only for
 `SchemaCatalog::from_static` — which survives.
 
 ---
@@ -204,7 +204,7 @@ the cut's own symbols (`CUT-SYMBOL` in §9: 28 names, every one sole-defined in 
 Three of the ten are real, non-comment uses and are now rows **83–85** below:
 `query_incr_factstore_unit` (`FactStore::new`), `query_incr_factstore_epochs` (`FactHistory::new` ×2),
 `query_incr_factstore_float_identity_unit` (`FactStore::new` + `FactHistory::new`, and it reaches
-`fs_key_enc`). `FactStore` is defined once, in `stdlib/mem/deem/incr.logos`; `FactHistory` once, in
+`fs_key_enc`). `FactStore` is defined once, in `stdlib/mem/wql/deem/incr.logos`; `FactHistory` once, in
 `stdlib/lcm/deem/facthistory.logos` — both in the cut, so all three die. They are class A, they carry
 zero `deem` items and zero interpreter entry points, and they are the witnesses §6 L5 was three short of.
 
@@ -258,7 +258,7 @@ partial — `query_incr_join_e2e`, `query_incr_join_fuzz`, `query_incr_nasty_{jo
 | 11 | `query_diff_fuzz` | 2 | — | A | 10 query shapes built as TEXT vs a FIXTURE-LOCAL naive oracle; the interpreter is the SUBJECT and the METHOD is now ported to row 12 — §5 C5 |
 | 12 | `query_diff_static` | 2 | 10 deems | B | TEN shapes: 6 numeric three-way + 4 STRING shapes that are static-vs-naive only, already in post-cut form; the C5 discharge — §5 C5 |
 | 13 | `query_diff_str_adv` | 11 | — | A | the STRING-column differential, 9 shapes; its four folds now have a static analogue in row 12 with an oracle that does not call `str_cmp` — §5 C5 |
-| 14 | `query_dyn_bool_arith_pinned` | 2 | — | C | `deem.exec.lenient-bool-one` (docs/spec/deem.md) — the rule's only executable witness; **RE-PINNED 2026-08-09** at `tests/logos/pass/wql_domain_bool_one_tpl.logos`, which drives BOTH `B` arms (`rt_i` and `rt_f`, stdlib/mem/deem/deem.logos) through `Tpl::render` over a `WAny` (FK_ANY) column — the spec's "no fixture drives their `B` arms" is now false and the sentence is struck there, see §5 C1 |
+| 14 | `query_dyn_bool_arith_pinned` | 2 | — | C | `deem.exec.lenient-bool-one` (docs/spec/deem.md) — the rule's only executable witness; **RE-PINNED ** at `tests/logos/pass/wql_domain_bool_one_tpl.logos`, which drives BOTH `B` arms (`rt_i` and `rt_f`, stdlib/mem/wql/deem/deem.logos) through `Tpl::render` over a `WAny` (FK_ANY) column — the spec's "no fixture drives their `B` arms" is now false and the sentence is struck there, see §5 C1 |
 | 15 | `query_el_arith_err_e2e` | 2 | — | A | EL arithmetic errors are values on the dynamic path |
 | 16 | `query_f64_avg_nan_fuzz` | 3 | 7 deems | B | f64/avg/NaN 3-way, bit-exact |
 | 17 | `query_gpath_e2e` | 3 | — | A | gpath sugar ON THE RUNTIME ENGINE; the static gpath has the `wql_*` suite |
@@ -303,7 +303,7 @@ partial — `query_incr_join_e2e`, `query_incr_join_fuzz`, `query_incr_nasty_{jo
 | 56 | `query_tree_source_e2e` | 0 | 12 deems | B | virtual graph sources — **rewritten: every leg is now a `deem` written TWICE, over `&Writ` and over a `dyn_graph_edge_rows` SLICE, so a single-sourced file became a two-producer differential. The two bound anchors (`root`, `start`) became document-independent query anchors (`parent == 0`; seed on `key == "db"`). ONE LOSS, named: leg (f), `Query::incremental_rec` refusing a tree source — its subject IS `bind_source_tree`, so guard and guarded die together** (C4) |
 | 57 | `query_tree_source_graph_e2e` | 0 | 14 deems | B | DAG / cycle / leaf-identity / TOM semantics AND the query capabilities over the walk — **rewritten: join, `rel` recursion over a CYCLIC edge set, `order by` and `group by … aggregate` all preserved as slice-sourced deems beside their `&Writ` twins. A `Vec` alone would NOT have replaced them; `DynEdge` + `dyn_graph_edge_rows` is why they survive. 0 interpreter entry points** (C4) |
 | 58 | `query_u64_ordw_origin` | 1 | — | C | `ordw` under/over-carry at the aggregate out-name — **BOTH HALVES DISCHARGED**: the under-carry by `tests/logos/pass/wql_domain_static_ordw_origin.logos` (blocks 10s/11s/20s), the over-carry as a REFUSAL WITH ITS GROUND by `tests/logos/fail/wql_cond_branch_types_fail.logos` (`check_cond_branches` names the clause and both columns). ⚠ RE-MEASURED 2026-08-09: the `wql_domain_static_ordw_origin` header still described the over-carry as an ungrounded host-compiler anti-diagnostic and the computed u64 key as impossible — both were true when written and neither is true now; the header is corrected in the same commit |
-| 59 | `vfy_nan_key_probe` | 5 | — | C | PROVENANCE of the f64 refusals (which stage refused, with what message) — ⚠ THE ROW WAS UNDER-PRICED. The file also held the ONLY pin on `rt_eq`'s surviving float arm, which its own header named as the thing a future canonicalising 'fix' would break unseen. The provenance half really died with `stdlib/mem/deem/check.logos`; the behaviour half did not, and was re-pinned at row 86 |
+| 59 | `vfy_nan_key_probe` | 5 | — | C | PROVENANCE of the f64 refusals (which stage refused, with what message) — ⚠ THE ROW WAS UNDER-PRICED. The file also held the ONLY pin on `rt_eq`'s surviving float arm, which its own header named as the thing a future canonicalising 'fix' would break unseen. The provenance half really died with `stdlib/mem/wql/deem/check.logos`; the behaviour half did not, and was re-pinned at row 86 |
 | 60 | `wql_agg_avg_bool_value_rule` | 4 | `q_avg` | B | `avg(bool)` VALUE RULE on the one surviving engine (the "three engines" claim died with `Query`). INDEPENDENT ARM LANDED (§8c): `ref_avg_bool` + a second, INTERLEAVED corpus with no hand constants |
 | 61 | `wql_domain_carrier_positions` | 25 | — | C | one law: the carrier at EVERY position that computes or compares a column integer. The deleted file lettered FOURTEEN positions; **the enumeration and its verdicts are now written out in §5 C1** rather than left as "the rest". R/B/G by `tests/logos/pass/wql_arith_u64_tower_e2e.logos`; A/C/D/E/F/H/I/M by `tests/logos/pass/wql_domain_static_carrier_positions.logos` (**BUILT 2026-08-09**, the file this row asked for through three rounds); L as a REFUSAL with its ground (`tests/logos/fail/wql_arith_mixed_tower_fail.logos`); J and K were the dynamic tier's OWN positions and go with it |
 | 62 | `wql_domain_incr_disagreement` | 9 | — | C K | ⚠ **"THREE DISAGREEMENTS" WAS ALREADY WRONG WHEN THE ROW WAS WRITTEN, RE-MEASURED 2026-08-09 off the pre-deletion file**: blocks 1/1b (`max` over u64) and 2/2b (`sum` over f32) carry CLOSED dates IN THE FILE (2026-08-05, 2026-08-04) and block 4 is a shape floor its own text says is not a type fact, so exactly ONE disagreement was live — 3/3b, an equi-join on an `f64` key. **TRANSCRIBED 2026-08-09** onto `no_join_f64key` (`pass/wql_incr_eligibility_matrix` + `incr_eligibility_gate.sh`), and the transcription CHANGED WHICH PAIR OF TIERS CARRIES IT: the deleted block was DYNAMIC-accepts vs INCREMENTAL-refuses; what is pinned now is STATIC-accepts vs INCREMENTAL-declines. Same fact about the f64 key, different witnesses — see §5 C1 |
@@ -311,7 +311,7 @@ partial — `query_incr_join_e2e`, `query_incr_join_fuzz`, `query_incr_nasty_{jo
 | 64 | `wql_domain_runtime_order_a` | 6 | — | C | `order by` — i8/i16/i32/i64/isize/i24; static twin `tests/logos/pass/wql_domain_static_extremes.logos` (its `ord_T` items ask the same permutation of emitted code) — **K DROPPED 2026-08-09**, see below |
 | 65 | `wql_domain_runtime_order_b` | 6 | — | C | `order by` — i56/u8/u16/u32/u24/u56; static twin `tests/logos/pass/wql_domain_static_extremes.logos` — **K DROPPED 2026-08-09**, see below |
 | 66 | `wql_domain_runtime_order_c` | 6 | — | C | `order by` — u64/usize/f32/f64/bool/str (both defects closed here); static twin `tests/logos/pass/wql_domain_static_extremes.logos` |
-| 67 | `wql_domain_u64_order_seams` | 9 | — | C | the three INTERMEDIATE facts of the u64 order fix — **ALL THREE NOW HAVE ARMS**: the SEEDS and the COMPARE at blocks 30s/40s of `tests/logos/pass/wql_domain_static_ordw_origin.logos`, and the PLUMB at `tests/logos/pass/wql_domain_catalog_ord_plumb.logos` (**BUILT 2026-08-09**). ⚠ The plumb was recorded as unaskable and that was WRONG, not merely stale: `SchemaCatalog::field_ord_wrap` lives in `stdlib/mem/deem/deem.logos`, survives P5, is `pub`, and its own docstring says it is public so a fixture can pin exactly this. The reason given — that `el_ty_stored_of` is module-private — is true (still `fn`, `stdlib/mem/wql/el.logos`) and was about the STATIC tier's carrier, which is a different question from the one row 67 asked |
+| 67 | `wql_domain_u64_order_seams` | 9 | — | C | the three INTERMEDIATE facts of the u64 order fix — **ALL THREE NOW HAVE ARMS**: the SEEDS and the COMPARE at blocks 30s/40s of `tests/logos/pass/wql_domain_static_ordw_origin.logos`, and the PLUMB at `tests/logos/pass/wql_domain_catalog_ord_plumb.logos` (**BUILT **). ⚠ The plumb was recorded as unaskable and that was WRONG, not merely stale: `SchemaCatalog::field_ord_wrap` lives in `stdlib/mem/wql/deem/deem.logos`, survives P5, is `pub`, and its own docstring says it is public so a fixture can pin exactly this. The reason given — that `el_ty_stored_of` is module-private — is true (still `fn`, `stdlib/mem/wql/el.logos`) and was about the STATIC tier's carrier, which is a different question from the one row 67 asked |
 | 68 | `wql_engine_source_e2e` | 1 | 4 deems over `&IncrRec` | D | static `deem` whose SOURCE is the engine — §1b |
 | 69 | `wql_graph_float_root_vi` | 0 | `root_vi`,`root_kind`,`root_vi_dyn` | B | float-rooted document: static vs dynamic walker — **rewritten onto `dyn_graph_edge_rows` + a slice deem, so the `parent == 0` filter stays a QUERY and not an `if`; 0 interpreter entry points** (C4) |
 | 70 | `wql_graph_null_root_row` | 0 | 8 deems | B | root row + **THE WALKER'S ARMS**: one vocabulary, two walkers — rewritten onto `dyn_graph_edges` and then **WIDENED (C4-finish) with THREE container-rooted documents** (map root over a DAG+cycle graph with a TOM and an array child and two equal leaves under different parents; array root; TOM root). Measured: the two-document form stayed GREEN under both a `ts_row`-salt perturbation and a severed `ts_descend` — it never entered `ts_walk`. Now row-for-row parity with `writ_graph_edges` on all three (C4) |
@@ -374,7 +374,7 @@ Named, so the next attempt does not have to re-find them:
 `el_wrap_ord_key`), `params.logos` (`stamp_rel_incr_shape`, `native_use_at`), `rexpr_walk.logos`
 (`emit_scc_od_fns`), `writ_graph.logos` (`writ_graph_edges`), `trama_render.logos`,
 `stdlib/mem/wql/codegen.logos` (a second file of that basename lives under `tools/`, so this one is written with its path), `lower.logos`, `plan_walker.logos`, `catalog_macro.logos`.
-`stdlib/mem/deem/deem.logos` keeps `RtVal`,
+`stdlib/mem/wql/deem/deem.logos` keeps `RtVal`,
 `rt_kind`, `rt_eq`, `SchemaCatalog`.
 
 The static emitted surface is `<q>_apply(&mut h, __src, __w, <params>)` / `<q>_retract` /
@@ -508,9 +508,9 @@ no capability was withdrawn — this is a new gap and it is stated here rather t
 designed: `stdlib/mem/wql/trama_render.logos` is the metaprog-side sibling and says so, naming the
 `Tpl::compile` runtime as the other half. To keep the capability, `Tpl` / `Tpl::compile` / `Tpl::render`
 plus their dependencies (`check_stmts`, `cbinds_new`, `simplify_all`, `chk_err`, `render_stmts`,
-`rbinds_new`, `eval_sexpr`, `RBinds`, `Chk`) had to be MOVED out of `eval.logos`/`stdlib/mem/deem/check.logos` into a
+`rbinds_new`, `eval_sexpr`, `RBinds`, `Chk`) had to be MOVED out of `eval.logos`/`stdlib/mem/wql/deem/check.logos` into a
 template-only module before either file is deleted. That is a port, not a triage. **DONE at `8c5ad0ea`**
-— `stdlib/mem/deem/tpl.logos`, plus `eval_sx` (which this list missed; it lived in `exec.logos` and is
+— `stdlib/mem/wql/deem/tpl.logos`, plus `eval_sx` (which this list missed; it lived in `exec.logos` and is
 the sole `RtVal::Error` → `chk_fail_p` boundary) and `check_expr` / `check_root` / `src_elem_ty` /
 `bin_op_name` / `chk_new` / `chk_fail` / `chk_bad` / `chk_fail_p` / `sx_of` / `CB_CAP` / `impl CBinds`.
 Rows 49, 52, 53, 54, 55 are therefore no longer C-class losses.
@@ -563,12 +563,12 @@ and 40, both GONE-FIXTURE), so at the time of this step the erased binds had ZER
 was removed, and what was proved before removing each piece:
 
 - **Three `QEnv` methods** — `bind_node_erased`, `bind_source_erased`, `bind_source_tree`
-  (`stdlib/mem/deem/deem.logos`). Zero non-comment references under `stdlib/`, `tests/`, `src/`, `tools/`;
+  (`stdlib/mem/wql/deem/deem.logos`). Zero non-comment references under `stdlib/`, `tests/`, `src/`, `tools/`;
   every surviving mention is a comment, a fixture header note, or the compiler's own refusal MESSAGE.
 - **The kind codes they alone wrote** — `QB_ENODE` / `QB_ESRC` / `QB_TSRC`. Proved by ENUMERATION, not by
   sampling: `deem.logos` has exactly ten `self.kinds[i] =` sites, one per `bind_*` method, and after the
   three removals no site writes any of the three values. The numbers are NOT re-packed.
-- **The reader arms in `stdlib/mem/deem/tpl.logos`** — the two `env_val` arms, the three `check_root` arms
+- **The reader arms in `stdlib/mem/wql/deem/tpl.logos`** — the two `env_val` arms, the three `check_root` arms
   (`QB_ENODE -> CT_DYN`, `QB_ESRC -> CT_DYNSRC`, `QB_TSRC -> CT_TREESRC`), and the CASCADE those two tags
   left behind: `CT_DYNSRC`/`CT_TREESRC` had no other producer, so the collection-edge refusal drops those
   two disjuncts (keeping `CT_ARR`/`CT_SARR`, which the catalog produces), `ct_is_obj` drops `CT_DYNSRC`,
@@ -578,7 +578,7 @@ was removed, and what was proved before removing each piece:
   `CT_DYN` field read, the `dyn_op` arithmetic, the ternary arm and the `For` arm's `CT_DYN` branch all
   stay reachable. Deleting them would have been the "reader arm something else can still reach" failure.
 - ⚠ **The walker was NOT touched, and that it CANNOT have been is measured, not assumed.**
-  `stdlib/mem/deem/graphsrc.logos` names `QEnv` only in comments, `use`s no module that carries it, and its
+  `stdlib/mem/wql/deem/graphsrc.logos` names `QEnv` only in comments, `use`s no module that carries it, and its
   entry points `dyn_graph_edges` / `dyn_graph_edge_rows` take a raw `WAny` root (`ts_scan` takes the root
   WORD). `bind_source_tree` was one way IN to that walker under the old engine, not the walker.
 
@@ -609,7 +609,7 @@ What the old text asked for — "move `ts_scan` (and `QB_TSRC` / `CT_TREESRC` ha
 independent of the executor" — was insufficient AND partly already true, both measured:
 
 * `QB_TSRC` (`deem.logos`, `const QB_TSRC`) and `QEnv::bind_source_tree` were ALREADY in the surviving
-  file; nothing about them needed moving. `CT_TREESRC` appears only in type-checking (`stdlib/mem/deem/check.logos`,
+  file; nothing about them needed moving. `CT_TREESRC` appears only in type-checking (`stdlib/mem/wql/deem/check.logos`,
   `tpl.logos`) and never in the walker.
 * Moving the FUNCTION would have saved nothing. `ts_scan`'s only caller is the `RExpr::Scan` /`QB_TSRC`
   arm of `exec_rexpr` (`exec.logos`, cut), and every one of the six fixtures reached it through
@@ -621,7 +621,7 @@ independent of the executor" — was insufficient AND partly already true, both 
 DONE: `ts_scan` and its closure (`ts_edge_row`, `ts_row`, `ts_descend`, `ts_walk`, `ts_is_container`,
 `ts_kind`, `TS_NCOLS`, `es_scan` — which came BACK in the second round, see (3) below — plus
 `RowSet`/`rs_new`/`RS_VARS` and `h_step`) moved byte-identically
-out of `exec.logos` into `stdlib/mem/deem/graphsrc.logos`, which is NOT in the cut, and a public entry
+out of `exec.logos` into `stdlib/mem/wql/deem/graphsrc.logos`, which is NOT in the cut, and a public entry
 point `dyn_graph_edges(root: WAny, scratch: &Writ) -> Vec<WritEdgeRow>` was added there — the same row
 type `writ_graph_edges` returns, so the two producers compare directly with no query engine between them.
 Row 70 (`wql_graph_null_root_row`, the fixture that pins all EIGHT columns on two documents) was rewritten
@@ -644,7 +644,7 @@ codes 0/3, an array child, and two EQUAL scalar leaves under DIFFERENT parents),
 root — each asserted against hand-derived facts AND row-for-row against `writ_graph_edges` on all eight
 columns.
 
-**Proved by perturbing the ENGINE where the thing lives** (`stdlib/mem/deem/graphsrc.logos`), predicting
+**Proved by perturbing the ENGINE where the thing lives** (`stdlib/mem/wql/deem/graphsrc.logos`), predicting
 the code, and reverting. Before the widening BOTH of the first two left row 70 green:
 
 | perturbation | row 70 | row 57 | row 56 | rows 6/69/71 |
@@ -710,12 +710,12 @@ prices it wrong.
 
 **MEASURED, by control revert.** Two perturbations of the ENGINE, each reverted; predictions stated
 before running.
-* Control 1 — reverse the total order in `rt_cmp` (`stdlib/mem/deem/exec.logos`), the executor's
+* Control 1 — reverse the total order in `rt_cmp` (`stdlib/mem/wql/deem/exec.logos`), the executor's
   comparison fold. Predicted RED for rows 11 and 13, GREEN for row 42.
   RESULT: `query_diff_str_adv` RED, `query_metamorphic_adv` GREEN — and `query_diff_fuzz` and
   `query_diff_static` GREEN, which was WRONG and is the useful part: a scalar `where a < b` in the
   dynamic tier does not go through `rt_cmp` at all. It is decided in `eval_sexpr`'s ordered-compare arm
-  (then in `eval.logos`, since ported to `stdlib/mem/deem/tpl.logos`), a DIFFERENT fold; `rt_cmp` serves `order by` and the min/max
+  (then in `eval.logos`, since ported to `stdlib/mem/wql/deem/tpl.logos`), a DIFFERENT fold; `rt_cmp` serves `order by` and the min/max
   accumulators, which is why only the fixture with an `order by` template noticed. A control that
   perturbs a fold the subject never reaches is a control that changes nothing.
 * Control 2 — reverse the ordered compare where scalar comparison actually lives: the four
@@ -857,7 +857,7 @@ Victor decides this. Each entry is a shipped capability with no static counterpa
 ## 7. Gates that move, and must be RE-PINNED (never weakened)
 
 * `tests/logos/rtval_domain_gate.sh` (`logos_09_rtval_domain`, `tier_commit`, registered in
-  `tests/logos/CMakeLists.txt`) globs `*.logos` in `stdlib/mem/deem` and asserts three hard constants:
+  `tests/logos/CMakeLists.txt`) globs `*.logos` in `stdlib/mem/wql/deem` and asserts three hard constants:
   `WANT_VARIANTS="B Error F I Node Null S"`, and two counts that MOVED WITH THE CUT and were
   re-measured rather than relaxed: `WANT_MATCH_SITES` 27 → **16**, `WANT_KIND_CALLS` 27 → **22**.
   The sites did not become unchecked — the files holding them were deleted. `rt_cmp`, one of the
@@ -901,7 +901,7 @@ Re-measured independently at `8cf79102` (build green, clang-20, `LOGOS_EMIT_SHAR
 * Every sole-definition row of §1a: confirmed by `grep -rnE '^(pub )?(fn|struct) …' stdlib/`. Call counts
   44 / 25 confirmed. `Query { … }` constructed at exactly one site, in `query.logos`'s `Query::compile`.
 * §2 arithmetic AT `8cf79102`: 1672+1472+606+963 = 4713 (P5 as written), +1978+1466+92+514 = **8763**.
-  Confirmed AT THAT TREE and SUPERSEDED at `8c5ad0ea`: the template port shrank `stdlib/mem/deem/check.logos` to 974 and
+  Confirmed AT THAT TREE and SUPERSEDED at `8c5ad0ea`: the template port shrank `stdlib/mem/wql/deem/check.logos` to 974 and
   `exec.logos` to 1450 and deleted `eval.logos` (606 → gone), so the four-file cut is 974+1450+963 =
   **3387** and the whole-tier cut is +1978+1466+92+514 = **7437**. §2 carries the current table.
 * The three DRed harvest fixtures: `deem_dred_phases23_spec`, `wql_incr_rec_agg_retract_lattice`,
@@ -1258,14 +1258,14 @@ guarantees that the nouns in the argument still exist.
 # Files this census discusses that no longer exist. FACTS 1 and 2 let the name
 # through; FACT 7 then requires that it really is absent AND that the line says
 # why. Naming a corpse is allowed; pretending a live file is one is not.
-GONE-FILE  stdlib/mem/deem/eval.logos  deleted at 8c5ad0ea (C2): its whole contents moved to stdlib/mem/deem/tpl.logos
-GONE-FILE  stdlib/mem/deem/check.logos  deleted at P5: the dynamic query CHECKER; its template half had already left for stdlib/mem/deem/tpl.logos
-GONE-FILE  stdlib/mem/deem/exec.logos  deleted at P5: the dynamic EXECUTOR (rt_cmp, exec_root, RelCtx, OutTab, es_scan)
-GONE-FILE  stdlib/mem/deem/query.logos  deleted at P5: Query / QRows, the runtime query-compilation entry point
-GONE-FILE  stdlib/mem/deem/incr.logos  deleted at P5: the DBSP incremental engine (IncrJoin, FactStore, AggState)
+GONE-FILE  stdlib/mem/wql/deem/eval.logos  deleted at 8c5ad0ea (C2): its whole contents moved to stdlib/mem/wql/deem/tpl.logos
+GONE-FILE  stdlib/mem/wql/deem/check.logos  deleted at P5: the dynamic query CHECKER; its template half had already left for stdlib/mem/wql/deem/tpl.logos
+GONE-FILE  stdlib/mem/wql/deem/exec.logos  deleted at P5: the dynamic EXECUTOR (rt_cmp, exec_root, RelCtx, OutTab, es_scan)
+GONE-FILE  stdlib/mem/wql/deem/query.logos  deleted at P5: Query / QRows, the runtime query-compilation entry point
+GONE-FILE  stdlib/mem/wql/deem/incr.logos  deleted at P5: the DBSP incremental engine (IncrJoin, FactStore, AggState)
 GONE-FILE  tests/logos/test-levels.sh  deleted 2026-10-02: the ctest level ladder; ctest is retired and scripts/lt discovers and runs the tests
-GONE-FILE  stdlib/mem/deem/incr_rec.logos  deleted at P5: the recursive incremental engine (IncrRec, dred)
-GONE-FILE  stdlib/mem/deem/mapping_state.logos  deleted at P5: trait EngineState + the four deem_state_* materializers (L9 / ADR 0016 M5 case S)
+GONE-FILE  stdlib/mem/wql/deem/incr_rec.logos  deleted at P5: the recursive incremental engine (IncrRec, dred)
+GONE-FILE  stdlib/mem/wql/deem/mapping_state.logos  deleted at P5: trait EngineState + the four deem_state_* materializers (L9 / ADR 0016 M5 case S)
 GONE-FILE  tests/logos/incr_eligibility_gate.sh  deleted at ADR 0033 I5: the compiled incremental tier's eligibility population; the translator's per-query verdict is pinned by plan_ground_facts_gate.sh
 GONE-FILE  stdlib/lcm/deem/facthistory.logos  deleted at P5: FactHistory, the epoch-history layer over FactStore
 
@@ -3053,7 +3053,7 @@ GONE-FILE  stdlib/lcm/deem/facthistory.logos  deleted at P5: FactHistory, the ep
 #
 # ⚠ R-D STAGE 3 (declaring `rel edge` over the cursor) IS REFUSED, and its
 # ground is MEASURED, not asserted — see the REFUSAL block at the foot of
-# `stdlib/mem/wql/writ_graph.logos`. Throwaway build with `rel edge = writ_walk`
+# `stdlib/mem/core/wql/writ_graph.logos`. Throwaway build with `rel edge = writ_walk`
 # and nothing else changed: all six writ fixtures still COMPILE and answer (the
 # S6-A `Buffer` route killed three), but the plan gains +3 materialization nodes
 # (same-188-fixture population; first recorded as +5 by a population mix the
@@ -7354,10 +7354,161 @@ GONE-FILE  stdlib/lcm/deem/facthistory.logos  deleted at P5: FactHistory, the ep
 #                ALL 12919 -> 12919 (+0), NOIMPORTED 8359 -> 8359 (+0), TIERCOMMIT 87 -> 86 (-1) — merge origin/main 948d99fc8 (12919/8359/87: deem OQ16 +2/+2/+0) into sq-probe (+0/+0/-1) over base a2455d74f (12917/8357/87): summed.
 #                ALL 12919 -> 12920 (+1), NOIMPORTED 8359 -> 8360 (+1), TIERCOMMIT 87 -> 87 (+0) — deem ADR 0048 R5d: +pass writ_sum_laws.
 #                ALL 12919 -> 12920 (+1), NOIMPORTED 8359 -> 8360 (+1), TIERCOMMIT 87 -> 86 (-1) — merge origin/main 9d406bae8 (12919/8359/86: P01 squeue close +0/+0/-1) into deem R5d (+1/+1/+0) over base 948d99fc8 (12919/8359/87): summed.
+#                ALL 12919 -> 12920 (+1), NOIMPORTED 8359 -> 8360 (+1), TIERCOMMIT 86 -> 86 (+0) — logos_28 P02 closed: +pass probe_mut_ref_place_receiver_reborrow.
+#                ALL 12920 -> 12921 (+1), NOIMPORTED 8360 -> 8361 (+1), TIERCOMMIT 86 -> 86 (+0) — merge origin/main 791e53f15 (12920/8360/86: deem R5d +1/+1/+0) into sq-probe (+1/+1/+0) over base 9d406bae8 (12919/8359/86): summed.
 #                ALL 12920 -> 12922 (+2), NOIMPORTED 8360 -> 8362 (+2), TIERCOMMIT 86 -> 86 (+0) — deem ADR 0048 R5e: +pass memoria_row_read_in_place, +fail row_read_across_write_fail.
-REGISTRY-ALL         12922
-REGISTRY-NOIMPORTED  8362
-REGISTRY-TIERCOMMIT  86
+#                ALL 12920 -> 12923 (+3), NOIMPORTED 8360 -> 8363 (+3), TIERCOMMIT 86 -> 86 (+0) — merge origin/main 8aebd99c9 (12921/8361/86: logos_28 P02 +1/+1/+0) into deem R5e (+2/+2/+0) over base 791e53f15 (12920/8360/86): summed.
+#                ALL 12919 -> 12920 (+1), NOIMPORTED 8359 -> 8360 (+1), TIERCOMMIT 87 -> 87 (+0) — +pass/gat_projection_field_store_drops_old (nonglob): mono passes a GAT projection's own arguments to the impl's item.
+#                ALL 12920 -> 12921 (+1), NOIMPORTED 8360 -> 8361 (+1), TIERCOMMIT 87 -> 86 (-1) — squeue qualified_call_static_arg_refused closed: +pass qualified_call_static_arg_refused, qualified_call_static_arg_every_form (nonglob); squeue -1.
+#                ALL 12921 -> 12922 (+1), NOIMPORTED 8361 -> 8362 (+1), TIERCOMMIT 86 -> 85 (-1) — squeue raw_ptr_assign_skips_old_drop_run closed (raw-store flip): +pass raw_ptr_assign_skips_old_drop_run, raw_store_drops_old_every_spelling (nonglob); placedrop_rawptr_deref_field_no_drop_old renamed _drops_old; squeue -1.
+#                ALL 12922 -> 12922 (+0), NOIMPORTED 8362 -> 8362 (+0), TIERCOMMIT 85 -> 84 (-1) — merge origin/main 9d406bae8 (12919/8359/86: squeue generic_by_value_self closed +0/+0/-1 over 948d99fc8 12919/8359/87) into sq-gen (12922/8362/85: +3/+3/-2): summed.
+#                ALL 12922 -> 12923 (+1), NOIMPORTED 8362 -> 8363 (+1), TIERCOMMIT 84 -> 84 (+0) — +pass/unit_zst_pointer_stride (nonglob): () is zero-sized in a pointer place.
+#                ALL 12923 -> 12924 (+1), NOIMPORTED 8363 -> 8364 (+1), TIERCOMMIT 84 -> 84 (+0) — merge origin/main 791e53f15 (12920/8360/86: deem R5d +1/+1/+0 over 9d406bae8 12919/8359/86) into sq-gen (12923/8363/84: +4/+4/-2): summed.
+#                ALL 12924 -> 12925 (+1), NOIMPORTED 8364 -> 8365 (+1), TIERCOMMIT 84 -> 84 (+0) — merge origin/main 8aebd99c9 (12921/8361/86: logos_28 P02 +1/+1/+0 over 791e53f15 12920/8360/86) into sq-gen (12924/8364/84: +4/+4/-2): summed.
+#                ALL 12925 -> 12927 (+2), NOIMPORTED 8365 -> 8367 (+2), TIERCOMMIT 84 -> 84 (+0) — merge origin/main e60d0cb54 (12923/8363/86: deem R5e +2/+2/+0 over 8aebd99c9 12921/8361/86) into sq-gen (12925/8365/84: +4/+4/-2): summed.
+#                ALL 12927 -> 12929 (+2), NOIMPORTED 8367 -> 8369 (+2), TIERCOMMIT 84 -> 83 (-1) — squeue empty_array_elem_from_later_use_refused closed: +pass empty_array_elem_from_later_use_refused, empty_array_elem_inferred_every_use (nonglob), +fail empty_array_elem_unsolved_fail; squeue -1.
+#                ALL 12929 -> 12931 (+2), NOIMPORTED 8369 -> 8371 (+2), TIERCOMMIT 83 -> 82 (-1) — squeue unique_borrow_capture_needs_mut_binding closed: +pass unique_borrow_capture_needs_mut_binding, unique_borrow_capture_every_use (nonglob), +fail unique_borrow_capture_exclusive_fail; squeue -1.
+#                ALL 12931 -> 12934 (+3), NOIMPORTED 8371 -> 8374 (+3), TIERCOMMIT 82 -> 81 (-1) — squeue unsized_tuple_elem_admitted_layout_abort closed: +fail unsized_tuple_elem_admitted_layout_abort, unsized_tuple_tail_sized_type_arg_fail, unsized_array_elem_fail, +pass unsized_tuple_tail_behind_pointer (nonglob); squeue -1.
+#                ALL 12934 -> 12936 (+2), NOIMPORTED 8374 -> 8376 (+2), TIERCOMMIT 81 -> 81 (+0) — mlir_gen_bug res-and-or-comb-or closed: +pass method_generic_param_from_expected_every_form (nonglob), +fail method_generic_param_unsolved_fail.
+#                ALL 12945 -> 12947 (+2), NOIMPORTED 8385 -> 8387 (+2), TIERCOMMIT 81 -> 81 (+0) — deem ADR 0048 R6.2(c): +pass memoria_ctr_sequence_family, +fail typeof_container_node_kind_fail.
+#                ALL 12944 -> 12945 (+1), NOIMPORTED 8384 -> 8385 (+1), TIERCOMMIT 81 -> 81 (+0) — fail/mono_trap_stub_final_round_fail's program compiles since c16bc0f9d: it is pass/mono_trap_stub_turbofish_slot_admitted (nonglob), and the fail fixture has a new witness.
+#                ALL 12945 -> 12948 (+3), NOIMPORTED 8385 -> 8388 (+3), TIERCOMMIT 81 -> 81 (+0) — a method turbofish names its own parameters: +pass method_turbofish_names_own_param_every_receiver (nonglob), +fail method_turbofish_arity_primitive_fail, +fail method_turbofish_arity_struct_fail.
+#                ALL 12948 -> 12951 (+3), NOIMPORTED 8388 -> 8391 (+3), TIERCOMMIT 81 -> 81 (+0) — merge origin/main 035e33079 (12948/8388/81: +4/+4/+0) into deem R6.2 (12947/8387/81: +3/+3/+0) over base d93a71cd5 (12944/8384/81): summed.
+#                ALL 12951 -> 12952 (+1), NOIMPORTED 8391 -> 8392 (+1), TIERCOMMIT 81 -> 81 (+0) — deem ADR 0048 R6.3: +pass memoria_ctr_sequence_ops.
+#                ALL 12951 -> 12952 (+1), NOIMPORTED 8391 -> 8392 (+1), TIERCOMMIT 81 -> 82 (+1) — +gate logos_09_emit_mlir_determinism (tier_commit): --emit-mlir is byte-identical across runs (dlti.dl_spec entry order).
+#                ALL 12952 -> 12953 (+1), NOIMPORTED 8392 -> 8393 (+1), TIERCOMMIT 82 -> 82 (+0) — merge origin/main f1bffdbe3 (12952/8392/82: +1/+1/+1) into deem R6.3 (12952/8392/81: +1/+1/+0) over base cce065d3c (12951/8391/81): summed.
+#                ALL 12953 -> 12957 (+4), NOIMPORTED 8393 -> 8397 (+4), TIERCOMMIT 82 -> 82 (+0) — A19 unknown_lints: +pass lint_unknown_lints_controls; +fail lint_unknown_lint_warns, lint_unknown_lint_deny_warnings, lint_unknown_tool_fail.
+#                ALL 12957 -> 12960 (+3), NOIMPORTED 8397 -> 8400 (+3), TIERCOMMIT 82 -> 82 (+0) — A19 Box<impl Tr>: +pass must_use_trait_box_impl_used; +fail must_use_trait_box_impl_dropped, must_use_trait_box_impl_nested_dropped.
+#                ALL 12960 -> 12961 (+1), NOIMPORTED 8400 -> 8401 (+1), TIERCOMMIT 82 -> 82 (+0) — A19 lint_level_ inner-attribute read: +pass lint_attr_in_enum.
+#                ALL 12961 -> 12965 (+4), NOIMPORTED 8401 -> 8405 (+4), TIERCOMMIT 82 -> 82 (+0) — A19 E0453: +pass lint_forbid_controls; +fail lint_forbid_overruled_fail, lint_forbid_group_member_fail, lint_forbid_group_yields_fail.
+#                ALL 12965 -> 12966 (+1), NOIMPORTED 8405 -> 8406 (+1), TIERCOMMIT 82 -> 83 (+1) — +squeue row stdlib_module_file_as_root_ices (logos_00_squeue_ per-row test, tier_commit).
+#                ALL 12966 -> 12969 (+3), NOIMPORTED 8406 -> 8409 (+3), TIERCOMMIT 83 -> 83 (+0) — A19 unfulfilled_lint_expectations: +pass lint_expect_fulfilled; +fail lint_expect_unfulfilled_fail, lint_expect_inner_decides_fail.
+#                ALL 12969 -> 12974 (+5), NOIMPORTED 8409 -> 8414 (+5), TIERCOMMIT 83 -> 82 (-1) — squeue stdlib_module_file_as_root_ices closed: +fail stdlib_module_file_as_root_ices (moved from the squeue shelf), stdlib_root_char_e0519_fail, stdlib_root_str_sibling_e0519_fail, stdlib_root_mem_arc_e0519_fail, root_pkg_names_stdlib_package_e0519_fail; +pass root_pkg_names_unloaded_stdlib_package; -1 squeue per-row test (tier_commit).
+#                ALL 12978 -> 12982 (+4), NOIMPORTED 8418 -> 8422 (+4), TIERCOMMIT 86 -> 86 (+0) — metaprog entry-file methods: +pass metajit_entry_trait_method, metajit_entry_inherent_method, metajit_entry_dyn, metajit_entry_method_shapes.
+#                ALL 12982 -> 12983 (+1), NOIMPORTED 8422 -> 8423 (+1), TIERCOMMIT 86 -> 87 (+1) — +gate logos_09_bc_liveness_scaling (tier_commit).
+#                ALL 12978 -> 12982 (+4), NOIMPORTED 8418 -> 8422 (+4), TIERCOMMIT 86 -> 86 (+0) — deem ADR 0048 R6b.1: +pass canon_tree_rules; +fail tree_entry_fail, tree_alphabet_fail, container_missing_entry_fail.
+#                ALL 12982 -> 12983 (+1), NOIMPORTED 8422 -> 8423 (+1), TIERCOMMIT 86 -> 86 (+0) — deem ADR 0048 R6b.2: +pass memoria_louds_differential.
+#                ALL 12983 -> 12984 (+1), NOIMPORTED 8423 -> 8424 (+1), TIERCOMMIT 86 -> 86 (+0) — deem ADR 0048 R6b.3: +pass memoria_ctr_tree_family.
+#                merge: origin/main 739b755e4 (ALL +5, NOIMPORTED +5, TIERCOMMIT +1 over base d21bb0f19 12978/8418/86) into deem R6b (+6, +6, +0): summed to 12989/8429/87.
+#                ALL 12989 -> 12992 (+3), NOIMPORTED 8429 -> 8432 (+3), TIERCOMMIT 87 -> 87 (+0) — deem ADR 0048 R7.1: +pass canon_tuple_key_rules, memoria_rowkey_scalars; +fail canon_key_order_fail.
+#                ALL 12992 -> 12994 (+2), NOIMPORTED 8432 -> 8434 (+2), TIERCOMMIT 87 -> 88 (+1) — deem ADR 0048 R7.2: +pass memoria_set_tuple_key; +squeue ctr_handle_last_resolves_iterator (tier_commit).
+#                ALL 12994 -> 12995 (+1), NOIMPORTED 8434 -> 8435 (+1), TIERCOMMIT 88 -> 88 (+0) — deem ADR 0048 R7.2 source/DML: +pass memoria_deem_tuple_key.
+#                ALL 12990 -> 12991 (+1), NOIMPORTED 8430 -> 8431 (+1), TIERCOMMIT 88 -> 89 (+1) — ADR 0049 R3 P5: +gate logos_09_jit_population.
+#                ALL 12991 -> 12992 (+1), NOIMPORTED 8431 -> 8432 (+1), TIERCOMMIT 89 -> 90 (+1) — ADR 0049 R3 P1: +gate logos_09_symbol_index.
+#                ALL 12992 -> 12993 (+1), NOIMPORTED 8432 -> 8433 (+1), TIERCOMMIT 90 -> 91 (+1) — ADR 0049 R3 P2: +gate logos_09_metadata_digest.
+#                ALL 12993 -> 12995 (+2), NOIMPORTED 8433 -> 8435 (+2), TIERCOMMIT 91 -> 92 (+1) — ADR 0049 R3 P3/P4/P6: +gates logos_09_pipeline (tier_full), logos_09_pipeline_signals.
+#                ALL 12995 -> 12996 (+1), NOIMPORTED 8435 -> 8436 (+1), TIERCOMMIT 92 -> 93 (+1) — ADR 0049 R4: +gate logos_09_bc_pool.
+#                ALL 12997 -> 12998 (+1), NOIMPORTED 8437 -> 8438 (+1), TIERCOMMIT 94 -> 95 (+1) — ADR 0050 R1: +gate logos_09_module_groups.
+#                merge: origin/main e398b30c9 (ALL +9, NOIMPORTED +9, TIERCOMMIT +8 over base 2279c496d 12989/8429/87) into deem R7 (+6, +6, +1): summed to 13004/8444/96.
+#                ALL 13004 -> 13005 (+1), NOIMPORTED 8444 -> 8445 (+1), TIERCOMMIT 96 -> 97 (+1) — ADR 0051 R2: +gate logos_09_jobserver.
+#                ALL 13005 -> 13006 (+1), NOIMPORTED 8445 -> 8446 (+1), TIERCOMMIT 97 -> 98 (+1) — ADR 0050 D9: +gate logos_09_share_generics.
+#                ALL 13005 -> 13008 (+3), NOIMPORTED 8445 -> 8448 (+3), TIERCOMMIT 97 -> 97 (+0) — deem ADR 0048 R8.1: +pass canon_tree_label_rules; +fail tree_measure_fail, tree_label_arity_fail; fail tree_entry_fail renamed tree_label_width_fail.
+#                ALL 13008 -> 13009 (+1), NOIMPORTED 8448 -> 8449 (+1), TIERCOMMIT 97 -> 97 (+0) — deem ADR 0048 R8.2: +pass memoria_ctr_parts.
+#                ALL 13009 -> 13010 (+1), NOIMPORTED 8449 -> 8450 (+1), TIERCOMMIT 97 -> 97 (+0) — deem ADR 0048 R8.3: +pass memoria_ctr_tree_labels.
+#                merge: origin/main 6dcdd9ea0 (ALL +1, NOIMPORTED +1, TIERCOMMIT +1 over base 8a38e5223 13005/8445/97) into deem R8 (+5, +5, +0): summed to 13011/8451/98.
+#                ALL 13011 -> 13012 (+1), NOIMPORTED 8451 -> 8452 (+1), TIERCOMMIT 98 -> 98 (+0) — node ncols in the header: +pass memoria_node_ncols.
+#                ALL 13012 -> 13013 (+1), NOIMPORTED 8452 -> 8453 (+1), TIERCOMMIT 98 -> 98 (+0) — deem ADR 0048 R9.1: +pass memoria_deem_sequence.
+#                ALL 13013 -> 13014 (+1), NOIMPORTED 8453 -> 8454 (+1), TIERCOMMIT 98 -> 98 (+0) — deem ADR 0048 R9.2: +gate logos_09_seq_access_path.
+#                ALL 13012 -> 13013 (+1), NOIMPORTED 8452 -> 8453 (+1), TIERCOMMIT 98 -> 99 (+1) — ADR 0051 R4: +gate logos_16_lforge_pipeline.
+#                merge: origin/main ed2686fe6 (ALL +1, NOIMPORTED +1, TIERCOMMIT +1 over base fb23326df 13012/8452/98) into deem R9 (+2, +2, +0): summed to 13015/8455/99.
+#                ALL 13013 -> 13014 (+1), NOIMPORTED 8453 -> 8454 (+1), TIERCOMMIT 99 -> 99 (+0) — ADR 0051 R5: +gate logos_09_jobserver_stdlib (tier_full).
+#                ALL 13014 -> 13015 (+1), NOIMPORTED 8454 -> 8455 (+1), TIERCOMMIT 99 -> 100 (+1) — ADR 0051 R6: +gate logos_09_lt_pool.
+#                merge: origin/main 3bc511439 (13015/8455/100) into deem R9 (+2, +2, +0 over main): summed to 13017/8457/100.
+#                ALL 13015 -> 13016 (+1), NOIMPORTED 8455 -> 8456 (+1), TIERCOMMIT 100 -> 101 (+1) — ADR 0051 Rn+1: +gate logos_09_codegen_units.
+#                ALL 13016 -> 13028 (+12), NOIMPORTED 8456 -> 8468 (+12), TIERCOMMIT 101 -> 101 (+0) — ADR 0048 R9.3 compiler: +pass source_op_pair_eq, quote_item_rel_op_pair; +fail source_agg_{bad_col,bad_kind,bad_flag,bad_ret,dup,pair}, source_op_pair_{bad_col,not_eq}; +gate logos_09_source_agg_natspec, logos_09_gendir_quote_item_rel_op_pair.
+#                merge: origin/main 4c071bd61 (13028/8468/101) into deem R9 (+2, +2, +0 over main): summed to 13030/8470/101.
+#                ALL 13030 -> 13031 (+1), NOIMPORTED 8470 -> 8471 (+1), TIERCOMMIT 101 -> 101 (+0) — deem ADR 0048 R9.3: +pass memoria_deem_sequence_rank.
+#                ALL 13031 -> 13033 (+2), NOIMPORTED 8471 -> 8473 (+2), TIERCOMMIT 101 -> 101 (+0) — deem ADR 0048 R9.3b: +pass memoria_seq_count_descent, +gate logos_09_seq_count_descent (tier_full).
+#                ALL 13028 -> 13032 (+4), NOIMPORTED 8468 -> 8472 (+4), TIERCOMMIT 101 -> 101 (+0) — ADR 0048 R9.3b keyless agg: +fail source_agg_keyless_{dup,bad_ret,bad_kind}, source_op_keyless.
+#                merge: origin/main 3b8e7252f (13032/8472/101) into deem R9 (+5, +5, +0 over main): summed to 13037/8477/101.
+#                ALL 13037 -> 13038 (+1), NOIMPORTED 8477 -> 8478 (+1), TIERCOMMIT 101 -> 101 (+0) — deem ADR 0048 R9.3b.2: +pass memoria_deem_count_keyless.
+#                ALL 13038 -> 13042 (+4), NOIMPORTED 8478 -> 8482 (+4), TIERCOMMIT 101 -> 100 (-1) — squeue ctr_handle_last_resolves_iterator closed: +pass ctr_handle_last_resolves_iterator, ctr_handle_inherent_last_receivers (nonglob); +fail ctr_handle_count_not_iterator_fail, ctr_handle_max_not_ord_fail, ctr_handle_refmut_count_not_iterator_fail; squeue -1.
+#                ALL 13042 -> 13044 (+2), NOIMPORTED 8482 -> 8484 (+2), TIERCOMMIT 100 -> 100 (+0) — deem ADR 0048 R10.1: +pass memoria_deem_tree_source, +gate logos_09_tree_access_path (tier_full).
+#                ALL 13044 -> 13046 (+2), NOIMPORTED 8484 -> 8486 (+2), TIERCOMMIT 100 -> 100 (+0) — deem ADR 0048 R10.2: +pass memoria_tree_parent_descent, +gate logos_09_tree_parent_descent (tier_full).
+#                ALL 13046 -> 13047 (+1), NOIMPORTED 8486 -> 8487 (+1), TIERCOMMIT 100 -> 100 (+0) — deem ADR 0048 R11.0: +pass memoria_join_filtered_size.
+#                ALL 13047 -> 13048 (+1), NOIMPORTED 8487 -> 8488 (+1), TIERCOMMIT 100 -> 100 (+0) — deem ADR 0048 R11.1: +pass memoria_zhist.
+#                ALL 13046 -> 13063 (+17), NOIMPORTED 8486 -> 8503 (+17), TIERCOMMIT 100 -> 100 (+0) — ADR 0048 R11.2/R11.3 compiler: +pass container_statistics_clause, source_estimate_box; +fail source_estimate_{arity,bad_col,bad_ret,dup_col,empty,five,pair_ret,signed_ret,twice,wrong_lead}, container_statistics_{dup,dup_col,empty,five,word}_fail.
+#                ALL 13063 -> 13065 (+2), NOIMPORTED 8503 -> 8505 (+2), TIERCOMMIT 100 -> 100 (+0) — merge of main 40028876e into deem: main's +17 (13046 -> 13063) and deem's R11.0/R11.1 +2 (13046 -> 13048) over base 13046.
+#                ALL 13065 -> 13069 (+4), NOIMPORTED 8505 -> 8509 (+4), TIERCOMMIT 100 -> 100 (+0) — deem ADR 0048 R11.2: +pass memoria_vector_statistics; +fail container_statistics_{kind,col,type}_fail.
+#                ALL 13069 -> 13070 (+1), NOIMPORTED 8509 -> 8510 (+1), TIERCOMMIT 100 -> 100 (+0) — deem ADR 0048 R11.3: +pass memoria_join_box_estimate.
+#                ALL 13042 -> 13043 (+1), NOIMPORTED 8482 -> 8483 (+1), TIERCOMMIT 100 -> 100 (+0) — ADR 0052 R2: +pass a52_r2_dyn_tail_align.
+#                ALL 13043 -> 13045 (+2), NOIMPORTED 8483 -> 8485 (+2), TIERCOMMIT 100 -> 100 (+0) — ADR 0052 R3 W13: +pass a52_r3_ref_dyn_to_raw, +fail a52_r3_ref_dyn_to_mut_raw_fail.
+#                ALL 13045 -> 13047 (+2), NOIMPORTED 8485 -> 8487 (+2), TIERCOMMIT 100 -> 100 (+0) — ADR 0052 R3 W12: +pass a52_r3_dyn_tail_struct, +fail a52_r3_dyn_tail_struct_mut_fail.
+#                ALL 13047 -> 13048 (+1), NOIMPORTED 8487 -> 8488 (+1), TIERCOMMIT 100 -> 100 (+0) — ADR 0052 R3 W3: +pass a52_r3_dyn_tail_ptr_write.
+#                ALL 13048 -> 13049 (+1), NOIMPORTED 8488 -> 8489 (+1), TIERCOMMIT 100 -> 100 (+0) — ADR 0052 R3 W4: +pass a52_r3_dyn_tail_not_last_param.
+#                ALL 13049 -> 13050 (+1), NOIMPORTED 8489 -> 8490 (+1), TIERCOMMIT 100 -> 100 (+0) — ADR 0052 R3 W2: +pass a52_r3_wide_ptr_eq.
+#                ALL 13050 -> 13055 (+5), NOIMPORTED 8490 -> 8495 (+5), TIERCOMMIT 100 -> 100 (+0) — ADR 0052 R4: +pass a52_r4_rc_header_layout, a52_r4_atomic_unsigned_fetch_sub; +fail a52_r4_int_to_maybe_wide_fail, a52_r4_int_to_wide_fail, a52_r4_thin_to_wide_fail.
+#                ALL 13076 -> 13078 (+2), NOIMPORTED 8516 -> 8518 (+2), TIERCOMMIT 100 -> 100 (+0) — ADR 0052 R3b: +pass a52_r3b_nested_dyn_tail, a52_r3b_dyn_tail_mut.
+#                ALL 13078 -> 13079 (+1), NOIMPORTED 8518 -> 8519 (+1), TIERCOMMIT 100 -> 100 (+0) — ADR 0052 R5d: +fail a52_r5d_closure_type_refused.
+#                ALL 13079 -> 13081 (+2), NOIMPORTED 8519 -> 8521 (+2), TIERCOMMIT 100 -> 100 (+0) — ADR 0052 R5a: +pass a52_r5a_fn_chain_call_mode; +fail a52_r5a_output_not_on_fn_fail.
+#                rebase: ADR 0052 R0..R4 (+13, +13, +0 over 77f146add) onto origin/main 40028876e (13063/8503/100): summed to 13076/8516/100.
+#                ALL 13076 -> 13083 (+7), NOIMPORTED 8516 -> 8523 (+7), TIERCOMMIT 100 -> 100 (+0) — merge of main b70d609dc into deem: main's +13 (13063 -> 13076) and deem's R11.2/R11.3 +7 (13063 -> 13070) over base 13063.
+#                ALL 13083 -> 13085 (+2), NOIMPORTED 8523 -> 8525 (+2), TIERCOMMIT 100 -> 100 (+0) — ADR 0048 R11.3 estimate antiquote: +pass quote_item_estimate_antiquote, +gate logos_09_gendir_quote_item_estimate_antiquote.
+#                ALL 13090 -> 13094 (+4), NOIMPORTED 8530 -> 8534 (+4), TIERCOMMIT 100 -> 100 (+0) — deem ADR 0048 R12.1: +fail container_statistics_{str_key,unbounded,tuple_key,set_val}_fail.
+#                ALL 13094 -> 13096 (+2), NOIMPORTED 8534 -> 8536 (+2), TIERCOMMIT 100 -> 100 (+0) — deem ADR 0048 R12.2: +pass memoria_map_statistics, memoria_join_map_estimate.
+#                ALL 13096 -> 13098 (+2), NOIMPORTED 8536 -> 8538 (+2), TIERCOMMIT 100 -> 100 (+0) — quote antiquoted method call + loud parse_as/subst failure: +pass quote_item_method_antiquote, +fail quote_item_parse_expr_trailing_fail.
+#                ALL 13098 -> 13103 (+5), NOIMPORTED 8538 -> 8543 (+5), TIERCOMMIT 100 -> 99 (-1) — ADR 0052 R5b: +pass a52_r5b_dyn_fn_objects, rc_dyn_fn_from_fn_value_refused (moved from the squeue: -logos_00_squeue_rc_dyn_fn_from_fn_value_refused, the TIERCOMMIT -1), +fail a52_r5b_box_dyn_fn_send_fail, a52_r5b_arc_dyn_fn_send_sync_fail, a52_r5b_rc_dyn_trait_send_fail, a52_r5b_fnonce_bound_paren_call_twice_fail.
+#                ALL 13103 -> 13106 (+3), NOIMPORTED 8543 -> 8546 (+3), TIERCOMMIT 99 -> 99 (+0) — ADR 0052 R5c: +pass a52_r5c_dyn_fn_regions, +fail a52_r5c_dyn_fn_output_variance_fail, a52_r5c_dyn_trait_arg_variance_fail.
+#                ALL 13106 -> 13109 (+3), NOIMPORTED 8546 -> 8549 (+3), TIERCOMMIT 99 -> 99 (+0) — ADR 0052 R6: +pass a52_r6_fnmut_derefmut_opaque_static, +fail a52_r6_fnmut_through_rc_fail, a52_r6_opaque_captures_lifetime_fail.
+#                ALL 13109 -> 13110 (+1), NOIMPORTED 8549 -> 8550 (+1), TIERCOMMIT 99 -> 100 (+1) — squeue row dyn_trait_ref_type_arg_box_refused (+logos_00_squeue_dyn_trait_ref_type_arg_box_refused, tests/soundness/open; found at ADR 0052 R5c).
+#                ALL 13110 -> 13111 (+1), NOIMPORTED 8550 -> 8551 (+1), TIERCOMMIT 100 -> 100 (+0) — ADR 0052 R7: +pass a52_r7_fat_niche.
+#                ALL 13111 -> 13112 (+1), NOIMPORTED 8551 -> 8552 (+1), TIERCOMMIT 100 -> 101 (+1) — squeue row dst_unsize_in_some_arg_refused (+logos_00_squeue_dst_unsize_in_some_arg_refused, tests/soundness/open; found at ADR 0052 R7).
+#                ALL 13112 -> 13113 (+1), NOIMPORTED 8552 -> 8553 (+1), TIERCOMMIT 101 -> 102 (+1) — squeue row dst_ref_array_elem_write_lost (+logos_00_squeue_dst_ref_array_elem_write_lost, tests/soundness/open; found at ADR 0052 R7b).
+#                ALL 13113 -> 13115 (+2), NOIMPORTED 8553 -> 8555 (+2), TIERCOMMIT 102 -> 101 (-1) — squeue dst_ref_array_elem_write_lost closed: +pass dst_ref_array_elem_write_lost (moved from the squeue: -logos_00_squeue_dst_ref_array_elem_write_lost, the TIERCOMMIT -1), fat_elem_in_aggregates, dst_ref_elem_aggregate_ops.
+#                ALL 13115 -> 13116 (+1), NOIMPORTED 8555 -> 8556 (+1), TIERCOMMIT 101 -> 102 (+1) — squeue row box_dyn_field_of_lifetime_struct_refused (+logos_00_squeue_box_dyn_field_of_lifetime_struct_refused, tests/soundness/open; found by the census of squeue dst_ref_array_elem_write_lost).
+#                ALL 13116 -> 13117 (+1), NOIMPORTED 8556 -> 8557 (+1), TIERCOMMIT 102 -> 103 (+1) — squeue row slice_tail_dst_unsize_refused (+logos_00_squeue_slice_tail_dst_unsize_refused, tests/soundness/open; found by the census of squeue dst_ref_array_elem_write_lost).
+#                ALL 13117 -> 13119 (+2), NOIMPORTED 8557 -> 8559 (+2), TIERCOMMIT 103 -> 102 (-1) — squeue dst_unsize_in_some_arg_refused closed: +pass dst_unsize_in_some_arg_refused (moved from the squeue: -logos_00_squeue_dst_unsize_in_some_arg_refused, the TIERCOMMIT -1), dst_ref_coercion_sites, dst_ref_autoderef_field_read.
+#                ALL 13119 -> 13120 (+1), NOIMPORTED 8559 -> 8560 (+1), TIERCOMMIT 102 -> 103 (+1) — squeue row closure_dst_unsize_return_region_admitted (+logos_00_squeue_closure_dst_unsize_return_region_admitted, tests/soundness/open; found by the battery of squeue dst_unsize_in_some_arg_refused).
+#                ALL 13120 -> 13121 (+1), NOIMPORTED 8560 -> 8561 (+1), TIERCOMMIT 103 -> 104 (+1) — squeue row addr_of_box_dst_to_ref_box_param_refused (+logos_00_squeue_addr_of_box_dst_to_ref_box_param_refused, tests/soundness/open; found by the battery of squeue dst_unsize_in_some_arg_refused).
+#                ALL 13121 -> 13125 (+4), NOIMPORTED 8561 -> 8565 (+4), TIERCOMMIT 104 -> 103 (-1) — squeue dyn_trait_ref_type_arg_box_refused closed (+2 pass, +3 fail, -1 squeue)
+#                ALL 13125 -> 13126 (+1), NOIMPORTED 8565 -> 8566 (+1), TIERCOMMIT 103 -> 103 (+0) — pass/dyn_objlt_body_smart_ptr_moves (logos_27 crash after the body object-lifetime change)
+#                ALL 13126 -> 13127 (+1), NOIMPORTED 8566 -> 8567 (+1), TIERCOMMIT 103 -> 104 (+1) — squeue row closure_byref_capture_dst_ref_crash (+logos_00_squeue_closure_byref_capture_dst_ref_crash, tests/soundness/open; found by the closure battery of squeue closure_dst_unsize_return_region_admitted).
+#                ALL 13127 -> 13132 (+5), NOIMPORTED 8567 -> 8572 (+5), TIERCOMMIT 104 -> 103 (-1) — squeue closure_dst_unsize_return_region_admitted closed: +fail closure_dst_unsize_return_region_admitted (moved from the squeue: -logos_00_squeue_closure_dst_unsize_return_region_admitted, the TIERCOMMIT -1), closure_dst_return_region_mut_fail, closure_dst_return_region_option_fail, closure_dst_return_region_ident_fail, closure_dst_return_region_in_fn_fail, +pass closure_dst_return_region_admit.
+#                ALL 13132 -> 13135 (+3), NOIMPORTED 8572 -> 8575 (+3), TIERCOMMIT 103 -> 102 (-1) — squeue closure_byref_capture_dst_ref_crash closed: +pass closure_byref_capture_dst_ref_crash (moved from the squeue: -logos_00_squeue_closure_byref_capture_dst_ref_crash, the TIERCOMMIT -1), closure_fat_capture_modes, closure_fat_capture_narrow, closure_fat_capture_paths.
+#                ALL 13135 -> 13145 (+10), NOIMPORTED 8575 -> 8585 (+10), TIERCOMMIT 102 -> 112 (+10) — ten squeue rows (found by the closure capture battery of squeue closure_byref_capture_dst_ref_crash): +logos_00_squeue_{closure_box_dst_addr_of_capture_ice, closure_mut_dst_ref_capture_escape_admitted, closure_raw_fat_capture_object_lifetime_refused, box_slice_field_deref_coerce_refused, closure_body_dyn_local_object_lifetime_refused, raw_slice_deref_index_hang, box_array_unsize_let_refused, static_dyn_ref_init_crash, static_slice_unsize_init_refused, int_var_cast_operand_pins_type_refused}, tests/soundness/open.
+#                ALL 13145 -> 13156 (+11), NOIMPORTED 8585 -> 8596 (+11), TIERCOMMIT 112 -> 111 (-1) — squeue closure_mut_dst_ref_capture_escape_admitted closed: +fail closure_mut_dst_ref_capture_escape_admitted (moved from the squeue: -logos_00_squeue_closure_mut_dst_ref_capture_escape_admitted, the TIERCOMMIT -1), closure_mut_slice_ref_capture_escape_fail, closure_mut_dst_ref_capture_escape_move_fail, closure_mut_dst_ref_capture_assign_fail, closure_mut_slice_ref_capture_assign_fail, closure_box_dst_reborrow_escape_fail, mut_slice_ref_move_use_fail, mut_dst_ref_move_twice_fail, mut_dst_ref_reborrow_conflict_fail, box_dst_deref_return_local_fail, box_dyn_deref_mut_return_local_fail, +pass fat_mut_ref_capture_reborrow_admit.
+#                ALL 13156 -> 13159 (+3), NOIMPORTED 8596 -> 8599 (+3), TIERCOMMIT 111 -> 114 (+3) — squeue rows box_dst_field_write_refused, closure_mut_ref_store_into_capture_admitted, box_slice_deref_mut_reborrow_refused (+logos_00_squeue_*, tests/soundness/open; found by the battery of squeue closure_mut_dst_ref_capture_escape_admitted).
+#                ALL 13159 -> 13166 (+7), NOIMPORTED 8599 -> 8606 (+7), TIERCOMMIT 114 -> 117 (+3) — squeue static_dyn_ref_init_crash and static_slice_unsize_init_refused closed: +pass static_dyn_ref_init_crash, static_slice_unsize_init_refused (moved from the squeue: -logos_00_squeue_{static_dyn_ref_init_crash, static_slice_unsize_init_refused}), static_fat_init_forms, static_fat_init_chain; five squeue rows found by the fat-initializer battery: +logos_00_squeue_{static_fn_item_init_refused, static_closure_init_refused, static_variant_ctor_init_refused, const_ref_type_addr_of_ice, static_non_sync_type_admitted}, tests/soundness/open.
+#                ALL 13166 -> 13180 (+14), NOIMPORTED 8606 -> 8620 (+14), TIERCOMMIT 117 -> 116 (-1) — squeue static_non_sync_type_admitted closed: +fail static_non_sync_type_admitted (moved from the squeue: -logos_00_squeue_static_non_sync_type_admitted, the TIERCOMMIT -1), static_{dyn_send,raw_ptr,struct_raw_field,option_dyn,option_rc,generic_raw,nested_generic,dyn_array,raw_slice,phantom_raw,dst_ref}_not_sync_fail, phantom_raw_not_send_bound_fail; +pass static_sync_type_admit, auto_trait_sync_neighbours_admit (nonglob, no door).
+#                ALL 13180 -> 13182 (+2), NOIMPORTED 8620 -> 8622 (+2), TIERCOMMIT 116 -> 118 (+2) — two squeue rows (found by the static/const x type battery of squeue static_non_sync_type_admitted): +logos_00_squeue_{const_array_index_fmt_arg_ice, static_ctor_call_init_refused}.
+#                ALL 13182 -> 13193 (+11), NOIMPORTED 8622 -> 8633 (+11), TIERCOMMIT 118 -> 119 (+1) — squeue closure_mut_ref_store_into_capture_admitted closed: +fail closure_mut_ref_store_into_capture_admitted (moved from the squeue: -logos_00_squeue_closure_mut_ref_store_into_capture_admitted), closure_mut_ref_store_{vec_push,field,through_ref,struct_lit,array}_fail, closure_{fat,dyn}_mut_ref_store_fail, mut_ref_payload_no_expectation_move_fail, +pass closure_mut_ref_store_admit (the corpus/nonglob +1); +squeue closure_move_generic_field_enum_write_ice, generic_arg_return_hint_reborrow_admitted (TIERCOMMIT -1 +2).
+#                ALL 13193 -> 13194 (+1), NOIMPORTED 8633 -> 8634 (+1), TIERCOMMIT 119 -> 119 (+0) — deem ADR 0048 R13.1: +pass memoria_map_key_count (nonglob, no door).
+#                ALL 13194 -> 13195 (+1), NOIMPORTED 8634 -> 8635 (+1), TIERCOMMIT 119 -> 119 (+0) — deem ADR 0048 R13.2: +pass memoria_join_map_count (nonglob, no door).
+#                ALL 13195 -> 13207 (+12), NOIMPORTED 8635 -> 8647 (+12), TIERCOMMIT 119 -> 118 (-1) — squeue generic_arg_return_hint_reborrow_admitted closed: +fail generic_arg_return_hint_reborrow_admitted (moved from the squeue: -logos_00_squeue_generic_arg_return_hint_reborrow_admitted, the TIERCOMMIT -1), generic_arg_known_formal_{ret,method_store,trait_method_store,assoc_store,wrap_store,pair_ret,box_store,earlier_store,alias}_fail, generic_arg_shared_formal_alias_fail, generic_arg_method_no_expectation_move_fail; +pass generic_arg_known_formal_reborrow_admit.
+#                ALL 13207 -> 13220 (+13), NOIMPORTED 8647 -> 8660 (+13), TIERCOMMIT 118 -> 118 (+0) — an integer cast to a wide raw pointer refused (E0606, as rustc; spec coerce.cast.int-null-to-trait-object): +fail int_to_fat_ptr_{lit_mut_dyn,usize_const_dyn,i64_mut_dyn,u8_const_dyn,u64_const_slice,i32_mut_slice,usize_const_str,u32_mut_str,lit_const_dst_slice,u16_mut_dst_slice,isize_const_dst_dyn}_fail, +spec/fail coerce_diag_1__int-null-to-trait-object; +pass int_to_thin_ptr_admit (nonglob, no door).
+#                ALL 13220 -> 13228 (+8), NOIMPORTED 8660 -> 8668 (+8), TIERCOMMIT 118 -> 118 (+0) — a thin raw pointer unsizes to a raw trait object only when its pointee implements the trait (E0277) and adds no mut (E0607), as rustc; a valid let/argument unsize ICEd: +fail raw_thin_to_dyn_{no_impl_const,no_impl_mut,no_impl_prim,no_impl_let,no_impl_arg,unbounded_param,const_as_mut}_fail; +pass raw_thin_to_dyn_unsize_admit (nonglob, no door).
+#                ALL 13228 -> 13230 (+2), NOIMPORTED 8668 -> 8670 (+2), TIERCOMMIT 118 -> 118 (+0) — squeue raw_slice_deref_index_hang closed: +pass raw_slice_deref_index_hang (moved from the squeue: -logos_00_squeue_raw_slice_deref_index_hang), raw_slice_deref_place_admit (nonglob, no door); +squeue raw_deref_implicit_autoref_admitted (+logos_00_squeue_raw_deref_implicit_autoref_admitted).
+#                ALL 13230 -> 13232 (+2), NOIMPORTED 8670 -> 8672 (+2), TIERCOMMIT 118 -> 118 (+0) — squeue const_ref_type_addr_of_ice closed: +pass const_ref_type_addr_of_ice (moved from the squeue: -logos_00_squeue_const_ref_type_addr_of_ice), const_ref_type_borrow_admit (nonglob, no door); +squeue const_ref_borrow_not_promoted_refused (+logos_00_squeue_const_ref_borrow_not_promoted_refused).
+#                ALL 13232 -> 13234 (+2), NOIMPORTED 8672 -> 8674 (+2), TIERCOMMIT 118 -> 118 (+0) — squeue closure_box_dst_addr_of_capture_ice closed: +pass closure_box_dst_addr_of_capture_ice (moved from the squeue: -logos_00_squeue_closure_box_dst_addr_of_capture_ice), closure_binding_slot_capture_admit (nonglob, no door); +squeue generic_struct_update_literal_infer_refused (+logos_00_squeue_generic_struct_update_literal_infer_refused).
+#                ALL 13234 -> 13235 (+1), NOIMPORTED 8674 -> 8675 (+1), TIERCOMMIT 118 -> 118 (+0) — squeue closure_box_dst_addr_of_capture_ice, schema-write neighbour: +pass closure_schema_write_capture_admit (nonglob, no door).
+#                ALL 13235 -> 13236 (+1), NOIMPORTED 8675 -> 8676 (+1), TIERCOMMIT 118 -> 117 (-1) — squeue closure_move_generic_field_enum_write_ice closed: +pass closure_move_generic_field_enum_write_ice (moved from the squeue: -logos_00_squeue_closure_move_generic_field_enum_write_ice, the TIERCOMMIT -1), closure_move_narrow_field_write_admit (nonglob, no door).
+#                ALL 13236 -> 13239 (+3), NOIMPORTED 8676 -> 8679 (+3), TIERCOMMIT 117 -> 118 (+1) — squeue const_array_index_fmt_arg_ice closed: two pass fixtures, the row program moved to pass/, two new squeue rows.
+#                ALL 13239 -> 13246 (+7), NOIMPORTED 8679 -> 8686 (+7), TIERCOMMIT 118 -> 118 (+0) — ADR 0053 R2 (W4, a closure is Copy iff its captures are): +pass a53_r2_closure_copy_admits (nonglob, no door), +6 fail a53_r2_*_fail.
+#                ALL 13246 -> 13249 (+3), NOIMPORTED 8686 -> 8689 (+3), TIERCOMMIT 118 -> 118 (+0) — ADR 0053 R1: logos_29_closure_exhaustive_{smoke,full,refuse} (tier_full, +3/+3/+0), over R2 dbfe6d81b (13246/8686/118).
+#                ALL 13249 -> 13251 (+2), NOIMPORTED 8689 -> 8691 (+2), TIERCOMMIT 118 -> 118 (+0) — deem ADR 0048 R14, +pass memoria_multimap_key_count, memoria_multimap_merge_dup (merged over main's ADR 0053 R1 line)
+#                ALL 13251 -> 13252 (+1), NOIMPORTED 8691 -> 8692 (+1), TIERCOMMIT 118 -> 119 (+1) — +squeue generic_struct_literal_int_infer_refused (+logos_00_squeue_generic_struct_literal_int_infer_refused, tier_commit), found by ADR 0053 R1's closure generator.
+#                ALL 13252 -> 13257 (+5), NOIMPORTED 8692 -> 8697 (+5), TIERCOMMIT 119 -> 120 (+1) — ADR 0053 R3 (D4, a fn item is zero-sized): +pass a53_r3_fnitem_sizes, a53_r3_fnitem_carriers (nonglob, no door), +fail a53_r3_fnitem_option_fnptr_fail, a53_r3_fnitem_ref_fnptr_fail, +ir fnitem_direct_call.
+#                ALL 13257 -> 13258 (+1), NOIMPORTED 8697 -> 8698 (+1), TIERCOMMIT 120 -> 120 (+0) — deem ADR 0048 R15, +pass deem_source_count_no_order (merged over main's ADR 0053 R3 line)
+#                ALL 13258 -> 13259 (+1), NOIMPORTED 8698 -> 8699 (+1), TIERCOMMIT 120 -> 121 (+1) — ADR 0053 R4 (D3, a closure literal mangles by its def-path): +logos_07_ir_snapshot_closure_instance_per_literal (tier_commit); over deem ADR 0048 R15 (13258/8698/120).
+#                ALL 13259 -> 13268 (+9), NOIMPORTED 8699 -> 8708 (+9), TIERCOMMIT 121 -> 121 (+0) — ADR 0053 R5 (D1, a closure is the struct of its captures): +pass a53_r5_closure_sizes, a53_r5_closure_copy_state, a53_r5_closure_loop_literal, a53_r5_closure_escape_carriers, a53_r5_box_dyn_fn_allocs, a53_r5_box_fnonce_consume (+6), +logos_09_a53_r5_box_fnonce_valgrind, logos_09_a53_r5_loop_literal_valgrind, logos_09_a53_r5_escape_carriers_valgrind (+3, tier_full).
+#                ALL 13268 -> 13270 (+2), NOIMPORTED 8708 -> 8710 (+2), TIERCOMMIT 121 -> 121 (+0) — ADR 0053 R5b (a Box of a zero-sized type allocates nothing): +pass a53_r5b_box_zst (nonglob, no door), +logos_09_a53_r5b_box_zst_valgrind (tier_full).
+#                ALL 13259 -> 13260 (+1), NOIMPORTED 8699 -> 8700 (+1), TIERCOMMIT 121 -> 121 (+0) — deem ADR 0048 R16.1, +fail container_statistics_multimap_col_fail.
+#                ALL 13260 -> 13262 (+2), NOIMPORTED 8700 -> 8702 (+2), TIERCOMMIT 121 -> 121 (+0) — deem ADR 0048 R16.2, +pass memoria_multimap_statistics, memoria_join_multimap_estimate (nonglob, no door).
+#                ALL 13270 -> 13273 (+3), NOIMPORTED 8710 -> 8713 (+3), TIERCOMMIT 121 -> 121 (+0) — merge, deem ADR 0048 R16.1+R16.2 (+3) over main ADR 0053 R5b (13270/8710/121).
+#                ALL 13273 -> 13279 (+6), NOIMPORTED 8713 -> 8719 (+6), TIERCOMMIT 121 -> 121 (+0) — ADR 0053 R6 (D6, Copy/Clone of a closure from its fields): +pass a53_r6_closure_copy_clone (nonglob, no door), +4 fail a53_r6_*_fail, +logos_09_a53_r6_closure_copy_clone_valgrind (tier_full).
+#                ALL 13279 -> 13286 (+7), NOIMPORTED 8719 -> 8726 (+7), TIERCOMMIT 121 -> 121 (+0) — ADR 0053 R6b (precise capture places): +pass a53_r6b_precise_capture_sizes, a53_r6b_precise_capture_drop_order, a53_r6b_precise_capture_borrowck (nonglob, no door), +3 fail a53_r6b_precise_capture_*_fail, +logos_09_a53_r6b_precise_capture_drop_order_valgrind (tier_full).
+#                ALL 13286 -> 13288 (+2), NOIMPORTED 8726 -> 8728 (+2), TIERCOMMIT 121 -> 121 (+0) — ADR 0053 R7 (closure debug info): +pass a53_r7_closure_debuginfo (nonglob, no door), +logos_09_a53_r7_closure_dwarf (tier_full).
+#                ALL 13288 -> 13297 (+9), NOIMPORTED 8728 -> 8737 (+9), TIERCOMMIT 121 -> 119 (-2) — ADR 0053 R8 (neighbours): +pass a53_r8_pdep_pext_debuginfo_g, a53_r8_impl_arg_struct_bound, a53_r8_box_array_unsize_coercion, a53_r8_box_slice_tail_dst_unsize, a53_r8_no_mangle_malloc_interpose, a53_r8_local_struct_shadows_imported_fn, a53_r8_size_of_val_unsized (nonglob, no door), +2 fail a53_r8_impl_arg_struct_bound{,_trait}_fail; squeue rows box_array_unsize_let_refused, box_slice_deref_mut_reborrow_refused closed and moved to pass (-2 logos_00_squeue_, +2 nonglob).
+#                ALL 13297 -> 13298 (+1), NOIMPORTED 8737 -> 8738 (+1), TIERCOMMIT 119 -> 119 (+0) — ADR 0053 R8 N3: +pass a53_r8_generic_fn_item_zero_sized (nonglob, no door).
+#                ALL 13298 -> 13299 (+1), NOIMPORTED 8738 -> 8739 (+1), TIERCOMMIT 119 -> 119 (+0) — ADR 0053 R8 N11: +pass a53_r8_let_wildcard_captures_nothing (nonglob, no door).
+#                ALL 13299 -> 13301 (+2), NOIMPORTED 8739 -> 8741 (+2), TIERCOMMIT 119 -> 119 (+0) — ADR 0053 R8 N16, N17: +pass a53_r8_closure_debug_scopes (nonglob, no door), +logos_09_a53_r8_closure_dwarf_scopes (tier_full).
+#                ALL 13301 -> 13307 (+6), NOIMPORTED 8741 -> 8747 (+6), TIERCOMMIT 119 -> 119 (+0) — ADR 0053 R8b N12-N15 (a capture place crosses a deref): +pass a53_r8b_nested_capture_places, a53_r8b_ref_reborrow_capture, a53_r8b_box_deref_capture_place, a53_r8b_mut_ref_field_places (nonglob, no door), +2 fail a53_r8b_mut_ref_field_places_{use,assign}_fail.
+#                ALL 13307 -> 13309 (+2), NOIMPORTED 8747 -> 8749 (+2), TIERCOMMIT 119 -> 119 (+0) — ADR 0053 R8b N19 (a Box<[T]> slice-method receiver is reborrowed): +pass a53_r8b_box_slice_method_reborrow (nonglob, no door), +logos_09_a53_r8b_box_slice_method_reborrow_valgrind (tier_full).
+#                ALL 13309 -> 13310 (+1), NOIMPORTED 8749 -> 8750 (+1), TIERCOMMIT 119 -> 119 (+0) — ADR 0053 R8b (a diagnostic spells an owning slice as written): +fail a53_r8b_box_slice_type_display_fail.
+#                ALL 13310 -> 13311 (+1), NOIMPORTED 8750 -> 8751 (+1), TIERCOMMIT 119 -> 120 (+1) — ADR 0053 R8b (N18 rowed): +squeue row nested_impl_trait_two_holes_refused (logos_00_squeue_, tier_commit).
+REGISTRY-ALL         13311
+REGISTRY-NOIMPORTED  8751
+REGISTRY-TIERCOMMIT  120
 RENAMED-FIXTURE  tests/imported/admit/regions/outlives-with-missing.logos  tests/imported/fail/regions/outlives-with-missing.logos  2026-09-13f: the bc_admits row it carried (lifereg.R17) was CLOSED, so the program leaves the admit shelf and becomes an ordinary fail fixture pinning the undeclared where SUBJECT refused as an unknown type
 RENAMED-FIXTURE  tests/imported/admit/lifetimes/constructor-lifetime-early-binding-error.logos  tests/imported/fail/lifetimes/constructor-lifetime-early-binding-error.logos  2026-09-13f: the bc_admits row it carried (lifereg.R17) was CLOSED, so the program leaves the admit shelf and becomes an ordinary fail fixture pinning a constructor turbofish's lifetime-argument count
 RENAMED-FIXTURE  tests/imported/admit/nll/trait-associated-constant.logos  tests/imported/fail/nll/trait-associated-constant.logos  2026-09-13f: the bc_admits row it carried (nllmoves.R18) was CLOSED, so the program leaves the admit shelf and becomes an ordinary fail fixture pinning an associated const's regions against the trait's
@@ -7379,7 +7530,9 @@ RENAMED-FIXTURE  tests/imported/admit/regions/regions-glb-free-free--glb-free-fr
 # enforces both.
 #   src/compiler/mlir_gen_impl.hpp  trap_demotion_check() (new report)
 #   src/compiler/mlir_gen.cpp       both trap-emission sites call it
-#   tests/logos/fail/mono_trap_stub_final_round_fail.logos   (+ .expected)
+#   tests/logos/fail/mono_trap_stub_final_round_fail.logos   (+ .expected; a new witness
+#: the first, `a.and::<i64>(b)`, compiles since c16bc0f9d and is
+#     tests/logos/pass/mono_trap_stub_turbofish_slot_admitted.logos)
 #   tests/logos/pass/mono_trap_stub_final_round_ctl.logos    (+ .expected)
 # CONTROL REVERT: without the check, `logosc: wrote` and rc 0 return; restored,
 # md5 asserted equal, refusal rc 1 with no object.
@@ -7586,7 +7739,7 @@ RENAMED-FIXTURE  tests/imported/admit/regions/regions-glb-free-free--glb-free-fr
 # so the two halves disagreed and only the DEF half was wrong. A user
 # `struct Item` inside a stdlib generic instance took
 # `logos.std.compiler.metaprog.Item`'s field list (`raw: WAny`, from
-# stdlib/mem/compiler/metaprog/ast.logos), `gep_field` found no field `raw`,
+# stdlib/mem/core/compiler/metaprog/ast.logos), `gep_field` found no field `raw`,
 # returned nullptr, and EVERY field drop was skipped.
 # THE OBSERVABLE IS A VALUE, not a diagnostic: the homonym program printed the
 # inner destructor 0 times, the byte-identical renamed control 2 times.
@@ -8037,7 +8190,7 @@ RENAMED-FIXTURE  tests/imported/admit/regions/regions-glb-free-free--glb-free-fr
 # test (a revert measured against prebuilt archives proves nothing):
 #   * `synth_owner_pkg_("WritStatic")` -> a nonce package: the diagnostic's right
 #     side follows it verbatim, and the 53-target build REDS at
-#     stdlib/mem/any/any.logos:48 and stdlib/mem/bt/storecfg.logos:523. The site
+#     stdlib/mem/core/any/any.logos:48 and stdlib/mem/bt/storecfg.logos:523. The site
 #     fires and the table value is what reaches the comparison.
 #   * `WritStatic` sites reverted: fail/synth_pkg_writstatic_homonym REDS, its
 #     _ctl stays green.
@@ -8122,8 +8275,8 @@ RENAMED-FIXTURE  tests/imported/admit/regions/regions-glb-free-free--glb-free-fr
 # tree would have lied about five of them: ExprBlob/QuoteItemBlob/ItemList/Ident
 # all declare `package logos.std.compiler.metaprog`, not `logos.mem.compiler.
 # metaprog.ast` / `...itemlist` / `...tokens`. `Ident` is declared TWICE in
-# stdlib — stdlib/mem/compiler/tokens/tokens.logos:79 and
-# stdlib/mem/compiler/metaprog/ast.logos:158, in different packages — so no
+# stdlib — stdlib/mem/core/compiler/tokens/tokens.logos:79 and
+# stdlib/mem/core/compiler/metaprog/ast.logos:158, in different packages — so no
 # single grep could have answered it; an instrumented build — every predicate logging
 # the pkg of each type it accepted, over a full 53-target stdlib+examples build
 # AND over all 7406 corpus .logos (5887 of which compile) — gave the roster:
@@ -9825,7 +9978,7 @@ RENAMED-FIXTURE  tests/imported/admit/regions/regions-glb-free-free--glb-free-fr
 #   already correct. Widened to `type_may_carry_borrow` (the predicate the
 #   §B6 deposit arm moved to at round 14 / Q5 for the same question).
 #   RED LIST of the un-narrowed widening, measured on a full stdlib rebuild:
-#   3, all in `eval_sexpr` (stdlib/mem/deem/tpl.logos:329/420/424, the three
+#   3, all in `eval_sexpr` (stdlib/mem/wql/deem/tpl.logos:329/420/424, the three
 #   `return RtVal::S(intern(scratch, &t))` spellings), all classified FALSE —
 #   `intern` (deem.logos:1062) retains only its ARENA; `Writ::wstring` COPIES
 #   the bytes (copy_bytes, stdlib/lang/writ/wstring.logos:58) and declares
@@ -10574,13 +10727,14 @@ RENAMED-FIXTURE  tests/imported/fail/regions/where-bound-static-fail.logos  test
 RENAMED-FIXTURE  tests/imported/fail/regions/where-bound-three-params.logos  tests/imported/pass/regions/where-bound-three-params.logos  2026-09-25: the PORT is legal (rustc 1.98.1 compiles it — the struct's `where` bound is implied by the signature's type, a literal's regions are fresh); it pinned sema's rigid literal instantiation, retired with squeue where_struct_literal_instantiation_rigid_refused
 RENAMED-FIXTURE  tests/imported/admit/lifetimes/issue-64173-unused-lifetimes.logos  tests/imported/fail/lifetimes/issue-64173-unused-lifetimes.logos: E0392 landed (squeue unused_generic_param_admitted), so the program is refused as upstream refuses it ("parameter `'s` is never used"); it leaves the admit shelf for fail.
 RENAMED-FIXTURE  tests/logos/fail/unit_param_type.logos  tests/logos/pass/unit_param_type.logos: the refusal "unit-typed parameters carry no information" was a crash guard (B-ty-01), not a divergence; rustc 1.98.1 accepts `fn helper(x: ()) -> i32`, so the program now compiles and runs
+RENAMED-FIXTURE  tests/logos/pass/placedrop_rawptr_deref_field_no_drop_old.logos  tests/logos/pass/placedrop_rawptr_deref_field_drops_old.logos: raw-store flip — `*p = v` / `(*p).f = v` through `*mut T` drops the old value, as in Rust (rustc 1.98.1 prints 1001); the non-dropping store is `ptr::write`.
 
 # The population rule, executable, in the form FACT 6 now uses. ⚠ THIS LIST WAS
 # CORRECTED BEFORE THE FACT WAS RE-AIMED, because its own comment used to assert
 # "every name here is sole-defined in a §2 file" and that was FALSE for nine of
 # the 28: `Tpl`, `Chk`, `chk_new`, `sx_of`, `rbinds_new`, `eval_sexpr` and
-# `RBinds` live in the SURVIVING stdlib/mem/deem/tpl.logos, and `h_step`,
-# `ts_scan` in the SURVIVING stdlib/mem/deem/graphsrc.logos. The list still
+# `RBinds` live in the SURVIVING stdlib/mem/wql/deem/tpl.logos, and `h_step`,
+# `ts_scan` in the SURVIVING stdlib/mem/wql/deem/graphsrc.logos. The list still
 # produced the right answer, by luck — the extra names co-occurred with real ones
 # — which is the failure mode FACT 6 exists to prevent, applied to FACT 6 itself.
 # The nine are dropped and `es_scan` (sole-defined in exec.logos, moved back there

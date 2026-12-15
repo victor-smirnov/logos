@@ -1,0 +1,25 @@
+// Neighbours of imported pass/option-result/res-and-or-comb-or (mlir_gen_bug row deleted): a generic method's own
+// parameter fixed by the expected type, by a later use, or by a turbofish, never by the callee's name leaking
+// into an argument's shape — an enum receiver (`Result::or`), a struct receiver, a chained receiver, a turbofish
+// with a `_` hole (`Option::map::<i64, _>`). rustc 1.98.1 --edition 2024: exit 1 (513 mod 256).
+package method_generic_param_from_expected_every_form;
+use logos.lang.option;
+use logos.lang.result;
+struct W<T> { t: T }
+impl<T> W<T> { fn or<F>(self, r: Result<T, F>) -> Result<T, F> { return r; } }
+fn val(r: Result<i32, i64>) -> i32 { match r { Result::Ok(v) => { return v; } Result::Err(e) => { return e as i32; } } }
+fn main() -> i32 {
+    let b: Result<i32, i32> = Result::Err(5i32);
+    let r1: Result<i32, i64> = b.or(Result::Ok(1i32));
+    let r2 = b.or(Result::Ok(2i32));
+    let r3: Result<i32, i64> = r2;
+    let r4 = b.or::<i64>(Result::Ok(3i32));
+    let w: W<i32> = W { t: 1i32 };
+    let r5: Result<i32, i64> = w.or(Result::Ok(4i32));
+    let o: Option<i32> = None;
+    let r6: Result<i32, i64> = o.ok_or(7i64).or(Result::Ok(5i32));
+    let m: Option<i32> = Some(4i32);
+    let r7 = m.map::<i64, _>(|x| x as i64 * 3);
+    let seven = match r7 { Some(v) => v as i32, None => 0 };
+    return val(r1) + val(r3) * 2 + val(r4) * 4 + val(r5) * 8 + val(r6) * 16 + seven * 32;
+}

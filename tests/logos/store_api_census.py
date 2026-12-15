@@ -90,7 +90,11 @@ SYMBOLS = [
     ('create_ctr_rc',          MB, 'Ctr: create in a Workspace', None, 1),
     ('open_ctr_rc',            MB, 'Ctr: open in a Snapshot / Workspace', None, 1),
 ]
-PKG = {MB: ('stdlib/mem/bt/', 'stdlib/lcm/canon/')}
+# ADR 0050 moved pkd and version under stdlib/mem/bt/, two bt files to core and
+# lcm/wql under lcm/canon/:
+# the stacks' packages are the bt directory proper, not its new neighbours.
+PKG = {MB: ('stdlib/mem/bt/', 'stdlib/mem/core/bt/', 'stdlib/lcm/canon/')}
+NOT_PKG = ('stdlib/mem/bt/pkd/', 'stdlib/mem/bt/version/', 'stdlib/lcm/canon/wql/')
 IMP = {MB: re.compile(r'^\s*use\s+logos\.(mem\.bt|lcm\.canon)\b', re.M)}
 DOWNCAST = re.compile(r'dyn_data\([^;]*?\)\s*as\s*\*(const|mut)\s+MemorySnapshot\b')
 UNCLAIMED = [('stdlib/mem/bt/memstore.logos', r'^pub fn (store_\w+)')]
@@ -125,7 +129,7 @@ def area(rel):
 def stack_of(rel, raw):
     if rel.startswith('src/'):
         return 'compiler'
-    own = [s for s, pre in PKG.items() if rel.startswith(pre)]
+    own = [s for s, pre in PKG.items() if rel.startswith(pre) and not rel.startswith(NOT_PKG)]
     if own:
         return own[0]
     imp = [s for s, rx in IMP.items() if rx.search(raw)]
@@ -139,7 +143,7 @@ def main():
     stdlib_text = {r: t for r, t in files if r.startswith('stdlib/')}
     # Definitions are looked up in the two stacks' own packages only; the D4
     # vocabulary (logos.mem.version) is the migration TARGET and reuses names.
-    stack_text = {r: t for r, t in stdlib_text.items() if r.startswith(PKG[MB])}
+    stack_text = {r: t for r, t in stdlib_text.items() if r.startswith(PKG[MB]) and not r.startswith(NOT_PKG)}
     for sym, st, _, drx, want in SYMBOLS:
         rx = re.compile(drx if drx else r'^pub fn ' + re.escape(sym) + r'\b', re.M)
         n = sum(len(rx.findall(t)) for t in stack_text.values())

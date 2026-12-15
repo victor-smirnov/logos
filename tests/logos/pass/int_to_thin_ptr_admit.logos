@@ -1,0 +1,31 @@
+// Admit twin of int_to_fat_ptr_*_fail: an integer casts to a raw pointer whose pointee is thin
+// (a sized type, an array, a sized instantiation of a `?Sized`-tail struct), at any integer
+// type and either mutability; a null wide pointer is spelled the Rust way, as `None`.
+package int_to_thin_ptr_admit;
+trait Tr { fn get(&self) -> i64; }
+struct S<T: ?Sized> { k: i64, t: T }
+struct A { n: i64 }
+impl Tr for A { fn get(&self) -> i64 { return self.n; } }
+fn main() -> i32 {
+    let a = 0 as *mut i64;
+    let b = 8usize as *const u8;
+    let c = 16u32 as *mut [i64; 3];
+    let d = 0i64 as *const S<i64>;
+    let e = 24u8 as *mut S<[i64; 2]>;
+    let f = 0isize as *const A;
+    if (a as usize) != 0 { return 11; }
+    if (b as usize) != 8 { return 12; }
+    if (c as usize) != 16 { return 13; }
+    if (d as usize) != 0 { return 14; }
+    if (e as usize) != 24 { return 15; }
+    if (f as usize) != 0 { return 16; }
+    let none: Option<*mut dyn Tr> = None;
+    if none.is_some() { return 17; }
+    let mut x = A { n: 5 };
+    let some: Option<*mut dyn Tr> = Some(&mut x as *mut dyn Tr);
+    match some {
+        Some(p) => { if unsafe { (*p).get() } != 5 { return 18; } }
+        None => { return 19; }
+    }
+    return 0;
+}

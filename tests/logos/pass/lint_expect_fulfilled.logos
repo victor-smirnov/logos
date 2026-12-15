@@ -1,0 +1,18 @@
+// Fulfilled or not reported, as rustc, under `#![deny(warnings)]` so an unfulfilled one would fail the compile:
+// a drop under the expect (in a generic fn too), `allow(unfulfilled_lint_expectations)` after the expect, and
+// `expect(warnings)`.
+// rustc 1.98.1 --edition 2024 under `#![deny(unused_must_use)]`: compiles silently, exit 0, the output below.
+#![deny(warnings)]
+package lint_expect_fulfilled;
+use logos.std.fmt;
+fn r(x: i32) -> Result<i32, i32> { if x > 0 { return Ok(x); } return Err(x); }
+#[expect(unused_must_use)]
+fn a() -> i32 { r(1); return 1; }
+#[expect(unused_must_use)]
+fn g<T>(x: T) -> T { r(2); return x; }
+#[expect(unused_must_use)]
+#[allow(unfulfilled_lint_expectations)]
+fn c() -> i32 { let _ = r(3); return 3; }
+#[expect(warnings)]
+fn d() -> i32 { return 4; }
+fn main() -> i32 { println!("{} {} {} {}", a(), g(2), c(), d()); return 0; }

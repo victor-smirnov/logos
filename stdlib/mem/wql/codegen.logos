@@ -70,7 +70,7 @@ use logos.std.wql.writ_graph;     // writ_graph_edges — the NATIVE graph-sourc
 //     spliced module's NAME + PATH_PARTS from the metacall SITE's ast, which is
 //     the same package by construction. ⚠ That equivalence is what makes the
 //     quote channel usable here and is exactly what does NOT hold for
-//     lcm/wql/deem_bind.logos, whose metacall is rendered into a
+//     lcm/canon/wql/deem_bind.logos, whose metacall is rendered into a
 //     `package logos.gen;` driver chunk — see the note there.
 
 // ── Builtin function registry ───────────────────────────────────────────────
@@ -881,6 +881,20 @@ pub fn emit_proj_value(out: &mut String, e: SExpr, t: &ElTypes, var: &str) {
         emit_sexpr(out, e, t, var);
         out.push_str(").as_str().to_string()");
         return;
+    }
+    // A FIELD read off a borrowed row whose type is neither `Copy` nor a
+    // `String` (a tuple key holding one, ADR 0048 R7.2): cloned, as above.
+    match e {
+        SExpr::Field(_f) => {
+            let ft: &str = infer_ty_name(e, t);
+            if ft.len() > 0 && !named_is_copy(ft) && named_is_clone(ft) {
+                out.push_str("(");
+                emit_sexpr(out, e, t, var);
+                out.push_str(").clone()");
+                return;
+            }
+        }
+        _ => {}
     }
     emit_sexpr(out, e, t, var);
 }

@@ -279,11 +279,11 @@ Source: `src/compiler/mono_subst.cpp#L432-L535`
 
 ### `mono.subst.closure-substitution` — Closure substitution rewrites param/return/capture types
 
-Substituting a closure applies the type substitution to each parameter type, the return type, and each capture type, while preserving the closure id, move-ness, fn-pointer-ness, escape (heap-env) flag, capture names, per-capture mutability flags, per-capture field paths (RFC-2229), and per-capture narrow field types (also substituted).
+Substituting a closure applies the type substitution to each parameter type, the return type, each capture type and the parent's type arguments the closure type carries (so each instance of a generic parent has its own closure type), while preserving the closure id and def-path, move-ness, fn-pointer-ness, capture names, per-capture modes, per-capture places (RFC-2229), and per-capture place types (also substituted).
 
 > **Divergence:** RFC-2229 disjoint-closure-capture metadata preserved through mono
 
-Source: `src/compiler/mono_clone.cpp#L4236-L4269`
+Source: `Mono::subst_expr` (the ClosureBox arm), `Mono::subst_type` (`src/compiler/mono_subst.cpp`)
 
 ### `mono.subst.const-arg-method-specialize` — Const-argument specialization includes the method receiver
 
@@ -1097,13 +1097,13 @@ Source: `src/compiler/mono_scan.cpp#L715-L718`
 
 ### `mono.closure-call.fnptr-switch` — Closure call to a substituted fn-value becomes a fn-pointer call
 
-A ClosureCall whose callee monomorphizes to a function-value type (fn pointer / Fn-family bound resolved to a concrete fn value) is rewritten to a direct function-pointer call.
+A ClosureCall whose callee monomorphizes to a function-value type (a fn pointer, or a fn item an Fn-family bound resolved to) is rewritten to an `FnPtrCall`: through the pointer for a fn pointer, a direct call of the item for a fn item.
 
-Source: `src/compiler/mono_clone.cpp#L848-L864`
+Source: `Mono::subst_expr` (the ClosureCall arms, `src/compiler/mono_clone.cpp`)
 
 ### `mono.closure-call.struct-fn-method` — Closure call to a struct implementing Fn-family routes to its call method
 
-A ClosureCall whose callee monomorphizes to a (zoned) struct that implements an Fn/FnMut/FnOnce trait is rewritten to a method call on that struct: the receiver is prepended as the self argument, and the called method is the first of `call`, `call_mut`, `call_once` for which an impl method exists (defaulting to `call`), resolved on the concrete struct name including type-args.
+A ClosureCall whose callee monomorphizes to a (zoned) struct that implements an Fn/FnMut/FnOnce trait is rewritten to a method call on that struct: the receiver is prepended as the self argument, and the called method is probed from the call's mode (`FnOnce` → `call_once`, `FnMut` → `call_mut`, otherwise `call`), resolved on the concrete struct name including type-args.
 
 Source: `src/compiler/mono_clone.cpp#L865-L936`
 
@@ -1383,11 +1383,11 @@ A const/static initializer may refer to and read another already-collected modul
 
 Source: `src/compiler/sema_collect.cpp#L2277-L2318`
 
-### `const.def.type-checked-initializer` — Const initializer must be compatible with the declared const type
+### `const.def.type-checked-initializer` — A const/static initializer is a coercion site
 
-For `const NAME: T = expr`, the type of `expr` must be compatible with the declared type `T`; an incompatible initializer is a compile error reported at sema. Error types on either side suppress the check.
+For `const NAME: T = expr` and `static NAME: T = expr`, `expr` is lowered with `T` as its expectation (as a `let` annotation hints it) and coerced to `T` with the `let` coercion set: unsizing (`&[T; N]` → `&[T]`, `&D` → `&dyn Tr`, `&S<D>` → `&S<dyn Tr>`), `&[]` taking its element type, tuple/array literal elements unsizing, integer widening. An initializer still incompatible after coercion is a compile error reported at sema; error types on either side suppress the check. Mono scans every const/static value, so the vtables its unsizes need are emitted.
 
-Source: `src/compiler/sema_decl.cpp#L1573-L1592`
+Source: `SemaChecker::lower_const_def`, `src/compiler/sema_decl.cpp#L1573-L1592`
 
 ### `const.def.writ-static-literal-compat` — WStaticLit initializer is compatible with a WritStatic const
 

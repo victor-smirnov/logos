@@ -1,0 +1,41 @@
+// ADR 0052 R3 (W12): a struct whose last field is `dyn Tr`, behind every pointer form Rust gives it:
+// `&S<A>` -> `&S<dyn Tr>` / `&mut` / `*const` implicitly, `Box<S<A>>` -> `Box<S<dyn Tr>>`, safe field
+// reads through the reference, `(*p).t` and `&*p` through the raw pointer, the boxed value dropped
+// (prefix fields, then the tail through its vtable) in place, through a parameter and through `drop`.
+// Expected output: rustc 1.98.1 --edition 2024 on the twin.
+package a52_r3_dyn_tail_struct;
+use logos.mem.boxed; use logos.std.fmt; use logos.mem.string;
+trait Tr { fn get(&self) -> i64; }
+struct A { n: i64 }
+impl Tr for A { fn get(&self) -> i64 { return self.n; } }
+impl Drop for A { fn drop(&mut self) { println!("drop A {}", self.n); } }
+struct W { x: u128 }
+impl Tr for W { fn get(&self) -> i64 { return self.x as i64; } }
+impl Drop for W { fn drop(&mut self) { println!("drop W {}", self.x as i64); } }
+struct S<T: ?Sized> { name: String, k: u8, t: T }
+fn show(s: &S<dyn Tr>) { println!("{} {} {}", s.name, s.k, s.t.get()); }
+fn make(f: bool) -> Box<S<dyn Tr>> {
+    if f { return Box::new(S { name: String::from("a"), k: 1, t: A { n: 5 } }); }
+    return Box::new(S { name: String::from("w"), k: 2, t: W { x: 77 } });
+}
+fn take(b: Box<S<dyn Tr>>) { println!("take {}", b.k); }
+fn main() {
+    let a = make(true);
+    let w = make(false);
+    show(&a);
+    show(&*w);
+    let b = Box::new(S { name: String::from("b"), k: 3, t: A { n: 88 } }) as Box<S<dyn Tr>>;
+    println!("box {} {}", b.t.get(), b.k);
+    let mut sm = S { name: String::from("m"), k: 11, t: W { x: 92 } };
+    let m: &mut S<dyn Tr> = &mut sm;
+    m.k = 12;
+    println!("mut {} {}", m.t.get(), m.k);
+    show(&sm);
+    let p: *const S<dyn Tr> = &sm;
+    unsafe { println!("raw {} {}", (*p).t.get(), (*p).k); }
+    let q: &S<dyn Tr> = unsafe { &*p };
+    println!("reb {}", q.name);
+    drop(a);
+    take(b);
+    println!("end");
+}

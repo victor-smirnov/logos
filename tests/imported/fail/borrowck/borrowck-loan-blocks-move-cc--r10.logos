@@ -5,7 +5,9 @@
 //   · `Box::new(3)` -> `Box::new(3i64)`; upstream's `Box<_>` inference is spelled out
 //   · `thread::spawn` -> a local `fn spawn<F>(f: F)`; there is no thread plane here and
 //     the subject is the MOVE INTO THE CLOSURE, not what the callee does with it
-//   · `println!("v={}", *v)` -> `let _ = *v;` — the same deref READ of the capture
+//   · (ADR 0053 R8 N11) upstream's `println!("v={}", *v)` restored: the earlier
+//     `let _ = *v;` is NOT the same read — a `_` pattern reads nothing, so rustc 1.98.1
+//     captures nothing and ADMITS that body (closure 0 bytes, `v` usable after)
 //   · `w.use_ref()` -> `use_ref(w)` (the upstream blanket-impl `Fake` trait exists only
 //     to give `w` a later use; a free fn is the same later use)
 //   · assert -> exit code: `fn main() -> i32`
@@ -37,12 +39,13 @@
 //     w.use_ref();
 package borrowck_loan_blocks_move_cc_r10;
 use logos.mem.boxed;
+use logos.std.fmt;
 fn spawn<F>(f: F) { }
 fn use_ref(w: &Box<i64>) { }
 fn box_imm() {
     let v: Box<i64> = Box::new(3i64);
     let w: &Box<i64> = &v;
-    spawn(move || { let _ = *v; });
+    spawn(move || { println!("v={}", *v); });
     use_ref(w);
 }
 fn main() -> i32 { return 0i32; }

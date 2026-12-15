@@ -249,6 +249,7 @@ pub unsafe fn write_unaligned<T>(dst: *mut T, src: T) {
 ///
 /// Type-level "never null" invariant used inside smart pointers (`Box`, `Rc`,
 /// `Arc`, `Vec`). Construct via `new` (checked) or `new_unchecked` (unsafe).
+#[non_null]
 pub struct NonNull<T> {
     ptr: *const T,
 }

@@ -229,7 +229,7 @@
       "id": "expr.call.callable-resolution",
       "domain": "expr",
       "title": "Which local-name calls are closure/fn-ptr calls (not named-fn calls)",
-      "statement": "`callee(args)` where `callee` names a local binding is treated as a closure/fn-pointer call (not a resolved named-function call) when the binding's type is: Closure; any fn-value kind; `Box<Closure>` (unwrapped to the inner Closure, flagged callee_is_box_closure — the box's value is the heap pointer to the {fn_ptr,env_ptr} pair); a `Ref`/`MutRef` to a callable (unwrapped, flagged callee_is_ref_fn); or a type-parameter bounded by an Fn/FnMut/FnOnce-family bound (synthesizes a Closure type from the bound's fn_params/fn_ret, flagged is_fn_bound), including through exactly one layer of `&`/`&mut` to that bounded type-param.",
+      "statement": "`callee(args)` where `callee` names a local binding is a closure/fn-pointer call when the binding's type is a closure, a fn value, or a type parameter bounded by an Fn-family bound, directly or through one `&`/`&mut` (a `Closure` type is synthesised from the bound's parameters and return; a lone `FnOnce` bound makes the call consume the callee). Any other local of reference, struct or `dyn Fn*` type (`&dyn Fn`, `&mut dyn FnMut`, `Box<dyn Fn>`, `Rc<dyn Fn>`, `&Box<dyn Fn>`) goes through the callee resolver `lower_invoke_on`, which autoderefs to the callable; a `dyn Fn*` object is called through its vtable slot (`type.dyn.fn-family-is-closure`).",
       "evidence": [
         "src/compiler/sema_expr.cpp#L2878-L2960"
       ],

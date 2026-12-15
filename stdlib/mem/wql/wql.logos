@@ -271,7 +271,8 @@ fn dml_natspec_unique(natspec: &str, pn: &str, col: &str) -> bool {
                 i = i + 1i64;
                 let q0: i64 = i;
                 while i < e && str_byte_at(natspec, i) != 36u8 && str_byte_at(natspec, i) != 63u8
-                      && str_byte_at(natspec, i) != 126u8 && str_byte_at(natspec, i) != 59u8 { i = i + 1i64; }
+                      && str_byte_at(natspec, i) != 126u8 && str_byte_at(natspec, i) != 96u8
+                      && str_byte_at(natspec, i) != 47u8 && str_byte_at(natspec, i) != 59u8 { i = i + 1i64; }
                 if str_eq(unsafe { str_from_raw(((natspec.as_ptr() as i64) + q0) as *const u8, (i - q0) as usize) }, col) { return true; }
             }
             return false;

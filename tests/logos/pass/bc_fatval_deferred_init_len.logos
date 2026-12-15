@@ -88,8 +88,8 @@ fn main() -> i32 { unsafe {
     if dy.get() != 7i64 { return 9; }
 
     let k: i64 = 7i64;
-    let cl: |i64| -> i64;
-    cl = |x: i64| -> i64 { return x + k; };
+    let cl: Box<dyn Fn(i64) -> i64>;
+    cl = Box::new(move |x: i64| -> i64 { return x + k; });
     if cl(0i64) != 7i64 { return 10; }
 
     let bx: Box<dyn Tr>;
@@ -136,7 +136,7 @@ fn main() -> i32 { unsafe {
     if c2.len() != 3 { return 23; }
     let c3: &dyn Tr = &obj;
     if c3.get() != 7i64 { return 24; }
-    let c4: |i64| -> i64 = |x: i64| -> i64 { return x + k; };
+    let c4: Box<dyn Fn(i64) -> i64> = Box::new(move |x: i64| -> i64 { return x + k; });
     if c4(0i64) != 7i64 { return 25; }
     let c5: Box<dyn Tr> = Box::new(S { x: 7i64 });
     if c5.get() != 7i64 { return 26; }

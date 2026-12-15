@@ -29,7 +29,7 @@ fn main() -> i32 { unsafe {
     // ── 1. ARMED: the closure fires EXACTLY ONCE at scope exit. ──────────
     FIRED = 0i64;
     {
-        let g: DropGuard<||->()> = drop_guard_new::<||->()>(|| { unsafe { FIRED = FIRED + 1i64; } });
+        let g = drop_guard_new(|| { unsafe { FIRED = FIRED + 1i64; } });
     }
     printf("armed guard, firings (want 1): %ld\n".as_ptr(), FIRED);
     if FIRED != 1i64 { return 1i32; }
@@ -38,7 +38,7 @@ fn main() -> i32 { unsafe {
     //      spelling double-dropped even though its move never executed. ───
     FIRED = 0i64;
     {
-        let mut g: DropGuard<||->()> = drop_guard_new::<||->()>(|| { unsafe { FIRED = FIRED + 1i64; } });
+        let mut g = drop_guard_new(|| { unsafe { FIRED = FIRED + 1i64; } });
         g.disarm();
     }
     printf("disarmed guard, firings (want 0): %ld\n".as_ptr(), FIRED);
@@ -58,8 +58,8 @@ fn main() -> i32 { unsafe {
     //    guard did not fire on the way out.
     FIRED = 0i64;
     {
-        let g: DropGuard<||->()> = drop_guard_new::<||->()>(|| { unsafe { FIRED = FIRED + 1i64; } });
-        let f: ||->() = drop_guard_disarm_into::<||->()>(g);
+        let g = drop_guard_new(|| { unsafe { FIRED = FIRED + 1i64; } });
+        let f = drop_guard_disarm_into(g);
     }
     printf("disarm_into, firings (want 0): %ld\n".as_ptr(), FIRED);
     if FIRED != 0i64 { return 3i32; }

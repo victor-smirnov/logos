@@ -1,0 +1,21 @@
+package main;
+use logos.std.compiler.metaprog;
+use logos.mem.string;
+#[metaprog_handler("emit_ok")]
+fn emit_ok_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    let mut a: i64 = 1;
+    let r = &mut a;
+    let r2 = &mut a;
+    *r += 1;
+    *r2 += 1;
+    em.buf.push_str("pub fn made() -> i64 { return 7; }");
+    em.commit();
+    return;
+}
+#[emit_ok]
+struct Trigger { x: i32 }
+fn main() -> i32 { return made() as i32 - 7; }

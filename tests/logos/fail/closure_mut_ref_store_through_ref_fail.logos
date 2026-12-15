@@ -1,0 +1,13 @@
+// A `move` closure storing `Some(q)` through a captured `po: &mut Option<&mut i64>`. rustc 1.98.1: E0521 borrowed data escapes outside of closure.
+package closure_mut_ref_store_through_ref_fail;
+use logos.std.fmt; use logos.mem.collections.vec;
+fn main() -> i32 {
+    let mut x1: i64 = 40;
+    let q: &mut i64 = &mut x1;
+    let mut oo: Option<&mut i64> = None;
+    let po: &mut Option<&mut i64> = &mut oo;
+    let mut c = move || { *po = Some(q); };
+    c();
+    println!("moved");
+    return 0;
+}

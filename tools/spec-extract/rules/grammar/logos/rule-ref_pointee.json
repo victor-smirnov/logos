@@ -18,7 +18,7 @@
       "id": "type.closure.syntax",
       "domain": "type",
       "title": "Closure type `|T,...| -> R`",
-      "statement": "`|T1, T2, ...| -> R` is a closure type (parameter-type annotation position). `|| -> R` (zero-arg) is a distinct alternative because the lexer fuses `||` into one token.",
+      "statement": "`|T1, T2, ...| -> R` parses in type position. `|| -> R` (zero-arg) is a distinct alternative because the lexer fuses `||` into one token. Sema refuses the type (`type.closure-type.params-ret`).",
       "evidence": [
         "tools/peg_gen_cpp/grammars/logos.peg#L1717-L1724"
       ]

@@ -103,6 +103,7 @@ use logos.mem.string;
 use logos.lang.result;
 use logos.mem.collections.vec;
 use logos.mem.bt.check;          // CheckReport — btfl's invariants beside the generic walk's
+use logos.mem.bt.symwalk;        // the per-symbol count walks (ADR 0048 R6.2)
 
 // ── node geometry ───────────────────────────────────────────────────────────
 //
@@ -776,18 +777,19 @@ pub fn btfl_drop<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btfl<N, P>)
 }
 
 // ── per-symbol totals ───────────────────────────────────────────────────────
+//
+// The count, select, access and rank walks are logos.mem.bt.symwalk's (ADR
+// 0048 R6.2): BTFL is its case σ = N, the symbols in leaf slot N, the counts
+// in branch slot BR_PDT.
+
+fn btfl_geom<const N: u32>() -> SymGeom {
+    return SymGeom { sigma: N, group: N, leaf_seq: N, br_cnt: BR_PDT, br_child: BR_CHILD };
+}
 
 /// Total entries of stream `sym`. Branch root answers from the SUM columns;
 /// leaf root from the sequence.
 pub fn btfl_count<const N: u32, P: NodeProfile>(t: &Btfl<N, P>, sym: u64) -> u64 {
-    unsafe {
-        let mut a: NodeView = node_view_at(t.root);
-        if t.level == 0u32 {
-            return lf_seq_n::<N>(&a).rank_eq_all(sym);
-        }
-        // The SUM index answers the root total directly.
-        return br_pdt(&a).sum_all(BRC_CNT0 + (sym as u32));
-    }
+    return sw_count(t.root, t.level, btfl_geom::<N>(), sym);
 }
 
 // ── select descent (the shuttle contract) ───────────────────────────────────
@@ -807,94 +809,14 @@ pub struct BtflLoc {
 /// branch consumes the rank remainder against its per-symbol count column
 /// and the leaf finishes with select_fw_eq.
 pub fn btfl_select<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btfl<N, P>, sym: u64, rank: u64) -> BtflLoc {
-    unsafe {
-        let mut node: *mut u8 = t.root;
-        let mut lvl: u32 = t.level;
-        let mut rem: u64 = rank;
-        let mut prefix: u64 = 0u64;
-        while lvl > 0u32 {
-            let mut a: NodeView = node_view_at(node);
-            let b: ColRef = br_pdt(&a);
-            // The C++ find_for_select_fw step, verbatim on the SUM index:
-            // find_gt(rem) names the child whose count column crosses the
-            // remainder and hands back the prefix consumed before it.
-            let f: PdtFind = b.find_gt(BRC_CNT0 + (sym as u32), rem);
-            if f.idx >= b.size() {
-                let mut tot: u64 = prefix;
-                let mut tsym: u32 = 0u32;
-                while tsym < N {
-                    tot = tot + b.sum_all(BRC_CNT0 + tsym);
-                    tsym = tsym + 1u32;
-                }
-                return BtflLoc {
-                    found: false,
-                    leaf: node,
-                    idx: 0u64,
-                    pos: tot,
-                };
-            }
-            rem = rem - f.prefix;
-            let mut csym: u32 = 0u32;
-            while csym < N {
-                prefix = prefix + b.sum(BRC_CNT0 + csym, 0u64, f.idx);
-                csym = csym + 1u32;
-            }
-            node = snap.resolve_at(br_child(&a).get(0u32, f.idx)).ptr();
-            lvl = lvl - 1u32;
-        }
-        let mut a: NodeView = node_view_at(node);
-        let seq: PkdSsrle = lf_seq_n::<N>(&a);
-        let res: SsrleSelect = seq.select_fw_eq(rem, sym);
-        if res.idx >= seq.size() {
-            return BtflLoc {
-                found: false,
-                leaf: node,
-                idx: res.idx,
-                pos: prefix + res.idx,
-            };
-        }
-        return BtflLoc {
-            found: true,
-            leaf: node,
-            idx: res.idx,
-            pos: prefix + res.idx,
-        };
-    }
+    let l: SymLoc = sw_select::<P>(snap, t.root, t.level, btfl_geom::<N>(), sym, rank);
+    return BtflLoc { found: l.found, leaf: l.leaf, idx: l.idx, pos: l.pos };
 }
 
 /// Symbol at GLOBAL position `pos` — descent by the summed count columns,
 /// finished with the sequence access.
 pub fn btfl_access<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btfl<N, P>, pos: u64) -> u64 {
-    unsafe {
-        let mut node: *mut u8 = t.root;
-        let mut lvl: u32 = t.level;
-        let mut rem: u64 = pos;
-        while lvl > 0u32 {
-            let mut a: NodeView = node_view_at(node);
-            let b: ColRef = br_pdt(&a);
-            let n: u64 = b.size();
-            let mut i: u64 = 0u64;
-            let mut descending: bool = false;
-            while !descending && i < n {
-                let mut v: u64 = 0u64;
-                let mut csym: u32 = 0u32;
-                while csym < N {
-                    v = v + b.get(BRC_CNT0 + csym, i);
-                    csym = csym + 1u32;
-                }
-                if rem < v {
-                    descending = true;
-                } else {
-                    rem = rem - v;
-                    i = i + 1u64;
-                }
-            }
-            assert(descending, "btfl_access: position beyond the tree");
-            node = snap.resolve_at(br_child(&a).get(0u32, i)).ptr();
-            lvl = lvl - 1u32;
-        }
-        return lf_seq_n::<N>(&node_view_at(node)).access(rem);
-    }
+    return sw_access::<P>(snap, t.root, t.level, btfl_geom::<N>(), pos);
 }
 
 // ── seek descent (max-key measure) ──────────────────────────────────────────
@@ -1072,36 +994,7 @@ pub fn btfl_key_stream_k<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btf
 /// Entries of stream `sym` before GLOBAL symbol position `pos` (pos may be the
 /// total: the stream's count).
 pub fn btfl_rank_at<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btfl<N, P>, pos: u64, sym: u64) -> u64 {
-    unsafe {
-        let mut node: *mut u8 = t.root;
-        let mut lvl: u32 = t.level;
-        let mut rem: u64 = pos;
-        let mut acc: u64 = 0u64;
-        while lvl > 0u32 {
-            let mut a: NodeView = node_view_at(node);
-            let b: ColRef = br_pdt(&a);
-            let n: u64 = b.size();
-            let mut i: u64 = 0u64;
-            // the last child takes the remainder: pos = total lands at its end
-            while i + 1u64 < n {
-                let mut v: u64 = 0u64;
-                let mut csym: u32 = 0u32;
-                while csym < N {
-                    v = v + b.get(BRC_CNT0 + csym, i);
-                    csym = csym + 1u32;
-                }
-                if rem < v {
-                    break;
-                }
-                rem = rem - v;
-                acc = acc + b.get(BRC_CNT0 + (sym as u32), i);
-                i = i + 1u64;
-            }
-            node = snap.resolve_at(br_child(&a).get(0u32, i)).ptr();
-            lvl = lvl - 1u32;
-        }
-        return acc + lf_seq_n::<N>(&node_view_at(node)).rank_eq(rem, sym);
-    }
+    return sw_rank_at::<P>(snap, t.root, t.level, btfl_geom::<N>(), pos, sym);
 }
 
 /// Appends rows [from, from + cnt) of FSE stream `s` to `out`, leaf by leaf:

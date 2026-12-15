@@ -3,8 +3,10 @@
 // User structs implementing the Fn-family traits: S1 impls FnMut, S2 impls Fn
 // (+ FnMut/FnOnce forwarding), S3 impls FnOnce with a 2-arg signature.
 // Modifications: i32 fields kept; the unstable `impl FnMut<(i32,)>` /
-// `extern "rust-call"` forms → Logos's `impl FnMut<i32> for S { type Output=i32;
-// fn call_mut(&mut self, z) }` shape (logos.lang.ops); the bodies call through
+// `extern "rust-call"` forms → Logos's `impl FnMut<i32> for S { fn call_mut(&mut
+// self, z) }` shape (logos.lang.ops, the variadic pack for the tuple), each with
+// the rest of the chain `Fn: FnMut: FnOnce` and `Output` on `FnOnce`, as the
+// original's own `FnOnce`/`FnMut` impls; the bodies call through
 // the Fn-family methods. The CALL-SYNTAX form `s(3)` does NOT dispatch to a
 // user Fn-impl (G156-11) — calls use the method forms `s.call_mut(z)` /
 // `s.call(z)` / `s.call_once((z,zz))`; assert_eq! → early-return sentinels.
@@ -13,14 +15,23 @@ package overloaded_calls_simple_b156;
 use logos.lang.ops;
 
 struct S1 { x: i32, y: i32 }
-impl FnMut<i32> for S1 {
+impl FnOnce<i32> for S1 {
     type Output = i32;
+    fn call_once(self: S1, z: i32) -> i32 { return self.x * self.y * z; }
+}
+impl FnMut<i32> for S1 {
     fn call_mut(&mut self, z: i32) -> i32 { return self.x * self.y * z; }
 }
 
 struct S2 { x: i32, y: i32 }
-impl Fn<i32> for S2 {
+impl FnOnce<i32> for S2 {
     type Output = i32;
+    fn call_once(self: S2, z: i32) -> i32 { return self.x * self.y * z; }
+}
+impl FnMut<i32> for S2 {
+    fn call_mut(&mut self, z: i32) -> i32 { return self.x * self.y * z; }
+}
+impl Fn<i32> for S2 {
     fn call(&self, z: i32) -> i32 { return self.x * self.y * z; }
 }
 

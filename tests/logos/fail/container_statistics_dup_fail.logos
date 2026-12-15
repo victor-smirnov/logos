@@ -1,0 +1,8 @@
+// ADR 0048 R11.2 — a container has one `statistics` clause.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container M { kind ordered_map; entry { key: u64, val: u64 } measure count; statistics (key); statistics (val); }
+
+fn main() -> i32 { return 0i32; }

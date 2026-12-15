@@ -34,7 +34,7 @@
 # the reader looked at — and the lint's closing line printed "12 interior-
 # mutability primitives, all UnsafeCell-wrapped", which reads as a total. It is
 # 19. MEASURED: replace `data: UnsafeCell<T>` with `data: T` in Mutex<T> and
-# RwLock<T> (stdlib/lcm/sync/sync.logos), and both become Freeze — every
+# RwLock<T> (stdlib/lcm/rt/sync/sync.logos), and both become Freeze — every
 # `&Mutex<T>` in the tree would earn noalias+readonly — and the lint exited 0
 # and still printed "12 … all UnsafeCell-wrapped". A census pointed at one file
 # certifies one file.
@@ -73,8 +73,8 @@ stdlib/lang/cell/cell.logos	OnceCell	axis_oncecell
 stdlib/lang/cell/cell.logos	RefCell	axis_refcell
 stdlib/lang/cell/cell.logos	UnsafeCell	axis_unsafecell
 stdlib/lang/writ/container.logos	Writ	axis_writ
-stdlib/lcm/sync/sync.logos	Mutex	axis_mutex
-stdlib/lcm/sync/sync.logos	RwLock	axis_rwlock
+stdlib/lcm/rt/sync/sync.logos	Mutex	axis_mutex
+stdlib/lcm/rt/sync/sync.logos	RwLock	axis_rwlock
 #
 # ── SECTION `TRANSITIVE` ─────────────────────────────────────────────────────
 # Types that are non-Freeze ONLY because the field recursion reaches a root
@@ -108,13 +108,13 @@ stdlib/lcm/sync/sync.logos	RwLock	axis_rwlock
 #
 # 2026-08-09 — P5 DELETED SEVEN ROWS, AND THE LINT IS WHY THEY WERE FOUND. The
 # Deem interpreter and its incremental engine were removed
-# (`stdlib/mem/deem/{check,exec,query,incr,incr_rec,mapping_state}.logos`,
+# (`stdlib/mem/wql/deem/{check,exec,query,incr,incr_rec,mapping_state}.logos`,
 # `stdlib/lcm/deem/facthistory.logos`), so the TRANSITIVE rows for `FactHistory`,
 # `FactStore`, `IncrJoin`, `IncrRec`, `QRows` and `Query`, plus the count row
-# `stdlib/mem/deem/incr.logos 5`, named files that no longer exist. FACTS 3+4 of
+# `stdlib/mem/wql/deem/incr.logos 5`, named files that no longer exist. FACTS 3+4 of
 # `tests/logos/shared_ref_ub_lint.sh` hold this ledger against the tree in BOTH
 # directions, so all seven would have read as `ledger only` and the lint would
-# have gone red. ⚠ THE `stdlib/mem/deem/tpl.logos Tpl` ROW STAYS — `tpl.logos`
+# have gone red. ⚠ THE `stdlib/mem/wql/deem/tpl.logos Tpl` ROW STAYS — `tpl.logos`
 # was ported OUT of the cut precisely to survive it, and that row is the control
 # proving this edit removed corpses and not evidence.
 #
@@ -151,14 +151,14 @@ stdlib/lang/cell/cell.logos	LazyCell	axis_lazycell
 stdlib/lang/cell/cell.logos	OnceCellTakeGuard	-
 stdlib/lang/writ/objdata.logos	WritObjectData	-
 stdlib/lang/writ/row.logos	RowBuf	-
-stdlib/mem/any/anybox.logos	AnyBox	-
 stdlib/mem/bt/memstore.logos	CtrInstance	-
 stdlib/mem/bt/memstore.logos	MemorySnapshot	-
 stdlib/mem/bt/memstore.logos	SnapDesc	-
-stdlib/mem/deem/tpl.logos	Tpl	-
-stdlib/mem/sync/arc.logos	ArcInner	-
-stdlib/mem/version/reference.logos	RefStore	-
-stdlib/mem/version/reference.logos	RefWs	-
+stdlib/mem/bt/version/reference.logos	RefStore	-
+stdlib/mem/bt/version/reference.logos	RefWs	-
+stdlib/mem/core/any/anybox.logos	AnyBox	-
+stdlib/mem/core/sync/arc.logos	ArcInner	-
+stdlib/mem/wql/deem/tpl.logos	Tpl	-
 stdlib/mem/wql/params.logos	MacroParams	-
 stdlib/std/io/bytes/bytes.logos	BytesInner	-
 #
@@ -231,7 +231,7 @@ stdlib/std/io/bytes/bytes.logos	BytesInner	-
 # Rc/Arc/Weak method above. That is an open question, not an oversight.
 #
 # 2026-08-06 — the writ deep-copy walker MOVED, so one row moved with it. The
-# recursive walk that lived in `stdlib/mem/writ/clone.logos` (a second, drifted
+# recursive walk that lived in `stdlib/mem/core/writ/clone.logos` (a second, drifted
 # copy of `logos.lang.writ.compactify`) was folded into the lang one and that
 # file became a two-line delegator; its single `dst as *const Writ as *mut Writ`
 # went with it. REVIEWED: same site, same reason as every other writ row — the
@@ -239,7 +239,7 @@ stdlib/std/io/bytes/bytes.logos	BytesInner	-
 # is neither noalias nor readonly. The cast reaches `writ_alloc_bytes`, whose
 # receiver is `*mut Writ` purely to read `.allocator`; the arena mutation goes
 # through the `UnsafeCell` as it always did. Net stdlib count is unchanged (1
-# added under lang/writ, 1 removed under mem/writ) — the walk was not duplicated.
+# added under lang/writ, 1 removed under mem/core/writ) — the walk was not duplicated.
 #
 # 2026-08-18 — `stdlib/lang/writ/objdata.logos 2` APPEARS. Both sites are the
 # same one-line shape every other writ row is: `writ_alloc_bytes((&d) as *const
@@ -274,12 +274,12 @@ stdlib/lang/writ/typed_arr.logos	2
 stdlib/lang/writ/typed_value.logos	1
 stdlib/lang/writ/wmap.logos	4
 stdlib/lang/writ/wstring.logos	1
-stdlib/mem/collections/set/set.logos	1
-stdlib/mem/collections/vec/vec.logos	1
-stdlib/mem/sync/arc.logos	7
+stdlib/mem/core/collections/set/set.logos	1
+stdlib/mem/core/collections/vec/vec.logos	1
+stdlib/mem/core/sync/arc.logos	7
+stdlib/mem/core/writ/parser.logos	1
+stdlib/mem/core/writ/wbs.logos	2
 stdlib/mem/wql/plan.logos	8
-stdlib/mem/writ/parser.logos	1
-stdlib/mem/writ/wbs.logos	2
 stdlib/std/io/http/parse.logos	1
 stdlib/std/io/http/serialize.logos	1
 stdlib/std/io/http/types.logos	5

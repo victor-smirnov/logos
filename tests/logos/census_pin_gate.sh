@@ -498,7 +498,7 @@ canary() {                                        # canary <name> <sed program>
 # GONE-FILE and FACT 1 lets it through — the canary would plant nothing. It is
 # re-pointed at the SURVIVING tpl.logos, which is also the file whose survival
 # the whole C2 port was for.
-canary path       's#stdlib/mem/deem/tpl\.logos#stdlib/mem/deem/tpl_GONE.logos#'
+canary path       's#stdlib/mem/wql/deem/tpl\.logos#stdlib/mem/wql/deem/tpl_GONE.logos#'
 canary bare       's#`graphsrc\.logos`#`graphsrc_NOSUCH.logos`#'
 # ⚠ `row` USED TO TARGET row 11 `query_diff_fuzz`, which P5 deleted: the row is
 # now a declared GONE-FIXTURE that FACT 3 skips, so the canary would have planted
@@ -517,12 +517,12 @@ canary row-deleted 's#^\| 4 \| `deem_incr_diff_harness`.*$##'
 # FACT 7, both directions. `gone-live` declares a file that IS there — the abuse
 # the exemption invites, and the reason FACT 7 exists at all. `gone-mute` strips
 # the reason. Neither may pass.
-# ⚠ `gone-live` USED TO PLANT stdlib/mem/deem/incr.logos as its live-file abuse
+# ⚠ `gone-live` USED TO PLANT stdlib/mem/wql/deem/incr.logos as its live-file abuse
 # case. After P5 that file is a genuine corpse, so the canary would have asserted
-# nothing at all — it is re-pointed at stdlib/mem/deem/tpl.logos, which survives
+# nothing at all — it is re-pointed at stdlib/mem/wql/deem/tpl.logos, which survives
 # the cut by construction.
-canary gone-live 's#^GONE-FILE( +)stdlib/mem/deem/eval\.logos#GONE-FILE\1stdlib/mem/deem/tpl.logos#'
-canary gone-mute 's#^(GONE-FILE +stdlib/mem/deem/eval\.logos).*$#\1#'
+canary gone-live 's#^GONE-FILE( +)stdlib/mem/wql/deem/eval\.logos#GONE-FILE\1stdlib/mem/wql/deem/tpl.logos#'
+canary gone-mute 's#^(GONE-FILE +stdlib/mem/wql/deem/eval\.logos).*$#\1#'
 
 # FACT 8, both directions, the same shape as FACT 7's pair. `gonefx-live`
 # declares a fixture that IS there — the abuse the FACT 3 exemption invites, and

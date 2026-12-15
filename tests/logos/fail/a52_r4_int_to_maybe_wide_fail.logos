@@ -1,0 +1,6 @@
+// ADR 0052 R4: an address does not cast to a pointer whose pointee has a `?Sized` tail (rustc 1.98.1: E0606, "may be wide").
+package a52_r4_int_to_maybe_wide_fail;
+trait Tr { fn get(&self) -> i64; }
+struct S<T: ?Sized> { k: i64, t: T }
+fn null_s<T: ?Sized>() -> *mut S<T> { return 0 as *mut S<T>; }
+fn main() { }

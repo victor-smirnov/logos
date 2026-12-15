@@ -213,6 +213,13 @@ NOT_GATES = {
     "deem_fn_sig.sh":          "a sourced bash LIBRARY (the Deem-generated fn "
                                "head spelling, no main); the Deem gates that "
                                "source it are registered",
+    "build-jobserver.sh":      "a build entry point (ADR 0051 D8.0: `cmake --build` "
+                               "under `logosc --jobserver`); it asserts nothing. "
+                               "What it runs is gated: logos_09_jobserver (v) and "
+                               "logos_09_jobserver_stdlib",
+    "stdlib_modules.sh":       "a sourced bash LIBRARY (ADR 0050: the stdlib "
+                               "module list and each one's --extern list, no "
+                               "main); the gates that source it are registered",
     "facts_fold.sh":           "a sourced bash LIBRARY (one function, no main); "
                                "its verdict is pronounced by the three "
                                "logos_09_* census gates that source it",
@@ -222,6 +229,10 @@ NOT_GATES = {
     "canon-emit-ab.sh":        "a hand-run A/B tool over two compiler copies "
                                "(ADR 0048 R3 acceptance); ctest has no "
                                "baseline compiler to give it",
+    # docs/perf/largelib-build-cost.md: a MEASUREMENT, not a verdict. Its
+    # callgrind pass takes hours on mem, and a timing gate was ruled out.
+    "bench-largelib.sh":       "a hand-run measurement (build cost of the large "
+                               "libraries, Ir and wall); it asserts nothing",
     # THE TWO POPULATIONS `ceiling-probe.sh` COULD NOT SEE, added 2026-08-30.
     # Same ground as ceiling-probe.sh itself: each prices ONE hypothesis over a
     # population that exists only while a probe is armed, so there is nothing

@@ -1,0 +1,10 @@
+// ADR 0053 R3 (D4): behind a reference there is no coercion of the fn item to
+// a fn pointer: `&fi1` points at zero bytes, a `&fn(i64) -> i64` at eight
+// (rustc 1.98.1 --edition 2024: E0308 mismatched types). Admitted before R3.
+package a53_r3_fnitem_ref_fnptr_fail;
+use logos.std.fmt;
+fn fi1(x: i64) -> i64 { x + 9 }
+fn main() {
+    let r: &fn(i64) -> i64 = &fi1;
+    println!("{}", r(1));
+}

@@ -1,7 +1,7 @@
 // A USER STRUCT NAMED `Type` DOES NOT DISPLACE THE METAPROG REFLECTION TYPE.
 //
 // `Type` is the metaprog reflection record — declared in
-// stdlib/mem/compiler/metaprog/ast.logos, whose `package` line is
+// stdlib/mem/core/compiler/metaprog/ast.logos, whose `package` line is
 // `logos.std.compiler.metaprog` — and the compiler synthesises one at SEVENTEEN
 // sites in sema_expr.cpp, more than any other internal name. Before task #102
 // those sites called `make_struct_type("Type")` with no package, and

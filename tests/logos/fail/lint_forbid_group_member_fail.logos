@@ -1,0 +1,7 @@
+// E0453 for a group name over a forbidden member: `#![allow(unused)]` in a fn under `#[forbid(unused_must_use)]`,
+// and `expect` like `allow`. rustc 1.98.1 --edition 2024: error[E0453]: allow(unused) incompatible with previous
+// forbid (5:53), error[E0453]: expect(unused_must_use) .. (6:37).
+package lint_forbid_group_member_fail;
+#[forbid(unused_must_use)] fn f() -> i32 { #![allow(unused)] return 1; }
+#[forbid(unused_must_use)] #[expect(unused_must_use)] fn g() -> i32 { return 2; }
+fn main() -> i32 { return f() + g(); }

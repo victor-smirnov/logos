@@ -1,0 +1,30 @@
+package a52_r3b_dyn_tail_mut;
+use logos.std.fmt; use logos.mem.string;
+trait Tr { fn get(&self) -> u64; fn bump(&mut self); }
+struct A1 { x: u8 }
+struct W { x: u128 }
+impl Tr for A1 { fn get(&self) -> u64 { return self.x as u64; } fn bump(&mut self) { self.x = self.x + 1; } }
+impl Tr for W { fn get(&self) -> u64 { return self.x as u64; } fn bump(&mut self) { self.x = self.x + 100; } }
+impl Drop for A1 { fn drop(&mut self) { println!("drop A1 {}", self.x); } }
+impl Drop for W { fn drop(&mut self) { println!("drop W {}", self.x as u64); } }
+struct S<T: ?Sized> { tag: u8, name: String, t: T }
+struct O<T: ?Sized> { k: u32, s: S<T> }
+fn show(r: &S<dyn Tr>) { println!("{} {} {}", r.tag, r.name, r.t.get()); }
+fn bump_all(o: &mut O<dyn Tr>) { o.k = o.k + 1; o.s.tag = o.s.tag + 1; o.s.t.bump(); }
+fn bump_s(s: &mut S<dyn Tr>) { s.tag = s.tag + 10; s.t.bump(); }
+fn main() {
+    let mut d: Box<S<dyn Tr>> = Box::new(S { tag: 1, name: String::from("dx"), t: A1 { x: 20 } });
+    bump_s(&mut d);
+    bump_s(&mut *d);
+    show(&d);
+    show(&*d);
+    let mut b: Box<O<dyn Tr>> = Box::new(O { k: 1, s: S { tag: 2, name: String::from("bx"), t: W { x: 3 } } });
+    bump_all(&mut b);
+    println!("{}", b.k);
+    show(&b.s);
+    let mut c: Box<O<dyn Tr>> = Box::new(O { k: 5, s: S { tag: 6, name: String::from("cx"), t: A1 { x: 7 } } });
+    bump_all(&mut *c);
+    show(&c.s);
+    drop(b);
+    println!("end");
+}

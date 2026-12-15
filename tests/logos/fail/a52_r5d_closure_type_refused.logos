@@ -1,0 +1,7 @@
+// ADR 0052 D7: the written closure type `|T| -> R` is not a Rust type (rustc 1.98.1: "expected type, found `|`").
+// @rule type.closure-type.params-ret
+package a52_r5d_closure_type_refused;
+fn apply(f: |i64| -> i64, x: i64) -> i64 { return f(x); }
+fn main() -> i32 {
+    return apply(|x: i64| -> i64 { return x + 1; }, 1) as i32;
+}

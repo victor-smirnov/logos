@@ -1,0 +1,51 @@
+// ADR 0053 R2, the admit twins of the a53_r2_*_fail refusals: a closure whose capture fields are all Copy (shared
+// refs, by-value Copy values, a shared ref to a non-Copy closure, a narrow Copy field, a `T: Copy` capture) stays
+// Copy and is used after a copy; a move-only one (`&mut` capture, owned `String`) is called, lent `&mut` and moved
+// exactly once. Expected = rustc 1.98.1 --edition 2024 stdout of the twin.
+package a53_r2_closure_copy_admits;
+use logos.std.fmt; use logos.mem.string;
+struct P { x: i64, y: i64 }
+struct S<F> { f: F, g: F }
+fn take<F: FnMut() -> i64>(mut f: F) -> i64 { return f(); }
+fn twice<F: FnMut() -> i64>(f: &mut F) -> i64 { f(); return f(); }
+fn id<F>(f: F) -> F { return f; }
+fn gcopy<T: Copy>(x: T) -> T { let c = move || -> T { return x; }; let d = c; c(); return d(); }
+fn gref<T: Copy>(x: T) -> T { let r = &x; let c = || -> T { return *r; }; let d = c; c(); return d(); }
+fn main() {
+    let n = 5i64;
+    let shr = || -> i64 { return n + 1; };
+    let b = shr;
+    println!("shr {} {} {} {}", shr(), b(), take(shr), take(shr));
+    let mv = move || -> i64 { return n + 2; };
+    let s = S { f: mv, g: mv };
+    println!("move {} {} {}", (s.f)(), (s.g)(), mv());
+    let k = 2i64;
+    let r = &n;
+    let mixed = move || -> i64 { return *r + k; };
+    let c = id(mixed);
+    println!("mixed {} {}", c(), mixed());
+    let none = || -> i64 { return 7; };
+    let t = (none, 1i64);
+    println!("none {} {}", (t.0)(), none());
+    let name = String::from("hey");
+    let inner = move || -> i64 { return name.len() as i64; };
+    let outer = || -> i64 { return inner() + 1; };
+    let o2 = outer;
+    println!("nest {} {} {}", outer(), o2(), inner());
+    let p = P { x: 4i64, y: 9i64 };
+    let fld = move || -> i64 { return p.x + 1; };
+    let f2 = fld;
+    println!("field {} {} {}", fld(), f2(), p.y);
+    println!("generic {} {}", gcopy(3i64), gref(4i64));
+    let mut m = 5i64;
+    let mut cnt = || -> i64 { m = m + 1; return m; };
+    println!("mut {} {}", cnt(), cnt());
+    println!("byref {} {}", twice(&mut cnt), twice(&mut cnt));
+    let mut i = 0;
+    while i < 2 { println!("loop {}", cnt()); i = i + 1; }
+    let mut moved = cnt;
+    println!("moved {} {}", moved(), take(moved));
+    let s2 = String::from("abcd");
+    let own = move || -> i64 { return s2.len() as i64; };
+    println!("own {} {} {}", own(), own(), take(own));
+}

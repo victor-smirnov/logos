@@ -1,0 +1,1 @@
+type `Output` is not a member of trait `Fn` (E0437)

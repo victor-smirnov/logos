@@ -1,0 +1,351 @@
+// lforge — the build's token pool and the job scheduler on it (ADR 0051 D6, D10).
+//
+// The pool is a GNU make jobserver: N tokens, one of them lforge's implicit one, the
+// rest bytes in a fifo whose path children find in LFORGE_MAKEFLAGS. Every job but one
+// holds a byte read from it; the one runs on lforge's implicit token. The scheduler sees
+// only `try_acquire` / `release` and a wait over the pool's handle and the children's;
+// the fifo and poll + pidfd are the unix implementation (Windows: a named semaphore and
+// WaitForMultipleObjects, ADR 0051 D10).
+
+package lforge.jobserver;
+
+use logos.lang.mem;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.option;
+use logos.lang.result;
+use logos.mem.collections.vec;
+use logos.std.process;
+use logos.std.env;
+use logos.std.io.fs;
+use logos.std.io.pipe;
+
+use lforge.util;
+use lforge.cwd;
+use lforge.proc;
+use lforge.spawn_helpers;
+
+extern fn sysconf(name: i32) -> i64;
+extern fn getpid() -> i32;
+
+pub struct Jobserver {
+    rfd:   i32,      // the waitable handle; tokens are read here
+    wfd:   i32,      // and written back here (the same fd for a fifo)
+    n:     i64,      // the pool's size when lforge owns it; 0 when inherited
+    path:  String,   // the owned fifo ("" when inherited or private)
+}
+
+// `-jN` / `--jobs=N` (before any `--`), else LFORGE_JOBS, else the logical CPUs (cargo's
+// default). The value is attached, so it is never taken for a positional target name.
+fn jobs_n() -> i64 {
+    let mut s: String = String::new();
+    match var("LFORGE_JOBS") { Option::Some(v) => { s = v; } Option::None => { } }
+    let mut i: i32 = 1;
+    while i < args_count() && !str_eq_local(arg(i), "--") {
+        let a: &str = arg(i);
+        let v: Option<&str> = match a.strip_prefix("--jobs=") { Option::Some(x) => { Option::Some(x) } Option::None => { a.strip_prefix("-j") } };
+        match v { Option::Some(x) => { s = String::new(); s.push_str(x); } Option::None => { } }
+        i = i + 1;
+    }
+    let mut v: i64 = 0 as i64;
+    let b: &str = s.as_str();
+    let mut i: usize = 0;
+    while i < b.len() && b[i] >= 48 as u8 && b[i] <= 57 as u8 { v = v * 10 as i64 + (b[i] as i64 - 48 as i64); i = i + 1; }
+    if v < 1 as i64 { unsafe { v = sysconf(84); } }   // _SC_NPROCESSORS_ONLN
+    if v < 1 as i64 { v = 1 as i64; }
+    return v;
+}
+
+// The inherited pool: the last `--jobserver-auth=` in LFORGE_MAKEFLAGS, MAKEFLAGS or
+// MFLAGS (the first that is set), as the jobserver crate reads CARGO_MAKEFLAGS first.
+fn from_env() -> Option<Jobserver> {
+    let names: [&str; 3] = ["LFORGE_MAKEFLAGS", "MAKEFLAGS", "MFLAGS"];
+    let mut k: usize = 0;
+    while k < 3 {
+        match var(names[k]) {
+            Option::None => { k = k + 1; }
+            Option::Some(flags) => {
+                if flags.len() == 0 { k = k + 1; continue; }
+                let auth: &str = match flags.as_str().rsplit_once("--jobserver-auth=") {
+                    Option::Some(p) => { p.1 }
+                    Option::None    => { return Option::None; }
+                };
+                let val: &str = match auth.split_once(" ") { Option::Some(p) => { p.0 } Option::None => { auth } };
+                match val.strip_prefix("fifo:") {
+                    Option::Some(path) => {
+                        let fd: i32 = fifo_open(path);
+                        if fd >= 0 { return Option::Some(Jobserver { rfd: fd, wfd: fd, n: 0 as i64, path: String::new() }); }
+                        print_str(2, "lforge: warning: cannot open the jobserver fifo in ");
+                        println_str(2, names[k]);
+                    }
+                    // A pipe (`R,W`) cannot be waited on without blocking another client's read
+                    // (ninja 1.13 refuses it the same way).
+                    Option::None => { println_str(2, "lforge: warning: pipe-style jobserver (R,W) not supported"); }
+                }
+                println_str(2, "  note: the build environment is likely misconfigured; using an own pool");
+                return Option::None;
+            }
+        }
+    }
+    return Option::None;
+}
+
+fn fill(fd: i32, k: i64) {
+    let mut i: i64 = 0 as i64;
+    while i < k { fd_write_byte(fd, 124 as u8); i = i + 1 as i64; }   // '|', as the jobserver crate
+}
+
+/// The inherited pool, else an own fifo `<dir>/jobserver.<pid>` of `-j` tokens exported to
+/// the children, else (no fifo) a private pipe of the same size.
+pub fn jobserver_new(dir: &str) -> Jobserver {
+    match from_env() { Option::Some(js) => { return js; } Option::None => { } }
+    let n: i64 = jobs_n();
+    let mut p: String = make_absolute(dir);
+    match mkdir_p(p.as_str()) { Result::Ok(_) => { } Result::Err(_) => { } }
+    p.push_str("/jobserver.");
+    unsafe { p.push_i64(getpid() as i64); }
+    match unlink(p.as_str()) { Result::Ok(_) => { } Result::Err(_) => { } }
+    let mut fd: i32 = 0 - 1;
+    if fifo_create(p.as_str()) == 0 { fd = fifo_open(p.as_str()); }
+    if fd < 0 {
+        let pp: Pipe = pipe_new_nonblock();
+        fill(pp.write_fd, n - 1 as i64);
+        return Jobserver { rfd: pp.read_fd, wfd: pp.write_fd, n: n, path: String::new() };
+    }
+    fill(fd, n - 1 as i64);
+    let mut auth: String = String::new();
+    auth.push_str("-j");
+    auth.push_i64(n);
+    auth.push_str(" --jobserver-auth=fifo:");
+    auth.push_str(p.as_str());
+    set_var("LFORGE_MAKEFLAGS", auth.as_str());
+    return Jobserver { rfd: fd, wfd: fd, n: n, path: p };
+}
+
+impl Jobserver {
+    /// A token (its byte), or -1 when none is free now.
+    pub fn try_acquire(self: &Jobserver) -> i32 { return fd_read_byte(self.rfd); }
+    /// Gives `tok` back; the same byte, as the make manual asks.
+    pub fn release(self: &Jobserver, tok: i32) { fd_write_byte(self.wfd, tok as u8); }
+
+    // ADR 0051 D6: with no job running, every token but lforge's own is in an owned pool;
+    // a job killed holding tokens lost them, so top the pool back up to N - 1.
+    fn quiesce(self: &Jobserver) {
+        if self.n == 0 as i64 { return; }
+        let mut c: i64 = 0 as i64;
+        while fd_read_byte(self.rfd) >= 0 { c = c + 1 as i64; }
+        fill(self.wfd, self.n - 1 as i64);
+        if c != self.n - 1 as i64 {
+            let mut m: String = String::new();
+            m.push_str("lforge: jobserver: ");
+            m.push_i64(self.n - 1 as i64 - c);
+            m.push_str(" token(s) lost by a killed job restored");
+            println_string(2, &m);
+        }
+    }
+}
+
+struct Running {
+    child: Child,
+    pidfd: i32,
+    tag:   i64,
+    token: i32,      // -1: lforge's implicit token
+    out:   i32,      // its stdout pipe, when read (submit_notify), else -1
+    line:  String,
+}
+
+/// Jobs run as tokens allow; `next_done` yields each finished job's tag and code (0 ok,
+/// 1 failed, -1 not spawned), and (tag, 2) when a notify job announces its metadata.
+pub struct Sched {
+    js:       Jobserver,
+    queue:    Vec<Vec<String>>,
+    tags:     Vec<i64>,
+    watch:    Vec<bool>,
+    qhead:    usize,
+    running:  Vec<Running>,
+    done:     Vec<(i64, i32)>,
+    implicit: bool,  // lforge's implicit token is lent to a job
+    stopped:  bool,
+}
+
+/// The scheduler for a profile's build; an own pool lives in `.lforge/<profile>`.
+pub fn sched_for(profile: &str) -> Sched {
+    let mut d: String = String::new();
+    d.push_str(".lforge/");
+    d.push_str(profile);
+    return sched_new(d.as_str());
+}
+
+pub fn sched_new(dir: &str) -> Sched {
+    return Sched { js: jobserver_new(dir), queue: Vec::<Vec<String>>::new(), tags: Vec::<i64>::new(),
+                   watch: Vec::<bool>::new(), qhead: 0, running: Vec::<Running>::new(), done: Vec::<(i64, i32)>::new(),
+                   implicit: false, stopped: false };
+}
+
+impl Sched {
+    pub fn submit(self: &mut Sched, argv: Vec<String>, tag: i64) {
+        self.queue.push(argv);
+        self.tags.push(tag);
+        self.watch.push(false);
+    }
+
+    /// As `submit`; the job's stdout is read, and its `logosc: artifact metadata` line yields
+    /// (tag, 2) while it still runs (ADR 0051 D5 a). Its other lines are passed on.
+    pub fn submit_notify(self: &mut Sched, argv: Vec<String>, tag: i64) {
+        self.submit(argv, tag);
+        self.watch.set(self.watch.length() - 1, true);
+    }
+
+    /// No new job starts (a failure, as cargo); running ones are still reaped.
+    pub fn stop(self: &mut Sched) { self.stopped = true; }
+
+    fn start(self: &mut Sched) {
+        while !self.stopped && self.qhead < self.queue.length() {
+            let mut tok: i32 = 0 - 1;
+            if self.implicit {
+                tok = self.js.try_acquire();
+                if tok < 0 { return; }
+            }
+            let tag: i64 = *self.tags.borrow(self.qhead);
+            let child: Child = spawn_job(self.queue.borrow(self.qhead), *self.watch.borrow(self.qhead));
+            self.qhead = self.qhead + 1;
+            if child.pid() < 0 {
+                if tok >= 0 { self.js.release(tok); }
+                self.done.push((tag, 0 - 1));
+            } else {
+                if tok < 0 { self.implicit = true; }
+                let pfd: i32 = child.pidfd();
+                let out: i32 = child.stdout_fd();
+                self.running.push(Running { child: child, pidfd: pfd, tag: tag, token: tok, out: out,
+                                            line: String::new() });
+            }
+        }
+    }
+
+    // One poll over the pool's handle (while a job waits for a token) and every child's
+    // pidfd, then reap whatever exited. Never a blocking read of the pool: with every token
+    // held by children that exited but are not reaped, nobody would write (ADR 0051 D6).
+    fn wait(self: &mut Sched) {
+        let mut fds: Vec<i32> = Vec::<i32>::new();
+        if !self.stopped && self.qhead < self.queue.length() { fds.push(self.js.rfd); }
+        let mut timeout: i32 = 0 - 1;
+        let mut i: usize = 0;
+        while i < self.running.length() {
+            let fd: i32 = self.running.borrow(i).pidfd;
+            if fd >= 0 { fds.push(fd); } else { timeout = 50; }   // no pidfd: poll by timeout
+            if self.running.borrow(i).out >= 0 { fds.push(self.running.borrow(i).out); }
+            i = i + 1;
+        }
+        poll_readable(&fds, timeout);
+        i = self.running.length();
+        while i > 0 {
+            i = i - 1;
+            pump(self.running.borrow_mut(i), &mut self.done);
+            let st: Option<ExitStatus> = self.running.borrow_mut(i).child.try_wait();
+            match st {
+                Option::None => { }
+                Option::Some(s) => {
+                    let r: Running = self.running.swap_remove(i);
+                    if r.pidfd >= 0 { fd_close(r.pidfd); }
+                    if r.token >= 0 { self.js.release(r.token); } else { self.implicit = false; }
+                    self.done.push((r.tag, if s.success() { 0 } else { 1 }));
+                }
+            }
+        }
+    }
+
+    /// The next finished job, or None when nothing is queued or running.
+    pub fn next_done(self: &mut Sched) -> Option<(i64, i32)> {
+        loop {
+            match self.done.pop() { Option::Some(d) => { return Option::Some(d); } Option::None => { } }
+            self.start();
+            if self.running.length() == 0 {
+                if self.done.length() > 0 { continue; }
+                self.js.quiesce();
+                return Option::None;
+            }
+            self.wait();
+        }
+    }
+
+    /// Runs every job in `jobs` (tags 0..n-1) and returns their codes in order.
+    pub fn run_all(self: &mut Sched, jobs: &Vec<Vec<String>>) -> Vec<i32> {
+        let n: usize = jobs.length();
+        let mut codes: Vec<i32> = Vec::<i32>::new();
+        let mut i: usize = 0;
+        while i < n {
+            codes.push(0);
+            let mut a: Vec<String> = Vec::<String>::new();
+            let src: &Vec<String> = jobs.borrow(i);
+            let mut j: usize = 0;
+            while j < src.length() { push_string_arg(&mut a, src.borrow(j)); j = j + 1; }
+            self.submit(a, i as i64);
+            i = i + 1;
+        }
+        loop {
+            match self.next_done() {
+                Option::None    => { break; }
+                Option::Some(d) => { if d.1 != 2 { codes.set(d.0 as usize, d.1); } }
+            }
+        }
+        return codes;
+    }
+
+    /// Removes the owned fifo (its bytes die with the last open fd).
+    pub fn finish(self: &mut Sched) {
+        if self.js.path.len() > 0 {
+            match unlink(self.js.path.as_str()) { Result::Ok(_) => { } Result::Err(_) => { } }
+            set_var("LFORGE_MAKEFLAGS", "");   // a later pool must not inherit a removed fifo
+        }
+    }
+}
+
+// Reads what a notify job's stdout holds now; all of it once the job has exited (its pidfd
+// is readable), since reaping closes the pipe.
+fn pump(r: &mut Running, done: &mut Vec<(i64, i32)>) {
+    if r.out < 0 { return; }
+    let mut one: Vec<i32> = Vec::<i32>::new();
+    one.push(r.out);
+    let mut all: bool = false;
+    if r.pidfd >= 0 {
+        let mut p: Vec<i32> = Vec::<i32>::new();
+        p.push(r.pidfd);
+        all = *poll_readable(&p, 0).borrow(0);
+    }
+    let buf: *mut u8 = alloc(4096);
+    while all || *poll_readable(&one, 0).borrow(0) {
+        let n: i64 = r.child.read_stdout(buf, 4096 as i64);
+        if n <= 0 as i64 { break; }
+        let mut k: i64 = 0;
+        while k < n {
+            let b: u8 = unsafe { buf[k] };
+            k = k + 1;
+            if b != 10 as u8 { r.line.push_u8(b); continue; }
+            if str_starts_with(r.line.as_str(), "logosc: artifact metadata ") { done.push((r.tag, 2)); }
+            else { println_string(1, &r.line); }
+            r.line = String::new();
+        }
+    }
+    dealloc(buf);
+}
+
+/// `lforge jobserver [-j N] -- <cmd> [args]`: runs `<cmd>` under an own pool (ADR 0051
+/// D8.1), exported as MAKEFLAGS too, the form ninja >= 1.13 and make read.
+pub fn cmd_jobserver() -> i32 {
+    let mut argv: Vec<String> = Vec::<String>::new();
+    let mut seen: bool = false;
+    let mut i: i32 = 1;
+    while i < args_count() {
+        if seen { push_arg(&mut argv, arg(i)); } else if str_eq_local(arg(i), "--") { seen = true; }
+        i = i + 1;
+    }
+    if argv.length() == 0 { println_str(2, "usage: lforge jobserver [-j N] -- <cmd> [args...]"); return 2; }
+    let dir: String = match var("TMPDIR") { Option::Some(d) => { d } Option::None => { let mut t: String = String::new(); t.push_str("/tmp"); t } };
+    let mut sched: Sched = sched_new(dir.as_str());
+    match var("LFORGE_MAKEFLAGS") { Option::Some(f) => { set_var("MAKEFLAGS", f.as_str()); } Option::None => { } }
+    sched.submit(argv, 0 as i64);
+    let mut rc: i32 = 0;
+    loop { match sched.next_done() { Option::Some(d) => { rc = d.1; } Option::None => { break; } } }
+    sched.finish();
+    return rc;
+}

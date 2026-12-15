@@ -1,0 +1,8 @@
+module mg-b
+id mg_b_fixture
+version 0.1
+root tests/logos/module_groups/b/
+group mem
+prelude logos.lang.prelude
+depends logos-lang
+depends mg-a

@@ -1,0 +1,14 @@
+exit: 0
+stdout:
+c 11
+r 2
+c 21
+c 200 u 22 m 4
+c 1024 w 4
+drop D4
+c 6 r 7
+c 7 t0 106 t1 7
+drop D7
+c 17 d 10
+drop D10
+end

@@ -1,0 +1,9 @@
+// The refusal twin of pass/method_generic_param_from_expected_every_form: nothing fixes `F` of the first `.or`
+// (its result is only a receiver), so the argument's `E` stays open — E0282 here, E0283 in rustc 1.98.1.
+package method_generic_param_unsolved_fail;
+use logos.lang.result;
+fn main() -> i32 {
+    let b: Result<i32, i32> = Result::Err(5i32);
+    let r2: Result<i32, i32> = b.or(Result::Ok(9i32)).or(Result::Ok(1i32));
+    match r2 { Result::Ok(v) => { return v; } Result::Err(_) => { return 4i32; } }
+}

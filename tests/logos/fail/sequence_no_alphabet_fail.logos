@@ -1,0 +1,8 @@
+// ADR 0048 R6.1 — a sequence must declare its alphabet; Canon refuses one without.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container S { kind sequence; entry { sym: u8 } }
+
+fn main() -> i32 { return 0i32; }

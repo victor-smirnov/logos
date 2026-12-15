@@ -1,0 +1,14 @@
+p -3 0
+p -3 1
+p 0 9
+p 5 0
+ge=3 le=2 eq=1 ne=0
+after del 2 first=(0, 9)
+n ap -7
+n ap 7
+n apple -1
+n pear 2
+m -2 false 30
+m 1 false 20
+m 1 true 10
+big=2 first=(-2, false)

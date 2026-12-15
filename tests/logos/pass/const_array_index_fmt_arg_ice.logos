@@ -1,0 +1,11 @@
+// Closed squeue row const_array_index_fmt_arg_ice (tier 3): `println!("{}", XX[1]);` with `const XX: [i64; 3]` aborted
+// in mlir-gen, "undefined 'XX' — get_subscript_ptr found no slot". The format macro borrows its argument, `&XX[1]`,
+// and mlir-gen's `&arr[i]` peephole asked for the array's slot; a const has none. rustc 1.98.1 --edition 2024:
+// compiles, prints 2, exit 2.
+package const_array_index_fmt_arg_ice;
+use logos.std.fmt;
+const XX: [i64; 3] = [1, 2, 3];
+fn main() -> i32 {
+    println!("{}", XX[1]);
+    return XX[1] as i32;
+}

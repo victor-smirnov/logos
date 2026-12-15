@@ -1,0 +1,23 @@
+// A zero-sized element (`()`) strides 0 bytes: a generic shift through `ptr::write` / `ptr::read` over `*mut ()`, the
+// byte distance of `p.add(n)`, a `BTreeMap<i32, ()>` whose inserts shift values, a `Vec<()>`. rustc 1.98.1 prints the same.
+package unit_zst_pointer_stride;
+use logos.lang.ptr; use logos.mem.collections.btree; use logos.mem.collections.vec; use logos.std.fmt;
+fn shift<T>(p: *mut T, n: usize) { unsafe {
+    let mut j: usize = n;
+while j > 0 { logos.lang.ptr::write(p.add(j), logos.lang.ptr::read(p.add(j - 1))); j = j - 1; }
+} }
+fn dist<T>(p: *mut T, n: usize) -> usize { unsafe { return (p.add(n) as usize) - (p as usize); } }
+fn main() -> i32 {
+    let mut arr: [(); 4] = [(); 4];
+    let p: *mut () = &mut arr as *mut [(); 4] as *mut ();
+    shift(p, 3);
+    let mut w: [i64; 4] = [1, 2, 3, 0];
+    let q: *mut i64 = &mut w as *mut [i64; 4] as *mut i64;
+    shift(q, 3);
+    let mut b: BTreeMap<i32, ()> = BTreeMap::new();
+    b.insert(9, ()); b.insert(5, ()); b.insert(7, ()); b.insert(1, ()); b.insert(5, ());
+    let mut v: Vec<()> = Vec::new();
+    v.push(()); v.push(()); v.insert(1, ()); v.remove(0);
+    println!("{} {} {} {} {} {}", dist(p, 3), dist(q, 3), w[0] * 100 + w[1] * 10 + w[2] + w[3] * 1000, b.len(), b.contains_key(&7), v.len());
+    return 0;
+}

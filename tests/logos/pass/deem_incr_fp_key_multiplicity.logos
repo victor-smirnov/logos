@@ -64,7 +64,7 @@
 // assertion would read a value the map never handed out.
 //
 // ── PROVEN TO BITE, PREDICTED THEN REVERTED ──────────────────────────────
-// Fixture-local controls only; `stdlib/mem/deem/` and the emitter are untouched
+// Fixture-local controls only; `stdlib/mem/wql/deem/` and the emitter are untouched
 // by this file and by the round that added it.
 //   · (A) the third retraction's `RetractAbsent` arm swapped with the `Ok` arm,
 //     i.e. the file made to expect what an unbounded retraction would do

@@ -42,6 +42,13 @@ pub deem t_keys(m: &<typeof(Tup) as CtrFamily>::Handle) {
 pub deem t_at(m: &<typeof(Tup) as CtrFamily>::Handle, k: (i32, u64)) {
     from m e where e.key == k select e.val
 }
+// A non-Copy tuple key read through Deem: the select clones it out of the row.
+pub deem p_keys(m: &<typeof(Pairs) as CtrFamily>::Handle) {
+    from m e select e.key
+}
+pub deem p_ge(m: &<typeof(Pairs) as CtrFamily>::Handle, lo: (String, i32)) {
+    from m e where e.key >= lo select e.key
+}
 pub deem u_keys(m: &<typeof(ByU64) as CtrFamily>::Handle) {
     from m e select e.key
 }
@@ -159,6 +166,9 @@ fn pairs(snap: &Rc<dyn Snapshot>) -> i32 {
     }
     let f: (String, i32) = m.key_at(0u64);
     println_string(&format!("pairs: keys {} first (\"{}\", {})", n, f.0, f.1));
+    let dk: Vec<(String, i32)> = p_keys(&m).unwrap();
+    let dg: Vec<(String, i32)> = p_ge(&m, (String::from_str("a"), 0i32)).unwrap();
+    println_string(&format!("pairs deem: keys {} second (\"{}\", {}) ge {} first (\"{}\", {})", dk.len(), dk[1].0, dk[1].1, dg.len(), dg[0].0, dg[0].1));
     // a Copy tuple key goes through Deem
     let mut t = create_ctr::<typeof(Tup)>(snap, 5u64).unwrap();
     let mut i2: i64 = 0i64;

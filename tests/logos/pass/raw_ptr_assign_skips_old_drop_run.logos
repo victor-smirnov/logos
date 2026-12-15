@@ -1,0 +1,14 @@
+// Closed squeue row raw_ptr_assign_skips_old_drop_run: `*p = v` through a raw `*mut T` drops the old `*p` before
+// the store, as through a `&mut T` (Rust: that is why `ptr::write` exists). One drop, x.n = 2: exit 21, as rustc
+// 1.98.1 --edition 2024. Every spelling: pass/raw_store_drops_old_every_spelling.
+package raw_ptr_assign_skips_old_drop_run;
+static mut DROPS: i64 = 0;
+struct D { n: i64 }
+impl Drop for D { fn drop(&mut self) { unsafe { DROPS = DROPS + 1; } } }
+fn main() -> i32 {
+    let mut x = D { n: 1 };
+    let p: *mut D = &mut x;
+    unsafe { *p = D { n: 2 }; }
+    let d = unsafe { DROPS };
+    return (d + x.n * 10) as i32;
+}

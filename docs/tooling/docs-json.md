@@ -48,7 +48,7 @@ LOGOS_LIB_DIR=build/lib/logos \
 build/bin/docgen /tmp/lang.docwr docs/lang.json
 ```
 
-Stdlib manifests: `stdlib/lang/logos.module`, `stdlib/mem/logos.module`,
+Stdlib manifests: `stdlib/lang/logos.module`, `stdlib/mem/core/logos.module`,
 `stdlib/std/logos.module` — one `docs.json` per manifest.
 
 `docgen <in.docwr> <out.json>` is a standalone converter: it performs the exact

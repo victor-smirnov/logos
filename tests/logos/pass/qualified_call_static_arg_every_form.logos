@@ -1,0 +1,27 @@
+// A static call in the arguments of a package-qualified call, every form: a primitive's `i64::from`, `String::from`,
+// `Box::new`, `Rc::new`, a turbofish callee with `Vec::<T>::new()`, a method call `c2.clone()`, a user `N::make`
+// under `logos.lang.ptr::write`. rustc 1.98.1 --edition 2024 (`std::mem::replace`, `std::ptr::write`) prints the same.
+package qualified_call_static_arg_every_form;
+use logos.lang.mem; use logos.lang.ptr; use logos.mem.string; use logos.mem.boxed; use logos.lang.rc; use logos.mem.collections.vec; use logos.std.fmt;
+struct N { x: i64 }
+impl N { fn make(x: i64) -> N { return N { x: x }; } }
+struct C { v: i64 }
+impl Clone for C { fn clone(&self) -> C { return C { v: self.v }; } }
+fn main() -> i32 {
+    let mut h: i64 = 1;
+let a = logos.lang.mem::replace(&mut h, i64::from(5i32));
+    let mut s: String = String::from("a");
+let b = logos.lang.mem::replace(&mut s, String::from("bbb"));
+    let mut bx: Box<i64> = Box::new(2);
+let c = logos.lang.mem::replace(&mut bx, Box::new(30));
+    let mut r: Rc<i64> = Rc::new(4);
+let d = logos.lang.mem::replace(&mut r, Rc::new(40));
+    let mut v: Vec<i64> = Vec::new(); v.push(1);
+let e = logos.lang.mem::replace::<Vec<i64>>(&mut v, Vec::<i64>::new());
+    let c2 = C { v: 6 }; let mut cc = C { v: 0 };
+let f = logos.lang.mem::replace(&mut cc, c2.clone());
+    let mut n = N { x: 1 };
+unsafe { logos.lang.ptr::write(&mut n as *mut N, N::make(7)); }
+    println!("{} {} {} {} {} {} {}", a + h, b.len() + s.len(), *c + *bx, *d + *r, e.len() + v.len(), f.v + cc.v, n.x);
+    return 0;
+}

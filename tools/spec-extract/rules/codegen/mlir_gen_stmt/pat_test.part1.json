@@ -136,10 +136,10 @@
     {
       "id": "pat.bind.fat-pointer-binds-pointer",
       "domain": "pat",
-      "title": "Slice/closure/trait-object binding binds the fat-pointer place",
-      "statement": "Binding a name to a slice, closure, or trait-object value (a 16-byte inline fat pair) binds the storage pointer (stored into a pointer-typed local), so the value convention is uniform with a pointer-valued scalar.",
+      "title": "Slice/trait-object binding binds the fat-pointer place",
+      "statement": "Binding a name to a slice or trait-object value (a 16-byte inline fat pair) binds the storage pointer (stored into a pointer-typed local), so the value convention is uniform with a pointer-valued scalar. A closure binds as the aggregate it is (its capture struct, by its storage).",
       "evidence": [
-        "src/compiler/mlir_gen_stmt.cpp#L3541-L3561"
+        "src/compiler/mlir_gen_stmt.cpp (MLIRGenImpl::bind_name_at_slot)"
       ]
     },
     {

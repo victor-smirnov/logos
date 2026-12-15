@@ -1363,6 +1363,9 @@ struct AssocEntryView {
     TypeRef type(const TypePoolImpl* pool) const noexcept {
         return self.decl_type(lir_schema::assoc_entry_keys::AE_TYPE.code, pool);
     }
+    std::vector<std::string_view> params() const noexcept {
+        return detail::read_string_array(self, lir_schema::assoc_entry_keys::AE_PARAMS.code);
+    }
 };
 
 // assoc_const sub-map view { AC_NAME, AC_VALUE: i64 } — an impl's ctfe'd
@@ -2288,6 +2291,12 @@ public:
         if (av.is_null()) return 0;
         return av.as_value<uint8_t>();
     }
+    bool once_bound() const noexcept {
+        auto* m = cl_map();
+        if (!m) return false;
+        auto av = m->get(lir_schema::closure_keys::ONCE_BOUND.code);
+        return !av.is_null() && av.as_value<uint8_t>() != 0;
+    }
 
     bool fn_once() const noexcept {
         auto* m = cl_map();
@@ -2305,15 +2314,6 @@ public:
         auto el = arr->get(i);
         return !el.is_null() && el.as_value<uint8_t>() != 0;
     }
-    // G167-3b: closure value is boxed → its env must be heap-allocated.
-    bool escapes() const noexcept {
-        auto* m = cl_map();
-        if (!m) return false;
-        auto av = m->get(lir_schema::closure_keys::ESCAPES.code);
-        if (av.is_null()) return false;
-        return av.as_value<uint8_t>() != 0;
-    }
-
     TypeRef ret_type(const TypePoolImpl* pool) const noexcept {
         auto* m = cl_map();
         if (!m) return {};
@@ -3436,31 +3436,31 @@ inline bool is_place_projection(lir_schema::expr::Code k) noexcept {
     return false;   // unreachable; keeps -Wreturn-type quiet
 }
 
-// ADR 0029 S3.2 — THE rule for what a closure's env field holds for one
-// capture (CAPTURE_FIELD_REPRS): 0 the captured value, 1 a `&` to it, 2 a
+// ADR 0029 S3.2 / ADR 0053 D1 — THE rule for what a closure's field holds for
+// one capture (CAPTURE_FIELD_REPRS): 0 the captured value, 1 a `&` to it, 2 a
 // `&mut` to it. ByValue holds the value. MutBorrow holds a `&mut` to the
 // binding, except that a reference written only THROUGH is held as its
-// reborrow (the reference itself). ImmBorrow holds a `&`, except that a Copy
-// scalar, a reference, a raw pointer, a slice handle, a fn pointer and a
-// closure value (its {fn, env} pair) are held by value: a shared borrow
-// freezes them, so the copy is the borrow. Sema computes it, mono recomputes
-// it at the substituted type, codegen lays the env out from it.
+// reborrow (the reference itself). ImmBorrow holds a `&`, except that a
+// reference, a raw pointer or a slice handle read through is held as itself:
+// rustc captures the place behind it (`*r`), whose `&` is the handle. The
+// closure type's capture list states the same field types (sema computes both
+// once; mono keeps them at the substituted type).
 inline uint8_t closure_capture_field_repr(uint8_t mode, TypeRef t, bool binding_stored) noexcept {
     using K = LogosType::Kind;
     const K k = t ? t.kind() : K::Void;
     if (mode == 2) return 0;
     const bool ref_like = k == K::Ref || k == K::MutRef || k == K::Ptr;
     if (mode == 1) return (ref_like && !binding_stored) ? 0 : 2;
-    switch (k) {
-        case K::I8: case K::I16: case K::I24: case K::I32: case K::I56: case K::I64: case K::I128:
-        case K::U8: case K::U16: case K::U24: case K::U32: case K::U56: case K::U64: case K::U128:
-        case K::Usize: case K::Isize: case K::IntLit: case K::F32: case K::F64: case K::FloatLit:
-        case K::Bool: case K::Char: case K::Ref: case K::MutRef: case K::Ptr: case K::FnPtr:
-        case K::Slice: case K::Closure:
-            return 0;
-        default:
-            return 1;
-    }
+    return (ref_like || (k == K::Slice && !t.owning_slice())) ? 0 : 1;
+}
+
+// ADR 0053 R8b: a capture path spells a deref as the step `*`. A field or tuple read of a
+// reference (`r.a`) derefs it implicitly; an explicit `Deref` of a reference or a built-in
+// `Box` (the only struct a `Deref` node takes) is one; a raw pointer's is not spelt.
+inline bool capture_place_step_deref(TypeRef t, bool explicit_deref) noexcept {
+    using K = LogosType::Kind;
+    const K k = t ? t.kind() : K::Void;
+    return k == K::Ref || k == K::MutRef || (explicit_deref && k == K::Struct);
 }
 
 // A PLACE is the root or a projection of one. VarRef is the ROOT and is not a

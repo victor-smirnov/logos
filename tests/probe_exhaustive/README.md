@@ -57,7 +57,7 @@ The product is 3840 programs. It holds programs that rustc refuses, for example 
 
 ## Open clusters
 
-- `P02` (over-refusal): `t: Box<&mut &mut S>` with `t.get()` on a `&mut self` method is refused as "cannot move out of `t`". rustc reborrows `&mut ***t`.
+None. P01, a by-value `self` moved out of a borrow through a bound, and P02, a `&mut` receiver place moved instead of reborrowed, closed with their fixing commits.
 
 ## Running
 

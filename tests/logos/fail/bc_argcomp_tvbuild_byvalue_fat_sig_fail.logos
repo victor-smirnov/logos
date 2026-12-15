@@ -5,7 +5,7 @@
 // as rustc is, and there is no blessed divergence for the old rule.
 // #70(a), ABUSE DIRECTION for an exemption that had NO test.
 // collect_ref_sources_paths' per-arg filters exclude FAT-typed arguments on
-// purpose: `tv_build(h, name.as_str(), …)` (stdlib/mem/writ/parser.logos, over
+// purpose: `tv_build(h, name.as_str(), …)` (stdlib/mem/core/writ/parser.logos, over
 // `let name: String = parse_ident_raw(p)`) passes a by-value fat value whose
 // result must NOT tie to the short-lived owner. Before this task that
 // exemption was guarded ONLY by "the stdlib still compiles" — a grep of the

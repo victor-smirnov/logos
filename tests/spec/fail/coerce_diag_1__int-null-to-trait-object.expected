@@ -1,0 +1,1 @@
+cannot cast `{integer}` to a pointer that is wide (E0606)

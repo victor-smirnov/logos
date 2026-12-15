@@ -1,0 +1,12 @@
+exit: 0
+stdout:
+thin 10
+dyn 14
+slice 22 31
+dst 41 31
+once 6
+move 8
+copy 2 2
+shared 3
+once loc 12
+boxed once 21

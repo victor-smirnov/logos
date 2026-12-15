@@ -1,0 +1,35 @@
+// ADR 0053 R8b N14: an enclosing closure captures a nested literal's PLACES, not its roots (rustc's min-captures
+// through a nested closure): by-ref field and tuple places, a `&mut` place, a `move` inner over Copy places, a `&str`
+// read through, a `move` outer over moved `String` places (the rest of `m` stays usable), two levels deep.
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text without the package and use lines).
+package a53_r8b_nested_capture_places;
+use logos.std.fmt; use logos.lang.mem;
+struct V { a: i64, b: i64 }
+struct Q { u: i64, v: (i64, i64) }
+struct M { x: String, y: String, z: i64 }
+fn main() {
+    let q = Q { u: 1, v: (2, 3) };
+    let c1 = || -> i64 { let inner = || q.u + q.v.1; inner() };
+    println!("{} {}", size_of_val(&c1), c1());
+    let mut w = V { a: 1, b: 2 };
+    {
+        let mut c2 = || { let mut inner = || { w.a += 10; }; inner(); };
+        println!("{}", size_of_val(&c2));
+        c2();
+    }
+    println!("{} {}", w.a, w.b);
+    let c3 = || -> i64 { let inner = move || q.u + q.v.0; inner() };
+    println!("{} {}", size_of_val(&c3), c3());
+    let s: &str = "abc";
+    let c4 = || -> usize { let inner = || s.len(); inner() };
+    println!("{} {}", size_of_val(&c4), c4());
+    let m = M { x: String::from("x"), y: String::from("y"), z: 7 };
+    let c5 = move || -> usize { let inner = || m.x.len() + m.y.len(); inner() };
+    println!("{} {}", size_of_val(&c5), c5());
+    println!("{}", m.z);
+    let t = (1, (2, 3), 4);
+    let c6 = || -> i64 { let inner = || t.0 + t.1.1; inner() };
+    println!("{} {}", size_of_val(&c6), c6());
+    let c7 = || -> i64 { let inner = || { let deep = || q.v.0 + t.2; deep() }; inner() };
+    println!("{} {}", size_of_val(&c7), c7());
+}

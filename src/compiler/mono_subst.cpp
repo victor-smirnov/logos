@@ -175,42 +175,18 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
             // M2: bare-first lookup preserves prior behavior for this
             // specific call (DST flag is pkg-independent in practice, but
             // bare-first is the historical ordering here).
-            const TypePoolImpl* mst_pool = out_.type_pool.impl();
             auto sit_ptr = find_struct_template_bare_first(inner.pkg_name(), sn);
             // Per-instance DST: the template is NOT flagged is_dst (its tail is
             // a generic `T`, not a literal `[U]`), but THIS instantiation bound
             // that tail param to an unsized type — `Inner<dyn Tr>` /
             // `RcInner<dyn Tr>`. The instance is then a custom-DST and `*mut/&`
-            // to it is a fat pointer. Detect SHALLOWLY (no recursion — a field
-            // reached through a pointer is itself sized): the template's last
-            // field is exactly the tail type-param, and this instance's
-            // corresponding type-arg is unsized (UnsizedDyn / UnsizedSlice).
+            // to it is a fat pointer (inst_is_dst_: the template's last field is
+            // the tail type-param, and this instance binds it to an unsized type
+            // or to such an instance — never through a pointer).
             // Without this, a generic method's `self.inner.field` baked a thin
             // GEP at sema-lower time and reads the fat pointer's data half as
             // the field → garbage. Mirrors sema is_effective_dst at mono time.
-            bool inst_dst = false;
-            if (sit_ptr.valid() && !sit_ptr.is_dst() && !sit_ptr.fields().empty() &&
-                !sit_ptr.type_params_empty()) {
-                auto sit_fields = sit_ptr.fields();
-                auto sit_tps = sit_ptr.type_params();
-                TypeRef lastf = sit_fields.back().type(mst_pool);
-                auto args = inner.type_args();
-                if (lastf && lastf.kind() == LogosType::Kind::TypeVar) {
-                    std::string tvn(lastf.type_var_name());
-                    for (size_t i = 0; i < sit_tps.size() &&
-                                       i < args.size(); ++i) {
-                        if (sit_tps[i].name() == tvn) {
-                            auto ak = args[i].kind();
-                            // Only the unsized pointee is a tail: a TraitObject arg
-                            // (`&dyn Tr`, `Box<dyn Tr>`) or a `&[T]` Slice is a SIZED
-                            // fat value held inline (ADR 0047 D11).
-                            inst_dst = (ak == LogosType::Kind::UnsizedDyn ||
-                                        ak == LogosType::Kind::UnsizedSlice);
-                            break;
-                        }
-                    }
-                }
-            }
+            const bool inst_dst = !(sit_ptr.valid() && sit_ptr.is_dst()) && inst_is_dst_(inner);
             // Non-generic custom-DST (`*mut Foo`, Foo has a `[u8]`/`dyn` tail):
             // struct_templates_ is generics-only, so sit_ptr is null here —
             // consult the all-structs index so a non-generic DST pointee
@@ -423,6 +399,23 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
         return out_.type_pool.alloc(std::move(nt));
     }
     case LogosType::Kind::FnItem:
+        // ADR 0053 N3: a generic fn's item is named by its instance once its arguments are concrete.
+        if (!tv.type_args().empty()) {
+            std::vector<TypeRef> args;
+            bool open = false;
+            for (auto a : tv.type_args()) { args.push_back(subst_type(a, s)); open |= contains_typevar(args.back()); }
+            LogosTypeBuilder nt = tv.to_builder();
+            for (auto& p : nt.closure_params) p = subst_type(p, s);
+            nt.closure_ret = subst_type(nt.closure_ret, s);
+            if (open) nt.type_args = args;
+            else {
+                nt.struct_name = mangle(std::string(tv.struct_name()), args);
+                nt.type_args.clear();
+                enqueue_if_needed(nt.struct_name, args);
+            }
+            return out_.type_pool.alloc(std::move(nt));
+        }
+        [[fallthrough]];
     case LogosType::Kind::FnPtr:
     case LogosType::Kind::Closure: {
         // Substitute fn-ptr / closure signatures: `fn(T, U) -> V` carries
@@ -448,12 +441,22 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
             changed |= (nc != c);
             new_caps.push_back(nc);
         }
+        // ADR 0053 N5: a literal's type is generic over its parent's parameters.
+        std::vector<TypeRef> new_args;
+        if (tv.kind() == LogosType::Kind::Closure)
+            for (auto a : tv.type_args()) {
+                TypeRef na = subst_type(a, s);
+                changed |= (na != a);
+                new_args.push_back(na);
+            }
         if (!changed) return tv;
         LogosTypeBuilder nt = tv.to_builder();
         nt.closure_params = std::move(new_params);
         nt.closure_ret    = new_ret;
-        if (tv.kind() == LogosType::Kind::Closure)
+        if (tv.kind() == LogosType::Kind::Closure) {
             nt.closure_captures = std::move(new_caps);
+            nt.type_args = std::move(new_args);
+        }
         return out_.type_pool.alloc(std::move(nt));
     }
     case LogosType::Kind::AssocType: {
@@ -468,6 +471,13 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
             TypeRef na = a ? subst_type(a, s) : a;
             targs_changed = targs_changed || na != a;
             targs.push_back(na);
+        }
+        // A generic associated type's own arguments (`Z::Ptr<T>`'s `T`).
+        std::vector<TypeRef> gargs;
+        for (auto g : tv.gat_args()) {
+            TypeRef ng = g ? subst_type(g, s) : g;
+            targs_changed = targs_changed || ng != g;
+            gargs.push_back(ng);
         }
         // ADR 0030 S9 row 5: the item of the impl C-OBL selects for the
         // concrete base, by the trait's identity and arguments.
@@ -489,7 +499,7 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
             std::string bare(tv.trait_name());
             if (auto p = bare.find("$G"); p != std::string::npos) bare.resize(p);
             std::string id = tv.pkg_name().empty() ? bare : std::string(tv.pkg_name()) + "::" + bare;
-            if (TypeRef r = project_assoc_(id, subbed_base, targs, tv.assoc_type_name())) return subst_type(r, {});
+            if (TypeRef r = project_assoc_(id, subbed_base, targs, tv.assoc_type_name(), gargs)) return subst_type(r, {});
         }
         // Nothing else resolves the projection: the per-spelling key lookup, the
         // G156-1 suffix scan, the generic-impl bucket and the blanket fallback
@@ -500,6 +510,7 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
             LogosTypeBuilder nt = tv.to_builder();
             nt.assoc_base = subbed_base;
             nt.type_args = std::move(targs);
+            nt.gat_args = std::move(gargs);
             return out_.type_pool.alloc(std::move(nt));
         }
         return tv;
@@ -580,6 +591,33 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
     default:
         return tv;
     }
+}
+
+bool Mono::inst_is_dst_(TypeRef inner, int depth) {
+    if (!inner || depth > 16) return false;
+    if (inner.kind() != LogosType::Kind::Struct && inner.kind() != LogosType::Kind::ZonedStruct) return false;
+    auto sit = find_struct_template_bare_first(inner.pkg_name(), std::string(inner.struct_name()));
+    if (!sit.valid() || sit.is_dst() || sit.fields().empty() || sit.type_params_empty()) return false;
+    TypeRef lastf = sit.fields().back().type(out_.type_pool.impl());
+    if (!lastf) return false;
+    auto tps = sit.type_params();
+    auto args = inner.type_args();
+    if (lastf.kind() == LogosType::Kind::TypeVar) {
+        for (size_t i = 0; i < tps.size() && i < args.size(); ++i) {
+            if (tps[i].name() != lastf.type_var_name()) continue;
+            // Only the unsized pointee is a tail: a TraitObject arg (`&dyn Tr`, `Box<dyn Tr>`) or a
+            // `&[T]` Slice is a SIZED fat value held inline (ADR 0047 D11).
+            const auto ak = args[i].kind();
+            return ak == LogosType::Kind::UnsizedDyn || ak == LogosType::Kind::UnsizedSlice ||
+                   inst_is_dst_(args[i], depth + 1);
+        }
+        return false;
+    }
+    // ADR 0052 R3b: a struct tail over the params (`O<T> { .., s: S<T> }`).
+    if (lastf.kind() != LogosType::Kind::Struct && lastf.kind() != LogosType::Kind::ZonedStruct) return false;
+    SubstMap m;
+    for (size_t i = 0; i < tps.size() && i < args.size(); ++i) m[std::string(tps[i].name())] = args[i];
+    return inst_is_dst_(subst_type(lastf, m), depth + 1);
 }
 
 } // namespace logos::compiler

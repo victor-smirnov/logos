@@ -56,7 +56,7 @@ NAMED
 Array	5
 Bool	3
 Char	3
-Closure	4
+Closure	6
 DstRef	4
 Enum	15
 F32	3

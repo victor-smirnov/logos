@@ -33,17 +33,33 @@ pub const P_FIXED_WIDTH:     &str = "fixed_width";     // arg: a column
 pub const P_VARIABLE_WIDTH:  &str = "variable_width";  // arg: a column
 pub const P_FLOAT_BEARING:   &str = "float_bearing";   // arg: a column whose type holds f32/f64 (no total order)
 pub const P_UNIT:            &str = "unit";            // arg: a column of the unit type
+pub const P_ALPHABET:        &str = "alphabet";        // arg: the symbol column; K_ALPHABET: σ (ADR 0048 R6)
+pub const P_ORDERED_TREE:    &str = "ordered_tree";    // the ordered tree form (ADR 0048 R6b)
+pub const P_LABEL:           &str = "label";           // a tree's node label column (ADR 0048 R8)
+pub const P_TUPLE:           &str = "tuple";           // arg: a tuple column; K_ARITY: its components (ADR 0048 R7)
+pub const P_UNORDERED:       &str = "unordered";       // arg: a column with a component Canon sees no order for (R7)
 
 // MIR forms and column encodings (ADR 0048 R2), shared by mir, hir and lir.
 pub const FORM_SEQUENCE:    &str = "sequence";
 pub const FORM_INTERLEAVED: &str = "interleaved";
+pub const FORM_ORDERED_TREE: &str = "ordered_tree"; // ADR 0048 R6b: encoded over a sequence
 pub const ENC_FSE:  &str = "fse";
 pub const ENC_VLE:  &str = "vle";
 pub const ENC_NONE: &str = "none";
+pub const ENC_ROWKEY: &str = "rowkey"; // ADR 0048 R7: a tuple key as RowKey bytes (a VLE slot, compared bytewise)
+pub const ENC_SSRLE: &str = "ssrle";  // ADR 0048 R6: symbols in an SSRLE run stream
 
 // ── Fact-row attribute keys ──────────────────────────────────────────────
 pub const K_NAME:  &str = "name";
 pub const K_KIND:  &str = "kind";
+pub const K_ARITY: &str = "arity";   // ADR 0048 R7: a tuple column's component count, on its props row
+pub const K_LABEL:    &str = "label";    // ADR 0048 R8: a labelled tree's label column name; "" = none
+pub const K_LABEL_TY: &str = "label_ty"; // ADR 0048 R8: its type
+pub const K_PART_FAMILY: &str = "family"; // ADR 0048 R8: a part container's family
+pub const PART_LABELS: &str = "labels";  // ADR 0048 R8: the role of a tree's label part
+pub const K_ENCODING: &str = "encoding"; // ADR 0048 R6b: a tree's encoding over a sequence ("louds"); "" when the rule did not fire
+pub const K_STATISTICS: &str = "statistics"; // ADR 0048 R11.2: the declared statistic columns, "c1,c2"; "" = none
+pub const K_ALPHABET: &str = "alphabet"; // ADR 0048 R6: a sequence's σ — the raw spec text on the container row, the number on a props row
 pub const K_CTR:   &str = "ctr";
 pub const K_IDX:   &str = "idx";
 pub const K_TY:    &str = "ty";
@@ -75,11 +91,15 @@ pub const KIND_ORDERED_MAP: &str = "ordered_map";
 pub const KIND_NODE:        &str = "node";   // a storage node (b+tree leaf)
 pub const KIND_BRANCH:      &str = "branch"; // a b+tree BRANCH (routing node over children)
 pub const KIND_MULTIMAP:    &str = "multimap"; // BTFL 8b: the multistream (BTFL) family — key stream + value stream + derived SSRLE structure stream
+pub const KIND_TREE:        &str = "tree";     // ADR 0048 R6b: the ordered tree, LOUDS over a bit sequence
+pub const ENCODING_LOUDS:   &str = "louds";    // the tree's encoding, and its bit column's name
+pub const KIND_SEQUENCE:    &str = "sequence"; // ADR 0048 R6: the searchable symbol sequence over an alphabet of σ symbols
 
 // ── Measure functions ────────────────────────────────────────────────────
 pub const MFN_COUNT: &str = "count";
 pub const MFN_MAX:   &str = "max";
 pub const MFN_SUM:   &str = "sum";   // ADR 0027 S14: SUM keys (gaps, a prefix-sum descent)
+pub const MFN_COUNTS: &str = "counts"; // ADR 0048 R6: count^σ, one count per symbol — implicit only, never declared
 
 // ── Capabilities ─────────────────────────────────────────────────────────
 pub const CAP_SCAN: &str = "can_scan";
@@ -162,3 +182,19 @@ pub const ERR_OP_COLUMN_REF:       &str = "op_column_ref";         // scan refer
 pub const ERR_MULTIMAP_STREAMS:    &str = "multimap_streams";      // kind=multimap needs ≥ 2 stream blocks
 pub const ERR_FLOAT_KEY:          &str = "float_key";            // a seek (ordered) column of a float type: no total order
 pub const ERR_MULTIMAP_SEEK:       &str = "multimap_seek_measure"; // first stream of a multimap needs an orderable (max) measure
+pub const ERR_UNKNOWN_KIND:        &str = "unknown_kind";          // ADR 0048 R6: the kind vocabulary moved here from sema
+pub const ERR_UNKNOWN_MEASURE:     &str = "unknown_measure";       // likewise the measure vocabulary
+pub const ERR_MEASURE_ARITY:       &str = "measure_arity";         // count takes no column; max and sum take one
+pub const ERR_ALPHABET_KIND:       &str = "alphabet_kind";         // `alphabet` on a kind other than sequence
+pub const ERR_SEQ_NO_ALPHABET:     &str = "sequence_no_alphabet";  // kind=sequence without `alphabet N;`
+pub const ERR_ALPHABET_RANGE:      &str = "alphabet_range";        // σ outside 2..=256, or not a plain decimal
+pub const ERR_SEQ_VALUE_COL:       &str = "sequence_value_column"; // a sequence's entry is its one symbol column
+pub const ERR_SEQ_SYMBOL:          &str = "sequence_symbol";       // the symbol column is an unsigned integer
+pub const ERR_MISSING_ENTRY:       &str = "missing_entry";         // ADR 0048 R6b: moved from sema; every kind but tree has columns
+pub const ERR_KEY_ORDER:           &str = "key_order";             // ADR 0048 R7: a seek column with a component of no known order
+pub const ERR_TREE_MEASURE:        &str = "tree_measure";          // a tree declares no measure (R8)
+pub const ERR_TREE_LABEL_ARITY:    &str = "tree_label_arity";      // a tree's entry is one label column (R8)
+pub const ERR_TREE_LABEL_WIDTH:    &str = "tree_label_width";      // a node label is a fixed-width scalar (R8)
+pub const ERR_STATISTICS_KIND:     &str = "statistics_kind";       // ADR 0048 R11.2: `statistics` on a kind other than vector
+pub const ERR_STATISTICS_COL:      &str = "statistics_column";     // a statistics column that is not one of the rel's
+pub const ERR_STATISTICS_TYPE:     &str = "statistics_type";       // a statistics column that is not an integer

@@ -1,0 +1,269 @@
+// memoria_deem_sequence — ADR 0048 R9: a `kind sequence` family as a Deem
+// source, `rel row(pos, sym)` in position order. Expected text written before
+// the source existed:
+//   * Dna (σ = 4): 0,1,2,3,0,0,1,3,3,2, answers by hand;
+//   * Seq5 (σ = 5) and Bytes (σ = 256): symbols from an LCG (base 0..σ−3, a
+//     rare σ−2, an absent σ−1), queried, edited by 200 runs of inserts and
+//     removes, and queried again. Counts and Σ(pos·σ + sym) per query came from
+//     an independent Python model of the list (sandbox/r9/seq_model.py);
+//   * Seq5w, the same data at symbol type u16, answers as Seq5 (u8). A generic
+//     sequence (`Seq5<S>`) is refused by Canon (`sequence_symbol`), so the
+//     two are separate declarations with their own queries.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.arith;
+use logos.lang.panic;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+pub container Dna {
+    kind sequence;
+    entry { sym: u8 }
+    alphabet 4;
+}
+
+pub container Seq5 {
+    kind sequence;
+    entry { sym: u8 }
+    alphabet 5;
+}
+
+pub container Seq5w {
+    kind sequence;
+    entry { sym: u16 }
+    alphabet 5;
+}
+
+pub container Bytes {
+    kind sequence;
+    entry { sym: u8 }
+    alphabet 256;
+}
+
+pub deem d_all(s: Dna)   { from s r select (r.pos, r.sym) }
+pub deem d_sym2(s: Dna)  { from s r where r.sym == 2 select (r.pos, r.sym) }
+pub deem d_ge7(s: Dna)   { from s r where r.pos >= 7 select (r.pos, r.sym) }
+pub deem d_le1(s: Dna)   { from s r where r.pos <= 1 select (r.pos, r.sym) }
+pub deem d_gt7(s: Dna)   { from s r where r.pos > 7 select (r.pos, r.sym) }
+pub deem d_eq4(s: Dna)   { from s r where r.pos == 4 select (r.pos, r.sym) }
+pub deem d_s3ge4(s: Dna) { from s r where r.sym == 3 && r.pos >= 4 select (r.pos, r.sym) }
+
+pub deem f_all(s: Seq5)              { from s r select (r.pos, r.sym) }
+pub deem f_sym0(s: Seq5)             { from s r where r.sym == 0 select (r.pos, r.sym) }
+pub deem f_rare(s: Seq5)             { from s r where r.sym == 3 select (r.pos, r.sym) }
+pub deem f_absent(s: Seq5)           { from s r where r.sym == 4 select (r.pos, r.sym) }
+pub deem f_ge(s: Seq5, p: i64)       { from s r where r.pos >= p select (r.pos, r.sym) }
+pub deem f_le(s: Seq5, p: i64)       { from s r where r.pos <= p select (r.pos, r.sym) }
+pub deem f_gt(s: Seq5, p: i64)       { from s r where r.pos > p select (r.pos, r.sym) }
+pub deem f_eq(s: Seq5, p: i64)       { from s r where r.pos == p select (r.pos, r.sym) }
+pub deem f_sym0ge(s: Seq5, p: i64)   { from s r where r.sym == 0 && r.pos >= p select (r.pos, r.sym) }
+
+pub deem w_all(s: Seq5w)              { from s r select (r.pos, r.sym) }
+pub deem w_sym0(s: Seq5w)             { from s r where r.sym == 0 select (r.pos, r.sym) }
+pub deem w_rare(s: Seq5w)             { from s r where r.sym == 3 select (r.pos, r.sym) }
+pub deem w_absent(s: Seq5w)           { from s r where r.sym == 4 select (r.pos, r.sym) }
+pub deem w_ge(s: Seq5w, p: i64)       { from s r where r.pos >= p select (r.pos, r.sym) }
+pub deem w_le(s: Seq5w, p: i64)       { from s r where r.pos <= p select (r.pos, r.sym) }
+pub deem w_gt(s: Seq5w, p: i64)       { from s r where r.pos > p select (r.pos, r.sym) }
+pub deem w_eq(s: Seq5w, p: i64)       { from s r where r.pos == p select (r.pos, r.sym) }
+pub deem w_sym0ge(s: Seq5w, p: i64)   { from s r where r.sym == 0 && r.pos >= p select (r.pos, r.sym) }
+
+pub deem b_all(s: Bytes)              { from s r select (r.pos, r.sym) }
+pub deem b_sym0(s: Bytes)             { from s r where r.sym == 0 select (r.pos, r.sym) }
+pub deem b_rare(s: Bytes)             { from s r where r.sym == 254 select (r.pos, r.sym) }
+pub deem b_absent(s: Bytes)           { from s r where r.sym == 255 select (r.pos, r.sym) }
+pub deem b_ge(s: Bytes, p: i64)       { from s r where r.pos >= p select (r.pos, r.sym) }
+pub deem b_le(s: Bytes, p: i64)       { from s r where r.pos <= p select (r.pos, r.sym) }
+pub deem b_gt(s: Bytes, p: i64)       { from s r where r.pos > p select (r.pos, r.sym) }
+pub deem b_eq(s: Bytes, p: i64)       { from s r where r.pos == p select (r.pos, r.sym) }
+pub deem b_sym0ge(s: Bytes, p: i64)   { from s r where r.sym == 0 && r.pos >= p select (r.pos, r.sym) }
+
+struct Lcg { s: u64 }
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 {
+        self.s = wrapping_add::<u64>(wrapping_mul::<u64>(self.s, 6364136223846793005u64), 1442695040888963407u64);
+        return self.s >> 33u64;
+    }
+}
+
+fn gen_sym(x: u64, sigma: u64) -> u64 {
+    if (x >> 10u64) % 500u64 == 0u64 { return sigma - 2u64; }
+    return x % (sigma - 2u64);
+}
+
+fn rows<T, E>(r: Result<Vec<T>, E>) -> Vec<T> {
+    return match r { Result::Ok(v) => v, Result::Err(_e) => { panic("deem query failed"); } };
+}
+
+fn show8(v: &Vec<(i64, u8)>) -> String {
+    let mut s: String = String::new();
+    let mut i: usize = 0usize;
+    while i < v.len() {
+        if i > 0usize { s.push_str(" "); }
+        let r: (i64, u8) = v.get(i);
+        s.push_str(format!("({},{})", r.0, r.1).as_str());
+        i = i + 1usize;
+    }
+    return s;
+}
+
+fn cs8(v: &Vec<(i64, u8)>, sigma: i64) -> String {
+    let mut acc: i64 = 0i64;
+    let mut i: usize = 0usize;
+    while i < v.len() { let r: (i64, u8) = v.get(i); acc = acc + r.0 * sigma + (r.1 as i64); i = i + 1usize; }
+    return format!("{} {}", v.len(), acc);
+}
+
+fn cs16(v: &Vec<(i64, u16)>, sigma: i64) -> String {
+    let mut acc: i64 = 0i64;
+    let mut i: usize = 0usize;
+    while i < v.len() { let r: (i64, u16) = v.get(i); acc = acc + r.0 * sigma + (r.1 as i64); i = i + 1usize; }
+    return format!("{} {}", v.len(), acc);
+}
+
+fn dna(snap: &Rc<dyn Snapshot>) {
+    let mut c = create_ctr::<typeof(Dna)>(snap, 1u64).unwrap();
+    let mut v: Vec<u8> = Vec::<u8>::new();
+    v.push(0u8); v.push(1u8); v.push(2u8); v.push(3u8); v.push(0u8);
+    v.push(0u8); v.push(1u8); v.push(3u8); v.push(3u8); v.push(2u8);
+    c.insert(0u64, &v).unwrap();
+    println!("dna all: {}", show8(&rows(d_all(&c))));
+    println!("dna sym == 2: {}", show8(&rows(d_sym2(&c))));
+    println!("dna pos >= 7: {}", show8(&rows(d_ge7(&c))));
+    println!("dna pos <= 1: {}", show8(&rows(d_le1(&c))));
+    println!("dna pos > 7: {}", show8(&rows(d_gt7(&c))));
+    println!("dna pos == 4: {}", show8(&rows(d_eq4(&c))));
+    println!("dna sym == 3 && pos >= 4: {}", show8(&rows(d_s3ge4(&c))));
+}
+
+fn q5(tag: &str, c: &<typeof(Seq5) as CtrFamily>::Handle) {
+    let n: i64 = c.size() as i64;
+    println!("{} all {}", tag, cs8(&rows(f_all(c)), 5i64));
+    println!("{} sym0 {}", tag, cs8(&rows(f_sym0(c)), 5i64));
+    println!("{} rare {}", tag, cs8(&rows(f_rare(c)), 5i64));
+    println!("{} absent {}", tag, cs8(&rows(f_absent(c)), 5i64));
+    println!("{} ge {}", tag, cs8(&rows(f_ge(c, n / 2i64)), 5i64));
+    println!("{} le {}", tag, cs8(&rows(f_le(c, 99i64)), 5i64));
+    println!("{} gt {}", tag, cs8(&rows(f_gt(c, n - 10i64)), 5i64));
+    println!("{} eq {}", tag, cs8(&rows(f_eq(c, 1234i64)), 5i64));
+    println!("{} sym0ge {}", tag, cs8(&rows(f_sym0ge(c, n / 3i64)), 5i64));
+}
+
+fn q5w(tag: &str, c: &<typeof(Seq5w) as CtrFamily>::Handle) {
+    let n: i64 = c.size() as i64;
+    println!("{} all {}", tag, cs16(&rows(w_all(c)), 5i64));
+    println!("{} sym0 {}", tag, cs16(&rows(w_sym0(c)), 5i64));
+    println!("{} rare {}", tag, cs16(&rows(w_rare(c)), 5i64));
+    println!("{} absent {}", tag, cs16(&rows(w_absent(c)), 5i64));
+    println!("{} ge {}", tag, cs16(&rows(w_ge(c, n / 2i64)), 5i64));
+    println!("{} le {}", tag, cs16(&rows(w_le(c, 99i64)), 5i64));
+    println!("{} gt {}", tag, cs16(&rows(w_gt(c, n - 10i64)), 5i64));
+    println!("{} eq {}", tag, cs16(&rows(w_eq(c, 1234i64)), 5i64));
+    println!("{} sym0ge {}", tag, cs16(&rows(w_sym0ge(c, n / 3i64)), 5i64));
+}
+
+fn qb(tag: &str, c: &<typeof(Bytes) as CtrFamily>::Handle) {
+    let n: i64 = c.size() as i64;
+    println!("{} all {}", tag, cs8(&rows(b_all(c)), 256i64));
+    println!("{} sym0 {}", tag, cs8(&rows(b_sym0(c)), 256i64));
+    println!("{} rare {}", tag, cs8(&rows(b_rare(c)), 256i64));
+    println!("{} absent {}", tag, cs8(&rows(b_absent(c)), 256i64));
+    println!("{} ge {}", tag, cs8(&rows(b_ge(c, n / 2i64)), 256i64));
+    println!("{} le {}", tag, cs8(&rows(b_le(c, 99i64)), 256i64));
+    println!("{} gt {}", tag, cs8(&rows(b_gt(c, n - 10i64)), 256i64));
+    println!("{} eq {}", tag, cs8(&rows(b_eq(c, 1234i64)), 256i64));
+    println!("{} sym0ge {}", tag, cs8(&rows(b_sym0ge(c, n / 3i64)), 256i64));
+}
+
+/// The load and the 200 edits of the model, on a u8 sequence of alphabet σ.
+fn load(r: &mut Lcg, n: u64, sigma: u64) -> Vec<u8> {
+    let mut v: Vec<u8> = Vec::<u8>::new();
+    let mut i: u64 = 0u64;
+    while i < n { v.push(gen_sym(r.next(), sigma) as u8); i = i + 1u64; }
+    return v;
+}
+
+fn s5(snap: &Rc<dyn Snapshot>) {
+    let mut r: Lcg = Lcg { s: 11u64 };
+    let v: Vec<u8> = load(&mut r, 30000u64, 5u64);
+    let mut c = create_ctr::<typeof(Seq5)>(snap, 2u64).unwrap();
+    c.insert(0u64, &v).unwrap();
+    let mut w = create_ctr::<typeof(Seq5w)>(snap, 3u64).unwrap();
+    let mut vw: Vec<u16> = Vec::<u16>::new();
+    let mut j: usize = 0usize;
+    while j < v.len() { vw.push(v.get(j) as u16); j = j + 1usize; }
+    w.insert(0u64, &vw).unwrap();
+    q5("s5 load", &c);
+    q5w("s5 u16 load", &w);
+    let mut k: u64 = 0u64;
+    while k < 200u64 {
+        let x: u64 = r.next();
+        let sz: u64 = c.size();
+        if x % 3u64 == 0u64 && sz > 0u64 {
+            let p: u64 = (x >> 8u64) % sz;
+            let mut e: u64 = p + 1u64 + (x >> 30u64) % 50u64;
+            if e > sz { e = sz; }
+            c.remove(p, e).unwrap();
+        } else {
+            let p: u64 = (x >> 8u64) % (sz + 1u64);
+            let len: u64 = 1u64 + (x >> 30u64) % 40u64;
+            let s: u8 = gen_sym(r.next(), 5u64) as u8;
+            let mut run: Vec<u8> = Vec::<u8>::new();
+            let mut t: u64 = 0u64;
+            while t < len { run.push(s); t = t + 1u64; }
+            c.insert(p, &run).unwrap();
+        }
+        k = k + 1u64;
+    }
+    q5("s5 edited", &c);
+    println!("s5 size {}, check {}", c.size(), c.check());
+}
+
+fn s256(snap: &Rc<dyn Snapshot>) {
+    let mut r: Lcg = Lcg { s: 23u64 };
+    let v: Vec<u8> = load(&mut r, 12000u64, 256u64);
+    let mut c = create_ctr::<typeof(Bytes)>(snap, 4u64).unwrap();
+    c.insert(0u64, &v).unwrap();
+    qb("s256 load", &c);
+    let mut k: u64 = 0u64;
+    while k < 200u64 {
+        let x: u64 = r.next();
+        let sz: u64 = c.size();
+        if x % 3u64 == 0u64 && sz > 0u64 {
+            let p: u64 = (x >> 8u64) % sz;
+            let mut e: u64 = p + 1u64 + (x >> 30u64) % 50u64;
+            if e > sz { e = sz; }
+            c.remove(p, e).unwrap();
+        } else {
+            let p: u64 = (x >> 8u64) % (sz + 1u64);
+            let len: u64 = 1u64 + (x >> 30u64) % 40u64;
+            let s: u8 = gen_sym(r.next(), 256u64) as u8;
+            let mut run: Vec<u8> = Vec::<u8>::new();
+            let mut t: u64 = 0u64;
+            while t < len { run.push(s); t = t + 1u64; }
+            c.insert(p, &run).unwrap();
+        }
+        k = k + 1u64;
+    }
+    qb("s256 edited", &c);
+    println!("s256 size {}, check {}", c.size(), c.check());
+}
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    dna(&snap);
+    s5(&snap);
+    s256(&snap);
+    return 0i32;
+}

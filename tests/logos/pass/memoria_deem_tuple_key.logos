@@ -1,0 +1,67 @@
+package test;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.string;
+use logos.mem.collections.vec;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.lang.result;
+use logos.lang.option;
+use logos.std.io;
+use logos.std.fmt;
+container P { kind ordered_map; entry { key: (i64, u64), val: () } measure max(key); }
+container N { kind ordered_map; entry { key: (str, i64), val: () } measure max(key); }
+container M { kind ordered_map; entry { key: (i32, bool), val: u64 } measure max(key); }
+pub deem pk(t: &<typeof(P) as CtrFamily>::Handle) { from t e select e.key }
+pub deem pge(t: &<typeof(P) as CtrFamily>::Handle, lo: (i64, u64)) { from t e where e.key >= lo select e.key }
+pub deem ple(t: &<typeof(P) as CtrFamily>::Handle, hi: (i64, u64)) { from t e where e.key <= hi select e.key }
+pub deem peq(t: &<typeof(P) as CtrFamily>::Handle, k: (i64, u64)) { from t e where e.key == k select e.key }
+pub struct Row { pub a: i64, pub b: u64 }
+pub deem padd(t: &mut <typeof(P) as CtrFamily>::Handle, src: &[Row]) { insert into t from src r select ((r.a, r.b), ()) }
+pub deem pdel(t: &mut <typeof(P) as CtrFamily>::Handle, lim: (i64, u64)) { delete from t e where e.key < lim }
+pub deem nk(t: &<typeof(N) as CtrFamily>::Handle) { from t e select e.key }
+pub struct NRow { pub s: String, pub i: i64 }
+pub deem nadd(t: &mut <typeof(N) as CtrFamily>::Handle, src: &[NRow]) { insert into t from src r select ((r.s, r.i), ()) }
+pub deem mkv(t: &<typeof(M) as CtrFamily>::Handle) { from t e select (e.key, e.val) }
+pub deem mbig(t: &<typeof(M) as CtrFamily>::Handle, v: u64) { from t e where e.val > v select e.key }
+pub struct MRow { pub a: i32, pub f: bool, pub v: u64 }
+pub deem madd(t: &mut <typeof(M) as CtrFamily>::Handle, src: &[MRow]) { insert into t from src r select ((r.a, r.f), r.v) }
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut t = create_ctr::<typeof(P)>(&s1, 2u64).unwrap();
+    let mut rs: Vec<Row> = Vec::new();
+    rs.push(Row { a: -3i64, b: 1u64 }); rs.push(Row { a: 5i64, b: 0u64 }); rs.push(Row { a: -3i64, b: 0u64 }); rs.push(Row { a: 0i64, b: 9u64 });
+    padd(&mut t, rs.as_slice()).unwrap();
+    let ks: Vec<(i64, u64)> = pk(&t).unwrap();
+    let mut i: usize = 0usize;
+    while i < ks.len() { println_string(&format!("p {} {}", ks[i].0, ks[i].1)); i = i + 1usize; }
+    let ge: Vec<(i64, u64)> = pge(&t, (-3i64, 1u64)).unwrap();
+    let le: Vec<(i64, u64)> = ple(&t, (0i64, 8u64)).unwrap();
+    let eq: Vec<(i64, u64)> = peq(&t, (5i64, 0u64)).unwrap();
+    let ne: Vec<(i64, u64)> = peq(&t, (5i64, 1u64)).unwrap();
+    println_string(&format!("ge={} le={} eq={} ne={}", ge.len(), le.len(), eq.len(), ne.len()));
+    pdel(&mut t, (0i64, 9u64)).unwrap();
+    let ks2: Vec<(i64, u64)> = pk(&t).unwrap();
+    println_string(&format!("after del {} first=({}, {})", ks2.len(), ks2[0].0, ks2[0].1));
+    let mut n = create_ctr::<typeof(N)>(&s1, 3u64).unwrap();
+    let mut nr: Vec<NRow> = Vec::new();
+    nr.push(NRow { s: String::from_str("pear"), i: 2i64 }); nr.push(NRow { s: String::from_str("ap"), i: 7i64 }); nr.push(NRow { s: String::from_str("apple"), i: -1i64 }); nr.push(NRow { s: String::from_str("ap"), i: -7i64 });
+    nadd(&mut n, nr.as_slice()).unwrap();
+    let nks: Vec<(String, i64)> = nk(&n).unwrap();
+    let mut j: usize = 0usize;
+    while j < nks.len() { println_string(&format!("n {} {}", nks[j].0, nks[j].1)); j = j + 1usize; }
+    let mut m = create_ctr::<typeof(M)>(&s1, 4u64).unwrap();
+    let mut mr: Vec<MRow> = Vec::new();
+    mr.push(MRow { a: 1i32, f: true, v: 10u64 }); mr.push(MRow { a: -2i32, f: false, v: 30u64 }); mr.push(MRow { a: 1i32, f: false, v: 20u64 });
+    madd(&mut m, mr.as_slice()).unwrap();
+    let kv: Vec<((i32, bool), u64)> = mkv(&m).unwrap();
+    let mut q: usize = 0usize;
+    while q < kv.len() { println_string(&format!("m {} {} {}", (kv[q].0).0, (kv[q].0).1, kv[q].1)); q = q + 1usize; }
+    let big: Vec<(i32, bool)> = mbig(&m, 15u64).unwrap();
+    println_string(&format!("big={} first=({}, {})", big.len(), big[0].0, big[0].1));
+    return 0i32;
+}

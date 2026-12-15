@@ -1,0 +1,26 @@
+// ADR 0053 R8 N10: the slice-tail custom-DST unsize `Box<S2<[T; N]>> as Box<S2<[T]>>` (and the borrowed
+// `&S2<[T; N]> as &S2<[T]>`): the fat pointer is the struct's address and N; zero-sized and non-empty tails,
+// a zero-sized prefix, element drops once. A field read through a custom-DST reference needs `unsafe` in
+// Logos (docs/spec/divergences.md); rustc only warns that the block is unused.
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text without the package and use lines).
+package a53_r8_box_slice_tail_dst_unsize;
+use logos.std.fmt;
+struct Z;
+struct D { n: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop D{}", self.n); } }
+struct S2<T: ?Sized> { z: Z, t: T }
+struct H<T: ?Sized> { a: i64, t: T }
+fn main() {
+    let ea: [i64; 0] = [];
+    let b = Box::new(S2 { z: Z, t: ea }) as Box<S2<[i64]>>;
+    println!("empty {}", unsafe { b.t.len() });
+    let c = Box::new(S2 { z: Z, t: [4i64, 5] }) as Box<S2<[i64]>>;
+    println!("two {} {}", unsafe { c.t.len() }, unsafe { c.t[1] });
+    let h = Box::new(H { a: 7, t: [1i64, 2, 3] }) as Box<H<[i64]>>;
+    println!("prefix {} {} {}", unsafe { h.a }, unsafe { h.t.len() }, unsafe { h.t[2] });
+    let s = H { a: 9, t: [6i64, 8] };
+    let r = &s as &H<[i64]>;
+    println!("borrowed {} {}", unsafe { r.t.len() }, unsafe { r.a + r.t[1] });
+    let d = Box::new(H { a: 1, t: [D { n: 1 }, D { n: 2 }] }) as Box<H<[D]>>;
+    println!("ds {}", unsafe { d.t.len() });
+}

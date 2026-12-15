@@ -1,0 +1,168 @@
+package test;
+
+// ADR 0048 R7.2: a tuple key on the bounded (BTSS) families. The handle takes
+// and returns the declared tuple; the tree stores its RowKey bytes. Each
+// set runs against a model, a grid of bools walked in tuple order (so the
+// order comes from the model, not from RowKey), and the printed numbers are
+// an independent oracle's (sandbox r7/r72/oracle.py):
+//   * P (i64, u64): 20000 random inserts/removes over negative and positive
+//     first components, past leaf and branch splits; size, first, last and a
+//     range at four checkpoints; every key read back by position;
+//   * a commit, a fork that removes every key with a negative first
+//     component, the parent unchanged;
+//   * N (str, i64): names where one is a prefix of another;
+//   * M (i32, bool) -> u64: a map with a value, find.
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.bt.check;
+use logos.mem.collections.vec;
+use logos.mem.sync;
+use logos.mem.string;
+use logos.lang.result;
+use logos.lang.option;
+use logos.std.io;
+use logos.std.fmt;
+
+container P { kind ordered_map; entry { key: (i64, u64), val: () } measure max(key); }
+container N { kind ordered_map; entry { key: (str, i64), val: () } measure max(key); }
+container M { kind ordered_map; entry { key: (i32, bool), val: u64 } measure max(key); }
+
+fn lcg(x: u64) -> u64 { return (x * 1103515245u64 + 12345u64) % 2147483648u64; }
+
+fn need(o: Option<Rc<dyn Snapshot>>) -> Rc<dyn Snapshot> {
+    return match o { Option::Some(s) => s, Option::None => { panic("no snapshot") } };
+}
+
+// The grid cell of (a, b): a in [-200, 200], b in [0, 50); the cell order is
+// the tuple order.
+fn cell(a: i64, b: u64) -> usize { return ((a + 200i64) as usize) * 50 + (b as usize); }
+fn key_of(c: usize) -> (i64, u64) { return (((c / 50) as i64) - 200i64, (c % 50) as u64); }
+
+// The model's keys, in order.
+fn model_keys(m: &Vec<bool>) -> Vec<(i64, u64)> {
+    let mut v: Vec<(i64, u64)> = Vec::new();
+    let mut c: usize = 0;
+    while c < m.len() { if m[c] { v.push(key_of(c)); } c = c + 1; }
+    return v;
+}
+
+// Every key of `t` by position against the model; the count of mismatches.
+fn p_diff(t: &<typeof(P) as CtrFamily>::Handle, m: &Vec<bool>) -> u64 {
+    let ks: Vec<(i64, u64)> = model_keys(m);
+    let mut bad: u64 = 0u64;
+    if t.size() != ks.len() as u64 { bad = bad + 1u64; }
+    let mut j: usize = 0;
+    while j < ks.len() {
+        match t.key_at(j as u64) {
+            Option::Some(k) => { if k.0 != ks[j].0 || k.1 != ks[j].1 { bad = bad + 1u64; } }
+            Option::None => { bad = bad + 1u64; }
+        }
+        j = j + 1;
+    }
+    return bad;
+}
+
+// Through a reference: called on the factory handle by value, `last()`
+// resolves to Iterator::last (squeue ctr_handle_last_resolves_iterator).
+fn n_last(n: &<typeof(N) as CtrFamily>::Handle) -> Option<(String, i64)> { return n.last(); }
+
+fn show_p(op: u64, t: &<typeof(P) as CtrFamily>::Handle) {
+    let f: (i64, u64) = t.first().unwrap();
+    let l: (i64, u64) = t.last().unwrap();
+    let r: Vec<(i64, u64)> = t.range(&(-20i64, 10u64), &(35i64, 0u64));
+    let mut s: i64 = 0i64;
+    let mut i: usize = 0;
+    while i < r.len() { s = s + r[i].0 * 50i64 + (r[i].1 as i64); i = i + 1; }
+    println_string(&format!("P@{} size={} first=({}, {}) last=({}, {}) range={},{}", op, t.size(), f.0, f.1, l.0, l.1, r.len(), s));
+}
+
+fn run_all() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut t = create_ctr::<typeof(P)>(&s1, 1u64).unwrap();
+    let mut m: Vec<bool> = Vec::new();
+    while m.len() < 401 * 50 { m.push(false); }
+    let mut x: u64 = 7u64;
+    let mut op: u64 = 0u64;
+    while op < 20000u64 {
+        x = lcg(x);
+        let a: i64 = ((x % 401u64) as i64) - 200i64;
+        let b: u64 = (x / 401u64) % 50u64;
+        let c: usize = cell(a, b);
+        if op % 4u64 != 3u64 {
+            let fresh: bool = t.insert((a, b)).unwrap();
+            if fresh == m[c] { return 1i32; }
+            m.set(c, true);
+        } else {
+            let had: bool = t.remove(&(a, b)).unwrap();
+            if had != m[c] { return 2i32; }
+            m.set(c, false);
+        }
+        if t.contains(&(a, b)) != m[c] { return 3i32; }
+        if op % 5000u64 == 4999u64 {
+            show_p(op + 1u64, &t);
+            if p_diff(&t, &m) != 0u64 { return 4i32; }
+            if !t.check(CheckMode::Full).is_clean() { return 5i32; }
+        }
+        op = op + 1u64;
+    }
+    let total: u64 = t.size();
+    drop(t);
+    s1.commit().unwrap();
+    let s2: Rc<dyn Snapshot> = need(store_fork_from(&mut st, s1.snapshot_id()));
+    let mut u = open_ctr::<typeof(P)>(&s2, 1u64).unwrap();
+    let neg: Vec<(i64, u64)> = u.range(&(-200i64, 0u64), &(0i64, 0u64));
+    let mut i: usize = 0;
+    while i < neg.len() { if !u.remove(&neg[i]).unwrap() { return 6i32; } m.set(cell(neg[i].0, neg[i].1), false); i = i + 1; }
+    if p_diff(&u, &m) != 0u64 || !u.check(CheckMode::Full).is_clean() { return 7i32; }
+    let p = open_ctr::<typeof(P)>(&s1, 1u64).unwrap();
+    if p.size() != total { return 8i32; }
+    println_string(&format!("fork size={} parent={}", u.size(), p.size()));
+
+    let mut names: Vec<String> = Vec::new();
+    names.push(String::from("")); names.push(String::from("a")); names.push(String::from("ab"));
+    names.push(String::from("b")); names.push(String::from("ba")); names.push(String::from("z"));
+    let mut n = create_ctr::<typeof(N)>(&s2, 2u64).unwrap();
+    let mut y: u64 = 11u64;
+    op = 0u64;
+    while op < 3000u64 {
+        y = lcg(y);
+        let nm: String = names[(y % 6u64) as usize].clone();
+        let i2: i64 = (((y / 6u64) % 64u64) as i64) - 32i64;
+        if op % 3u64 != 2u64 { n.insert((nm, i2)).unwrap(); } else { n.remove(&(nm, i2)).unwrap(); }
+        op = op + 1u64;
+    }
+    let nf: (String, i64) = n.first().unwrap();
+    let nl: (String, i64) = n_last(&n).unwrap();
+    let nr: Vec<(String, i64)> = n.range(&(String::from("a"), 0i64), &(String::from("b"), -5i64));
+    if !n.check(CheckMode::Full).is_clean() { return 9i32; }
+    println_string(&format!("N size={} first={}/{} last={}/{} range={}", n.size(), nf.0, nf.1, nl.0, nl.1, nr.len()));
+
+    let mut mm = create_ctr::<typeof(M)>(&s2, 3u64).unwrap();
+    let mut z: u64 = 5u64;
+    op = 0u64;
+    while op < 2000u64 {
+        z = lcg(z);
+        let a: i32 = ((z % 201u64) as i32) - 100i32;
+        let f: bool = (z / 201u64) % 2u64 == 1u64;
+        if op % 4u64 == 3u64 { mm.remove(&(a, f)).unwrap(); } else { mm.insert((a, f), op).unwrap(); }
+        op = op + 1u64;
+    }
+    let mf: (i32, bool) = mm.first().unwrap();
+    let fd: String = match mm.find(&(-3i32, true)) { Option::Some(v) => format!("{}", v), Option::None => String::from("none") };
+    let mut sum: u64 = 0u64;
+    let mut j: u64 = 0u64;
+    while j < mm.size() { sum = sum + mm.value_at(j).unwrap(); j = j + 1u64; }
+    if !mm.check(CheckMode::Full).is_clean() { return 10i32; }
+    println_string(&format!("M size={} first=({}, {}) find(-3,true)={} sum={}", mm.size(), mf.0, mf.1, fd, sum % 1000003u64));
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let c: i32 = run_all();
+    if c != 0i32 { println_string(&format!("FAIL memoria_set_tuple_key: diagnostic code {}", c)); return 1i32; }
+    return 0i32;
+}

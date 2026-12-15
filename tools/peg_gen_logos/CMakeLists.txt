@@ -34,10 +34,7 @@ add_custom_target(peg_gen_logos_pkg_binary DEPENDS ${PGL_PKG_BIN})
 
 set(_pgl_link_archives
     ${PGL_PKG_BIN}
-    ${LOGOS_BUILD_LIB_DIR}/liblogos-lang.a
-    ${LOGOS_BUILD_LIB_DIR}/liblogos-mem.a
-    ${LOGOS_BUILD_LIB_DIR}/liblogos-lcm.a
-    ${LOGOS_BUILD_LIB_DIR}/liblogos-std.a
+    ${LOGOS_STDLIB_ARCHIVES}
     ${LOGOS_BUILD_LIB_DIR}/liblstdlib_fibers.a
     ${LOGOS_BUILD_LIB_DIR}/liblstdlib_rt.a)
 set(_pgl_extra_link_libs -lpthread -lm)
@@ -51,7 +48,7 @@ add_custom_command(
     OUTPUT ${PGL_OBJ}
     COMMAND $<TARGET_FILE:logosc>
         ${LOGOS_LIB_OPT}
-        -l ${PGL_PKG_BIN}
+        --extern peg_gen_logos=${PGL_PKG_BIN}
         ${PGL_SRC} -o ${PGL_OBJ}
     DEPENDS logosc ${PGL_SRC} ${PGL_PKG_BIN}
             stdlib_binary ${LOGOS_STDLIB_ARCHIVES} stdlib_uring logos_rt logos_fibers

@@ -157,6 +157,10 @@ public:
                             lir_view::ExprRef rhs, TypeRef ty);
     lir_view::ExprRef ptr_diff(bool by_byte, lir_view::ExprRef lhs,
                            lir_view::ExprRef rhs, TypeRef ty);
+    // ADR 0052 D2: the address of the `dyn` tail of a custom DST behind the wide
+    // pointer `fat` {data, vtable}: data + round_up(prefix_end, align), the align
+    // read from the vtable header (slot 2), as Rust's `Layout::extend`.
+    lir_view::ExprRef dyn_tail_addr(lir_view::ExprRef fat, uint64_t prefix_end, TypeRef u8p);
     lir_view::ExprRef enum_lit_data(std::string enum_name, std::string variant,
                                 int64_t disc,
                                 std::vector<lir_view::ExprRef> payload,

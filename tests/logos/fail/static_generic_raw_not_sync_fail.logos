@@ -1,0 +1,9 @@
+// squeue static_non_sync_type_admitted, neighbour: a `static` of a generic struct instance `G<*const i64>` is refused: its type is
+// not `Sync`. rustc 1.98.1 --edition 2024: E0277, cannot be shared between threads safely.
+package static_generic_raw_not_sync_fail;
+use logos.std.fmt;
+struct G<T> { t: T }
+static GG: G<*const i64> = G { t: 0 as *const i64 };
+fn main() {
+    println!("{}", (GG.t as usize) as i64);
+}

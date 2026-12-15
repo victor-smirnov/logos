@@ -1,4 +1,4 @@
-// ADR 0027 S14 — the known measures are `count`, `max(col)` and `sum(col)`; `sum` without a column is refused in sema.
+// ADR 0027 S14 — the known measures are `count`, `max(col)` and `sum(col)`; `sum` without a column is refused by Canon (ADR 0048 R6 moved the arity out of sema).
 package test;
 
 use logos.lcm.canon.container_item;

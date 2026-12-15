@@ -1,0 +1,22 @@
+// A parse_expr whose text does not parse as ONE expression (`a, b`) is an error of the emitting
+// hook. It used to log "trailing input" and return an empty blob; the quote that spliced it then
+// dropped the whole item with only a log line, and the build stayed green until a consumer missed
+// the item. Both the parse and the dropped item are reported.
+package quote_item_parse_expr_trailing_fail;
+
+use logos.std.compiler.metaprog;
+
+pub fn g(a: i64, b: i64) -> i64 { return a + b; }
+
+fn gen() -> ItemList {
+    let x: ExprBlob = parse_expr("1i64, 2i64");
+    let item: QuoteItemBlob = quote_item! {
+        pub fn f() -> i64 { return g(#(x)); }
+    };
+    unsafe { logos_emit_item_blob_subst(&item); }
+    return item_list_new();
+}
+
+metacall gen();
+
+fn main() -> i32 { return 0i32; }

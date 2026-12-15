@@ -1,0 +1,6 @@
+// ADR 0052 R3 (W13): a shared `&dyn Tr` never coerces to `*mut dyn Tr` (rustc 1.98.1: E0308, types differ in mutability).
+package a52_r3_ref_dyn_to_mut_raw_fail;
+trait Tr { fn get(&self) -> i64; }
+struct S { n: i64 }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } }
+fn main() { let s = S { n: 1 }; let q: &dyn Tr = &s; let w: *mut dyn Tr = q; unsafe { let _ = (*w).get(); } }

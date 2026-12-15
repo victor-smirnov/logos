@@ -527,6 +527,7 @@ DeclBuilder SemaChecker::lower_fn(TinyMapView node, std::string_view struct_ctx,
     // infer_close_fn_ closes.
     ++fn_body_depth_;
     struct FnDepth_ { int& d; ~FnDepth_() { --d; } } fn_depth_guard_{fn_body_depth_};
+    struct ObjLt_ { bool& f; bool s; ~ObjLt_() { f = s; } } objlt_guard_{body_objlt_infer_, std::exchange(body_objlt_infer_, false)};
     auto raw_name = name_override.empty() ? str_of(node.get(la::NAME.code)) : name_override;
     // Sprint 6.3 — B-fn-08: reserve `_` for ignored-binding semantics.
     // Allowing `fn _()` would let `_(...)` be a valid call expression and
@@ -775,6 +776,17 @@ DeclBuilder SemaChecker::lower_fn(TinyMapView node, std::string_view struct_ctx,
     }
 
     fn_name = symbol_of_(*fi_ptr);
+    CurFnGuard _csym_guard(cur_fn_symbol_, fn_name);
+    std::vector<std::string> fn_tparams;
+    for (auto* tps : {&impl_type_params_, &fi_ptr->type_params})
+        for (auto& tp : *tps)
+            if (!tp.is_variadic && !tp.is_const &&   // a method's list repeats its impl's
+                std::find(fn_tparams.begin(), fn_tparams.end(), tp.name) == fn_tparams.end())
+                fn_tparams.push_back(tp.name);
+    std::swap(cur_fn_tparams_, fn_tparams);
+    struct TparamGuard { std::vector<std::string>& slot; std::vector<std::string>& prev;
+                         ~TparamGuard() { std::swap(slot, prev); } } _ctp_guard{cur_fn_tparams_, fn_tparams};
+    closure_index_[fn_name] = 0;   // ADR 0053 D3: a body lowered again numbers its literals again
     fn.str(dk::METHOD_BASE, std::string(raw_name));
     fn.str(dk::PKG, fi_ptr->package);
     fn.str(dk::SOURCE_FILE, fi_ptr->source_file);
@@ -1418,12 +1430,11 @@ DeclBuilder SemaChecker::lower_fn(TinyMapView node, std::string_view struct_ctx,
     // by handler hooks. Handlers themselves must be fully lowered so the JIT
     // can compile them.
     //
-    // Impl methods (struct_ctx non-empty) are NEVER stubbed — their bodies
-    // are reachable from stdlib generic chains (e.g. Ord blanket → Container
-    // ::cmp_view_key → user's K::cmp), and stubbing them out would leave
-    // dangling call-site references in the metaprog mlir module. User-side
-    // impl methods don't reference yet-to-be-synthesized symbols anyway;
-    // they're concrete code that already exists in the source.
+    // Methods follow the same rule as free fns: a body the JIT cannot reach
+    // waits for the final pass, since it may name an item a pending metacall
+    // has not emitted yet (a field type, a method of a derived type). What the
+    // JIT can reach is fn_in_metaprog_reach_: the handlers, the keeps, the
+    // free fns they call, and every method of a file that holds one of them.
     // Stub the entry ast PLUS derive-blob-emitted synth docs (filename
     // = "<metaprog-blob-subst>"). Their fn bodies may reference user-
     // side fns that are themselves stubs in this metaprog discovery
@@ -1438,17 +1449,6 @@ DeclBuilder SemaChecker::lower_fn(TinyMapView node, std::string_view struct_ctx,
                       // --gen-dir: blob-subst chunks renamed to their dump
                       // file keep the same discovery-pass stub semantics.
                       || file_.ends_with(".gen.logos");
-    // Impl methods on a yet-to-be-derived target struct (an `impl Tr for X`
-    // where X is emitted by a derive hook on a sibling struct) cascade if
-    // lowered: their bodies reference fields/methods of the unresolved
-    // target. Skip them in metaprog discovery — the post-dispatch sema
-    // pass lowers them for real once the derive has fired. Safe because
-    // no stdlib generic chain can reach into a struct that doesn't exist.
-    bool impl_target_unresolved = metaprog_mode_
-                               && !struct_ctx.empty()
-                               && struct_ctx.find("$blanket$") == std::string::npos
-                               && !find_struct_by_name(struct_ctx).second
-                               && !find_datatype_by_name(struct_ctx).second;
     // ⚠ THE THUNK IS THE MECHANISM, SO IT CAN NEVER BE STUBBED.
     // A `<metaprog-thunk>` chunk exists for exactly one purpose: to be
     // JIT-compiled and called so a pending item metacall can be dispatched.
@@ -1469,18 +1469,9 @@ DeclBuilder SemaChecker::lower_fn(TinyMapView node, std::string_view struct_ctx,
                   && !is_thunk_chunk
                   && (cur_ast_idx_ == metaprog_entry_ast_idx_ || is_synth_blob
                       || cur_ast_has_pending_item_mc_)
-                  // Methods too when the impl lives in a SYNTH chunk: a later
-                  // meta-slice compile (harvest re-dispatch) sees generated
-                  // families whose method bodies call sibling FREE fns — and
-                  // stubbed free fns are ERASED from the meta program
-                  // (run_metaprog_dispatch), so a lowered method body would
-                  // hold a dangling func.call. metaprog_keep still exempts
-                  // anything compile-time evaluation actually invokes.
-                  && (struct_ctx.empty() || impl_target_unresolved
-                      || is_synth_blob)
                   && !fn_is_metaprog_handler(fn_name)
                   && !fn_is_metaprog_keep(fn_name)
-                  && !fn_in_metaprog_reach_(fn_name);
+                  && !fn_in_metaprog_reach_(fn_name, !struct_ctx.empty());
     if (skip_body) fn.flag(dk::IS_METAPROG_STUB, true);
 
     // Skeleton-only lowering for from_binary fns whose body is already
@@ -1562,12 +1553,6 @@ DeclBuilder SemaChecker::lower_fn(TinyMapView node, std::string_view struct_ctx,
     bool deferred_stub = false;
     if (!is_extern && !skip_body && node.has_key(la::BODY)) {
         auto body_node = hir_body_(node.get(la::BODY.code), /*fragment=*/false);   // ADR 0030: the core form
-        auto saved_esc_lets = std::move(escaping_closure_lets_);
-        auto saved_esc_names = std::move(escaping_closure_names_);
-        struct EscGuard_ { SemaChecker& s; decltype(saved_esc_lets)& l; decltype(saved_esc_names)& n;
-            ~EscGuard_() { s.escaping_closure_lets_ = std::move(l); s.escaping_closure_names_ = std::move(n); } }
-            esc_guard_{*this, saved_esc_lets, saved_esc_names};
-        collect_returned_closure_lets_(body_node);
         // Detect if the last stmt in the function body is a match.
         // If so, set the flag so lower_match treats EXPR arms as return values.
         if (ret_type && TypeRef(ret_type).kind() != LogosType::Kind::Void) {
@@ -1592,7 +1577,9 @@ DeclBuilder SemaChecker::lower_fn(TinyMapView node, std::string_view struct_ctx,
         const bool saved_tail_as_return_dt = std::exchange(discard_tail_, false);
         tail_as_return_ = true;
         const size_t deferred_before = metaprog_deferred_calls_;
+        body_objlt_infer_ = true;
         body = lower_block(body_node);
+        body_objlt_infer_ = false;
         tail_as_return_ = saved_tail_as_return;
         discard_tail_ = saved_tail_as_return_dt;
         impl_tail_if_node_ = nullptr;
@@ -1603,7 +1590,7 @@ DeclBuilder SemaChecker::lower_fn(TinyMapView node, std::string_view struct_ctx,
         // lowers it for real and reports the call with its location.
         if (metaprog_deferred_calls_ != deferred_before && !is_thunk_chunk &&
             !fn_is_metaprog_handler(fn_name) && !fn_is_metaprog_keep(fn_name) &&
-            !fn_in_metaprog_reach_(fn_name)) {
+            !fn_in_metaprog_reach_(fn_name, !struct_ctx.empty())) {
             fn.flag(dk::IS_METAPROG_STUB, true);
             deferred_stub = true;
         }
@@ -2383,7 +2370,9 @@ SemaChecker::lower_const_def(TinyMapView node) {
         }
     }
     if (node.has_key(la::VALUE)) {
-        lc_value = lower_expr(map_of(node.get(la::VALUE.code)));
+        // The declared type hints the initializer as a `let` annotation does.
+        const bool hint = lc_type && TypeRef(lc_type).kind() != LogosType::Kind::Error && type_is_concrete(lc_type);
+        lc_value = lower_expr_expecting(map_of(node.get(la::VALUE.code)), hint ? lc_type : TypeRef(nullptr));
         // An unsuffixed literal initializer takes the declared type (C-INF: no
         // `{integer}` reaches codegen, which re-evaluates it at each use).
         if (lc_value && lc_type && TypeRef(lc_type).kind() != LogosType::Kind::Error) {
@@ -2394,10 +2383,12 @@ SemaChecker::lower_const_def(TinyMapView node) {
         }
         // B-ca-02: typecheck initializer against declared const type at sema
         // so the diagnostic surfaces here rather than at MLIR-verifier time.
+        // Every initializer meets its declared type through expect_type, the
+        // coercion site rustc makes it: a compatible `&D` under `&dyn Tr` still
+        // needs its unsize node (no node: an 8-byte pointer read as a pair).
         if (lc_type && lc_value && expr_type(lc_value) &&
             TypeRef(lc_type).kind() != LogosType::Kind::Error &&
-            TypeRef(expr_type(lc_value)).kind() != LogosType::Kind::Error &&
-            !types_compatible(expr_type(lc_value), lc_type)) {
+            TypeRef(expr_type(lc_value)).kind() != LogosType::Kind::Error) {
             // WritStatic special-case: literal evaluates to WStaticLit,
             // which is treated as compatible with WritStatic at higher level.
             bool hs_ok = TypeRef(lc_type).kind() == LogosType::Kind::Struct &&
@@ -2409,6 +2400,20 @@ SemaChecker::lower_const_def(TinyMapView node) {
         }
     } else {
         lc_value = error_expr();
+    }
+    // Every thread reads a `static`, so its type must be `Sync` (rustc E0277). A
+    // `static mut` is reached only through `unsafe`, and an extern static is
+    // declared, not defined: neither is asked.
+    if (code_of(node) == la::STATIC_DEF && !node.has_key(la::IS_MUT) && node.has_key(la::VALUE) &&
+        lc_type && TypeRef(lc_type).kind() != LogosType::Kind::Error) {
+        StrSet seen;
+        last_offender_ = {};
+        if (!is_auto_trait_satisfied(lc_type, "Sync", seen))
+            error(std::format("static '{}': `{}` cannot be shared between threads safely — a static's type "
+                              "must be `Sync` (E0277){}", name, type_display(lc_type),
+                              last_offender_.field_name.empty() ? std::string() :
+                              std::format(" (field '{}' of type '{}' is not Sync)", last_offender_.field_name,
+                                          last_offender_.field_ty ? type_display(last_offender_.field_ty) : "?")));
     }
     for (auto& n : pushed_params) current_type_params_.erase(n);
     return {std::move(lc), lc_value};
@@ -3906,6 +3911,10 @@ void SemaChecker::lower_impl_block(TinyMapView node, lir::LProgram& prog) {
                 auto e = at_arr.submap(ASSOC_ENTRY_SCHEMA, 4);
                 e.str_always(aek::AE_NAME, item.name);
                 e.type(aek::AE_TYPE, item.type);
+                if (!item.params.empty()) {
+                    auto ps = e.array(aek::AE_PARAMS);
+                    for (auto& p : item.params) ps.push_str(p);
+                }
             }
             for (auto& [cname, idx] : iit->second.consts) {
                 if (idx >= impl_assoc_consts_.size()) continue;
@@ -4085,30 +4094,39 @@ bool SemaChecker::default_where_refused_(std::string_view trait, std::string_vie
 }
 
 
-bool SemaChecker::fn_in_metaprog_reach_(std::string_view name) {
+bool SemaChecker::fn_in_metaprog_reach_(std::string_view name, bool method) {
     namespace lh = logos::writ;
     auto it = metaprog_reach_.find(cur_ast_idx_);
     if (it == metaprog_reach_.end()) {
-        StrSet reach;
+        MetaprogReach reach;
         std::unordered_map<std::string, TinyMapView> fns;
+        std::vector<TinyMapView> others;
         if (!cur_root_.is_null() && cur_root_.has_key(la::ITEMS)) {
             auto items = arr_of(cur_root_.get(la::ITEMS.code));
             for (uint64_t i = 0; i < items.size(); ++i) {
                 auto item = map_of(items.get(i));
-                if (!item.is_null() && code_of(item) == la::FN && item.has_key(la::NAME))
+                if (item.is_null()) continue;
+                if (code_of(item) != la::FN) others.push_back(item);
+                else if (item.has_key(la::NAME))
                     fns.emplace(std::string(str_of(item.get(la::NAME.code))), item);
             }
         }
         std::vector<TinyMapView> work;
         for (auto& [n, item] : fns)
             if (fn_is_metaprog_handler(n) || fn_is_metaprog_keep(n)) work.push_back(item);
+        // A file that holds a handler or a keep: its methods (impl, struct-inline,
+        // trait default) all keep their bodies, since the JIT can call one
+        // explicitly or implicitly (Drop, an operator, dyn dispatch), and the
+        // free fns those bodies call are walked like a handler's.
+        reach.methods = !work.empty();
+        if (reach.methods) work.insert(work.end(), others.begin(), others.end());
         auto note = [&](AnyVal av) {
             if (av.is_null() || !av.is_pointer()) return;
             const uint8_t* pv = av.resolve();
             if (!pv || lh::TypeTag::read_before(pv).type_code() != lh::type_hash::WritString) return;
             std::string n(str_of(av));
             auto f = fns.find(n);
-            if (f != fns.end() && !fn_is_metaprog_handler(n) && reach.insert(n).second)
+            if (f != fns.end() && !fn_is_metaprog_handler(n) && reach.fns.insert(n).second)
                 work.push_back(f->second);
         };
         // A callee position (`f(..)`) or a fn named as a value (`map(f)`).
@@ -4134,11 +4152,13 @@ bool SemaChecker::fn_in_metaprog_reach_(std::string_view name) {
         };
         while (!work.empty()) {
             auto f = work.back(); work.pop_back();
-            if (f.has_key(la::BODY)) walk(map_of(f.get(la::BODY.code)));
+            if (code_of(f) != la::FN) walk(f);
+            else if (f.has_key(la::BODY)) walk(map_of(f.get(la::BODY.code)));
         }
         it = metaprog_reach_.emplace(cur_ast_idx_, std::move(reach)).first;
     }
-    return it->second.count(std::string(bare_fn_name(name))) > 0;
+    if (method) return it->second.methods;
+    return it->second.fns.count(std::string(bare_fn_name(name))) > 0;
 }
 
 } // namespace logos::compiler

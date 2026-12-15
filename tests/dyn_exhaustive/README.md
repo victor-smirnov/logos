@@ -30,9 +30,9 @@ Nothing is hand-written. A program that rustc refuses in a valid tier is reporte
 | pos | local, struct field, `Vec<H>`, `[H; 2]`, `Option<H>`, tuple element, enum payload |
 | mark | none, `+ Send`, `+ Sync`, `+ Send + Sync` |
 | trait | plain (`&self`/`&mut self`), default method, supertrait method through the subtrait object, `where Self: Sized` method (called on the concrete type only), generic `Tr<i64>`, assoc `dyn Tr<Out = i64>`, `Tr: Display`, `Tr: Debug`, `dyn Fn`, `dyn FnMut`, `dyn FnOnce`, `dyn Iterator<Item = i64>` |
-| impl | struct with a printing `Drop`, non-Copy payload (`String`), ZST, generic `S<T>` with `Drop` |
+| impl | struct with a printing `Drop`, non-Copy payload (`String`), ZST, generic `S<T>` with `Drop`, a struct of align 16 (`u128` field) with `Drop`; for the Fn traits also a fn item and a fn pointer (ADR 0052 R1), and closures of three kinds (ADR 0053 R1): `cl0` capture-free, `clref` an `i64` by reference (only behind `&dyn`/`&mut dyn`: `Box`/`Rc`/`Arc<dyn Fn*>` are `+ 'static`), `clstr` an `S { s: String, n }` with a printing `Drop` by `move`. The pre-R1 corpus is unchanged: the new values form their own pairwise set (smoke) plus 400 sampled programs (full) |
 | origin | unsize at `let`, inside the aggregate literal itself (`lit`), at an argument, at a `return`, `as`, a generic fn returning the handle |
-| op | method call, `g<T: Tr + ?Sized>(&T)`, through a forwarding impl (`impl Tr for Box<T>`/`&T`/`&mut T`/`Rc<T>`/`Arc<T>` for user traits; std's `&F: Fn`, `&mut I: Iterator`, `Box<F>: FnOnce` for std traits) plus a direct call (probe order), move out of the container, `drop(x)`, `mem::replace`, `Option::take`, reassign (old value dropped), `match` on `Option<H>` by ref and by value, return from a closure, iterate (`iter_mut`, `iter`, by value), `clone` (Rc/Arc/&), upcast to the supertrait object, method call on a temporary |
+| op | method call, `g<T: Tr + ?Sized>(&T)`, through a forwarding impl (`impl Tr for Box<T>`/`&T`/`&mut T`/`Rc<T>`/`Arc<T>` for user traits; std's `&F: Fn`, `&mut I: Iterator`, `Box<F>: FnOnce` for std traits) plus a direct call (probe order), move out of the container, `drop(x)`, `mem::replace`, `Option::take`, reassign (old value dropped), `match` on `Option<H>` by ref and by value, return from a closure, iterate (`iter_mut`, `iter`, by value), `clone` (Rc/Arc/&), upcast to the supertrait object, method call on a temporary, `Rc`/`Arc::downgrade` with `upgrade` before and after the last strong drop, a call through `*const`/`*mut dyn` in `unsafe`, `size_of` of the handle and of `Option<handle>` (the last three: ADR 0052 R1) |
 
 Changes from the brief, with the reason for each:
 - **Added the `array` position.** Array literals have their own element-store path in mlir-gen, separate from `vec!`.
@@ -48,14 +48,14 @@ Changes from the brief, with the reason for each:
 - `Box<dyn>` and `&mut dyn` are not `Clone`.
 - And so on.
 
-The axis product is 564,480 programs, of which 407,936 are feasible.
+The axis product is 1,199,520 programs, of which 639,404 are feasible (ADR 0052 R1; before it 564,480 and 407,936).
 
 ## Tiers
 
 | tier | programs | how chosen | time (32 jobs) |
 |---|---|---|---|
-| `smoke` | 161 | greedy all-pairs over the FEASIBLE set: every value pair that occurs in some feasible program occurs in at least one chosen program (1,083 pairs) | ~15 s |
-| `full` | 1,761 | `smoke` plus 1,600 feasible programs drawn with a fixed seed (`20261107`) | ~80 s |
+| `smoke` | 203 | greedy all-pairs over the FEASIBLE set: every value pair that occurs in some feasible program occurs in at least one chosen program (1,323 pairs) | ~15 s |
+| `full` | 1,803 | `smoke` plus 1,600 feasible programs drawn with a fixed seed (`20261107`) | ~80 s |
 | `refuse` | 81 | one template per Rust refusal rule (Self: Sized method on dyn, missing Send/Sync per handle and marker, move out of index, use after move, not dyn-compatible, unsized local, FnMut/FnOnce through `&`, assoc type unspecified/mismatched, …); rustc's refusal is checked at run time | ~5 s |
 
 Everything is deterministic: two `full` runs gave identical verdicts per program.

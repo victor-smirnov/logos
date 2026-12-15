@@ -1,0 +1,9 @@
+// ADR 0052 R5b W6: a closure capturing an `Rc` unsized into `Box<dyn Fn() -> i64 + Send>` is refused, as rustc
+// 1.98.1 refuses the twin (E0277 `Rc<i64>` cannot be sent between threads safely). Admitted before R5b.
+package a52_r5b_box_dyn_fn_send_fail;
+use logos.mem.boxed; use logos.lang.rc;
+fn main() {
+    let r = Rc::new(5i64);
+    let b: Box<dyn Fn() -> i64 + Send> = Box::new(move || -> i64 { return *r; });
+    let _ = b();
+}

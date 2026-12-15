@@ -1,0 +1,54 @@
+// ADR 0052 R4 (D3): `RcInner`/`ArcInner` are Rust's `{ strong: usize, weak: usize, value: T }`; the value
+// sits at round_up(16, align) and the counters are read back through the header, for a sized and a
+// `dyn` pointee of align 1, 8 and 16. A `Weak::new` is a dangling handle with no allocation.
+// Expected output: rustc 1.98.1 --edition 2024 on the twin.
+package a52_r4_rc_header_layout;
+use logos.lang.rc; use logos.lang.rc.Weak as Weak; use logos.mem.sync; use logos.std.fmt;
+trait Tr { fn get(&self) -> u64; }
+struct A1 { x: u8 }
+struct A8 { x: u64 }
+struct W { x: u128 }
+impl Tr for A1 { fn get(&self) -> u64 { return self.x as u64; } }
+impl Tr for A8 { fn get(&self) -> u64 { return self.x; } }
+impl Tr for W { fn get(&self) -> u64 { return self.x as u64; } }
+fn header(val: usize, align: usize) -> (usize, usize) {
+    let off = (16 + align - 1) & !(align - 1);
+    unsafe { return (*((val - off) as *const usize), *((val - off + 8) as *const usize)); }
+}
+fn rc_dyn(r: Rc<dyn Tr>, align: usize) {
+    let c = r.clone();
+    let w = Rc::downgrade(&r);
+    let (s, k) = header(Rc::as_ptr(&r) as *const u8 as usize, align);
+    println!("rc dyn get={} strong={} weak={} counts={} {}", r.get(), s, k, Rc::strong_count(&r), Rc::weak_count(&r));
+    drop(c);
+    drop(w);
+}
+fn arc_dyn(r: Arc<dyn Tr>, align: usize) {
+    let c = r.clone();
+    let w = Arc::downgrade(&r);
+    let (s, k) = header(Arc::as_ptr(&r) as *const u8 as usize, align);
+    println!("arc dyn get={} strong={} weak={} counts={} {}", r.get(), s, k, Arc::strong_count(&r), Arc::weak_count(&r));
+    drop(c);
+    drop(w);
+}
+fn main() {
+    let a = Rc::new(A1 { x: 3 });
+    let a2 = a.clone();
+    let (s, k) = header(Rc::as_ptr(&a) as *const u8 as usize, 1);
+    println!("rc A1 strong={} weak={}", s, k);
+    let b = Arc::new(W { x: 9 });
+    let wb = Arc::downgrade(&b);
+    let (s2, k2) = header(Arc::as_ptr(&b) as *const u8 as usize, 16);
+    println!("arc W strong={} weak={}", s2, k2);
+    rc_dyn(Rc::new(A1 { x: 11 }), 1);
+    rc_dyn(Rc::new(A8 { x: 88 }), 8);
+    rc_dyn(Rc::new(W { x: 77 }), 16);
+    arc_dyn(Arc::new(A1 { x: 12 }), 1);
+    arc_dyn(Arc::new(W { x: 78 }), 16);
+    let w: Weak<A8> = Weak::new();
+    let wd: Weak<dyn Tr> = Weak::<A1>::new();
+    let wd2 = wd.clone();
+    println!("weak new {} {} {} {}", w.strong_count(), w.upgrade().is_none(), wd2.strong_count(), wd2.upgrade().is_none());
+    drop(a2);
+    drop(wb);
+}

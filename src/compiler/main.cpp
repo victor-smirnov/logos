@@ -10,8 +10,10 @@
 #include "metaprog_dispatch.hpp"
 #include "mlir_gen.hpp"
 #include "compile_pipeline.hpp"
+#include "jobserver.hpp"
 #include "llvm_compat.hpp"
 #include "module_manifest.hpp"
+#include <format>
 #include <atomic>
 #include <chrono>
 #include <map>
@@ -1572,6 +1574,19 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
     // (struct field name, fn arg name, type ref name, …) are resolved.
     namespace lh = logos::writ;
     bool subst_failed = false;
+    // A failed substitution drops the whole item; that is an ERROR of the
+    // emitting hook, never a log line (a dropped impl surfaced only at a
+    // consumer as a missing method). `subst_why` names the first cause.
+    std::string subst_why;
+    struct SubstFailReport {
+        const bool& failed; const std::string& why;
+        ~SubstFailReport() {
+            if (!failed) return;
+            std::string m = "quote_item!: " + (why.empty() ? std::string("substitution failed") : why)
+                          + "; the quoted item is not emitted";
+            logos_metaprog_error(m.c_str());
+        }
+    } subst_fail_report{subst_failed, subst_why};
 
     // Splice helper: if `child_off` is a TOM placeholder with NAME_VAR(neg
     // idx), deep-copy the corresponding ExprBlob's root expr into `doc`
@@ -1601,6 +1616,7 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
             std::fprintf(stderr,
                 "logos_emit_item_blob_subst: blob[%llu] empty\n",
                 (unsigned long long)bidx);
+            subst_why = std::format("spliced blob #{} is empty (its parse failed)", bidx);
             subst_failed = true; return true;
         }
         auto inner_e = logos::writ::from_bytes_copy(
@@ -2080,6 +2096,7 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
                 std::fprintf(stderr,
                     "logos_emit_item_blob_subst: blob[%lld] empty\n",
                     (long long)bi);
+                subst_why = std::format("spliced blob #{} is empty (its parse failed)", bi);
                 subst_failed = true; return 0;
             }
             auto inner_e = logos::writ::from_bytes_copy(
@@ -4144,14 +4161,18 @@ extern "C" const uint8_t* logos_parse_as(const uint8_t* s, uint64_t len,
                 std::fprintf(stderr, "logos_parse_as: unknown rule_id %u\n", rule_id);
                 return nullptr;
         }
+        static constexpr const char* kRuleName[] = {
+            "parse_type_params", "parse_type", "parse_expr", "parse_wstatic_type",
+            "parse_block", "parse_params"};
+        std::string_view text(reinterpret_cast<const char*>(s), std::min<uint64_t>(len, 80));
         if (doc.is_null()) {
-            std::fprintf(stderr, "logos_parse_as: parse failed (rule %u)\n", rule_id);
+            logos_metaprog_error(std::format("{}: `{}` does not parse", kRuleName[rule_id], text).c_str());
             return nullptr;
         }
         if (!parser.at_eof()) {
-            std::fprintf(stderr,
-                "logos_parse_as: trailing input after rule %u (near line %u)\n",
-                rule_id, parser.next_line());
+            logos_metaprog_error(std::format("{}: `{}` has trailing input after the {} (near line {})",
+                kRuleName[rule_id], text, rule_id == 2 ? "expression" : "parsed prefix",
+                parser.next_line()).c_str());
             return nullptr;
         }
     }
@@ -5016,9 +5037,6 @@ int run_metaprog_dispatch(
         }
         stat_step(_t3, "mono", iter);
         if (!meta_prog.ok()) { meta_prog.print_diags(stderr); return 1; }
-        meta_prog = borrow_check(std::move(meta_prog));
-        stat_step(_t3, "borrow", iter);
-        if (!meta_prog.ok()) { meta_prog.print_diags(stderr); return 1; }
 
         mlir::MLIRContext meta_mlir_ctx(logos::compiler::mlir_multithreading()
                                             ? mlir::MLIRContext::Threading::ENABLED
@@ -5033,10 +5051,48 @@ int run_metaprog_dispatch(
         // whose field type is still an unresolved projection is deferred to a
         // later round rather than refused. The FINAL gen (compile_pipeline.cpp)
         // passes false and refuses exactly as before.
+        // The roots of the JIT closure below: mlir_gen emits only the bodies
+        // they reach, so the closure has nothing left to delete.
+        // A hook is named bare; its root is the link name of the function the
+        // hook loop below looks up (the first whose bare name matches).
+        std::vector<std::string> jit_roots;
+        for (const auto& site : meta_item_sites) jit_roots.push_back(site.thunk_name);
+        for (const auto& mh : saved_handlers) {
+            std::string root = mh.hook_fn;
+            for (const auto& f : meta_prog.functions)
+                if (f && bare_fn_name(f.name()) == mh.hook_fn) {
+                    root = sym::link_name(f, meta_prog.pkg_module_ids);
+                    break;
+                }
+            jit_roots.push_back(std::move(root));
+        }
+        const bool no_prune = [] {
+            const char* off = std::getenv("LOGOS_METAJIT_NO_PRUNE");
+            return off && off[0] && off[0] != '0';
+        }();
         auto meta_mlir = mlir_gen(meta_mlir_ctx, meta_prog, false, {}, true, false, {}, -1, 1,
-                                  /*metaprog_round=*/true);
-        if (!meta_mlir) { std::fprintf(stderr, "logosc: metaprog MLIR gen failed\n"); return 1; }
+                                  /*metaprog_round=*/true, no_prune ? nullptr : &jit_roots);
         stat_step(_t3, "mlir_gen", iter);
+        // Borrow check, before anything runs. A body the JIT will run is checked
+        // here; any other is left to the final check, which checks it in the
+        // program it ships in: a declared function (not a mono instance) of a
+        // file the final pass compiles. The rest are checked here too.
+        {
+            StrSet emitted;
+            if (meta_mlir)
+                for (auto f : meta_mlir->getOps<mlir::func::FuncOp>())
+                    if (!f.isExternal()) emitted.insert(f.getName().str());
+            const auto& pkg_ids = meta_prog.pkg_module_ids;
+            auto defer = [&](lir_view::FunctionView fn) {
+                return meta_mlir && fn.origin().empty() &&
+                       !opts.round_only_files.count(std::string(fn.source_file())) &&
+                       !emitted.count(sym::link_name(fn, pkg_ids));
+            };
+            meta_prog = borrow_check(std::move(meta_prog), false, defer);
+            stat_step(_t3, "borrow", iter);
+            if (!meta_prog.ok()) { meta_prog.print_diags(stderr); return 1; }
+        }
+        if (!meta_mlir) { std::fprintf(stderr, "logosc: metaprog MLIR gen failed\n"); return 1; }
         // M6.3: record functions emitted by THIS iter's mlir_gen so the
         // next iter's binary_symbols extension covers them. "Emitted"
         // means name is in prog.functions / struct.methods AND NOT in
@@ -5142,8 +5198,7 @@ int run_metaprog_dispatch(
                 for (auto& F : *meta_llvm)
                     if (!F.isDeclaration() && F.getName().contains(n)) { scan_const(&F); return; }
             };
-            for (const auto& site : meta_item_sites) push_named(std::string(site.thunk_name));
-            for (const auto& mh : saved_handlers)   push_named(mh.hook_fn);
+            for (const auto& n : jit_roots) push_named(n);
             const int64_t roots = (int64_t)reach.size();
             // Every global's initializer is scanned up front: a vtable entry is
             // reachable the moment the global is, and proving WHICH globals the
@@ -5162,16 +5217,15 @@ int run_metaprog_dispatch(
             // Drop the BODY, keep the declaration. If the closure were ever
             // wrong, the failure is a loud "symbol not found" at lookup, not a
             // silently different answer — the honest direction for a guess.
-            if (const char* off = std::getenv("LOGOS_METAJIT_NO_PRUNE");
-                !(off && off[0] && off[0] != '0')) {
+            if (!no_prune) {
                 for (auto& F : *meta_llvm)
                     if (!F.isDeclaration() && !reach.count(&F)) { F.deleteBody(); ++pruned; }
             }
             if (stats) {
-                stats->add("  metajit: defined fns", defined, iter);
-                stats->add("  metajit: REACHABLE", (int64_t)reach.size(), iter);
-                stats->add("  metajit: roots", roots, iter);
-                stats->add("  metajit: PRUNED bodies", pruned, iter);
+                stats->add_count("  metajit: defined fns", defined, iter);
+                stats->add_count("  metajit: REACHABLE", (int64_t)reach.size(), iter);
+                stats->add_count("  metajit: roots", roots, iter);
+                stats->add_count("  metajit: PRUNED bodies", pruned, iter);
             }
         }
         // WHAT is about to be compiled. ORC's LLJIT adds a module as ONE
@@ -5186,9 +5240,9 @@ int run_metaprog_dispatch(
                 ++fns;
                 if (!F.isDeclaration()) { ++defs; bbs += (int64_t)F.size(); }
             }
-            stats->add("  meta module: fns", fns, iter);
-            stats->add("  meta module: DEFINED fns", defs, iter);
-            stats->add("  meta module: basic blocks", bbs, iter);
+            stats->add_count("  meta module: fns", fns, iter);
+            stats->add_count("  meta module: DEFINED fns", defs, iter);
+            stats->add_count("  meta module: basic blocks", bbs, iter);
         }
         if (!m6_meta_jit->add_module(std::move(meta_llvm), std::move(meta_llvm_ctx_ptr))) {
             std::fprintf(stderr, "logosc-metaprog: jit add_module: %s\n",
@@ -5408,7 +5462,7 @@ int run_metaprog_dispatch(
             }
         }
         stat_step(_t_items, "item-site JIT+run", iter);
-        if (stats) stats->add("  (item-site COUNT)", _n_item_sites, iter);
+        if (stats) stats->add_count("  (item-site COUNT)", _n_item_sites, iter);
         // Raw-text item-macro thunks (#[token_macro] — wql!/trama!) report
         // diagnostics through the same `error()` channel as metaprog hooks;
         // hook_diags was drained (and required empty) after the hook loop
@@ -5893,6 +5947,7 @@ static void print_usage(std::FILE* out) {
 "  -O0 | -O1 | -O2 | -O3  optimization level (default: -O0)\n"
 "  -C overflow-checks=off integer +/-/* wrap silently instead of trapping (default: on)\n"
 "  -C target-cpu=native   emit code for the host CPU (AVX/AVX2/AVX-512; default: generic)\n"
+"  -C codegen-units=N     --emit-module at -O1+: N units (over LOGOS_EMIT_SHARDS; default: physical cores)\n"
 "  -g, --debug            emit DWARF debug info\n"
 "  --emit-mlir            emit MLIR instead of an object\n"
 "  --emit-llvm            emit LLVM IR (PRE-optimization) instead of an object\n"
@@ -5905,7 +5960,14 @@ static void print_usage(std::FILE* out) {
 "  -I <dir>               source-include dir (only with --emit-module)\n"
 "  --no-system            don't append the system stdlib search path\n"
 "  --emit-module <man>    build a module archive from a .module manifest\n"
+"  --pipeline <meta>      (with --emit-module) write the metadata archive <meta> before\n"
+"                         codegen, then finish in a detached child (ADR 0049 R3)\n"
+"  --notify               (with --pipeline <meta>) no child: print `logosc: artifact\n"
+"                         metadata <meta>` once it is written, then finish (ADR 0051)\n"
+"  --wait-archive <a.a>   (with --pipeline <meta>) wait for that child; its result\n"
 "  --only-file <file>     (with --emit-module) compile just one source file\n"
+"  --seal-archive <a.a>   add the .symx index and .dig record to an archive of\n"
+"                         --only-file outputs (as --emit-module writes them)\n"
 "\n"
 "Metaprogramming:\n"
 "  --expand               expand metaprograms and stop\n"
@@ -5934,6 +5996,8 @@ int main(int argc, char** argv) {
         print_usage(stderr);
         return EXIT_USAGE;
     }
+    // ADR 0051 D8.0: `logosc --jobserver -jN -- <cmd>` serves a token pool to <cmd>.
+    if (std::strcmp(argv[1], "--jobserver") == 0) return logos::compiler::jobserver::serve(argc, argv, 2);
 
     // Initialize Writ TypeOps registry; the @-literal builder uses
     // clone() which dispatches per-type via this registry.
@@ -5949,6 +6013,8 @@ int main(int argc, char** argv) {
     bool test_mode   = false;                    // --test: build a test binary (synthesise main() that runs every `#[test]` fn under panic-recovery and prints a Rust-style summary).
     bool stats_flag  = false;                    // --stats: print per-phase compile-time summary at end (also turns on inline phase trace).
     const char* emit_module_manifest = nullptr;  // --emit-module <manifest>
+    std::string pipeline_meta, wait_archive_path;   // --pipeline <meta>, --wait-archive <a.a> (ADR 0049 R3)
+    bool pipeline_notify = false;                   // --notify (ADR 0051 D5 a)
     bool        emit_abi_flag = false;            // --emit-abi: dump ABI surface spec
     bool        emit_docs_flag = false;           // --emit-docs: modifier on --emit-module; also writes <out>.docwr doc facts (ADR 0014)
     bool        emit_units_flag = false;          // --emit-units: writes the UnitGraph sidecar (Writ-SDN)
@@ -5961,6 +6027,7 @@ int main(int argc, char** argv) {
     bool        abi_closure_flag = false;         // --abi-closure: is the recorded set closed under reachability?
     std::string abi_exempt_path;                  // --abi-exempt <file>: exemptions, "<pkg.name>\t<reason>"
     std::string only_file;                       // --only-file <path>: per-file emit (B1.7)
+    std::string seal_archive_path;               // --seal-archive <a.a>: ADR 0046 R0c record for lforge
     std::string dump_metaprog_dir;                // --dump-metaprog <dir>: write metafn-emitted ASTs as Logos source under <dir>/<callee>__<file>_<line>/post_quote.logos
     std::string dump_metaprog_filter;             // --dump-metaprog-filter <pat>: comma-separated patterns (`*` / callee substring / `file:line`); empty or `*` = match all
     std::vector<std::string> cfg_flags;            // --cfg flag=val | --cfg flag — Phase 2-4 cfg/feature flags
@@ -5977,6 +6044,7 @@ int main(int argc, char** argv) {
     std::vector<std::pair<std::string, std::string>> externs;
     int opt_level = 0;
     bool overflow_checks = true;   // -C overflow-checks=off → wrapping int arith
+    int codegen_units = 0;               // -C codegen-units=N (ADR 0051 Rn+1)
     std::string target_cpu = "generic";  // -C target-cpu=native → host CPU (AVX…)
     bool no_system = false;
     bool print_system_libdir = false;
@@ -6094,6 +6162,10 @@ int main(int argc, char** argv) {
         else if (arg == "-g" || arg == "--debug") { debug_g = true; g_gen_debug_info = true; }
         else if (arg == "--expand") { expand_only = true; }
         else if (arg == "--emit-module" && i + 1 < argc) { emit_module_manifest = argv[++i]; }
+        else if (arg == "--pipeline" && i + 1 < argc) { pipeline_meta = argv[++i]; }
+        else if (arg == "--notify") { pipeline_notify = true; }
+        else if (arg == "--wait-archive" && i + 1 < argc) { wait_archive_path = argv[++i]; }
+        else if (arg == "--seal-archive" && i + 1 < argc) { seal_archive_path = argv[++i]; }
         else if (arg == "--emit-abi") { emit_abi_flag = true; }
         else if (arg == "--gen-dir" && i + 1 < argc) { g_gen_dir = argv[++i]; }
         else if (arg.rfind("--gen-dir=", 0) == 0) {
@@ -6158,6 +6230,11 @@ int main(int argc, char** argv) {
         else if (arg == "-C" && i + 1 < argc &&
                  std::string_view(argv[i + 1]).substr(0, 11) == "target-cpu=") {
             target_cpu = std::string(std::string_view(argv[++i]).substr(11));
+        }
+        else if ((arg == "-C" && i + 1 < argc && std::string_view(argv[i + 1]).substr(0, 14) == "codegen-units=") ||
+                 std::string_view(arg).substr(0, 16) == "--codegen-units=") {
+            codegen_units = std::atoi(arg == "-C" ? argv[++i] + 14 : arg.c_str() + 16);
+            if (codegen_units < 1) { std::fprintf(stderr, "logosc: error: codegen-units must be >= 1\n"); return 1; }
         }
         else if (std::string_view(arg).substr(0, 13) == "--target-cpu=") {
             target_cpu = std::string(std::string_view(arg).substr(13));
@@ -6271,6 +6348,37 @@ int main(int argc, char** argv) {
     }
     logos::compiler::set_extern_libraries(externs);
 
+    if (!wait_archive_path.empty()) return logos::compiler::wait_archive(wait_archive_path, pipeline_meta);
+    if (!seal_archive_path.empty()) {
+        std::error_code ec;
+        const auto dir = std::filesystem::temp_directory_path(ec) /
+                         ("logos-seal-" + std::to_string(::getpid()));
+        std::filesystem::create_directories(dir, ec);
+        // The `.symx`/`.dig` take the archive's one stem, as `--emit-module` names them:
+        // an existing `.symx`'s (a re-seal, which `ar r` replaces in place), else the
+        // single `.wr0`'s, else the file's (several `.wr0`: a per-file lib).
+        std::string stem = std::filesystem::path(seal_archive_path).stem().string(), symx, wr0;
+        int n_wr0 = 0;
+        if (FILE* p = ::popen(("ar t '" + seal_archive_path + "' 2>/dev/null").c_str(), "r")) {
+            char line[512];
+            while (std::fgets(line, sizeof line, p)) {
+                std::string m(line);
+                while (!m.empty() && (m.back() == '\n' || m.back() == '/')) m.pop_back();
+                if (m.ends_with(".symx")) symx = m.substr(0, m.size() - 5);
+                if (m.ends_with(".wr0")) { wr0 = m.substr(0, m.size() - 4); ++n_wr0; }
+            }
+            ::pclose(p);
+        }
+        if (!symx.empty()) stem = symx;
+        else if (n_wr0 == 1) stem = wr0;
+        const bool ok = !ec && logos::compiler::seal_archive(seal_archive_path, (dir / stem).string());
+        std::filesystem::remove_all(dir, ec);
+        if (!ok)
+            std::fprintf(stderr, "logosc: error: --seal-archive %s: not an archive with a `.wr0` member, or "
+                         "`ar`/`objcopy` failed\n", seal_archive_path.c_str());
+        return ok ? 0 : EXIT_LINK_IO;
+    }
+
     // ── emit-abi mode ───────────────────────────────────────────────
     // Dump the binary-ABI surface of the stdlib on the search path (point -L at
     // a build/install lib dir, or rely on the resolved system path). Writes to
@@ -6309,7 +6417,12 @@ int main(int argc, char** argv) {
         mopts.opt_level = opt_level;
         mopts.overflow_checks = overflow_checks;
         mopts.target_cpu = target_cpu;
-        return logos::compiler::emit_module(*manifest, output_path, mopts) ? 0 : 1;
+        mopts.pipeline_meta = pipeline_meta;
+        mopts.pipeline_notify = pipeline_notify;
+        mopts.codegen_units = codegen_units;
+        const bool ok = logos::compiler::emit_module(*manifest, output_path, mopts);
+        logos::compiler::pipeline_finish(ok);
+        return ok ? 0 : 1;
     }
 
     // No input file (e.g. only unknown/typo'd flags, or a flag with no source):
@@ -6348,9 +6461,10 @@ int main(int argc, char** argv) {
     std::vector<std::string> program_archives;
     if (!no_system)
         for (const auto& lib : logos::compiler::tier_libraries(""))
-            if (auto f = logos::compiler::find_library(lib, lib_dirs); !f.empty())
-                program_archives.push_back(f);
-    for (const auto& e : externs) program_archives.push_back(e.second);
+            for (auto& [n, f] : logos::compiler::resolve_library(lib, lib_dirs))
+                if (!f.empty()) program_archives.push_back(f);
+    for (const auto& e : externs)
+        for (auto& [n, f] : logos::compiler::resolve_library(e.first, lib_dirs)) program_archives.push_back(f);
     program_archives.insert(program_archives.end(), explicit_lib_files.begin(), explicit_lib_files.end());
     auto modules = logos::compiler::load_modules(input_path, {}, lib_dirs, &loader_had_error, program_archives, implicit_prelude_pkg);
     report("load+parse");
@@ -7826,6 +7940,7 @@ int main(int argc, char** argv) {
         mopts.defer_trait_item_misses = true;   // reported below, when the drain ends
         // ADR 0045 D3. LOGOS_MONO_ALL_ROOTS=1: every function a root (the layout gate, A/B).
         mopts.program_roots = !std::getenv("LOGOS_MONO_ALL_ROOTS");
+        prog.share_generics = opt_level == 0 || std::getenv("LOGOS_SHARE_GENERICS");  // ADR 0050 D9; env = the A/B
         prog = logos::compiler::mono_pass(std::move(prog), std::move(mopts));
     }
     prog.print_diags(stderr);
@@ -8152,7 +8267,9 @@ int main(int argc, char** argv) {
         std::map<std::string, int>     mc_count;
         int64_t mp_total = 0, mc_total = 0;
         int     mp_iters = 0,  mc_iters = 0;
+        std::set<std::string> count_rows;   // labels whose value is a count, not ms
         for (auto& s : top_stats.samples) {
+            if (s.count) count_rows.insert(s.label.rfind("mc_", 0) == 0 ? s.label.substr(3) : s.label);
             if (s.iter < 0) {
                 top_by_label[s.label] += s.ms;
                 top_count[s.label]    += 1;
@@ -8183,8 +8300,8 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "  Metaprog dispatch iters  (NESTED in sema+lower)\n");
             std::fprintf(stderr, "  iterations: %d\n", mp_iters);
             for (auto& [label, ms] : mp_by_label) {
-                std::fprintf(stderr, "    %-26s %8lld  (×%d)\n",
-                             label.c_str(), (long long)ms, mp_count[label]);
+                std::fprintf(stderr, "    %-26s %8lld  (×%d)%s\n", label.c_str(), (long long)ms,
+                             mp_count[label], count_rows.count(label) ? " count" : "");
             }
             std::fprintf(stderr, "    %-26s %8lld\n",
                          "subtotal", (long long)mp_total);
@@ -8194,8 +8311,8 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "  Metacall thunk iters     (NESTED in sema+lower)\n");
             std::fprintf(stderr, "  iterations: %d\n", mc_iters);
             for (auto& [label, ms] : mc_by_label) {
-                std::fprintf(stderr, "    %-26s %8lld  (×%d)\n",
-                             label.c_str(), (long long)ms, mc_count[label]);
+                std::fprintf(stderr, "    %-26s %8lld  (×%d)%s\n", label.c_str(), (long long)ms,
+                             mc_count[label], count_rows.count(label) ? " count" : "");
             }
             std::fprintf(stderr, "    %-26s %8lld\n",
                          "subtotal", (long long)mc_total);

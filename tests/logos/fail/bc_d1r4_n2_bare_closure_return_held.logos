@@ -13,7 +13,7 @@ impl C {
     fn mk(&self) -> B { return B { p: &self.v }; }
     fn bump(&mut self) { self.v = self.v + 1i64; }
 }
-fn leak() -> || -> i64 {
+fn leak() -> impl Fn() -> i64 {
     let c: C = C { v: 1i64 };
     let b: B = c.mk();
     return move || -> i64 { return *b.p; };

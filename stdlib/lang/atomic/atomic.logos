@@ -25,6 +25,7 @@ package logos.lang.atomic;
 use logos.lang.marker;
 use logos.lang.option;
 use logos.lang.cell;
+use logos.lang.arith;
 
 // ── Memory ordering ──────────────────────────────────────────────────────────
 //
@@ -250,7 +251,7 @@ impl AtomicU32 {
     }
     /// Atomically subtracts `delta`, returning the previous value; wraps on overflow.
     pub fn fetch_sub(&self, delta: u32) -> u32 {
-        unsafe { return logos_atomic_fetch_add32(self.val.get(), (0 as u32 - delta) as i32) as u32; }
+        unsafe { return logos_atomic_fetch_add32(self.val.get(), wrapping_sub::<i32>(0, delta as i32)) as u32; }
     }
     /// Atomically replaces the value with `desired` if it equals `expected`; returns `true` on success.
     pub fn compare_exchange(&self, expected: u32, desired: u32) -> bool {
@@ -273,7 +274,7 @@ impl AtomicU32 {
     }
     /// Atomically subtracts `delta` using ordering `ord`, returning the previous value.
     pub fn fetch_sub_ordered(&self, delta: u32, ord: Ordering) -> u32 {
-        unsafe { return logos_atomic_fetch_add32_ord(self.val.get(), (0 as u32 - delta) as i32, ord) as u32; }
+        unsafe { return logos_atomic_fetch_add32_ord(self.val.get(), wrapping_sub::<i32>(0, delta as i32), ord) as u32; }
     }
     /// Performs `compare_exchange` with explicit success/failure orderings.
     pub fn compare_exchange_ordered(&self, expected: u32, desired: u32,
@@ -358,7 +359,7 @@ impl AtomicU64 {
     }
     /// Atomically subtracts `delta`, returning the previous value; wraps on overflow.
     pub fn fetch_sub(&self, delta: u64) -> u64 {
-        unsafe { return logos_atomic_fetch_add64(self.val.get(), (0 as u64 - delta) as i64) as u64; }
+        unsafe { return logos_atomic_fetch_add64(self.val.get(), wrapping_sub::<i64>(0, delta as i64)) as u64; }
     }
     /// Atomically replaces the value with `desired` if it equals `expected`; returns `true` on success.
     pub fn compare_exchange(&self, expected: u64, desired: u64) -> bool {
@@ -379,7 +380,7 @@ impl AtomicU64 {
     }
     /// Atomically subtracts `delta` using ordering `ord`, returning the previous value.
     pub fn fetch_sub_ordered(&self, delta: u64, ord: Ordering) -> u64 {
-        unsafe { return logos_atomic_fetch_add64_ord(self.val.get(), (0 as u64 - delta) as i64, ord) as u64; }
+        unsafe { return logos_atomic_fetch_add64_ord(self.val.get(), wrapping_sub::<i64>(0, delta as i64), ord) as u64; }
     }
     /// Performs `compare_exchange` with explicit success/failure orderings.
     pub fn compare_exchange_ordered(&self, expected: u64, desired: u64,
@@ -413,7 +414,7 @@ impl AtomicUsize {
     }
     /// Atomically subtracts `delta`, returning the previous value; wraps on overflow.
     pub fn fetch_sub(&self, delta: usize) -> usize {
-        unsafe { return logos_atomic_fetch_add64(self.val.get(), (0 as usize - delta) as i64) as usize; }
+        unsafe { return logos_atomic_fetch_add64(self.val.get(), wrapping_sub::<i64>(0, delta as i64)) as usize; }
     }
     /// Atomically replaces the value with `desired` if it equals `expected`; returns `true` on success.
     pub fn compare_exchange(&self, expected: usize, desired: usize) -> bool {
@@ -434,7 +435,7 @@ impl AtomicUsize {
     }
     /// Atomically subtracts `delta` using ordering `ord`, returning the previous value.
     pub fn fetch_sub_ordered(&self, delta: usize, ord: Ordering) -> usize {
-        unsafe { return logos_atomic_fetch_add64_ord(self.val.get(), (0 as usize - delta) as i64, ord) as usize; }
+        unsafe { return logos_atomic_fetch_add64_ord(self.val.get(), wrapping_sub::<i64>(0, delta as i64), ord) as usize; }
     }
     /// Performs `compare_exchange` with explicit success/failure orderings.
     pub fn compare_exchange_ordered(&self, expected: usize, desired: usize,
@@ -784,3 +785,18 @@ impl AtomicU16 {
         unsafe { return logos_atomic_cas32(self.val.get(), expected as i32, desired as i32); }
     }
 }
+
+// Rust's `unsafe impl Sync for AtomicI64 {}` and kin: every access is an atomic op.
+unsafe impl Sync for AtomicI32 {}
+unsafe impl Sync for AtomicU32 {}
+unsafe impl Sync for AtomicI64 {}
+unsafe impl Sync for AtomicU64 {}
+unsafe impl Sync for AtomicUsize {}
+unsafe impl Sync for AtomicIsize {}
+unsafe impl Sync for AtomicBool {}
+unsafe impl Sync for AtomicI8 {}
+unsafe impl Sync for AtomicI16 {}
+unsafe impl Sync for AtomicU8 {}
+unsafe impl Sync for AtomicU16 {}
+unsafe impl<T> Send for AtomicPtr<T> {}
+unsafe impl<T> Sync for AtomicPtr<T> {}

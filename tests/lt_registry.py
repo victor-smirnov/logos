@@ -268,6 +268,23 @@ SINGLETONS = {
         T('logos_09_clean_compile_no_diagnostics',
           ['{tsrc}/clean_compile_gate.sh', '{logosc}'],
           'logos;pass;suite_semantic_core;tier_commit', timeout=120, env=LIB),
+        # LOGOSC IS A JOBSERVER CLIENT (ADR 0051 R2): on_pool takes a token per extra thread;
+        # archive byte-identical for any K, peak <= K, pool restored (also after SIGTERM).
+        T('logos_09_jobserver',
+          ['{tsrc}/jobserver_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/jobserver_gate'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB, processors=8),
+        # LT SERVES ITS RUN ONE TOKEN POOL: a compile joins it, gives back what it took, and no byte moves (ADR 0051 R6)
+        T('logos_09_lt_pool',
+          ['{tsrc}/lt_pool_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/lt_pool_gate'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
+        # THE CODEGEN UNIT COUNT: -O1+ default = physical cores; flag > LOGOS_EMIT_SHARDS > default; -O0 = 1 (ADR 0051 Rn+1)
+        T('logos_09_codegen_units',
+          ['{tsrc}/codegen_units_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/codegen_units_gate'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
+        # THE STDLIB UNDER NINJA AND ONE POOL: `logosc --jobserver` serves, ninja passes it on (ADR 0051 R5, D8.0)
+        T('logos_09_jobserver_stdlib',
+          ['{tsrc}/jobserver_stdlib_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/jobserver_stdlib_gate'],
+          'logos;pass;suite_semantic_core;tier_full', timeout=900, env=LIB, processors=4),
         # Import-set gate: a synth module's USES must be a SET. Three independent
         T('logos_09_no_dup_use_in_synth',
           ['{tsrc}/no_dup_use_gate.sh', '{logosc}', '{tsrc}/pass/wql_first_fold_e2e.logos'],
@@ -279,6 +296,30 @@ SINGLETONS = {
         # DISTINCT-VALUE declaration (#726): `distinct <rel>.<col> = <fn>;` reaches MacroParams.
         T('logos_09_plan_distinct_declared',
           ['{tsrc}/plan_distinct_gate.sh', '{logosc}', '{tsrc}/pass/deem_source_distinct.logos'],
+          'logos;pass;suite_semantic_core;tier_full', timeout=180, env=LIB),
+        # SEQUENCE ACCESS-PATH gate (ADR 0048 R9.2): each query over a sequence family
+        # is planned onto its declared producer (pos point/range, the sym select walk).
+        T('logos_09_seq_access_path',
+          ['{tsrc}/seq_access_path_gate.sh', '{logosc}', '{tsrc}/pass/memoria_deem_sequence.logos', '{tsrc}/pass/memoria_deem_sequence_rank.logos', '{tsrc}/pass/memoria_deem_count_keyless.logos', '{tsrc}/pass/memoria_map_key_count.logos', '{tsrc}/pass/memoria_multimap_key_count.logos', '{tsrc}/pass/memoria_multimap_merge_dup.logos', '{tsrc}/pass/deem_source_count_no_order.logos'],
+          'logos;pass;suite_semantic_core;tier_full', timeout=180, env=LIB),
+        # TREE ACCESS-PATH gate (ADR 0048 R10): each query over a tree family is planned
+        # onto its declared producer (child point/range; parent run and counts from R10.2).
+        T('logos_09_tree_access_path',
+          ['{tsrc}/tree_access_path_gate.sh', '{logosc}', '{tsrc}/pass/memoria_deem_tree_source.logos'],
+          'logos;pass;suite_semantic_core;tier_full', timeout=180, env=LIB),
+        # PARENT RUN + FAN-OUT COUNT, MEASURED (ADR 0048 R10.2): 2 select0 + 1 rank1 per call at
+        # n = 2000 and 20000, one window read, no scan (callgrind call edges).
+        T('logos_09_tree_parent_descent',
+          ['{tsrc}/tree_parent_descent_gate.sh', '{logosc}', '{tsrc}/pass/memoria_tree_parent_descent.logos', '{libdir}', '{tsrc}/callgrind_calls.py'],
+          'logos;pass;suite_semantic_core;tier_full', timeout=600, env=LIB),
+        # COUNT BY REPORTER, MEASURED (ADR 0048 R9.3b): 2 ranks per count at n = 12000 and
+        # 120000, and no row producer entered (callgrind call edges).
+        T('logos_09_seq_count_descent',
+          ['{tsrc}/seq_count_descent_gate.sh', '{logosc}', '{tsrc}/pass/memoria_seq_count_descent.logos', '{libdir}', '{tsrc}/callgrind_calls.py'],
+          'logos;pass;suite_semantic_core;tier_full', timeout=600, env=LIB),
+        # AGG (keyed, keyless) + PAIR-OP + ESTIMATE declarations (ADR 0048 R9.3/R9.3b/R11.3) reach the natspec; agg's reader state pinned.
+        T('logos_09_source_agg_natspec',
+          ['{tsrc}/source_agg_gate.sh', '{logosc}', '{tsrc}/source_agg/agg_count.logos', '{tsrc}/source_agg/agg_count_sized.logos', '{tsrc}/pass/source_op_pair_eq.logos', '{tsrc}/source_agg/agg_keyless.logos', '{tsrc}/pass/source_estimate_box.logos'],
           'logos;pass;suite_semantic_core;tier_full', timeout=180, env=LIB),
         # CONTAINER ACCESS-PATH gate (ADR 0024 S6): WHICH rows the container was asked
         T('logos_09_ctr_access_path',
@@ -405,6 +446,41 @@ SINGLETONS = {
         T('logos_09_blockexpr_scope_drop_format_ctl_valgrind',
           ['{src}/tests/lattice/valgrind/leak_gate.sh', '{logosc}', '{tsrc}/pass/blockexpr_scope_drop_format_ctl.logos', '{libdir}', '40'],
           'logos;pass;suite_semantic_core;tier_full', timeout=300, env=LIB),
+        # ADR 0053 R5: the closure struct's captures are released once each (loop literals, escaping
+        # carriers) and a `Box<F>` consumed through `F: FnOnce` frees its block (N4).
+        T('logos_09_a53_r5_box_fnonce_valgrind',
+          ['{src}/tests/lattice/valgrind/leak_gate.sh', '{logosc}', '{tsrc}/pass/a53_r5_box_fnonce_consume.logos', '{libdir}', '10'],
+          'logos;pass;suite_semantic_core;tier_full', timeout=300, env=LIB),
+        T('logos_09_a53_r5_loop_literal_valgrind',
+          ['{src}/tests/lattice/valgrind/leak_gate.sh', '{logosc}', '{tsrc}/pass/a53_r5_closure_loop_literal.logos', '{libdir}', '10'],
+          'logos;pass;suite_semantic_core;tier_full', timeout=300, env=LIB),
+        T('logos_09_a53_r5_escape_carriers_valgrind',
+          ['{src}/tests/lattice/valgrind/leak_gate.sh', '{logosc}', '{tsrc}/pass/a53_r5_closure_escape_carriers.logos', '{libdir}', '10'],
+          'logos;pass;suite_semantic_core;tier_full', timeout=300, env=LIB),
+        # ADR 0053 R5b: a Box of a zero-sized value frees no block (its own drop, `Box<dyn>`, FnOnce, `*b`).
+        T('logos_09_a53_r5b_box_zst_valgrind',
+          ['{src}/tests/lattice/valgrind/leak_gate.sh', '{logosc}', '{tsrc}/pass/a53_r5b_box_zst.logos', '{libdir}', '10'],
+          'logos;pass;suite_semantic_core;tier_full', timeout=300, env=LIB),
+        # ADR 0053 R6: a closure's field-wise clone owns its own captures (each String / D released once).
+        T('logos_09_a53_r6_closure_copy_clone_valgrind',
+          ['{src}/tests/lattice/valgrind/leak_gate.sh', '{logosc}', '{tsrc}/pass/a53_r6_closure_copy_clone.logos', '{libdir}', '10'],
+          'logos;pass;suite_semantic_core;tier_full', timeout=300, env=LIB),
+        # ADR 0053 R6b: a closure owns the places it captures by value; the rest drops at its scope end.
+        T('logos_09_a53_r6b_precise_capture_drop_order_valgrind',
+          ['{src}/tests/lattice/valgrind/leak_gate.sh', '{logosc}', '{tsrc}/pass/a53_r6b_precise_capture_drop_order.logos', '{libdir}', '10'],
+          'logos;pass;suite_semantic_core;tier_full', timeout=300, env=LIB),
+        # ADR 0053 R8b N19: a `Box<[T]>` receiver of a slice method is reborrowed, not moved and leaked.
+        T('logos_09_a53_r8b_box_slice_method_reborrow_valgrind',
+          ['{src}/tests/lattice/valgrind/leak_gate.sh', '{logosc}', '{tsrc}/pass/a53_r8b_box_slice_method_reborrow.logos', '{libdir}', '10'],
+          'logos;pass;suite_semantic_core;tier_full', timeout=300, env=LIB),
+        # ADR 0053 R7 (D9): with -g each closure type is a DWARF structure with its captures as named members.
+        T('logos_09_a53_r7_closure_dwarf',
+          ['{tsrc}/closure_dwarf_gate.sh', '{logosc}', '{tsrc}/pass/a53_r7_closure_debuginfo.logos', '{tsrc}/closure_dwarf_gate.expect'],
+          'logos;pass;suite_semantic_core;tier_full', timeout=300, env=LIB),
+        # ADR 0053 R8 N16, N17: the same gate over the closures' namespaces, generic arguments and body subprograms.
+        T('logos_09_a53_r8_closure_dwarf_scopes',
+          ['{tsrc}/closure_dwarf_gate.sh', '{logosc}', '{tsrc}/pass/a53_r8_closure_debug_scopes.logos', '{tsrc}/closure_dwarf_scopes.expect'],
+          'logos;pass;suite_semantic_core;tier_full', timeout=300, env=LIB),
         # #123 — THE SAME GATE SCRIPT over the `#[no_auto_drop]` storage-site sweep.
         T('logos_09_no_auto_drop_valgrind',
           ['{tsrc}/cond_move_field_valgrind_gate.sh', '{logosc}', '{tsrc}/pass/no_auto_drop_container.logos', '{libdir}'],
@@ -504,7 +580,7 @@ SINGLETONS = {
           'logos;lforge;suite_lforge;tier_full', timeout=180),
         # Archive integrity: a package must never vanish from a module archive
         T('logos_15_archive_integrity',
-          ['{src}/tests/lforge/archive_integrity.sh', '{logosc}', '{libdir}'],
+          ['{src}/tests/lforge/archive_integrity.sh', '{logosc}', '{libdir}', '{build}/bin/lforge'],
           'logos;lforge;suite_lforge;tier_full', timeout=300),
         # ADR 0014 slice-1: logosc --emit-docs writes a .docwr doc-facts container.
         T('logos_15_emit_docs',
@@ -518,6 +594,14 @@ SINGLETONS = {
         T('logos_16_lforge_parallel',
           ['{src}/tests/lforge/parallel.sh', '{build}/bin/lforge', '{logosc}', '{libdir}'],
           'logos;lforge;suite_lforge;tier_full', timeout=90, processors=4),
+        # ADR 0051 R1: lforge is the build's token pool; jobs <= N, the DAG overlaps, no reap deadlock
+        T('logos_16_lforge_jobserver',
+          ['{src}/tests/lforge/jobserver.sh', '{build}/bin/lforge', '{logosc}', '{libdir}'],
+          'logos;lforge;suite_lforge;tier_commit', timeout=300, processors=8),
+        # ADR 0051 R4: a lib is one whole-module job; dependents start on its metadata archive
+        T('logos_16_lforge_pipeline',
+          ['{src}/tests/lforge/pipeline.sh', '{build}/bin/lforge', '{logosc}', '{libdir}'],
+          'logos;lforge;suite_lforge;tier_commit', timeout=600, processors=8),
         # ADR 0014 slice-3: `lforge doc` builds libs, --emit-docs, resolves docs.json.
         T('logos_16_lforge_doc',
           ['{src}/tests/lforge/doc_cmd.sh', '{build}/bin/lforge', '{logosc}', '{libdir}'],
@@ -572,12 +656,16 @@ SINGLETONS = {
           'logos;pass;suite_semantic_core;tier_full', timeout=900, env=LIB),
         # THE DYNAMIC/INCREMENTAL VALUE DOMAIN (`RtVal`), AND THE LEDGER OF ITS `_`
         T('logos_09_rtval_domain',
-          ['{tsrc}/rtval_domain_gate.sh', '{src}/stdlib/mem/deem', '{src}/abi/logos.abi', '{tsrc}/rtval_fallback.ledger'],
+          ['{tsrc}/rtval_domain_gate.sh', '{src}/stdlib/mem/wql/deem', '{src}/abi/logos.abi', '{tsrc}/rtval_fallback.ledger'],
           'logos;pass;suite_semantic_core;tier_commit', timeout=60),
-        # SHARDED EMISSION (LOGOS_EMIT_SHARDS / LOGOS_EMIT_WORKERS). MEASURED 2026-08-04:
+        # CODEGEN UNITS + THINLTO (ADR 0049 R1): units == 16 (pinned), stdlib units == physical cores, W=1 / W=N identity, D3 symbol set
         T('logos_09_emit_shards',
           ['{tsrc}/emit_shards_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/emit_shards_gate'],
           'logos;pass;suite_semantic_core;tier_full', timeout=600, env=LIB),
+        # THE BORROW CHECK ON THE POOL (ADR 0049 R4): W=1 / W=16 archives and diagnostics identical, in body order
+        T('logos_09_bc_pool',
+          ['{tsrc}/bc_pool_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/bc_pool_gate'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
         # NO STRONG SYMBOL IN TWO ARCHIVES (#738: long link names escaped the binary-skip set)
         T('logos_09_archive_dup_symbol',
           ['{tsrc}/archive_dup_symbol_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/archive_dup_symbol_gate', '{tbin}'],
@@ -586,6 +674,34 @@ SINGLETONS = {
         T('logos_09_dep_digest',
           ['{tsrc}/dep_digest_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/dep_digest_gate'],
           'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
+        # A STDLIB LAYER IS A GROUP OF MODULES: @group stamp, `depends <group>` = its members, layering check (ADR 0050 R1)
+        T('logos_09_module_groups',
+          ['{tsrc}/module_groups_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/module_groups_gate'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
+        # AN UPSTREAM GENERIC INSTANCE IS INLINABLE AT -O1+, rustc share_generics() (ADR 0050 D9)
+        T('logos_09_share_generics',
+          ['{tsrc}/share_generics_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/share_generics_gate'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
+        # THE DISPATCH JIT OF --emit-module OPENS ONLY ENUMERATED ARCHIVES, never a stray one in the lib dir (ADR 0049 R3 P5)
+        T('logos_09_jit_population',
+          ['{tsrc}/jit_population_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/jit_population_gate'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
+        # .symx HOLDS THE EXPORTED SYMBOLS FIXED BEFORE CODEGEN; the armap adds only promoted locals (ADR 0049 R3 P1)
+        T('logos_09_symbol_index',
+          ['{tsrc}/symbol_index_gate.sh', '{libdir}', '{tbin}/symbol_index_gate'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=120),
+        # THE D4 DIGEST COVERS THE METADATA, NOT THE OBJECTS OR THE .wr0 PADS (ADR 0046 D4 amended, ADR 0049 R3 P2)
+        T('logos_09_metadata_digest',
+          ['{tsrc}/metadata_digest_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/metadata_digest_gate'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
+        # A PIPELINED STDLIB BUILD IS THE UNPIPELINED ONE BYTE FOR BYTE; fixtures alike on the -O0 JIT objects (ADR 0049 R3)
+        T('logos_09_pipeline',
+          ['{tsrc}/pipeline_gate.sh', '{logosc}', '{libdir}', '{tbin}/stdlib-meta', '{src}', '{tbin}/pipeline_gate'],
+          'logos;pass;suite_semantic_core;tier_full', timeout=1200, env=LIB),
+        # A PIPELINED LAYER EDGE UNDER NINJA: -j1, Ctrl-C kills the child, an orphan finishes (ADR 0049 R3)
+        T('logos_09_pipeline_signals',
+          ['{tsrc}/pipeline_signals_gate.sh', '{logosc}', '{libdir}', '{tbin}/stdlib-meta', '{src}', '{tbin}/pipeline_signals_gate'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=600, env=LIB),
         # A CORRUPT, TRUNCATED, STALE OR MISPLACED ARCHIVE IS A CLEAR USER ERROR (ADR 0046 R0c)
         T('logos_09_archive_corrupt',
           ['{tsrc}/archive_corrupt_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/archive_corrupt_gate'],
@@ -594,9 +710,37 @@ SINGLETONS = {
         T('logos_09_dep_scaling',
           ['{tsrc}/dep_scaling_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/dep_scaling_gate'],
           'logos;pass;suite_semantic_core;tier_commit', timeout=600, env=LIB),
+        # EVERY LIVE bench/ PROGRAM COMPILES AND ANSWERS; stale ones skipped by a list bench/README.md matches
+        T('logos_09_bench_compiles',
+          ['{tsrc}/bench_compiles_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/bench_compiles_gate'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
         # AN UNRELATED MODULE ADDED TO A TIER RENAMES NO SYMBOL THE TIER ALREADY DEFINED
         T('logos_09_tier_order',
           ['{tsrc}/tier_order_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/tier_order_gate'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
+        # ONE BINARY, ONE PROGRAM, FIVE RUNS: --emit-mlir IS BYTE-IDENTICAL (dlti.dl_spec entry order)
+        T('logos_09_emit_mlir_determinism',
+          ['{tsrc}/emit_mlir_determinism_gate.sh', '{logosc}', '{libdir}', '{tsrc}/pass/wql_incr_eligibility_matrix.logos', '{tbin}/emit_mlir_determinism_gate', '5'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
+        # A MODULE BUILD PARSES EACH OF ITS SOURCE FILES ONCE (--stats "parse: N files, N parses")
+        T('logos_09_parse_once',
+          ['{tsrc}/parse_once_gate.sh', '{logosc}', '{libdir}', '{tbin}/parse_once_gate'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
+        # THE METAPROG ROUND EMITS ONLY THE BODIES ITS JIT CAN REACH (--stats metajit counts)
+        T('logos_09_metajit_prune',
+          ['{tsrc}/metajit_prune_gate.sh', '{logosc}', '{libdir}', '{tbin}/metajit_prune_gate'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
+        # THE METAPROG ROUND CHECKS WHAT ITS JIT RUNS; THE FINAL CHECK THE REST, ONCE
+        T('logos_09_bc_round_defer',
+          ['{tsrc}/bc_round_defer_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/bc_round_defer_gate'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
+        # THE BORROW CHECKER'S FACTS ARE LINEAR IN A BODY ([v; N] literal: DERIVED < 8 x points)
+        T('logos_09_bc_liveness_scaling',
+          ['{tsrc}/bc_liveness_scaling_gate.sh', '{logosc}', '{libdir}', '{tbin}/bc_liveness_scaling_gate'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
+        # A METAPROG HANDLER CAN DISPATCH THROUGH A TRAIT OBJECT (the JIT's vtables are filled)
+        T('logos_09_metajit_dyn',
+          ['{tsrc}/metajit_dyn_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/metajit_dyn_gate'],
           'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
         # A -L DIRECTORY IS A SEARCH PATH: JUNK IN IT IS NEVER OPENED (ADR 0046 R4)
         T('logos_09_lib_search',
@@ -819,9 +963,11 @@ PASS_ARCHIVE_USERS = [
 # `logos_pass_extra_args`, after the chain: name SUFFIX/PREFIX rules that append.
 #   `_O2` suffix: the optimisation level IS the test (#343).
 #   `test_harness_` prefix: logosc's --test mode.
+#   `_debuginfo_g` suffix: compiled with -g (a debug-info failure is the test).
 PASS_APPEND_RULES = [
     (re.compile(r"_O2$"), ["-O2"]),
     (re.compile(r"^test_harness_"), ["--test"]),
+    (re.compile(r"_debuginfo_g$"), ["-g"]),   # the fixture is compiled with debug info
 ]
 
 # `logos_fail_extra_args`, same shape. (FAIL_METAPROG_USERS maps to no flags.)
@@ -856,7 +1002,6 @@ FAIL_ARCHIVE_USERS = [
 # (held both ways by logos_00_layout_decline_ledger; the grounds are written at
 # the ledger in tests/logos/CMakeLists.txt and tests/logos/layout_decline.ledger).
 LAYOUT_DECLINE_LEDGER = {
-    "zone_zvec_two_zones",
     "memoria_dyn_boundary",
     "memoria_example_map",
     "memoria_example_multimap",
@@ -1134,6 +1279,10 @@ GENDIR_CASES = [
     "block_local_derive", "container_item_e2e", "deem_batch_scan_drain",
     "memoria_ctr_vec_pos_pushdown", "quote_pattern_name_antiquote", "wql_uda_e2e",
     "deem_circuit_join_e2e",
+    # ADR 0048 R9.3: a column-pair op and an `agg` in an emitted source impl.
+    "quote_item_rel_op_pair",
+    # ADR 0048 R11.3: `estimate <rel>(#c, …)` — an antiquote in the column list.
+    "quote_item_estimate_antiquote",
 ]
 # `FLATBODY_CASE`: a Deem-emitted fn body is FLAT (ADR 0024 S5), one per emitter family.
 FLATBODY_CASES = [
@@ -1217,6 +1366,25 @@ def probe_exhaustive_tests(ctx):
             labels=["logos", "probe_exhaustive", "suite_exhaustive", "tier_full"])
 
 
+# ═════════════════════════════════════════════════════════════════════════════
+# FAMILY 11 — THE CLOSURE GENERATOR (tests/closure_exhaustive, ADR 0053 R1),
+# rustc as oracle, on dyn_exhaustive's harness. Same three-direction ledger drift.
+# ═════════════════════════════════════════════════════════════════════════════
+CLOSURE_EXHAUSTIVE_TIERS = [("smoke", 300), ("full", 1200), ("refuse", 300)]
+
+
+def closure_exhaustive_tests(ctx):
+    v = ctx.v
+    if not os.path.exists(v["src"] + "/tests/closure_exhaustive/clgen.py"):
+        return
+    for tier, timeout in CLOSURE_EXHAUSTIVE_TIERS:
+        yield dict(
+            name="logos_29_closure_exhaustive_" + tier,
+            command=[v["src"] + "/tests/closure_exhaustive/run_gate.sh", tier, v["logosc"], v["libdir"]],
+            timeout=timeout, processors=16,
+            labels=["logos", "closure_exhaustive", "suite_exhaustive", "tier_full"])
+
+
 # Every family, with the build directory its tests run from. All of them come
 # from tests/logos/CMakeLists.txt, so their default workdir is {build}/tests/logos.
 FAMILIES = [
@@ -1230,4 +1398,5 @@ FAMILIES = [
     ("tests/logos", exhaustive_tests),
     ("tests/logos", dyn_exhaustive_tests),
     ("tests/logos", probe_exhaustive_tests),
+    ("tests/logos", closure_exhaustive_tests),
 ]

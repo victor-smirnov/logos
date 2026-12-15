@@ -339,7 +339,6 @@ inline constexpr Key AS_FN_PTR         {"CL_AS_FN_PTR",     6};   // u8
 inline constexpr Key PARAM_NAMES       {"CL_PARAM_NAMES",   7};   // Array<Varchar>
 inline constexpr Key PARAM_TYPES       {"CL_PARAM_TYPES",   8};   // Array<RelPtr<LogosType>>
 inline constexpr Key MUT_CAPTURES      {"CL_MUT_CAPTURES",  9};   // Array<u8> (per-capture: 1 if mutated in body)
-inline constexpr Key ESCAPES           {"CL_ESCAPES",      10};   // u8 (G167-3b: boxed → heap env)
 inline constexpr Key CAPTURE_PATHS     {"CL_CAPTURE_PATHS", 11}; // RFC-2229: per-capture dotted field path (`p.x`); parallel to PARAM_NAMES.
 inline constexpr Key CAPTURE_FIELD_TYPES {"CL_CAPTURE_FIELD_TYPES", 12}; // RFC-2229 phase-2: per-capture FIELD type (null = whole-root); parallel.
 // ADR 0028: the per-capture MODE, as rustc's upvar capture kinds. Parallel to
@@ -361,6 +360,10 @@ inline constexpr Key RET_TIED          {"CL_RET_TIED",      15}; // u8
 // …and WHICH parameters the bound tied it to, bit i for parameter i (sparse;
 // absent = all of them): `for<'a> Fn(&'a T, &U) -> &'a T` ties parameter 0 only.
 inline constexpr Key RET_TIED_MASK     {"CL_RET_TIED_MASK", 22}; // u8
+// The literal was checked against an `FnOnce` bound (rustc deduces its kind from
+// that expectation): it owns its environment for the call although its body
+// alone would make it `FnMut` or `Fn` (sparse).
+inline constexpr Key ONCE_BOUND        {"CL_ONCE_BOUND",    23}; // u8
 // Each parameter's binding SLOT (parallel to PARAM_NAMES): an SDrop resolves its
 // binding by slot, and a local shadowing a parameter must not answer for it.
 inline constexpr Key PARAM_SLOTS       {"CL_PARAM_SLOTS",   16}; // Array<u32>
@@ -947,6 +950,9 @@ inline constexpr Key SELF_TYPE            {"SELF_TYPE",            23}; // RelPt
 namespace assoc_entry_keys {
 inline constexpr Key AE_NAME {"AE_NAME", 1};  // Varchar
 inline constexpr Key AE_TYPE {"AE_TYPE", 2};  // RelPtr<LogosType>
+// A generic associated type's own type parameters (`type Ptr<U> = HRel<U>`'s U),
+// in declaration order. Sparse: absent for a non-generic item.
+inline constexpr Key AE_PARAMS {"AE_PARAMS", 3};  // Array<Varchar> (sparse)
 } // namespace assoc_entry_keys
 
 // extra_eq sub-map keys (own space — element of EXTRA_ASSOC_EQS). Schema Count+16.

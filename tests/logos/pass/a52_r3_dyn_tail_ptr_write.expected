@@ -1,0 +1,7 @@
+exit: 0
+stdout:
+field 1 5
+field 2 1006
+local 2 1006 kept 1 5
+back 5 5 5
+rebind 5

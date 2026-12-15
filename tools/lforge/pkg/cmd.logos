@@ -21,6 +21,7 @@ use lforge.build_paths;
 use lforge.cwd;
 use lforge.builder;
 use lforge.external_build;
+use lforge.jobserver;
 
 // B5: parse `logosc --version` (format: "logosc X.Y[.Z]") into the bare
 // version segment. Empty string means we couldn't determine — the caller
@@ -198,36 +199,100 @@ pub fn cmd_build_selected(m: &Manifest, profile: &str, selected_idx: i64, use_lo
         }
     }
 
+    // ADR 0051 D6: the targets as a DAG on one token pool, as cargo schedules crates. A
+    // target starts once its sibling deps are done; its phases' jobs share the pool.
     let n_ord: usize = full_order.length();
-    let mut i: usize = 0;
-    let mut built: i32 = 0;
-    while i < n_ord {
-        let idx_p: &usize = full_order.borrow(i);
-        let idx: usize = *idx_p;
-        i = i + 1;
-        if want[idx] == 0 as u8 { continue; }
-        let t: &Target = m.targets.borrow(idx);
-        // Per-target dump dir: .lforge/<profile>/dump/<target>/. logosc
-        // creates per-metacall subdirs by callee + file:line. The selector
-        // value (`*` / callee / file:line) is passed verbatim to logosc as
-        // --dump-metaprog-filter; logosc applies a substring/equality
-        // match against ctx.callee_name / ctx.trigger / file:line.
-        let mut dump_dir: String = String::new();
-        if dump_metacall_sel.len() > 0 {
-            dump_dir.push_str(".lforge/");
-            dump_dir.push_str(profile);
-            dump_dir.push_str("/dump/");
-            dump_dir.push_str(t.name.as_str());
+    let mut sched: Sched = sched_for(profile);
+    let mut state: Vec<i32> = Vec::<i32>::new();      // 0 waiting, 1 running, 2 done, 3 its metadata out
+    let mut phase: Vec<i32> = Vec::<i32>::new();
+    let mut pending: Vec<i64> = Vec::<i64>::new();
+    let mut rebuilt: Vec<bool> = Vec::<bool>::new();
+    let mut z: usize = 0;
+    while z < nt { state.push(0); phase.push(0); pending.push(0 as i64); rebuilt.push(false); z = z + 1; }
+    let mut adv: Vec<usize> = Vec::<usize>::new();    // targets whose next phase is due
+    let mut failed: i32 = 0;
+    loop {
+        let mut oi: usize = 0;
+        while failed == 0 && oi < n_ord {
+            let idx: usize = *full_order.borrow(oi);
+            oi = oi + 1;
+            if want[idx] == 0 as u8 || *state.borrow(idx) != 0 { continue; }
+            let t: &Target = m.targets.borrow(idx);
+            let mut ready: bool = true;
+            // A lib compiles against its deps' metadata archives (D5 a); a bin links every archive
+            // of its closure, and a dep may be done before its own dep's codegen is.
+            let closure: Vec<String> = dep_closure(&m.targets, &t.deps);
+            let mut di: usize = 0;
+            while di < closure.length() {
+                let d: i64 = find_target_index(&m.targets, closure.borrow(di).as_str());
+                if d >= 0 as i64 {
+                    let st: i32 = *state.borrow(d as usize);
+                    let lib: bool = match t.kind { TargetKind::Lib => { true } TargetKind::Bin => { false } };
+                    if st != 2 && !(lib && st == 3) { ready = false; }
+                }
+                di = di + 1;
+            }
+            if ready { state.set(idx, 1); adv.push(idx); }
         }
-        let rc: i32 = match t.kind {
-            TargetKind::Lib => { build_lib(t, profile, &logosc, &lib_dir, &externals, &dump_dir, dump_metacall_sel, force_rebuild) }
-            TargetKind::Bin => { build_bin(t, &m.targets, profile, &logosc, &lib_dir, &externals, &dump_dir, dump_metacall_sel, force_rebuild) }
-        };
-        if rc != 0 {
-            dealloc(want);
-            return rc;
+        let mut finished_one: bool = false;
+        while failed == 0 && adv.length() > 0 {
+            let idx: usize = match adv.pop() { Option::Some(x) => { x } Option::None => { 0 } };
+            let t: &Target = m.targets.borrow(idx);
+            // Per-target dump dir: .lforge/<profile>/dump/<target>/; the selector is passed
+            // verbatim to logosc as --dump-metaprog-filter.
+            let mut dump_dir: String = String::new();
+            if dump_metacall_sel.len() > 0 {
+                dump_dir.push_str(".lforge/");
+                dump_dir.push_str(profile);
+                dump_dir.push_str("/dump/");
+                dump_dir.push_str(t.name.as_str());
+            }
+            match target_jobs(t, &m.targets, *phase.borrow(idx), *rebuilt.borrow(idx), profile, &logosc, &lib_dir,
+                              &externals, &dump_dir, dump_metacall_sel, force_rebuild) {
+                Result::Err(rc)          => { failed = rc; }
+                Result::Ok(Option::None) => { state.set(idx, 2); finished_one = true; }
+                Result::Ok(Option::Some(jobs)) => {
+                    if *phase.borrow(idx) == 0 { rebuilt.set(idx, jobs.length() > 0); }
+                    pending.set(idx, jobs.length() as i64);
+                    if jobs.length() == 0 { phase.set(idx, *phase.borrow(idx) + 1); adv.push(idx); }
+                    let mut jobs_v: Vec<Vec<String>> = jobs;
+                    while jobs_v.length() > 0 {
+                        match jobs_v.pop() {
+                            Option::Some(a) => {
+                                if is_notify_job(&a) { sched.submit_notify(a, idx as i64); } else { sched.submit(a, idx as i64); }
+                            }
+                            Option::None => { }
+                        }
+                    }
+                }
+            }
         }
-        built = built + 1;
+        if failed != 0 { sched.stop(); }
+        if finished_one && failed == 0 { continue; }    // a done target may make others ready
+        match sched.next_done() {
+            Option::None => { break; }
+            Option::Some(d) => {
+                let idx: usize = d.0 as usize;
+                if d.1 == 2 {   // its metadata is out; the job runs on (LIFO: it may be done already)
+                    if *state.borrow(idx) == 1 { state.set(idx, 3); }
+                    continue;
+                }
+                pending.set(idx, *pending.borrow(idx) - 1 as i64);
+                if d.1 != 0 {
+                    if failed == 0 { println_str(2, phase_failed(m.targets.borrow(idx), *phase.borrow(idx))); }
+                    failed = 1;
+                    sched.stop();
+                } else if *pending.borrow(idx) == 0 as i64 {
+                    phase.set(idx, *phase.borrow(idx) + 1);
+                    adv.push(idx);
+                }
+            }
+        }
+    }
+    sched.finish();
+    if failed != 0 {
+        dealloc(want);
+        return failed;
     }
     dealloc(want);
     // Record the compiler version that produced these outputs (best-effort; the
@@ -421,8 +486,8 @@ pub fn cmd_install(m: &Manifest, profile: &str) -> i32 {
 //
 // Failures aggregate; exit code is 0 iff every test passed.
 
-// The test's COMPILE command (logosc → .o). Split out of build_test_bin so a
-// whole suite's compiles can go through the job pool instead of one at a time.
+// The test's COMPILE command (logosc → .o), so a whole suite's compiles go
+// through the job pool instead of one at a time.
 pub fn test_compile_argv(test_logos: &String, test_name: &String,
                          targets: &Vec<Target>, profile: &str,
                          logosc: &String) -> Vec<String> {
@@ -445,15 +510,19 @@ pub fn test_compile_argv(test_logos: &String, test_name: &String,
         let ga: String = make_absolute(gd.as_str());
         argv.push(ga);
     }
-    let mut all_lib_archs: Vec<String> = Vec::<String>::new();
-    collect_lib_archives(targets, profile, &mut all_lib_archs);
-    let lan: usize = all_lib_archs.length();
-    let mut li: usize = 0;
-    while li < lan {
-        let sa: &String = all_lib_archs.borrow(li);
-        push_arg(&mut argv, "-l");
-        push_string_arg(&mut argv, sa);
-        li = li + 1;
+    // Every lib target, named (`--extern <lib>=<archive>`).
+    let nt: usize = targets.length();
+    let mut ti: usize = 0;
+    while ti < nt {
+        let tt: &Target = targets.borrow(ti);
+        match tt.kind {
+            TargetKind::Lib => {
+                let p: String = lib_archive_path(profile, tt.name.as_str());
+                push_extern(&mut argv, tt.name.as_str(), p.as_str());
+            }
+            TargetKind::Bin => { }
+        }
+        ti = ti + 1;
     }
     return argv;
 }
@@ -497,97 +566,18 @@ pub fn test_link_inputs(targets: &Vec<Target>, profile: &str, lib_dir: &String) 
     let mut out: Vec<String> = Vec::<String>::new();
     collect_lib_archives(targets, profile, &mut out);
     let lv: &str = lib_dir.as_str();
-    let names: [&str; 7] = ["liblogos-std.a", "liblogos-lcm.a", "liblogos-mem.a",
+    let names: [&str; 10] = ["liblogos-std.a", "liblogos-lcm-canon.a", "liblogos-lcm-rt.a", "liblogos-mem-wql.a",
+                           "liblogos-mem-bt.a", "liblogos-mem-core.a",
                            "liblogos-lang.a", "liblstdlib_fibers.a",
                            "liblstdlib_rt.a", "liblstdlib_uring.a"];
     let mut i: usize = 0;
-    while i < 7 {
+    while i < 10 {
         let mut p: String = String::new();
         p.push_str(lv); append_path(&mut p, names[i]);
         out.push(p);
         i = i + 1;
     }
     return out;
-}
-
-fn build_test_bin(test_logos: &String,
-                          test_name:  &String,
-                          targets:    &Vec<Target>,
-                          profile:    &str,
-                          logosc:     &String,
-                          lib_dir:    &String) -> i32 { unsafe {    // Output dirs.
-    let mut td: String = String::new();
-    td.push_str(".lforge/");
-    td.push_str(profile);
-    td.push_str("/test");
-    let td_view: &str = td.as_str();
-    match mkdir_p(td_view) {
-        Result::Err(_) => { return 1; }
-        Result::Ok(_)  => { }
-    }
-
-    let mut obj_path: String = String::new();
-    obj_path.push_str(td.as_str());
-    obj_path.push_u8(47 as u8);
-    obj_path.push_str(test_name.as_str());
-    obj_path.push_str(".o");
-
-    let mut bin_p: String = String::new();
-    bin_p.push_str(td.as_str());
-    bin_p.push_u8(47 as u8);
-    bin_p.push_str(test_name.as_str());
-
-    // Tests link against every lib target in the project (mimics
-    // ctest pattern: tests are top-level consumers of the libs).
-    let mut all_lib_archs: Vec<String> = Vec::<String>::new();
-    let nt: usize = targets.length();
-    let mut ti: usize = 0;
-    while ti < nt {
-        let tt: &Target = targets.borrow(ti);
-        match tt.kind {
-            TargetKind::Lib => {
-                let nm_view: &str = tt.name.as_str();
-                let p: String = lib_archive_path(profile, nm_view);
-                all_lib_archs.push(p);
-            }
-            TargetKind::Bin => { }
-        }
-        ti = ti + 1;
-    }
-
-    // logosc <test_logos> -o <obj> [-l <lib>]...
-    let mut argv: Vec<String> = Vec::<String>::new();
-    push_string_arg(&mut argv, logosc);
-    push_string_arg(&mut argv, test_logos);
-    push_arg(&mut argv, "-o");
-    push_string_arg(&mut argv, &obj_path);
-    // Generated sources of container/metaprog decls in TESTS land in the
-    // project gen dir too (display-only here — tests compile without -g).
-    {
-        let gd: String = gensrc_dir_for(profile);
-        push_arg(&mut argv, "--gen-dir");
-        let ga: String = make_absolute(gd.as_str());
-        argv.push(ga);
-    }
-    let lan: usize = all_lib_archs.length();
-    let mut li: usize = 0;
-    while li < lan {
-        let s: &String = all_lib_archs.borrow(li);
-        push_arg(&mut argv, "-l");
-        push_string_arg(&mut argv, s);
-        li = li + 1;
-    }
-    let rc: i32 = run_child(&argv);
-    if rc != 0 { return rc; }
-
-    if lib_dir.len() == 0 {
-        println_str(2, "lforge: cannot locate Logos lib dir");
-        return 1;
-    }
-
-    let largv: Vec<String> = test_link_argv(test_name, targets, profile, lib_dir);
-    return run_child(&largv);
-    }
 }
 
 /// The test's LINK command (cc → binary), pool-runnable like the compile.
@@ -623,9 +613,15 @@ pub fn test_link_argv(test_name: &String, targets: &Vec<Target>, profile: &str,
     let mut p1: String = String::new();
     p1.push_str(lib_view); append_path(&mut p1, "liblogos-std.a"); largv.push(p1);
     let mut p1c: String = String::new();
-    p1c.push_str(lib_view); append_path(&mut p1c, "liblogos-lcm.a"); largv.push(p1c);
+    p1c.push_str(lib_view); append_path(&mut p1c, "liblogos-lcm-canon.a"); largv.push(p1c);
+    let mut p1r: String = String::new();
+    p1r.push_str(lib_view); append_path(&mut p1r, "liblogos-lcm-rt.a"); largv.push(p1r);
     let mut p1m: String = String::new();
-    p1m.push_str(lib_view); append_path(&mut p1m, "liblogos-mem.a"); largv.push(p1m);
+    p1m.push_str(lib_view); append_path(&mut p1m, "liblogos-mem-wql.a"); largv.push(p1m);
+    let mut p1n: String = String::new();
+    p1n.push_str(lib_view); append_path(&mut p1n, "liblogos-mem-bt.a"); largv.push(p1n);
+    let mut p1o: String = String::new();
+    p1o.push_str(lib_view); append_path(&mut p1o, "liblogos-mem-core.a"); largv.push(p1o);
     let mut p1l: String = String::new();
     p1l.push_str(lib_view); append_path(&mut p1l, "liblogos-lang.a"); largv.push(p1l);
     let mut p2: String = String::new();
@@ -707,7 +703,7 @@ pub fn cmd_test(m: &Manifest, profile: &str) -> i32 {
             TargetKind::Lib => {
                 let no_dump: String = String::new();
                 let no_filter: String = String::new();
-                let rc: i32 = build_lib(t, profile, &logosc, &lib_dir, &no_externals, &no_dump, &no_filter, false);
+                let rc: i32 = build_lib(t, &m.targets, profile, &logosc, &lib_dir, &no_externals, &no_dump, &no_filter, false);
                 if rc != 0 {
                     println_str(2, "lforge: lib target failed; aborting test run");
                     return rc;
@@ -777,7 +773,7 @@ pub fn cmd_test(m: &Manifest, profile: &str) -> i32 {
         link_inputs.push(lc);
     }
     let archives_mt: i64 = newest_mtime(&link_inputs);
-    let slots: i64 = job_slots(8 as i64);
+    let mut sched: Sched = sched_for(profile);   // ADR 0051 D6: compiles, links and runs share one pool
 
     let mut stale: Vec<usize> = Vec::<usize>::new();
     {
@@ -803,9 +799,7 @@ pub fn cmd_test(m: &Manifest, profile: &str) -> i32 {
         msg.push_i64(n_stale as i64);
         msg.push_str(" of ");
         msg.push_i64(nts as i64);
-        msg.push_str(" test(s), ");
-        msg.push_i64(slots);
-        msg.push_str(" at a time");
+        msg.push_str(" test(s)");
         println_string(1, &msg);
     }
 
@@ -821,7 +815,7 @@ pub fn cmd_test(m: &Manifest, profile: &str) -> i32 {
                 i = i + 1;
             }
         }
-        let ccodes: Vec<i32> = run_jobs(&cjobs, slots);
+        let ccodes: Vec<i32> = sched.run_all(&cjobs);
 
         // ── 4. LINK the ones that compiled, in parallel ─────────────────────
         let mut ljobs: Vec<Vec<String>> = Vec::<Vec<String>>::new();
@@ -839,7 +833,7 @@ pub fn cmd_test(m: &Manifest, profile: &str) -> i32 {
                 i = i + 1;
             }
         }
-        let lcodes: Vec<i32> = run_jobs(&ljobs, slots);
+        let lcodes: Vec<i32> = sched.run_all(&ljobs);
         {
             let mut i: usize = 0;
             while i < linked.length() {
@@ -885,7 +879,7 @@ pub fn cmd_test(m: &Manifest, profile: &str) -> i32 {
     // Measured on this suite: 8 → 21s, 16 → 19s, 32 → 12.5s, against a ~7s
     // critical path (the slowest single test). A true sliding window needs
     // wait-for-ANY, which the process surface does not expose yet.
-    let rcodes: Vec<i32> = run_jobs(&rjobs, slots * 4 as i64);
+    let rcodes: Vec<i32> = sched.run_all(&rjobs);
 
     let mut pass_n: i32 = 0;
     let mut fail_n: i32 = 0;
@@ -928,6 +922,7 @@ pub fn cmd_test(m: &Manifest, profile: &str) -> i32 {
         summary.push_i64(fail_n as i64);
         println_string(1, &summary);
     }
+    sched.finish();
     if fail_n > 0 { return 1; }
     return 0;
     }

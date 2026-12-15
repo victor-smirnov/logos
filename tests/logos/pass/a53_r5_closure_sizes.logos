@@ -1,0 +1,47 @@
+// ADR 0053 R5 (D1): a closure is the struct of its captures: a by-ref capture an 8-byte `&T` field, a by-value
+// one the value, none zero bytes; `H<F>`, `[F; 3]`, `Box<F>` and the `F` of a generic call are sized by it. Only
+// the C-table rows Rust specifies are printed (Q3: no `Option<closure>`, no reordered field set).
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text with `use std::mem::{size_of, size_of_val};`).
+package a53_r5_closure_sizes;
+use logos.std.fmt; use logos.lang.mem; use logos.mem.boxed; use logos.mem.string;
+struct H<F> { f: F, tag: i64 }
+fn sz<T>(t: &T) -> usize { size_of::<T>() }
+fn szh<F>(f: &F) -> usize { size_of::<H<F>>() }
+fn sza<F>(f: &F) -> usize { size_of::<[F; 3]>() }
+fn szb<F>(f: &F) -> usize { size_of::<Box<F>>() }
+fn ap<F: Fn() -> i64>(f: F) -> i64 { (size_of::<F>() as i64) * 1000 + f() }
+fn main() {
+    let a = 1i64; let b = 2i64; let c = 3i64;
+    let none = || -> i64 { return 7; };
+    println!("none {} {} {} {} {} {}", size_of_val(&none), sz(&none), szh(&none), sza(&none), szb(&none), ap(none));
+    let r1 = || -> i64 { return a + 1; };
+    println!("ref1 {} {} {} {}", size_of_val(&r1), szh(&r1), sza(&r1), ap(r1));
+    let r3 = || -> i64 { return a + b + c; };
+    println!("ref3 {} {} {} {}", size_of_val(&r3), szh(&r3), sza(&r3), ap(r3));
+    let m1 = move || -> i64 { return a + 10; };
+    println!("move1 {} {} {} {}", size_of_val(&m1), szh(&m1), sza(&m1), ap(m1));
+    let m3 = move || -> i64 { return a * b * c; };
+    println!("move3 {} {} {} {}", size_of_val(&m3), szh(&m3), sza(&m3), ap(m3));
+    let s = String::from("abcd");
+    let sr = || -> i64 { return s.len() as i64; };
+    println!("sref {} {} {}", size_of_val(&sr), szh(&sr), ap(sr));
+    let sm = move || -> i64 { return s.len() as i64 + 1; };
+    println!("smove {} {} {}", size_of_val(&sm), szh(&sm), ap(sm));
+    let t = String::from("xyz");
+    let k = 40i64;
+    let once = move || -> i64 { let u = t; return u.len() as i64 + k; };
+    println!("once {} {}", size_of_val(&once), once());
+    let t2 = String::from("pq");
+    let mixed = || -> i64 { let u = t2; return u.len() as i64 + k; };
+    println!("mixed {} {}", size_of_val(&mixed), mixed());
+    let mut cnt = 0i64;
+    let mut inc = || { cnt += 1; };
+    println!("mutref {}", size_of_val(&inc));
+    inc(); inc();
+    println!("cnt {}", cnt);
+    let st: &str = "hello";
+    let sl = || -> usize { return st.len(); };
+    println!("str {} {}", size_of_val(&sl), sl());
+    let nest = move || -> i64 { return m3() + r1(); };
+    println!("nest {} {}", size_of_val(&nest), nest());
+}

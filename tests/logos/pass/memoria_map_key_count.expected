@@ -1,0 +1,37 @@
+i64 all: 2002 ok
+i64 ge -3500: 2001 ok
+i64 ge min: 2002 ok
+i64 gt 0: 1500 ok
+i64 gt max: 0 ok
+i64 gt 9223372036854775806: 1 ok
+i64 le 0: 502 ok
+i64 le max: 2002 ok
+i64 lt 0: 501 ok
+i64 lt min: 0 ok
+i64 lt -9223372036854775807: 1 ok
+i64 eq 7: 1 ok
+i64 eq 8: 0 ok
+i64 eq min: 1 ok
+i64 rng -100 100: 29 ok
+i64 rng 100 -100: 0 ok
+i64 rng min max: 2002 ok
+i64 open min max: 2000 ok
+i64 open -8 8: 3 ok
+i64 lit -3500..<0: 500 ok
+u64 all: 3002 ok
+u64 ge 5: 3001 ok
+u64 gt 5: 3000 ok
+u64 gt max: 0 ok
+u64 gt 18446744073709551614: 1 ok
+u64 le 1000008: 3 ok
+u64 le max: 3002 ok
+u64 lt 0: 0 ok
+u64 lt 1: 1 ok
+u64 lt max: 3001 ok
+u64 eq max: 1 ok
+u64 eq 6: 0 ok
+u64 rng 0 0: 1 ok
+u64 rng 2000000000 3000000000: 1000 ok
+u64 rng 9 8: 0 ok
+u64 open 0 max: 3000 ok
+u64 open 5 1000008: 0 ok

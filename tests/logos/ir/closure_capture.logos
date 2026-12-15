@@ -4,7 +4,7 @@
 
 package main;
 
-fn apply(f: |i32| -> i32, x: i32) -> i32 {
+fn apply(f: impl Fn(i32) -> i32, x: i32) -> i32 {
     return f(x);
 }
 

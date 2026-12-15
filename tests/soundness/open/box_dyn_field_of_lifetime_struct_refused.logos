@@ -1,0 +1,24 @@
+// SOUNDNESS QUEUE row box_dyn_field_of_lifetime_struct_refused (tier 3, `refuses`). `rd(&cs.e)` with
+// `struct C<'a> { e: Box<dyn Tr>, z: &'a i64 }`, `cs` borrowing a local, and `fn rd(x: &Box<dyn Tr>)`: the
+// borrow checker says "'zz' does not live long enough: it is borrowed here and used after 'zz' goes out of
+// scope". The field's object lifetime is 'static (rustc's default for a `Box<dyn Tr>` field) and owes nothing
+// to 'a; the BIR origin of the owning object in the field is related to the struct's region, so passing it
+// where `Box<dyn Tr + 'static>` is expected asks 'a: 'static. `fn rd<'b>(x: &Box<dyn Tr + 'b>)` compiles, and
+// a struct without the lifetime does. rustc 1.98.1 --edition 2024: compiles, exit 1.
+// Found by the census of aggregate forms of squeue dst_ref_array_elem_write_lost (the lifetime
+// struct field of the `Box<dyn Tr>` element form); rowed with reason 3: the BIR origin model of an owning
+// object (borrow_bir.inc walk_type / labels) is its own change, not the element layout.
+package box_dyn_field_of_lifetime_struct_refused;
+use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct C<'a> { e: Box<dyn Tr>, z: &'a i64 }
+fn mkb(k: i64) -> Box<dyn Tr> { return Box::new(D { k: k }); }
+fn rd(x: &Box<dyn Tr>) -> i64 { return x.get(); }
+fn main() -> i32 {
+    let zz: i64 = 3;
+    let cs: C = C { e: mkb(1), z: &zz };
+    let r = rd(&cs.e);
+    return r as i32;
+}

@@ -19,7 +19,7 @@
       "id": "borrow.classify.mut-ref-is-move",
       "domain": "borrow",
       "title": "&mut T is move, &T is copy",
-      "statement": "&mut T is a Move type: passing or binding a &mut reference moves the unique mutable borrow. &T is Copy.",
+      "statement": "&mut T is a Move type: passing or binding a &mut reference moves the unique mutable borrow. The exclusive fat borrows `&mut [T]`, `&mut str`, `&mut dyn Tr` and `&mut S` of a custom DST are Move too (`TypeRef::exclusive_borrow`): `let b = a; a[0] = 6;` over `a: &mut [i64]` is E0382, as rustc. &T, `&[T]` and `&dyn Tr` are Copy.",
       "evidence": [
         "src/compiler/borrow_check.cpp#L277-L283"
       ],

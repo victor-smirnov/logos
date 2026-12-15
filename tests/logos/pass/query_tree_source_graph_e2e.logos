@@ -5,10 +5,10 @@
 //
 // ⚠⚠ REWRITTEN 2026-08-09 — WHAT DIED AND WHAT REPLACED IT.
 // Every leg used to be `QEnv::bind_source_tree` + `Query::compile`/`Query::run`.
-// `QEnv`/`Query` (stdlib/mem/deem/query.logos) and the walker's only caller
+// `QEnv`/`Query` (stdlib/mem/wql/deem/query.logos) and the walker's only caller
 // (the `QB_TSRC` arm of `exec_rexpr`, exec.logos) are both on the P5 deletion
 // list, so this file measured the interpreter's ROUTE to the walker and not the
-// walker. `dyn_graph_edge_rows` (stdlib/mem/deem/graphsrc.logos) materializes
+// walker. `dyn_graph_edge_rows` (stdlib/mem/wql/deem/graphsrc.logos) materializes
 // the same walk as named-column rows, and a `deem` over that slice keeps every
 // capability the interpreter held over it: `from … join … on …`, `rel` with a
 // recursive body, `order by`, `group by … aggregate`. A Vec alone would NOT
@@ -257,7 +257,7 @@ fn main() -> i32 {
     // constant reds at 17, an earlier leg that already compares elementwise.
     // The attempt was too coarse. Shifting only the `seven` children —
     // `if str_eq(r.1, "seven") { r.3 + 4096 }` in `dyn_graph_edge_rows`
-    // (stdlib/mem/deem/graphsrc.logos) — leaves every earlier leg agreeing and
+    // (stdlib/mem/wql/deem/graphsrc.logos) — leaves every earlier leg agreeing and
     // reds HERE, at 29, MEASURED. So this IS a sensor, not only a completeness
     // fix: it catches a divergence confined to the closure.
     // What remains true is the SHAPE of what it can see. `w_reach` and `s_reach`
@@ -279,7 +279,7 @@ fn main() -> i32 {
     // than the engine. Collapsing leaf identity where it LIVES, in BOTH
     // producers coordinately (`h_step(hh, parent_word)` → `h_step(hh, 0)` in
     // graphsrc.logos, `wg_fnv2(parent_word, ord)` → `wg_fnv2(0, ord)` in
-    // stdlib/mem/wql/writ_graph.logos), exits **27** — the recursion leg's
+    // stdlib/mem/core/wql/writ_graph.logos), exits **27** — the recursion leg's
     // CARDINALITY check, because merging the two `seven` nodes shrinks the
     // reachable set from 10 to 9. So leg (c)'s own codes are SHADOWED: a real
     // leaf-identity defect is reported by leg (b) before leg (c) is reached.

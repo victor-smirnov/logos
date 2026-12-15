@@ -16,14 +16,14 @@ void MLIRGenImpl::ensure_malloc_free(mlir::ModuleOp mod) {
     if (declared_fn_names_.insert("malloc").second) {
         auto fn_type = builder_.getFunctionType(
             {builder_.getI64Type()}, {ptr_type()});
-        auto fn = mlir::func::FuncOp::create(loc_, "malloc", fn_type);
+        auto fn = mlir::func::FuncOp::create(builder_.getUnknownLoc(), "malloc", fn_type);
         fn.setPrivate();
         mod.push_back(fn);
         mark_funcs_dirty();
     }
     if (declared_fn_names_.insert("free").second) {
         auto fn_type = builder_.getFunctionType({ptr_type()}, {});
-        auto fn = mlir::func::FuncOp::create(loc_, "free", fn_type);
+        auto fn = mlir::func::FuncOp::create(builder_.getUnknownLoc(), "free", fn_type);
         fn.setPrivate();
         mod.push_back(fn);
         mark_funcs_dirty();
@@ -44,6 +44,34 @@ void MLIRGenImpl::call_free(mlir::Value ptr) {
     auto free_fn = mod.lookupSymbol<mlir::func::FuncOp>("free");
     if (!free_fn) return;
     builder_.create<mlir::func::CallOp>(loc_, free_fn, mlir::ValueRange{ptr});
+}
+
+// ADR 0053 R5b: a Box of a zero-sized value holds a dangling pointer, not a block; Rust frees
+// only when `size_of_val != 0`. Sized: `t`'s layout decides here; dyn: the vtable's size slot;
+// a slice of `t`: its length, unless `t` is zero-sized.
+void MLIRGenImpl::free_box_block_(mlir::Value ptr, TypeRef t, mlir::Value vtable, mlir::Value len) {
+    if (!vtable && (!len || !layout_of(t).size)) { if (layout_of(t).size) call_free(ptr); return; }
+    mlir::Value nz;
+    if (vtable) {
+        llvm::SmallVector<mlir::LLVM::GEPArg> si{int32_t(1)};
+        auto size = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(),
+            builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), ptr_type(), vtable, si));
+        nz = builder_.create<mlir::LLVM::ICmpOp>(loc_, mlir::LLVM::ICmpPredicate::ne, size,
+            builder_.create<mlir::LLVM::ZeroOp>(loc_, ptr_type()));
+    } else {
+        nz = builder_.create<mlir::LLVM::ICmpOp>(loc_, mlir::LLVM::ICmpPredicate::ne, len,
+            builder_.create<mlir::arith::ConstantIntOp>(loc_, 0, 64));
+    }
+    auto* region = builder_.getBlock()->getParent();
+    auto* free_blk = new mlir::Block();
+    auto* cont_blk = new mlir::Block();
+    region->push_back(free_blk);
+    region->push_back(cont_blk);
+    builder_.create<mlir::cf::CondBranchOp>(loc_, nz, free_blk, cont_blk);
+    builder_.setInsertionPointToStart(free_blk);
+    call_free(ptr);
+    builder_.create<mlir::cf::BranchOp>(loc_, cont_blk);
+    builder_.setInsertionPointToStart(cont_blk);
 }
 
 // Compute sizeof an LLVM struct type via GEP null trick.
@@ -78,6 +106,7 @@ mlir::Type MLIRGenImpl::ret_abi_type(TypeRef t) {
     if (is_anyval(t)) return builder_.getI32Type();
     switch (t.kind()) {
     case LogosType::Kind::Tuple:
+    case LogosType::Kind::Closure:   // ADR 0053 D1: the struct of its captures, by value
         return tuple_llvm_type(t);
     case LogosType::Kind::Struct:
     case LogosType::Kind::ZonedStruct: {
@@ -104,7 +133,7 @@ mlir::Type MLIRGenImpl::ret_abi_type(TypeRef t) {
         break;
     }
     // Reference return ABI from the RefRepr descriptor: dyn/slice/fat-zone
-    // return their 16B pair by value, thin/closure their 8B value pointer.
+    // return their 16B pair by value, thin refs their 8B value pointer.
     if (auto rk = ref_repr_of(t); rk != RefReprKind::NotARef)
         return repr_return_type(rk);
     return logos_to_mlir(t);
@@ -143,7 +172,7 @@ mlir::LLVM::LLVMFunctionType MLIRGenImpl::llvm_fn_type(const FnSig& sig) {
 MLIRGenImpl::FnSig MLIRGenImpl::callable_sig(TypeRef callee_t, unsigned leading_ptrs,
                                              TypeRef ret) {
     // Peel references/boxes down to the callable itself: `&F`, `&mut F`,
-    // `&dyn Fn(..)`, `Box<dyn Fn(..)>` all call through the same {fn, env}.
+    // `&dyn Fn(..)`, `Box<dyn Fn(..)>` all call with one signature.
     TypeRef c = callee_t;
     for (int guard = 0; c && guard < 8; ++guard) {
         auto k = c.kind();
@@ -170,6 +199,9 @@ MLIRGenImpl::FnSig MLIRGenImpl::callable_sig(TypeRef callee_t, unsigned leading_
 mlir::Value MLIRGenImpl::coerce_to_param_abi(mlir::Value v, mlir::Type abi,
                                              TypeRef param_t, TypeRef arg_t) {
     if (!v || !abi || v.getType() == abi) return v;
+    if (arg_t && arg_t.kind() == LogosType::Kind::FnItem && abi == ptr_type() &&
+        (!param_t || param_t.kind() == LogosType::Kind::FnPtr))
+        return fn_item_addr_(std::string(arg_t.struct_name()));   // the coercion sema left implicit
     if (abi == ptr_type()) {
         // A by-value aggregate (struct, tuple, array, tagged enum, fat pair)
         // param is passed as a pointer to storage: a VALUE argument is
@@ -313,7 +345,7 @@ mlir::FunctionType MLIRGenImpl::make_fn_type(lir_view::FunctionView fn) {
 //
 // Soundness gates (see project_rustc_parity_type_attrs / the audit roadmap):
 //   • Kind ∈ {Ref, MutRef} AND ref_repr_of == ThinPtr. This self-excludes raw
-//     *T / fn-ptr (wrong Kind) and every FAT repr (FatSlice/FatDyn/FatClosure/
+//     *T / fn-ptr (wrong Kind) and every FAT repr (FatSlice/FatDyn/
 //     FatZoneMut) whose ptr arg points at a 16B {data,meta} pair, not the
 //     pointee — so dereferenceable/align/noalias would be wrong there.
 //   • extern fns skipped: C-ABI boundary, we don't own the callee's aliasing.
@@ -343,7 +375,7 @@ mlir::FunctionType MLIRGenImpl::make_fn_type(lir_view::FunctionView fn) {
 //     landed the predicate right after 31b57f6a wrote the bullet and did not
 //     come back for it, and all 12 Atomic* types are `{ val: UnsafeCell<…> }`
 //     today (stdlib/lang/atomic/atomic.logos), as are Mutex/RwLock data
-//     (lcm/sync/sync.logos:49,124) and the Writ arena+root
+//     (lcm/rt/sync/sync.logos:49,124) and the Writ arena+root
 //     (lang/writ/container.logos:40,45). A comment describing a world that
 //     ended one commit later is not a caveat, it is a wrong answer that
 //     reads as a considered one — which is why the note stays here instead
@@ -547,7 +579,12 @@ void MLIRGenImpl::forward_declare(mlir::ModuleOp mod, lir_view::FunctionView fn,
     // module prefix here; free fns/extern unchanged). Symbol-identity uses below
     // key off `link`; only the diagnostic keeps the raw fn.name.
     const std::string link = link_name(fn);
-    if (!declared_fn_names_.insert(link).second) return;
+    if (!declared_fn_names_.insert(link).second) {
+        // ADR 0053 N7: a definition replaces the runtime's declaration of its symbol (`malloc`).
+        auto old = fn.is_extern() || is_binary_skip ? mlir::func::FuncOp{} : mod.lookupSymbol<mlir::func::FuncOp>(link);
+        if (!old || !old.isDeclaration()) return;
+        old.erase();
+    }
     if (link != fn_name) link_of_name_.emplace(fn_name, link);
     if (fn.is_vararg()) {
         // Vararg extern fns use llvm.func (func dialect doesn't support varargs)
@@ -570,6 +607,11 @@ void MLIRGenImpl::forward_declare(mlir::ModuleOp mod, lir_view::FunctionView fn,
     // Binary-skip and extern fns are declaration-only — set private at
     // creation time to avoid the separate setPrivate-by-name pass.
     if (fn.is_extern() || is_binary_skip) f.setPrivate();
+    // ADR 0050: a mono instance is defined by every module that instantiates it
+    // and no upstream has it (sibling group members do), so it is weak_odr,
+    // as C++ emits a template instance: one copy is kept at link and in the JIT.
+    else if (!fn.origin().empty())
+        f->setAttr("llvm.linkage", mlir::LLVM::LinkageAttr::get(builder_.getContext(), mlir::LLVM::Linkage::WeakODR));
     apply_param_attrs(f, fn);
     // ADR 0044 D1: the hints, and `noreturn` from a `!` return, on the definition and on every declaration.
     {
@@ -583,6 +625,7 @@ void MLIRGenImpl::forward_declare(mlir::ModuleOp mod, lir_view::FunctionView fn,
         if (!pt.empty()) f->setAttr("passthrough", builder_.getArrayAttr(pt));
     }
     mod.push_back(f);
+    declared_funcs_.emplace(link, f);
     mark_funcs_dirty();   // invalidate the canonical-resolution index
     // Record Logos-level param types for dyn coercion at call sites.
     std::vector<TypeRef> ptypes;

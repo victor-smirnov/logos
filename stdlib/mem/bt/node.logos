@@ -57,7 +57,10 @@ struct MemNode {
     // `node_level` without carrying the level in the directory value (the pure
     // `CtrID→BlockID` form). Internal nodes still take level threaded through
     // the bt walk; making every node stamp it is a later simplification.
-    level:      u32,
+    level:      u16,
+    // How many COLUMN slots the node was made with. The allocator cannot say:
+    // it pads an even slot count by one, so s and s + 1 slots format alike.
+    ncols:      u16,
     // The TOTAL node block size (the whole DST footprint, header + allocator
     // region). Stored here so the node's extent — and thus its DST length /
     // fat-pointer metadata — is a plain header read, needing neither the
@@ -91,14 +94,14 @@ unsafe fn mn(base: *mut u8) -> *mut MemNode { return base as *mut MemNode; }
 /// Allocates a node block of `block_size` bytes TOTAL (the whole node — you ask
 /// for the size you want, e.g. 4096). The MemNode header is carved from the
 /// front; the PkdAlloc region gets the rest (`block_size − header`) with
-/// `ncols` COLUMN slots PLUS the two trailing METADATA slots (see
+/// `ncols` COLUMN slots PLUS the `META_SLOTS` METADATA slots after them (see
 /// `node_meta_slot` / `node_user_slot`). Stamps block_size, snap = `snp`,
 /// rc = 1, formats the region. Returns the block base; the caller formats each
 /// column slot on node_pkd(base).
 ///
 /// Callers pass their COLUMN count and never see the metadata slots: reserving
 /// them here — in the one constructor of every CoW node — is what makes the
-/// "the last two slots are metadata" law hold BY CONSTRUCTION, so a generic
+/// "the slots after the columns are metadata" law hold BY CONSTRUCTION, so a generic
 /// reader needs no header field and no per-engine stamping. A node cloned from
 /// another must therefore pass `node_ncols(src)`, not `elements()`.
 pub unsafe fn node_alloc(block_size: u32, ncols: u32, snp: u64) -> *mut u8 {
@@ -117,24 +120,32 @@ pub unsafe fn node_init(base: *mut u8, block_size: u32, ncols: u32, snp: u64) {
     (*n).child_slot = NODE_NO_CHILDREN;      // childless until declared
     (*n).value_ref_slot = NODE_NO_CHILDREN;  // no ref-value column until declared
     (*n).ssrle_slot = NODE_NO_CHILDREN;      // no symbol-sequence slot until declared
-    (*n).level = 0u32;                       // a leaf until stamped otherwise
+    (*n).level = 0u16;                       // a leaf until stamped otherwise
+    (*n).ncols = ncols as u16;
     let region: u32 = block_size - (offset_of!(MemNode, alc) as u32);
     let _ = pkd_format(node_pkd(base) as *mut u8, region, ncols + META_SLOTS);
 }
 
-/// How many METADATA slots every node reserves past its columns: one SYSTEM,
-/// one USER (see `node_meta_slot` / `node_user_slot`).
-pub const META_SLOTS: u32 = 2u32;
+/// How many slots every node reserves past its columns: one SYSTEM, one USER
+/// and one PARTS (see `node_meta_slot` / `node_user_slot` / `node_parts_slot`;
+/// ADR 0048 R8.2). They follow the columns; the allocator's own pad slot, if
+/// any, comes after them and is no one's.
+pub const META_SLOTS: u32 = 3u32;
 
 /// How many COLUMN slots this node carries — its allocator's slot count minus
 /// the trailing metadata slots. A node cloned from `src` is allocated with
 /// `node_ncols(src)`; a walk over "every column" stops here.
 pub unsafe fn node_ncols(base: *mut u8) -> u32 {
-    return (*node_pkd(base)).elements() - META_SLOTS;
+    return (*mn(base)).ncols as u32;
+}
+
+/// `node_ncols` of the node whose allocator is `a` (a column view's node).
+pub unsafe fn node_ncols_of_pkd(a: *mut PkdAlloc) -> u32 {
+    return node_ncols((a as *mut u8).byte_sub(offset_of!(MemNode, alc) as usize));
 }
 
 /// The index of this node's SYSTEM-metadata slot — Memoria's `METADATA`
-/// segment of TreeNodeBase, moved to the far end so a container's column
+/// segment of TreeNodeBase, moved past the columns so a container's column
 /// indices stay 0-based and writing metadata shifts no column.
 ///
 /// The slot is EMPTY in every ordinary node and holds the container's schema
@@ -143,7 +154,7 @@ pub unsafe fn node_ncols(base: *mut u8) -> u32 {
 /// write/read/migrate, and the documents themselves — lives in
 /// `logos.mem.bt.meta`; this module only owns where they sit.
 pub unsafe fn node_meta_slot(base: *mut u8) -> u32 {
-    return (*node_pkd(base)).elements() - 2u32;
+    return (*mn(base)).ncols as u32;
 }
 
 /// The index of this node's USER-metadata slot: the container's OWN document,
@@ -152,7 +163,13 @@ pub unsafe fn node_meta_slot(base: *mut u8) -> u32 {
 /// and the client's (anything at all) — and they are kept in separate slots so
 /// neither can disturb the other.
 pub unsafe fn node_user_slot(base: *mut u8) -> u32 {
-    return (*node_pkd(base)).elements() - 1u32;
+    return ((*mn(base)).ncols as u32) + 1u32;
+}
+
+/// The index of this node's PARTS slot (ADR 0048 R8.2): in a root, the
+/// containers this one owns, `(ctr_id, role)` u64 pairs read in place.
+pub unsafe fn node_parts_slot(base: *mut u8) -> u32 {
+    return ((*mn(base)).ncols as u32) + 2u32;
 }
 
 /// GROW a node block to `total` bytes (the whole DST footprint). The block is
@@ -205,11 +222,11 @@ pub unsafe fn node_set_value_ref_slot(base: *mut u8, slot: u32) { (*mn(base)).va
 
 /// This node's level (0 = leaf). Read when releasing a foreign container root
 /// whose level is not otherwise in hand (the directory's cascade).
-pub unsafe fn node_level(base: *mut u8) -> u32 { return (*mn(base)).level; }
+pub unsafe fn node_level(base: *mut u8) -> u32 { return (*mn(base)).level as u32; }
 
 /// Stamp this node's level. The store stamps a container ROOT's level at
 /// `set_root` so the directory can self-describe its release.
-pub unsafe fn node_set_level(base: *mut u8, level: u32) { (*mn(base)).level = level; }
+pub unsafe fn node_set_level(base: *mut u8, level: u32) { (*mn(base)).level = level as u16; }
 
 /// Which slot holds a nested packed SYMBOL SEQUENCE (PkdSsrle), or
 /// NODE_NO_CHILDREN when none. Only a BTFL leaf declares one.

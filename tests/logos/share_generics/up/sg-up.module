@@ -1,0 +1,7 @@
+module sg-up
+id sg_up_fixture
+version 0.1
+root tests/logos/share_generics/up/
+tier lang
+prelude logos.lang.prelude
+depends logos-lang

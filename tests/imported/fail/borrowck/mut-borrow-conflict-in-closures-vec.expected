@@ -1,1 +1,1 @@
-error [fn main]: coercion to `dyn FnMut` requires `|| -> (): 'static` — lifetime `'_` may not live long enough (object lifetime bound)
+cannot borrow 'y' as mutable more than once at a time

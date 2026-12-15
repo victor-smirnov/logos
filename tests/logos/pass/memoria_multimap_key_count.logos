@@ -1,0 +1,124 @@
+// memoria_multimap_key_count — ADR 0048 R14: the BTFL multimap declares
+// `order entry = key` and `agg entry count` (two key seeks and the values
+// before each end's key rank), so a `count()` under a key filter is one
+// reporter call and reads no row. Key 1000·k (k < 600) holds k % 7 values
+// 100·k + j, and u64::MAX holds 3; a key with 0 values is inserted too. Each
+// shape (none, ==, >=, >, <=, <, a closed and an open range) at the type's
+// ends, empty and absent; each count is checked against a walk of the
+// inserted (key, value count) list. Expected text from an independent model
+// (sandbox/r14/mm_model.py: bisect over the sorted rows), written before the
+// code; the plan is asserted by seq_access_path_gate.sh.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.panic;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+pub container MM {
+    kind multimap;
+    stream keys {
+        entry { key: u64 }
+        measure max(key);
+        ops { seek(max(key)); insert; remove; }
+    }
+    stream values {
+        entry { val: u64 }
+        measure count;
+        ops { select(count); scan(val); bulk_append; }
+    }
+}
+
+pub deem c_all(m: &<typeof(MM) as CtrFamily>::Handle)                 { from m r group by 0i64 aggregate c = count() select c }
+pub deem c_eq(m: &<typeof(MM) as CtrFamily>::Handle, a: u64)          { from m r where r.key == a group by 0i64 aggregate c = count() select c }
+pub deem c_ge(m: &<typeof(MM) as CtrFamily>::Handle, a: u64)          { from m r where r.key >= a group by 0i64 aggregate c = count() select c }
+pub deem c_gt(m: &<typeof(MM) as CtrFamily>::Handle, a: u64)          { from m r where r.key > a group by 0i64 aggregate c = count() select c }
+pub deem c_le(m: &<typeof(MM) as CtrFamily>::Handle, a: u64)          { from m r where r.key <= a group by 0i64 aggregate c = count() select c }
+pub deem c_lt(m: &<typeof(MM) as CtrFamily>::Handle, a: u64)          { from m r where r.key < a group by 0i64 aggregate c = count() select c }
+pub deem c_rng(m: &<typeof(MM) as CtrFamily>::Handle, a: u64, b: u64)  { from m r where r.key >= a && r.key <= b group by 0i64 aggregate c = count() select c }
+pub deem c_open(m: &<typeof(MM) as CtrFamily>::Handle, a: u64, b: u64) { from m r where r.key > a && r.key < b group by 0i64 aggregate c = count() select c }
+
+const UMAX: u64 = 18446744073709551615u64;
+
+fn rows<T, E>(r: Result<Vec<T>, E>) -> Vec<T> {
+    return match r { Result::Ok(v) => v, Result::Err(_e) => { panic("deem query failed"); } };
+}
+
+fn one(v: &Vec<i64>) -> i64 {
+    if v.len() == 0 { return 0i64; }
+    if v.len() != 1 { panic("a constant-key count gave more than one row"); }
+    return v.get(0usize);
+}
+
+fn lab(x: u64) -> String { return if x == UMAX { String::from("max") } else { format!("{}", x) }; }
+
+/// The walk: the values of the keys in the closed range [lo, hi], or none when `e`.
+fn walk(ks: &Vec<u64>, ns: &Vec<u64>, lo: u64, hi: u64, e: bool) -> i64 {
+    let mut t: i64 = 0i64;
+    let mut j: usize = 0usize;
+    while !e && j < ks.len() { let k: u64 = ks.get(j); if k >= lo && k <= hi { t = t + ns.get(j) as i64; } j = j + 1usize; }
+    return t;
+}
+
+fn line(name: String, c: i64, t: i64) {
+    println!("{}: {} {}", name, c, if c == t { "ok" } else { "BAD" });
+}
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let m = create_ctr::<typeof(MM)>(&snap, 1u64).unwrap();
+    let mut ks: Vec<u64> = Vec::<u64>::new();
+    let mut ns: Vec<u64> = Vec::<u64>::new();
+    // insert in a scrambled key order (a step coprime with 600)
+    let mut i: u64 = 0u64;
+    while i < 600u64 {
+        let k: u64 = (i * 37u64) % 600u64;
+        let mut vals: Vec<u64> = Vec::<u64>::new();
+        let mut j: u64 = 0u64;
+        while j < k % 7u64 { vals.push(k * 100u64 + j); j = j + 1u64; }
+        if !m.insert(k * 1000u64, &vals).unwrap() { panic("insert refused"); }
+        ks.push(k * 1000u64); ns.push(k % 7u64);
+        i = i + 1u64;
+    }
+    let mut top: Vec<u64> = Vec::<u64>::new();
+    top.push(1u64); top.push(2u64); top.push(3u64);
+    if !m.insert(UMAX, &top).unwrap() { panic("insert refused"); }
+    ks.push(UMAX); ns.push(3u64);
+    if m.level() == 0u32 { panic("the rows must span leaves"); }
+
+    line(String::from("all"), one(&rows(c_all(&m))), walk(&ks, &ns, 0u64, UMAX, false));
+    let eq: [u64; 6] = [1000u64, 6000u64, 7000u64, 1500u64, UMAX, 0u64];
+    let mut j: usize = 0usize;
+    while j < 6usize { let a: u64 = eq[j]; line(format!("eq {}", lab(a)), one(&rows(c_eq(&m, a))), walk(&ks, &ns, a, a, false)); j = j + 1usize; }
+    let ge: [u64; 4] = [0u64, 300000u64, UMAX, UMAX - 1u64];
+    j = 0usize;
+    while j < 4usize { let a: u64 = ge[j]; line(format!("ge {}", lab(a)), one(&rows(c_ge(&m, a))), walk(&ks, &ns, a, UMAX, false)); j = j + 1usize; }
+    let gt: [u64; 4] = [0u64, 6000u64, UMAX, UMAX - 1u64];
+    j = 0usize;
+    while j < 4usize { let a: u64 = gt[j]; line(format!("gt {}", lab(a)), one(&rows(c_gt(&m, a))), walk(&ks, &ns, if a == UMAX { a } else { a + 1u64 }, UMAX, a == UMAX)); j = j + 1usize; }
+    let le: [u64; 3] = [0u64, 299999u64, UMAX];
+    j = 0usize;
+    while j < 3usize { let a: u64 = le[j]; line(format!("le {}", lab(a)), one(&rows(c_le(&m, a))), walk(&ks, &ns, 0u64, a, false)); j = j + 1usize; }
+    let lt: [u64; 4] = [0u64, 1u64, 6000u64, UMAX];
+    j = 0usize;
+    while j < 4usize { let a: u64 = lt[j]; line(format!("lt {}", lab(a)), one(&rows(c_lt(&m, a))), walk(&ks, &ns, 0u64, if a == 0u64 { a } else { a - 1u64 }, a == 0u64)); j = j + 1usize; }
+    let rl: [u64; 4] = [0u64, 100000u64, 9u64, 0u64];
+    let rh: [u64; 4] = [0u64, 200000u64, 8u64, UMAX];
+    j = 0usize;
+    while j < 4usize { line(format!("rng {} {}", lab(rl[j]), lab(rh[j])), one(&rows(c_rng(&m, rl[j], rh[j]))), walk(&ks, &ns, rl[j], rh[j], rl[j] > rh[j])); j = j + 1usize; }
+    let ol: [u64; 2] = [0u64, 5000u64];
+    let oh: [u64; 2] = [UMAX, 9000u64];
+    j = 0usize;
+    while j < 2usize { line(format!("open {} {}", lab(ol[j]), lab(oh[j])), one(&rows(c_open(&m, ol[j], oh[j]))), walk(&ks, &ns, ol[j] + 1u64, oh[j] - 1u64, false)); j = j + 1usize; }
+    return 0i32;
+}

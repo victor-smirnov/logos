@@ -1,0 +1,21 @@
+// ADR 0053 R8b N13: a by-reference capture through a `Box` deref keeps the place (`(*bx).u`, `(*bx).v.0`: two
+// references, 16), by shared and by mutable borrow; a closure holding `&(*bx).u` leaves `&bx.v` free.
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text without the package and use lines).
+package a53_r8b_box_deref_capture_place;
+use logos.std.fmt; use logos.lang.mem;
+struct Q { u: i64, v: (i64, i64) }
+fn main() {
+    let bx = Box::new(Q { u: 1, v: (2, 3) });
+    let c1 = || -> i64 { bx.u + bx.v.0 };
+    println!("{} {}", size_of_val(&c1), c1());
+    let mut by = Box::new(Q { u: 1, v: (2, 3) });
+    {
+        let mut c2 = || { by.u += 5; by.v.1 += 1; };
+        println!("{}", size_of_val(&c2));
+        c2();
+    }
+    println!("{} {} {}", by.u, by.v.0, by.v.1);
+    let c3 = || -> i64 { bx.u };
+    let r = &bx.v;
+    println!("{} {} {}", size_of_val(&c3), c3(), r.1);
+}

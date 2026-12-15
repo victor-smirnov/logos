@@ -50,12 +50,12 @@ pub deem root_kind(g: &Writ) { from g e where e.parent == 0 select e.kind : str 
 //
 // ⚠ THE DYNAMIC HALF NO LONGER GOES THROUGH THE QUERY INTERPRETER (2026-08-09).
 // It used to be `QEnv::bind_source_tree` + `Query::compile`/`Query::run`, and
-// both `QEnv` and `Query` live in stdlib/mem/deem/query.logos, on the P5
+// both `QEnv` and `Query` live in stdlib/mem/wql/deem/query.logos, on the P5
 // deletion list, while the walker's only caller was the QB_TSRC arm of
 // `exec_rexpr` (exec.logos, also cut). So the parity this file asserts was held
 // by the INTERPRETER: after the cut nothing would ever have disagreed with
 // `writ_graph_edges` again and this file would have compared the static walker
-// with itself. `dyn_graph_edge_rows` (stdlib/mem/deem/graphsrc.logos) is the
+// with itself. `dyn_graph_edge_rows` (stdlib/mem/wql/deem/graphsrc.logos) is the
 // surviving route — the walk materialized as named-column rows — and a `deem`
 // over that slice keeps the FILTER a query rather than an `if`.
 pub deem root_vi_dyn(edges: &[DynEdge]) { from edges e where e.parent == 0 select e.vi }

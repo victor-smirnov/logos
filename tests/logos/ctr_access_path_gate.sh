@@ -89,7 +89,7 @@
 #
 #   CONTROL 2 — `op entry.key eq = hashmap_at exact;` deleted from the
 #   hand-written `impl MapSource` in
-#   stdlib/mem/collections/hashmap/hashmap.logos. MEASURED: five assertions red,
+#   stdlib/mem/core/collections/hashmap/hashmap.logos. MEASURED: five assertions red,
 #   `hashmap_rows(m)` emitted TWICE (want 1), and the scan's ground changed from
 #   "no operation covering that comparison on that column" to "no access
 #   operations" — a distinction this gate asserts and no other test reads.
@@ -337,7 +337,7 @@ want_plan join \
 # ── 4. NEUTRALITY, MECHANIZED ───────────────────────────────────────────────
 #
 # One grammar, three provenances: two families Canon's factory emits and one
-# `impl MapSource` a human wrote in `stdlib/mem/collections/hashmap/`. Each must
+# `impl MapSource` a human wrote in `stdlib/mem/core/collections/hashmap/`. Each must
 # contribute exactly one narrowed access, matched by the SAME expression. If the
 # planner ever learned to treat a generated declaration differently from a
 # written one, this is the assertion that would notice.

@@ -12,10 +12,7 @@ set(DOCGEN_OBJ ${CMAKE_CURRENT_BINARY_DIR}/docgen.o)
 set(DOCGEN_BIN ${CMAKE_BINARY_DIR}/bin/docgen)
 
 set(_link_archives
-    ${LOGOS_BUILD_LIB_DIR}/liblogos-lang.a
-    ${LOGOS_BUILD_LIB_DIR}/liblogos-mem.a
-    ${LOGOS_BUILD_LIB_DIR}/liblogos-lcm.a
-    ${LOGOS_BUILD_LIB_DIR}/liblogos-std.a
+    ${LOGOS_STDLIB_ARCHIVES}
     ${LOGOS_BUILD_LIB_DIR}/liblstdlib_fibers.a
     ${LOGOS_BUILD_LIB_DIR}/liblstdlib_rt.a)
 set(_extra_link_libs -lpthread -lm)

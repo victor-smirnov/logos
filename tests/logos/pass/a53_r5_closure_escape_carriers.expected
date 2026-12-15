@@ -1,0 +1,10 @@
+exit: 0
+stdout:
+h 6 1
+opt 6
+pair 9 4
+let 42 3
+vec 100 101 102
+str 5 5
+impl 107 207
+box 2005

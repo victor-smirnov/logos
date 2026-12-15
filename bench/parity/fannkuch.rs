@@ -31,4 +31,4 @@ fn do_fannkuch(rot:i64)->i64 {
 #[inline(never)] fn kernel(reps:i64)->i64 { let mut acc=0i64; let mut k=0i64;
     while k<reps { acc^=do_fannkuch(k&7); k+=1; } acc }
 fn main(){ let r:i64=env::args().nth(1).unwrap_or("1".into()).parse().unwrap();
-    std::process::exit((kernel(r)&1) as i32); }
+    println!("{}", kernel(r)); }

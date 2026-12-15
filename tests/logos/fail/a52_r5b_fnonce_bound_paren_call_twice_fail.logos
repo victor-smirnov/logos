@@ -1,0 +1,16 @@
+// ADR 0052 R5b: `(t)(..)` with `t: F`, `F: FnOnce`, moves `t` (call_once takes self); a second call is E0382, as
+// rustc 1.98.1 refuses the twin. The parenthesised callee lost the bound's family and never marked `t` moved, so
+// `F = Box<dyn FnOnce>` was freed by the call and again at scope end.
+package a52_r5b_fnonce_bound_paren_call_twice_fail;
+use logos.std.fmt; use logos.mem.boxed;
+struct D { k: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop D {}", self.k); } }
+fn g2<F: FnOnce(i64) -> i64>(t: F) { println!("g2 {}", (t)(3)); println!("g2 end {}", (t)(4)); }
+fn main() {
+    let d = D { k: 1 };
+    g2(move |x: i64| -> i64 { let c = d; return x + c.k; });
+    let e = D { k: 2 };
+    let b: Box<dyn FnOnce(i64) -> i64> = Box::new(move |x: i64| -> i64 { let c = e; return x + c.k; });
+    g2(b);
+    println!("end");
+}

@@ -148,7 +148,7 @@ Design rules for the contract:
 - **`doc` is raw markdown.** The tool never parses or renders it. The site runs it through its existing `markdown-it` (+ highlight.js for `logos` code, KaTeX for math). This keeps ONE markdown engine in the whole project and it is the site's.
 - **Cross-refs pre-resolved by Deem** (`implements`/`implementors`/`used_by`) so the site does zero relational work.
 - **`schema_version`** gates the site processor; a breaking shape change bumps it and the site pins a range.
-- Serialized via `logos.mem.encoding.json` (`stdlib/mem/encoding/json/json.logos`) from the `lforge doc` step.
+- Serialized via `logos.mem.encoding.json` (`stdlib/mem/core/encoding/json/json.logos`) from the `lforge doc` step.
 
 ### 4.1 Markdown — resolved, not a gap
 

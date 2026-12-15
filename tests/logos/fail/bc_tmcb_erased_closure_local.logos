@@ -4,7 +4,7 @@
 // ONE TOKEN from pass/bc_tmcb_erased_closure_param_twin: `&v` here, `q` there.
 package bc_tmcb_erased_closure_local;
 
-fn mk(q: &i64) -> || -> i64 {
+fn mk(q: &i64) -> impl Fn() -> i64 {
     let v: i64 = 7i64;
     let r: &i64 = &v;
     let c = move || -> i64 { return *r; };

@@ -23,6 +23,7 @@ package zz_btree_dyn_probe;
 
 use logos.mem.collections.vec;
 use logos.lang.mem;
+use logos.lang.ptr;
 use logos.lang.drop;
 use logos.lang.cmp; use logos.lang.cmp; use logos.lang.fabric;
 use logos.lang.writ.wstatic;
@@ -123,7 +124,7 @@ unsafe fn branch_new(id: u64, snap_id: u64, counter: *mut u64) -> *mut BranchN<S
     p.base.snapshot_id = snap_id;
     p.base.is_leaf     = false;
     p.counter          = counter;
-    p.children         = Vec::<NodeARC<StoreCfg>>::new();
+    logos.lang.ptr::write(&mut p.children as *mut Vec<NodeARC<StoreCfg>>, Vec::<NodeARC<StoreCfg>>::new());
     return p;
 }
 

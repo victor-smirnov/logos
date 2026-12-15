@@ -1,0 +1,86 @@
+// Closed squeue closure_move_generic_field_enum_write_ice: a `move` closure capturing ONE FIELD of a binding by value
+// (RFC 2229), `move || { o.r = Some(5); }`.
+//   - sema typed the narrow capture by the field's DECLARED type (`Option<T>` of `H<T>`), so mlir-gen asked mono for
+//     a drop entry of `Option<T>` (ICE); it is the instance's type now (`Option<i64>`, `Box<Dd>`, `Inner<Dd>`).
+//   - the body works on a fake root whose field slot is a COPY of the env field; a write there never reached the env,
+//     so the new value leaked and the glue dropped the old one twice (a `Box` field: double free). Every return of
+//     the body now copies the slot back. Writes persist across calls, through early returns, loops, nesting.
+// Each line is a drop trace; stdout = rustc 1.98.1 --edition 2024.
+package closure_move_narrow_field_write_admit;
+use logos.std.fmt;
+struct Dd { v: i64 }
+impl Drop for Dd { fn drop(&mut self) { println!("drop {}", self.v); } }
+struct Inner<T> { x: T }
+struct H<T> { r: Option<T>, b: Box<T>, i: Inner<T>, n: i64 }
+struct In { d: Dd, k: i64 }
+struct S { r: Option<Dd>, i: In, n: i64 }
+fn mkh(k: i64) -> H<Dd> { return H { r: Some(Dd { v: k }), b: Box::new(Dd { v: k + 1 }), i: Inner { x: Dd { v: k + 2 } }, n: k }; }
+fn mks() -> S { return S { r: Some(Dd { v: 1 }), i: In { d: Dd { v: 2 }, k: 3 }, n: 4 }; }
+fn generic_i64() {
+    let mut o: H<i64> = H { r: None, b: Box::new(1), i: Inner { x: 2 }, n: 3 };
+    let mut c = move || { o.r = Some(5); match o.r { Some(v) => { println!("{}", v); } None => {} } };
+    c();
+}
+fn generic_opt() {
+    let mut o = mkh(10);
+    let mut c = move || { o.r = Some(Dd { v: 50 }); };
+    c();
+    println!("opt end");
+}
+fn generic_box() {
+    let mut o = mkh(20);
+    let mut c = move || { o.b = Box::new(Dd { v: 51 }); println!("{}", o.b.v); };
+    c();
+    println!("box end");
+}
+fn generic_inner() {
+    let mut o = mkh(30);
+    let mut c = move || { o.i.x = Dd { v: 56 }; };
+    c();
+    println!("inner end {}", o.n);
+}
+fn twice() {
+    let mut o = mks();
+    let mut k: i64 = 10;
+    let mut c = move || { match &o.r { Some(d) => { println!("saw {}", d.v); } None => {} } o.r = Some(Dd { v: k }); k = k + 1; };
+    c();
+    c();
+    println!("twice end");
+}
+fn early() {
+    let mut o = mks();
+    let mut c = move |b: bool| -> i64 { o.r = Some(Dd { v: 60 }); if b { return 1; } o.r = Some(Dd { v: 61 }); return 2; };
+    println!("{}", c(true));
+    println!("{}", c(false));
+}
+fn nested() {
+    let mut o = mks();
+    let mut c = move || { o.r = Some(Dd { v: 70 }); let mut p = mks(); let mut inner = move || { p.r = Some(Dd { v: 71 }); }; inner(); };
+    c();
+    println!("nested end");
+}
+fn once_write_move() {
+    let mut o = mks();
+    let c = move || -> Option<Dd> { o.r = Some(Dd { v: 80 }); return o.r; };
+    let g = c();
+    match &g { Some(d) => { println!("got {}", d.v); } None => {} }
+}
+fn boxed() {
+    let mut o = mks();
+    let mut c: Box<dyn FnMut()> = Box::new(move || { o.r = Some(Dd { v: 99 }); });
+    c();
+    c();
+    println!("boxed end");
+}
+fn main() -> i32 {
+    generic_i64();
+    generic_opt();
+    generic_box();
+    generic_inner();
+    twice();
+    early();
+    nested();
+    once_write_move();
+    boxed();
+    return 6;
+}

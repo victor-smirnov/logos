@@ -225,7 +225,7 @@ pub fn node_dump(node: *mut u8, out: &mut String, ind: u32) {
 
         let a: *mut PkdAlloc = node_pkd(node);
         let nslots: u32 = (*a).elements();
-        // The trailing slot is the container's SCHEMA document (a root carries
+        // The meta slot holds the container's SCHEMA document (a root carries
         // one; every other node leaves it empty). Print WHAT the container is
         // before printing its data — a node dump that cannot say which
         // container it belongs to makes the reader guess.

@@ -71,6 +71,7 @@ use lforge.builder;
 use lforge.external_build;
 use lforge.cmd;
 use lforge.doc;
+use lforge.jobserver;
 
 extern fn malloc(size: i64) -> *mut u8;
 extern fn free(ptr: *mut u8);
@@ -135,6 +136,10 @@ fn main() -> i32 {
 
     if str_eq_local(cmd, "clean") {
         return cmd_clean();
+    }
+
+    if str_eq_local(cmd, "jobserver") {
+        return cmd_jobserver();
     }
 
     if str_eq_local(cmd, "version") {

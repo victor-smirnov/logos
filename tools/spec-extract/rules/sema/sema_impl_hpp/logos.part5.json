@@ -171,7 +171,7 @@
       "id": "layout.non-null.option-nullptr-niche",
       "domain": "layout",
       "title": "#[non_null] enables Option NullPtr niche",
-      "statement": "A `#[non_null]` struct is a single 8-byte pointer wrapper whose pointer is guaranteed non-null (Box/Rc/Arc shape), letting `Option<ThisStruct>` use the NullPtr niche (None = null pointer, pointer-sized enum). It is an opt-in soundness contract asserted by the author.",
+      "statement": "A `#[non_null]` struct is a pointer wrapper whose first word is never null: thin, 8 bytes (`Box<T>`, `Rc<T>`, `Arc<T>`, `Weak<T>`, `NonNull<T>` at a sized `T`), or fat, 16 bytes (`Rc<dyn Tr>`, `Weak<dyn Tr>`) (`lay::nonnull_wrapper_size`). `Option<ThisStruct>` uses that word as the NullPtr niche (None = null), so it has the struct's size: `Option<Weak<i64>>` and `Option<NonNull<i64>>` are 8, `Option<Weak<dyn Tr>>` 16, as rustc. `rc::Weak` and `sync::Weak` qualify because a dangling `Weak` holds the address `usize::MAX`, never null (`layout.rc.inner-struct-layout`). It is an opt-in soundness contract asserted by the author.",
       "evidence": [
         "src/compiler/sema_impl.hpp#L2481-L2487"
       ]

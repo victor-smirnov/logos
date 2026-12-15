@@ -1,0 +1,37 @@
+// ADR 0053 R8 N3: a generic fn named as a value (`gid::<i64>`, `gid` with its arguments inferred) is the
+// zero-sized item of its instance, as a non-generic fn item is: in a struct, a capture, a generic body, an
+// array of fn pointers it coerces into, a `dyn Fn` box, a reassignment; it is called and coerced by name.
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text without the package and use lines).
+package a53_r8_generic_fn_item_zero_sized;
+use logos.std.fmt; use logos.lang.mem;
+fn gid<T>(x: T) -> T { x }
+fn dbl(x: i64) -> i64 { x * 2 }
+fn pair<A, B>(a: A, b: B) -> (B, A) { (b, a) }
+fn apply<F: Fn(i64) -> i64>(f: F, x: i64) -> i64 { f(x) }
+fn sz<T>(_t: &T) -> usize { size_of::<T>() }
+struct H<F> { f: F, k: i64 }
+fn outer<T>(x: T) -> T { let f = gid::<T>; f(x) }
+fn outer_sz<T>(_x: T) -> usize { let f = gid::<T>; sz(&f) }
+fn main() {
+    let f = gid::<i64>;
+    let h = H { f: gid::<i64>, k: 3 };
+    println!("struct {} {}", sz(&h), (h.f)(h.k));
+    let c = move |x: i64| -> i64 { f(x) + 1 };
+    println!("closure {} {}", sz(&c), c(1));
+    println!("outer {} {} {}", outer(5i64), outer(String::from("s")), outer_sz(1u8));
+    let g = gid;
+    println!("inferred {} {}", g(3i64), sz(&g));
+    let fs: [fn(i64) -> i64; 2] = [gid::<i64>, dbl];
+    println!("array {} {}", fs[0](4) + fs[1](4), sz(&fs));
+    let p = pair::<i64, bool>;
+    let (b, a) = p(1, true);
+    println!("pair {} {} {}", b, a, sz(&p));
+    let o = Some(3i64).map(gid);
+    println!("map {}", o.unwrap());
+    let bx: Box<dyn Fn(i64) -> i64> = Box::new(gid::<i64>);
+    println!("dyn {} {}", bx(8), size_of_val(&*bx));
+    println!("val {} {}", size_of_val(&gid::<i64>), apply(f, 9));
+    let mut m = gid::<i64>;
+    m = gid::<i64>;
+    println!("reassign {}", m(2));
+}

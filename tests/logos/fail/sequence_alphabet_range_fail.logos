@@ -1,0 +1,8 @@
+// ADR 0048 R6.1 — σ is at least 2 and at most 256; Canon refuses 257.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container S { kind sequence; entry { sym: u16 } alphabet 257; }
+
+fn main() -> i32 { return 0i32; }

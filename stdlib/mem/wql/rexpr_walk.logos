@@ -1911,9 +1911,7 @@ fn push_guarded_frag(val_ty: &str, body: ExprBlob, distinct: bool) -> ExprBlob {
 
 // The row-INDEX TUPLE as a TIEBREAK — lexicographic, in QUERY source order.
 //
-// True when the tuple sitting at `__b - 1` is lexicographically GREATER, from
-// component `k` on, than the tuple saved in `__iv*` — i.e. the two are out of
-// query order and the shift must continue. Ascending in BOTH sort directions:
+// `ix_lex_lt_ij_frag` (beside `sort_perm_frag`) is that tiebreak. Ascending in BOTH sort directions:
 // `desc` reverses the KEY comparison, and reversing the tiebreak with it would
 // make a descending sort's ties come out backwards from an ascending one's,
 // which is not what a stable sort did.
@@ -1932,20 +1930,6 @@ fn push_guarded_frag(val_ty: &str, body: ExprBlob, distinct: bool) -> ExprBlob {
 // group column, a join nest in query order) the tiebreak is false at every
 // comparison, so it decides nothing and the permutation is the one the stable
 // sort already produced.
-fn ix_lex_gt_frag(k: usize, nidx: usize) -> ExprBlob {
-    let sx: String = nk_str("__ix", k as i64);
-    let sv: String = nk_str("__iv", k as i64);
-    let ix: Ident = Ident::new(string_as_str(&sx));
-    let iv: Ident = Ident::new(string_as_str(&sv));
-    if k + 1 >= nidx {
-        return quote_expr! { #ix.get(__b - 1) > #iv };
-    }
-    let rest: ExprBlob = ix_lex_gt_frag(k + 1, nidx);
-    return quote_expr! {
-        #ix.get(__b - 1) > #iv
-            || (#ix.get(__b - 1) == #iv && (#(rest)))
-    };
-}
 
 
 /// The emitted key body, normalized into the key vector's element type `kv`.
@@ -2026,43 +2010,88 @@ fn key_eq_frag(key_ty: &str, a: ExprBlob, b: ExprBlob) -> ExprBlob {
     return quote_expr! { (#(ka)) == (#(kb)) };
 }
 
+// The row-index tuple at `__i` lexicographically BEFORE the one at `__j`, from
+// component `k` on (query source order): the sort's tiebreak.
+fn ix_lex_lt_ij_frag(k: usize, nidx: usize) -> ExprBlob {
+    let sx: String = nk_str("__ix", k as i64);
+    let ix: Ident = Ident::new(string_as_str(&sx));
+    if k + 1 >= nidx {
+        return quote_expr! { #ix.get(__i) < #ix.get(__j) };
+    }
+    let rest: ExprBlob = ix_lex_lt_ij_frag(k + 1, nidx);
+    return quote_expr! {
+        #ix.get(__i) < #ix.get(__j)
+            || (#ix.get(__i) == #ix.get(__j) && (#(rest)))
+    };
+}
+
+// A bottom-up merge sort of the permutation `__p` over the parallel vecs `__ks`
+// + `__ix0`..`__ix{nidx-1}`, then the vecs permuted in place: O(n log n) (it
+// was an insertion sort, O(n²): 60000 rows took 17 s). The comparison is the
+// insertion form's, (key, row-index tuple), a TOTAL order (`key_ord_frag`), so
+// any correct sort gives the same permutation; the merge takes the right run's
+// head only when it is strictly before the left's, which keeps it stable.
 fn sort_perm_frag(key_ty: &str, desc: bool, nidx: usize) -> ExprBlob {
-    let mut saves: Vec<ExprBlob>  = Vec::<ExprBlob>::new();
-    let mut shifts: Vec<ExprBlob> = Vec::<ExprBlob>::new();
-    let mut lands: Vec<ExprBlob>  = Vec::<ExprBlob>::new();
+    let mut moves: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut k: usize = 0;
     while k < nidx {
         let sx: String = nk_str("__ix", k as i64);
-        let sv: String = nk_str("__iv", k as i64);
         let ix: Ident = Ident::new(string_as_str(&sx));
-        let iv: Ident = Ident::new(string_as_str(&sv));
-        saves.push(quote_block!  { let #iv: i64 = #ix.get(__a); });
-        shifts.push(quote_block! { #ix.set(__b, #ix.get(__b - 1)); });
-        lands.push(quote_block!  { #ix.set(__b, #iv); });
+        moves.push(quote_block! {
+            let mut __t: Vec<i64> = Vec::<i64>::new();
+            let mut __o: usize = 0;
+            while __o < __n { __t.push(#ix.get(__p.get(__o))); __o = __o + 1; }
+            __o = 0;
+            while __o < __n { #ix.set(__o, __t.get(__o)); __o = __o + 1; }
+        });
         k = k + 1;
     }
     let kt: ExprBlob = parse_col_ty(key_ty);
-    let tie: ExprBlob = ix_lex_gt_frag(0, nidx);
-    // Ascending moves the earlier key past the current one while it is greater;
-    // descending while it is less. The four keys are four fragments, not two
-    // reused: a spliced blob is consumed by its splice.
-    let mut mv: ExprBlob = key_lt_frag(key_ty, quote_expr! { __kv }, quote_expr! { __ks.get(__b - 1) });
-    if desc { mv = key_lt_frag(key_ty, quote_expr! { __ks.get(__b - 1) }, quote_expr! { __kv }); }
-    let eq: ExprBlob = key_eq_frag(key_ty, quote_expr! { __ks.get(__b - 1) }, quote_expr! { __kv });
+    let kt2: ExprBlob = parse_col_ty(key_ty);
+    let tie: ExprBlob = ix_lex_lt_ij_frag(0, nidx);
+    let mut lt: ExprBlob = key_lt_frag(key_ty, quote_expr! { __ks.get(__i) }, quote_expr! { __ks.get(__j) });
+    if desc { lt = key_lt_frag(key_ty, quote_expr! { __ks.get(__j) }, quote_expr! { __ks.get(__i) }); }
+    let eq: ExprBlob = key_eq_frag(key_ty, quote_expr! { __ks.get(__i) }, quote_expr! { __ks.get(__j) });
     return quote_block! {
-        let mut __a: usize = 1;
-        while __a < __ks.len() {
-            let __kv: #(kt) = __ks.get(__a);
-            #( #saves; )*
-            let mut __b: usize = __a;
-            while __b > 0 && ((#(mv)) || ((#(eq)) && (#(tie)))) {
-                __ks.set(__b, __ks.get(__b - 1));
-                #( #shifts; )*
-                __b = __b - 1;
+        let __n: usize = __ks.len();
+        if __n > 1 {
+            let mut __p: Vec<usize> = Vec::<usize>::new();
+            let mut __q: Vec<usize> = Vec::<usize>::new();
+            let mut __z: usize = 0;
+            while __z < __n { __p.push(__z); __q.push(__z); __z = __z + 1; }
+            let mut __w: usize = 1;
+            while __w < __n {
+                let mut __lo: usize = 0;
+                while __lo < __n {
+                    let __mid: usize = if __lo + __w < __n { __lo + __w } else { __n };
+                    let __hi: usize = if __lo + 2 * __w < __n { __lo + 2 * __w } else { __n };
+                    let mut __x: usize = __lo;
+                    let mut __y: usize = __mid;
+                    let mut __d: usize = __lo;
+                    while __d < __hi {
+                        let mut __right: bool = __x >= __mid;
+                        if !__right && __y < __hi {
+                            let __i: usize = __p.get(__y);
+                            let __j: usize = __p.get(__x);
+                            __right = (#(lt)) || ((#(eq)) && (#(tie)));
+                        }
+                        if __right { __q.set(__d, __p.get(__y)); __y = __y + 1; }
+                        else { __q.set(__d, __p.get(__x)); __x = __x + 1; }
+                        __d = __d + 1;
+                    }
+                    __lo = __hi;
+                }
+                let __sw: Vec<usize> = __p;
+                __p = __q;
+                __q = __sw;
+                __w = 2 * __w;
             }
-            __ks.set(__b, __kv);
-            #( #lands; )*
-            __a = __a + 1;
+            let mut __kt: Vec<#(kt)> = Vec::<#(kt2)>::new();
+            let mut __o: usize = 0;
+            while __o < __n { __kt.push(__ks.get(__p.get(__o))); __o = __o + 1; }
+            __o = 0;
+            while __o < __n { __ks.set(__o, __kt.get(__o)); __o = __o + 1; }
+            #( #moves; )*
         }
     };
 }
@@ -6241,7 +6270,23 @@ fn emit_aggregate(ch0: DNest, key_ref: WRef<SExpr>, aggs: RAggArr,
     // check. `limit` caps the group-row OUTPUT phase below, unchanged.
     let mut nest: ExprBlob = quote_block! { };
     let agg_bbi: i64 = prm.rel_find_src(ch.base_src);
-    if pure_group && agg_bbi >= 0i64 && prm.rel_batch[agg_bbi as usize]
+    if prm.plan_agg_call.len() > 0 {
+        // ADR 0048 R9.3 — the planner proved the shape (one source, constant
+        // key, `count()` alone, the filter answered by the reporter): the group
+        // frame is the reporter's answer, one group or none.
+        let call_f: ExprBlob = parse_expr(string_as_str(&prm.plan_agg_call));
+        let akey_f: ExprBlob = parse_expr(string_as_str(&key_body));
+        let s_cell: String = ga_name(aggs.agg_at(0i64).out);
+        let cell_f: ExprBlob = parse_expr(string_as_str(&s_cell));
+        let accn_f: ExprBlob = parse_col_ty(acc[0]);
+        nest = quote_block! {
+            let __an: u64 = #(call_f);
+            if __an > 0u64 {
+                __g_key.push(#(akey_f));
+                #(cell_f).push(__an as #(accn_f));
+            }
+        };
+    } else if pure_group && agg_bbi >= 0i64 && prm.rel_batch[agg_bbi as usize]
        && prm.rel_src_unmaterialized(ch.base_src) {
         let brk_o0: ExprBlob = quote_block! { };
         let brk_i0: ExprBlob = quote_block! { };

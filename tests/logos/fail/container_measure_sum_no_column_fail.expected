@@ -1,1 +1,1 @@
-container 'Ages': `measure sum` requires a column argument (`measure sum(key);`)
+container Ages: measure_arity: `measure sum` requires a column argument (`measure sum(key);`)

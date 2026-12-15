@@ -18,6 +18,7 @@ use logos.lang.writ.anyval;        // WAny
 use logos.lang.writ.wstring;       // WString
 use logos.lang.str;                // str_eq, str_byte_at
 use logos.mem.string;              // String
+use logos.mem.fmt;                 // fmt_display_to_string
 use logos.lcm.canon.vocab;
 use logos.lcm.canon.spec;
 use logos.lcm.canon.hir;           // hir_derive — the HIR rules' decisions (ADR 0048 R4)
@@ -34,6 +35,7 @@ pub const MIR_SURFACE:   &str = "surface";
 pub const MIR_ERRORS:    &str = "errors";
 
 pub const MK_FORM:     &str = "form";
+pub const MK_OVER:     &str = "over";   // ADR 0048 R6b: the form MK_FORM is encoded over
 pub const MK_FAMILY:   &str = "family";
 pub const MK_ROLE:     &str = "role";
 pub const MK_ENC:      &str = "enc";
@@ -73,6 +75,11 @@ fn measure_class(mfn: &str) -> MeasureClass {
     if str_eq(mfn, MFN_SUM) {
         return MeasureClass { instance: "SumU64", comm: true, idem: false, group: true, ordered: true };
     }
+    // count^σ: a count per symbol, ordered per component (rank and select
+    // descend by one symbol's count, seek by their total).
+    if str_eq(mfn, MFN_COUNTS) {
+        return MeasureClass { instance: "Counts", comm: true, idem: false, group: true, ordered: true };
+    }
     return MeasureClass { instance: "", comm: false, idem: false, group: false, ordered: false };
 }
 
@@ -95,12 +102,36 @@ pub fn mir_row<'a>(rows: &'a WArray<WAny>, i: i64) -> &'a WMap<WString, WAny> {
 
 /// The family of a MIR document (`node`/`branch` for a bare node, which has
 /// columns only); "" for a malformed spec.
+/// A labelled tree's label column and type (R8); "" for any other MIR.
+pub fn mir_label<'a>(mir: &'a Writ) -> &'a str {
+    let c: &WArray<WAny> = mir_rows(mir, MIR_CONTAINER);
+    return if c.len() == 1i64 { mir_s(mir_row(c, 0i64), K_LABEL) } else { "" };
+}
+pub fn mir_label_ty<'a>(mir: &'a Writ) -> &'a str {
+    let c: &WArray<WAny> = mir_rows(mir, MIR_CONTAINER);
+    return if c.len() == 1i64 { mir_s(mir_row(c, 0i64), K_LABEL_TY) } else { "" };
+}
+
+/// A vector's declared statistic columns, "c1,c2" (R11.2); "" for none.
+pub fn mir_statistics<'a>(mir: &'a Writ) -> &'a str {
+    let c: &WArray<WAny> = mir_rows(mir, MIR_CONTAINER);
+    return if c.len() == 1i64 { mir_s(mir_row(c, 0i64), K_STATISTICS) } else { "" };
+}
+
 pub fn mir_family<'a>(mir: &'a Writ) -> &'a str {
     let r: WAny = mir.root();
     if !r.is_map() { return ""; }
     let c: WAny = r.as_map().get(MIR_CONTAINER);
     if !c.is_array() || c.as_array().len() != 1i64 { return ""; }
     return mir_s(c.as_array().get(0i64).as_map(), MK_FAMILY);
+}
+
+/// σ of a sequence family; 0 for every other family.
+pub fn mir_alphabet(mir: &Writ) -> i64 {
+    let c: &WArray<WAny> = mir_rows(mir, MIR_CONTAINER);
+    if c.len() != 1i64 { return 0i64; }
+    let v: WAny = mir_row(c, 0i64).get(K_ALPHABET);
+    return if v.is_int() { v.as_i64() } else { 0i64 };
 }
 
 fn err_row(doc: &Writ, errs: &mut WArray<WAny>, code: &str, detail: &str) {
@@ -244,15 +275,26 @@ fn mir_build(name: &str, spec: &str, codec: &str, verdicts: &Writ, d: &Writ, ice
     let unbounded: bool = map_k && str_eq(cs.value, "unbounded");
     // A bare node or branch: its columns only, for LIR (R3).
     let node_k: bool = parsed && (str_eq(cs.kind, KIND_NODE) || str_eq(cs.kind, KIND_BRANCH));
+    // A tree the encoding rule took is a σ = 2 sequence below its form (R6b).
+    let tree_k: bool = parsed && str_eq(cs.encoding, ENCODING_LOUDS);
+    let seq_k: bool = parsed && (str_eq(cs.kind, KIND_SEQUENCE) || tree_k);
     let ctr: &mut WArray<WAny> = doc.array(1i64);
     {
-        let r: &mut WMap<WString, WAny> = doc.map(4i64);
+        let r: &mut WMap<WString, WAny> = doc.map(6i64);
         r.set(K_NAME, name);
         r.set(MK_FAMILY, if vec_k { KIND_VECTOR } else if unbounded { FAM_UNBOUNDED }
                          else if map_k { KIND_ORDERED_MAP } else if mm_k { KIND_MULTIMAP }
-                         else if node_k { cs.kind } else { "" });
+                         else if node_k || seq_k { cs.kind } else { "" });
+        if seq_k { r.set(K_ALPHABET, alphabet_of(cs.alphabet)); }
         let f: &WArray<WAny> = hir_rows(d, H_FORMS);
         r.set(MK_FORM, if f.len() == 1i64 { mir_s(mir_row(f, 0i64), H_FORM) } else { "" });
+        r.set(MK_OVER, if f.len() == 1i64 { mir_s(mir_row(f, 0i64), H_OVER) } else { "" });
+        // A labelled tree's label part (R8): the column the HIR made a vector part.
+        let lp: bool = hir_rows(d, H_PARTS).len() > 0i64;
+        r.set(K_LABEL, if lp { label_part(cs.label, false) } else { "" });
+        r.set(K_LABEL_TY, if lp { label_part(cs.label, true) } else { "" });
+        // A vector's statistic (R11.2): Canon judged its columns.
+        r.set(K_STATISTICS, if vec_k || map_k || mm_k { cs.statistics } else { "" });
         ctr.push(WAny::from(&*r));
     }
     root.set(MIR_CONTAINER, &*ctr);
@@ -274,7 +316,7 @@ fn mir_build(name: &str, spec: &str, codec: &str, verdicts: &Writ, d: &Writ, ice
     let srch: &mut WArray<WAny> = doc.array(4i64);
     let lays: &mut WArray<WAny> = doc.array(2i64);
     let surf: &mut WMap<WString, WAny> = doc.map(4i64);
-    if vec_k || map_k || mm_k || node_k {
+    if vec_k || map_k || mm_k || node_k || seq_k {
         // streams: a multimap's declared ones; one anonymous stream otherwise
         let mut first_stream: &str = "";
         if mm_k {
@@ -327,7 +369,7 @@ fn mir_build(name: &str, spec: &str, codec: &str, verdicts: &Writ, d: &Writ, ice
                 r.set(K_IDX, idx);
                 r.set(K_NAME, nm);
                 r.set(K_TY, ty);
-                r.set(MK_ROLE, if key { "key" } else { "value" });
+                r.set(MK_ROLE, if seq_k { "symbol" } else if key { "key" } else { "value" });
                 r.set(MK_ENC, hir_enc_of(d, st, nm));
                 cols.push(WAny::from(&*r));
                 idx = idx + 1i64;
@@ -350,8 +392,12 @@ fn mir_build(name: &str, spec: &str, codec: &str, verdicts: &Writ, d: &Writ, ice
                 add_measure(&doc, meas, errs, st, mfn, arg, true);
                 a = b + 1i64;
             }
-            if hir_rows(d, H_IMPLICIT).len() > 0i64 {
-                add_measure(&doc, meas, errs, "", MFN_COUNT, "", false);
+            let im: &WArray<WAny> = hir_rows(d, H_IMPLICIT);
+            let mut i: i64 = 0i64;
+            while i < im.len() {
+                let r: &WMap<WString, WAny> = mir_row(im, i);
+                add_measure(&doc, meas, errs, mir_s(r, K_STREAM), mir_s(r, K_MFN), mir_s(r, K_ARG), false);
+                i = i + 1i64;
             }
         }
         // ops: a multimap's declared surface, verbatim
@@ -416,7 +462,9 @@ fn mir_build(name: &str, spec: &str, codec: &str, verdicts: &Writ, d: &Writ, ice
 fn push_q(out: &mut String, s: &str) { out.push_str("\""); out.push_str(s); out.push_str("\""); }
 fn push_kv(out: &mut String, k: &str, v: &str) { out.push_str(","); push_q(out, k); out.push_str(":"); push_q(out, v); }
 fn push_ty(out: &mut String, ty: &str) {
-    if str_eq(ty, "str") { push_q(out, "str"); return; }
+    // `str`, or a type holding it (a tuple key `(str, i64)`): not a value
+    // type, so its spelling is a string, as the emitter writes it.
+    if str_eq(ty, "str") || ty_has_str(ty) { push_q(out, ty); return; }
     out.push_str("<type:"); out.push_str(ty); out.push_str(">");
 }
 
@@ -441,10 +489,29 @@ pub fn mir_cfg_text(mir: &Writ) -> String {
     if fam.len() == 0 || str_eq(fam, KIND_NODE) || str_eq(fam, KIND_BRANCH) { return out; }
     let cols: &WArray<WAny> = mir_rows(mir, MIR_COLS);
     let surf: &WMap<WString, WAny> = mir.root().as_map().get(MIR_SURFACE).as_map();
+    if str_eq(fam, KIND_TREE) {
+        out.push_str("{\"kind\":\"tree\",\"encoding\":\"louds\"");
+        let lt: &str = mir_label_ty(mir);
+        if lt.len() > 0 { out.push_str(",\"label\":<type:"); out.push_str(lt); out.push_str(">"); }
+        out.push_str("}");
+        return out;
+    }
+    if str_eq(fam, KIND_SEQUENCE) {
+        let n: String = fmt_display_to_string(&mir_alphabet(mir));
+        out.push_str("{\"kind\":\"sequence\",\"alphabet\":\"");
+        out.push_str(n.as_str());
+        out.push_str("\",\"symbol\":<type:");
+        out.push_str(mir_s(mir_row(cols, 0i64), K_TY));
+        out.push_str(">}");
+        return out;
+    }
     if str_eq(fam, KIND_VECTOR) {
         out.push_str("{\"kind\":\"vector\",\"value\":<type:");
         out.push_str(mir_s(mir_row(cols, 0i64), K_TY));
-        out.push_str(">}");
+        out.push_str(">");
+        let st: &str = mir_statistics(mir);
+        if st.len() > 0 { out.push_str(",\"statistics\":\""); out.push_str(st); out.push_str("\""); }
+        out.push_str("}");
         return out;
     }
     if str_eq(fam, KIND_MULTIMAP) {
@@ -503,7 +570,10 @@ pub fn mir_cfg_text(mir: &Writ) -> String {
             out.push_str(">}");
             i = i + 1i64;
         }
-        out.push_str("]}");
+        out.push_str("]");
+        let st: &str = mir_statistics(mir);
+        if st.len() > 0 { out.push_str(",\"statistics\":\""); out.push_str(st); out.push_str("\""); }
+        out.push_str("}");
         return out;
     }
     // the ordered maps
@@ -526,6 +596,7 @@ pub fn mir_cfg_text(mir: &Writ) -> String {
         if has_measure(mir_rows(mir, MIR_MEASURES), "", MFN_SUM, mir_s(mir_row(cols, 0i64), K_NAME)) { push_kv(&mut out, "measure", "sum"); }
     }
     if writ { push_kv(&mut out, "writ", "1"); }
+    if mir_statistics(mir).len() > 0 { push_kv(&mut out, "statistics", mir_statistics(mir)); }
     out.push_str("}");
     return out;
 }
@@ -544,6 +615,7 @@ pub fn mir_print(mir: &Writ) -> String {
     out.push_str(mir_s(c, MK_FAMILY));
     out.push_str(", ");
     out.push_str(mir_s(c, MK_FORM));
+    if mir_s(c, MK_OVER).len() > 0 { out.push_str(" over "); out.push_str(mir_s(c, MK_OVER)); }
     out.push_str("\n");
     let cols: &WArray<WAny> = mir_rows(mir, MIR_COLS);
     let mut i: i64 = 0i64;
@@ -556,6 +628,14 @@ pub fn mir_print(mir: &Writ) -> String {
         out.push_str(" "); out.push_str(mir_s(r, MK_ENC));
         out.push_str("\n");
         i = i + 1i64;
+    }
+    if mir_s(c, K_LABEL).len() > 0 {
+        out.push_str("  part "); out.push_str(PART_LABELS); out.push_str(": "); out.push_str(KIND_VECTOR);
+        out.push_str(" of "); out.push_str(mir_s(c, K_LABEL));
+        out.push_str(": "); out.push_str(mir_s(c, K_LABEL_TY)); out.push_str("\n");
+    }
+    if mir_s(c, K_STATISTICS).len() > 0 {
+        out.push_str("  parts statistic: zhist over "); out.push_str(mir_s(c, K_STATISTICS)); out.push_str("\n");
     }
     let meas: &WArray<WAny> = mir_rows(mir, MIR_MEASURES);
     i = 0i64;

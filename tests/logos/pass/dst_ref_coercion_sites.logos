@@ -1,0 +1,62 @@
+// squeue dst_unsize_in_some_arg_refused, the coercion sites of a custom-DST reference: `&S<D>` unsized to
+// `&S<dyn Tr>` inside `Some(..)`, `Ok(..)`, a user enum variant, `Some(Box::new(S {..}))` to
+// `Option<Box<S<dyn Tr>>>`, a tuple and an array literal argument, a struct literal field, a `return`, an
+// annotated `let` of Option / array / tuple, `Vec::push`, `Some(&mut ..)`; and Rust's `&mut T -> &T`,
+// `&T -> *const T`, `&mut T -> *mut T`, `*mut T -> *const T` for a custom DST (the call argument and the
+// annotated `let` were refused: "expected &S<dyn Tr>, got &mut S<dyn Tr>"). Expected = the stdout of rustc
+// 1.98.1 --edition 2024.
+package dst_ref_coercion_sites;
+use logos.std.fmt; use logos.mem.collections.vec; use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct S<T: ?Sized> { a: i64, t: T }
+struct H<'a> { e: &'a S<dyn Tr> }
+enum En<'a> { A(&'a S<dyn Tr>), B }
+fn rdv(y: &S<dyn Tr>) -> i64 { return y.a + y.t.get(); }
+fn rdp(p: *const S<dyn Tr>) -> i64 { unsafe { let r: &S<dyn Tr> = &*p; return r.a + r.t.get(); } }
+fn ods(o: Option<&S<dyn Tr>>) -> i64 { match o { Some(s) => { return rdv(s); } None => { return 0; } } }
+fn oks(o: Result<&S<dyn Tr>, i64>) -> i64 { match o { Ok(s) => { return rdv(s); } Err(e) => { return e; } } }
+fn obs(o: Option<Box<S<dyn Tr>>>) -> i64 { match o { Some(s) => { return s.a + s.t.get(); } None => { return 0; } } }
+fn oen(o: En) -> i64 { match o { En::A(s) => { return rdv(s); } En::B => { return 0; } } }
+fn tup(t: (i64, &S<dyn Tr>)) -> i64 { return t.0 + rdv(t.1); }
+fn arr(a: [&S<dyn Tr>; 2]) -> i64 { return rdv(a[0]) + rdv(a[1]); }
+fn ret<'a>(s: &'a S<D>) -> &'a S<dyn Tr> { return s; }
+fn reto<'a>(s: &'a S<D>) -> Option<&'a S<dyn Tr>> { return Some(s); }
+fn main() {
+    let sd = S { a: 4, t: D { k: 3 } };
+    let sd2 = S { a: 40, t: D { k: 30 } };
+    println!("some {} {}", ods(Some(&sd)), ods(None));
+    println!("ok {} {}", oks(Ok(&sd)), oks(Err(-1)));
+    println!("box {}", obs(Some(Box::new(S { a: 1, t: D { k: 2 } }))));
+    println!("en {} {}", oen(En::A(&sd)), oen(En::B));
+    println!("tup {}", tup((1, &sd)));
+    println!("arr {}", arr([&sd, &sd2]));
+    let h = H { e: &sd2 };
+    println!("lit {}", rdv(h.e));
+    println!("ret {} {}", rdv(ret(&sd)), ods(reto(&sd2)));
+    let lo: Option<&S<dyn Tr>> = Some(&sd2);
+    println!("let {}", ods(lo));
+    let la: [&S<dyn Tr>; 2] = [&sd2, &sd];
+    println!("leta {}", arr(la));
+    let lt: (&S<dyn Tr>, i64) = (&sd, 5);
+    println!("lett {}", rdv(lt.0) + lt.1);
+    let mut v: Vec<&S<dyn Tr>> = Vec::new();
+    v.push(&sd);
+    println!("push {}", rdv(v[0]));
+    let mut ms = S { a: 7, t: D { k: 1 } };
+    let mo: Option<&mut S<dyn Tr>> = Some(&mut ms);
+    if let Some(m) = mo { m.a = 70; }
+    println!("mut {}", ms.a);
+    let mut ms2 = S { a: 1, t: D { k: 1 } };
+    let m: &mut S<dyn Tr> = &mut ms2;
+    let x = rdv(m);
+    let r: &S<dyn Tr> = m;
+    let p: *const S<dyn Tr> = r;
+    println!("shared {} {} {}", x, r.a, rdp(p));
+    let m2: &mut S<dyn Tr> = &mut ms2;
+    let pm: *mut S<dyn Tr> = m2;
+    let pc: *const S<dyn Tr> = pm;
+    unsafe { (*pm).a = 5; }
+    println!("raw {}", rdp(pc));
+}

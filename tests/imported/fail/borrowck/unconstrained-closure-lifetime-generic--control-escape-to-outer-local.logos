@@ -1,6 +1,6 @@
 // rustc borrowck/unconstrained-closure-lifetime-generic.rs — upstream (param may not live long enough / `f` does not live long enough)
 // imported batch B167 @ da5114692c9ebe46b869488c5f34f92eb10b98c1 (rust 1.100.0)
-// shelf: fail — REFUSED since 2026-09-02y: the OBJECT-LIFETIME BOUND is checked at the unsize coercion (`Src: 'r` for `dyn Tr + 'r`, 'static for an unbounded owned object). Was bck.C.
+// shelf: fail — REFUSED the OBJECT-LIFETIME BOUND is checked at the unsize coercion (`Src: 'r` for `dyn Tr + 'r`, 'static for an unbounded owned object). Was bck.C. Since an elided `dyn` written in a fn body takes an inferred object lifetime (as rustc), refused by the borrow checker: `f` does not live long enough (E0597, as rustc).
 // control for t38: the SAME closure over the SAME dying borrow, stored into a
 // plain outer LOCAL instead of a field behind `&mut self`. One difference.
 package unconstrained_closure_lifetime_generic_control_escape_to_outer_local;

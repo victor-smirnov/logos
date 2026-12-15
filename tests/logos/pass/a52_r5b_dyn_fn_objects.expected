@@ -1,0 +1,20 @@
+exit: 0
+stdout:
+sz 16 16 16 16 16
+bx 15
+rc 6 8
+bf 14 6
+drop D 1
+once 2
+drop D 2
+take 3
+drop D 3
+pop 4
+drop D 4
+bound 105
+r 22 6
+rc2 8
+cnt 5
+arc 15 18
+end
+drop D 5

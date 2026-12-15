@@ -1,0 +1,60 @@
+// Admit twins of closure_mut_dst_ref_capture_escape_admitted: a `&mut [T]` / `&mut S<dyn Tr>` is an exclusive
+// borrow like `&mut T` — captured, written through, reborrowed (explicitly or at a coercion site), moved into
+// an `FnOnce`, or downgraded — and a `Box<S<dyn Tr>>` borrowed inside a closure. stdout = rustc 1.98.1.
+package fat_mut_ref_capture_reborrow_admit;
+use logos.std.fmt; use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; fn set(&mut self, v: i64); }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } fn set(&mut self, v: i64) { self.k = v; } }
+struct S<T: ?Sized> { a: i64, t: T }
+fn fs(x: &mut [i64]) { x[0] = x[0] + 1; }
+fn fd(x: &mut S<dyn Tr>) { x.a = x.a + 1; x.t.set(x.t.get() + 1); }
+fn gs(x: &[i64]) -> i64 { return x[0]; }
+fn gd(x: &S<dyn Tr>) -> i64 { return x.a + x.t.get(); }
+fn main() -> i32 {
+    let mut xs = [40, 2];
+    let q: &mut [i64] = &mut xs;
+    let mut c1 = || -> i64 { q[0] = 7; return q[0]; };
+    println!("slice use {} {}", c1(), c1());
+    let mut xd = S { a: 40, t: D { k: 30 } };
+    let qd: &mut S<dyn Tr> = &mut xd;
+    let mut c2 = move || -> i64 { qd.a = 7; return qd.a + qd.t.get(); };
+    println!("dst use {} {}", c2(), c2());
+    let mut ys = [5, 6];
+    let a: &mut [i64] = &mut ys;
+    fs(a);
+    fs(&mut *a);
+    let b: &mut [i64] = a;
+    b[1] = 9;
+    let v = gs(&*a);
+    println!("slice reborrow {} {} {} {}", a[0], a[1], v, gs(a));
+    let mut yd = S { a: 1, t: D { k: 2 } };
+    let e: &mut S<dyn Tr> = &mut yd;
+    fd(e);
+    fd(&mut *e);
+    let f: &mut S<dyn Tr> = e;
+    f.a = 20;
+    println!("dst reborrow {} {} {}", e.a, e.t.get(), gd(e));
+    let mut zs = [11, 12];
+    let z: &mut [i64] = &mut zs;
+    let c3 = move || -> &mut [i64] { let w = z; return w; };
+    let r3 = c3();
+    r3[0] = 13;
+    println!("slice once {}", r3[0]);
+    let mut zd = S { a: 21, t: D { k: 22 } };
+    let zq: &mut S<dyn Tr> = &mut zd;
+    let c4 = move || -> &mut S<dyn Tr> { let w = zq; return w; };
+    let r4 = c4();
+    r4.a = 23;
+    println!("dst once {}", r4.a + r4.t.get());
+    let mut wd = S { a: 31, t: D { k: 32 } };
+    let wq: &mut S<dyn Tr> = &mut wd;
+    let c5 = || -> &S<dyn Tr> { return wq; };
+    let r5 = c5();
+    println!("dst shared {}", gd(r5));
+    let bq: Box<S<dyn Tr>> = Box::new(S { a: 41, t: D { k: 42 } });
+    let c6 = || -> &S<dyn Tr> { return &*bq; };
+    let r6 = c6();
+    println!("box shared {}", r6.a + r6.t.get());
+    return 0;
+}

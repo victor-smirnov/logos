@@ -144,13 +144,13 @@ fn meta_need(len: u64) -> u64 { return len + (META_PREFIX as u64) + 8u64; }
 /// Does a `len`-byte document fit in this node AS IT STANDS (no growth)? True
 /// when one that size is already there — the rewrite reuses its space. This is
 /// Memoria's `can_convert_to_root`, and it is what `meta_reserve` grows against.
-pub fn meta_fits(node: *mut u8, len: u64) -> bool { return slot_fits(node, false, len); }
+pub fn meta_fits(node: *mut u8, len: u64) -> bool { return slot_fits(node, unsafe { node_meta_slot(node) }, len); }
 
 // `meta_fits` for the system (`user` false) or the user slot. The slot's own
 // document is the one a rewrite reuses.
-fn slot_fits(node: *mut u8, user: bool, len: u64) -> bool {
+fn slot_fits(node: *mut u8, slot: u32, len: u64) -> bool {
     if len == 0u64 { return true; }
-    let have: u64 = if user { user_meta_size(node) } else { meta_size(node) };
+    let have: u64 = slot_len(node, slot);
     if have >= len { return true; }
     let nv: NodeView = node_view_at(node);
     return (nv.free_space() as u64) >= meta_need(len);
@@ -173,14 +173,14 @@ pub fn user_meta_fits_max(node: *mut u8, len: u64) -> bool {
 /// The caller MUST re-point the directory at the returned address; every
 /// publishing site does, because it is repointing the root anyway.
 pub fn meta_reserve<S: BlockStore>(s: &S, node: *mut u8, len: u64) -> *mut u8 {
-    return slot_reserve(s, node, false, len);
+    return slot_reserve(s, node, unsafe { node_meta_slot(node) }, len);
 }
 
-fn slot_reserve<S: BlockStore>(s: &S, node: *mut u8, user: bool, len: u64) -> *mut u8 {
+fn slot_reserve<S: BlockStore>(s: &S, node: *mut u8, slot: u32, len: u64) -> *mut u8 {
     let mut b: *mut u8 = node;
     if len == 0u64 { return b; }
     let mut guard: u32 = 0u32;
-    while !slot_fits(b, user, len) && guard < 32u32 {
+    while !slot_fits(b, slot, len) && guard < 32u32 {
         let cur: u32 = unsafe { node_block_size(b) };
         if cur >= META_MAX_BLOCK { return b; }
         let mut next: u32 = cur * 2u32;
@@ -238,13 +238,15 @@ pub fn meta_clear_if_owned(node: *mut u8, cur: u64) {
     if unsafe { node_snapshot(node) } == cur {
         meta_clear(node);
         user_meta_clear(node);
+        let mut nv: NodeView = node_view_at(node);
+        nv.raw_free(unsafe { node_parts_slot(node) });
     }
 }
 
 /// Store the client's OWN document in `node`, growing the block as needed;
 /// returns the block's (possibly new) base. The store never reads this content.
 pub fn user_meta_write<S: BlockStore>(s: &S, node: *mut u8, src: *const u8, len: u64) -> *mut u8 {
-    let b: *mut u8 = slot_reserve(s, node, true, len);
+    let b: *mut u8 = slot_reserve(s, node, unsafe { node_user_slot(node) }, len);
     assert(slot_write(b, unsafe { node_user_slot(b) }, src, len),
            "container metadata: the user document does not fit the root block at META_MAX_BLOCK");
     return b;
@@ -253,12 +255,22 @@ pub fn user_meta_write<S: BlockStore>(s: &S, node: *mut u8, src: *const u8, len:
 /// The client document of `node`, copied out (empty when it has none): the
 /// fresh leaf of an emptied container takes it back with `user_meta_restore`,
 /// since the engine may free the old root in between.
+///
+/// It carries the PARTS record too (R8.2): `[u64 user len][user][parts]`, or
+/// nothing when the root has neither.
 pub fn user_meta_take(node: *mut u8) -> Vec<u8> {
     let mut v: Vec<u8> = Vec::new();
     let n: u64 = user_meta_size(node);
+    let m: u64 = parts_size(node);
+    if n == 0u64 && m == 0u64 { return v; }
+    let mut k: u64 = 0u64;
+    while k < 8u64 { v.push(((n >> (k * 8u64)) & 255u64) as u8); k = k + 1u64; }
     let p: *const u8 = user_meta_ptr(node);
     let mut i: u64 = 0u64;
     while i < n { v.push(unsafe { *p.byte_add(i as usize) }); i = i + 1u64; }
+    let q: *const u8 = parts_ptr(node);
+    i = 0u64;
+    while i < m { v.push(unsafe { *q.byte_add(i as usize) }); i = i + 1u64; }
     return v;
 }
 
@@ -266,7 +278,38 @@ pub fn user_meta_take(node: *mut u8) -> Vec<u8> {
 /// (possibly new) address. Nothing to write leaves `node` as it is.
 pub fn user_meta_restore<S: BlockStore>(s: &S, node: *mut u8, doc: &Vec<u8>) -> *mut u8 {
     if doc.len() == 0 { return node; }
-    return user_meta_write(s, node, doc.as_ptr(), doc.len() as u64);
+    let n: u64 = unsafe { *(doc.as_ptr() as *const u64) };
+    let mut b: *mut u8 = node;
+    if n > 0u64 { b = user_meta_write(s, b, unsafe { doc.as_ptr().byte_add(8) }, n); }
+    let m: u64 = (doc.len() as u64) - 8u64 - n;
+    if m > 0u64 { b = parts_write(s, b, unsafe { doc.as_ptr().byte_add((8u64 + n) as usize) }, m); }
+    return b;
+}
+
+// ── the PARTS record (ADR 0048 R8.2) ────────────────────────────────────────
+// A root's owned containers: `(ctr_id, role)` u64 pairs, read in place.
+
+/// The PARTS record's length in bytes; 0 when the node owns no part.
+pub fn parts_size(node: *mut u8) -> u64 { return slot_len(node, unsafe { node_parts_slot(node) }); }
+
+fn parts_ptr(node: *mut u8) -> *const u8 { return slot_ptr(node, unsafe { node_parts_slot(node) }); }
+
+/// How many parts this root owns.
+pub fn parts_count(node: *mut u8) -> u64 { return parts_size(node) / 16u64; }
+
+/// Part `i`: (its container id, its role).
+pub fn part_at(node: *mut u8, i: u64) -> (u64, u64) {
+    let p: *const u64 = parts_ptr(node) as *const u64;
+    return unsafe { (*p.add((2u64 * i) as usize), *p.add((2u64 * i + 1u64) as usize)) };
+}
+
+/// Store `len` bytes of PARTS record in `node`, growing the block as needed;
+/// returns the block's (possibly new) base.
+pub fn parts_write<S: BlockStore>(s: &S, node: *mut u8, src: *const u8, len: u64) -> *mut u8 {
+    let b: *mut u8 = slot_reserve(s, node, unsafe { node_parts_slot(node) }, len);
+    assert(slot_write(b, unsafe { node_parts_slot(b) }, src, len),
+           "container metadata: the parts record does not fit the root block at META_MAX_BLOCK");
+    return b;
 }
 
 // ── a document spilled to a nested container (ADR 0027 D5 modes 2/3) ───────
@@ -369,7 +412,8 @@ pub fn ctr_publish_meta_static<S: BlockStore>(s: &S, root: *mut u8, doc: WritSta
 pub fn meta_handover<S: BlockStore>(s: &S, from: *mut u8, to: *mut u8) -> *mut u8 {
     let n: u64 = meta_size(from);
     let u: u64 = user_meta_size(from);
-    if n == 0u64 && u == 0u64 { return to; }
+    let pn: u64 = parts_size(from);
+    if n == 0u64 && u == 0u64 && pn == 0u64 { return to; }
     let mut b: *mut u8 = to;
     if n > 0u64 && meta_size(b) != n {
         b = meta_reserve(s, b, n);
@@ -378,6 +422,7 @@ pub fn meta_handover<S: BlockStore>(s: &S, from: *mut u8, to: *mut u8) -> *mut u
     if u > 0u64 && user_meta_size(b) != u {
         b = user_meta_write(s, b, user_meta_ptr(from), u);
     }
+    if pn > 0u64 { b = parts_write(s, b, parts_ptr(from), pn); }
     return b;
 }
 

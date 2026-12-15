@@ -111,10 +111,9 @@
       "id": "layout.abi.scalar-byte-sizes",
       "domain": "layout",
       "title": "ABI byte sizes of scalar and pointer types",
-      "statement": "ABI byte sizes: void=0; bool/u8/i8=1; i16/u16=2; i24/u24=3; i32/u32/f32/char/int-literal=4; i56/u56=7; i64/u64/f64/float-literal/usize/isize and all thin pointers (raw/ref/fn-ptr/fn-item/tagged-ptr)=8; i128/u128=16; fat values (slice/closure/trait-object/dst-ref)=16; unsized slice/dyn=0; unknown types default to pointer size 8.",
+      "statement": "ABI byte sizes: void=0; bool/u8/i8=1; i16/u16=2; i24/u24=3; i32/u32/f32/char/int-literal=4; i56/u56=7; i64/u64/f64/float-literal/usize/isize and all thin pointers (raw/ref/fn-ptr/tagged-ptr)=8; a fn item=0; i128/u128=16; fat values (slice/trait-object/dst-ref)=16; unsized slice/dyn=0; a closure is the struct of its captures (0 when it captures nothing); unknown types default to pointer size 8.",
       "evidence": [
-        "src/compiler/sema.cpp#L3862-L3883",
-        "src/compiler/sema.cpp#L3932"
+        "src/compiler/sema.cpp (SemaChecker::sema_abi_layout, SemaChecker::sema_abi_byte_size)"
       ],
       "testability": "transitive"
     },

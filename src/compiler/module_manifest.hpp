@@ -58,6 +58,9 @@ struct ModuleManifest {
     // sees whatever's on the search path, no enforcement). Phase 6.A wires
     // sema enforcement; Phase 3 stores the value only.
     std::string tier;
+    // ADR 0050: `group <g>` makes this module a member of the stdlib group
+    // logos-<g> (and sets tier g). Empty for a module that is not a member.
+    std::string group;
 
     // prelude: dotted package name to inject as implicit `use <pkg>;` at
     // the head of every file in this module that doesn't carry
@@ -85,6 +88,9 @@ std::optional<ModuleManifest> parse_module_manifest(const std::string& path,
 // path the module's compiled `.a` is destined for). `target_path` is ignored
 // when an explicit id is present. The result is a mangle-legal token
 // ([A-Za-z0-9_]).
+// ADR 0050: a group's rank, lang < mem < lcm < std; -1 for anything else.
+int group_rank(std::string_view g);
+
 std::string module_effective_id(const ModuleManifest& m,
                                 std::string_view target_path);
 

@@ -138,7 +138,7 @@ void Mono::drain_all_() {
             auto item = std::move(worklist_.back());
             worklist_.pop_back();
             depth_ = item.depth;
-            if (!inline_hinted(item.tmpl) && binary_has_link(item.mangled, item.tmpl.package())) {
+            if (!instance_keeps_body(item.tmpl) && binary_has_link(item.mangled, item.tmpl.package())) {
                 auto stub = clone_fn_signature(item.tmpl, item.subst, item.packs);
                 stub.str_always(lir_schema::decl_keys::NAME, item.mangled);
                 out_.functions.push_back(stub.view<lir_view::FunctionView>());
@@ -184,6 +184,20 @@ void Mono::fill_vtables_() {
         lir_view::TraitView td = trait_decl(d.trait);
         if (!td) continue;
         std::vector<std::string> slots;
+        // ADR 0052 C3a: a closure, fn item or fn pointer implements the Fn traits
+        // by a built-in impl, and a `dyn Fn*` handle by std's forwarding impls
+        // (`&F`, `&mut F`, `Box<F>`); mlir-gen emits their slots as shims.
+        const auto sk = TypeRef(d.self).kind();
+        const HandleKind sh = TypeRef(d.self).handle_kind();
+        const bool fn_value = sk == LogosType::Kind::Closure || LogosType::is_fn_value_kind(sk) ||
+                              (sh.fn != TypeRef::FnFamily::Unstated && sh.trait_object() && sh.form != HandleKind::Form::Raw);
+        if (fn_value && (d.trait == lang_item_identity("fn") || d.trait == lang_item_identity("fn_mut") ||
+                         d.trait == lang_item_identity("fn_once"))) {
+            for (auto& [owner, mname] : td.vtable_method_order()) slots.push_back("$fnshim$" + std::string(mname));
+            out_.vtables[vtable_key(d.trait, d.args, d.self)] = std::move(slots);
+            for (auto sup : td.upcast_supertraits()) demand_vtable_(std::string(sup), {}, d.self);
+            continue;
+        }
         for (auto& [owner, mname] : td.vtable_method_order()) {
             // The slot is the trait's own when its owner names the trait — by
             // its identity (`pkg::Trait`) or the demand's spelling.
@@ -314,7 +328,7 @@ void Mono::materialize_enum_fn_(const std::string& name) {
     if (!done_.insert(name).second) return;
     const int saved_depth = depth_;
     depth_ = e.depth;
-    if (!inline_hinted(e.fn) && binary_has_link(name, e.fn.package())) {
+    if (!instance_keeps_body(e.fn) && binary_has_link(name, e.fn.package())) {
         auto st = clone_fn_signature(e.fn, e.subst, e.packs);
         st.str_always(lir_schema::decl_keys::NAME, name);
         out_.functions.push_back(st.view<lir_view::FunctionView>());
@@ -972,7 +986,8 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
     if (pruning_()) {
         for (auto& fn_up : in_.functions) {
             if (!fn_up || !fn_up.type_params_empty()) continue;
-            free_fn_index_.emplace(std::string(fn_up.name()), fn_up);
+            auto [it, fresh] = free_fn_index_.emplace(std::string(fn_up.name()), fn_up);
+            if (!fresh && it->second.is_extern() && !fn_up.is_extern()) it->second = fn_up;   // ADR 0053 N7: the definition
         }
         for (auto& ep : entry_points_) enqueue_free_fn(ep);
         // A tag-dispatch table entry is reached through the table, not a call.
@@ -1013,6 +1028,25 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
         }
     }
 
+    // A const's or static's initializer is code mlir-gen emits (inline at a
+    // use, or in __logos_static_init): its coercions demand vtables too. A
+    // value of an all-scalar type (a Unicode table) holds no coercion: skipped.
+    out_.type_pool.arena_or_init();
+    std::function<bool(TypeRef)> scalar_only = [&](TypeRef t) {
+        using K = LogosType::Kind;
+        if (!t) return false;
+        switch (t.kind()) {
+        case K::Array: return scalar_only(t.elem());
+        case K::Tuple: for (auto x : t.tuple_elems()) if (!scalar_only(x)) return false; return true;
+        case K::Bool: case K::Char: case K::F32: case K::F64: case K::I8: case K::U8: case K::I16:
+        case K::U16: case K::I24: case K::U24: case K::I32: case K::U32: case K::I56: case K::U56:
+        case K::I64: case K::U64: case K::I128: case K::U128: case K::Usize: case K::Isize: return true;
+        default: return false;
+        }
+    };
+    for (auto& c : out_.consts)
+        if (c.value() && !scalar_only(c.type(out_.type_pool.impl()))) scan_expr(c.value());
+
     // Process function work-list.
     note_fn_worklist_size(worklist_.size());
     while (!worklist_.empty()) {
@@ -1025,7 +1059,7 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
         // generic instance (stdlib emit_module pre-baked it). Emit a
         // signature-only stub so mlir_gen can forward-declare; skip mirror
         // + scan_fn to save the deep body walk.
-        if (!inline_hinted(item.tmpl) && binary_has_link(item.mangled, item.tmpl.package())) {
+        if (!instance_keeps_body(item.tmpl) && binary_has_link(item.mangled, item.tmpl.package())) {
             auto stub = clone_fn_signature(item.tmpl, item.subst, item.packs);
             stub.str_always(lir_schema::decl_keys::NAME, item.mangled);
             out_.functions.push_back(stub.view<lir_view::FunctionView>());
@@ -1136,7 +1170,7 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
             auto item = std::move(worklist_.back());
             worklist_.pop_back();
             depth_ = item.depth;
-            if (!inline_hinted(item.tmpl) && binary_has_link(item.mangled, item.tmpl.package())) {
+            if (!instance_keeps_body(item.tmpl) && binary_has_link(item.mangled, item.tmpl.package())) {
                 auto stub = clone_fn_signature(item.tmpl, item.subst, item.packs);
                 stub.str_always(lir_schema::decl_keys::NAME, item.mangled);
                 out_.functions.push_back(stub.view<lir_view::FunctionView>());
@@ -1281,6 +1315,7 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
 
     out_.diags          = std::move(in_.diags);
     out_.binary_symbols = std::move(in_.binary_symbols);
+    out_.share_generics = in_.share_generics;
 
     // Deferred-emission poison guard: demote poisoned fns (see mono_impl.hpp)
     // to declarations. mlir_gen keys is_binary_skip off these link names.

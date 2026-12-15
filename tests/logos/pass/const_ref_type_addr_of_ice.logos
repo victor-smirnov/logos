@@ -1,0 +1,10 @@
+// Closed squeue row const_ref_type_addr_of_ice (tier 3): `let q = &R;` with `const R: &i64 = &7;` aborted, "borrow
+// check: `main` cannot be lowered to BIR (address-of an unknown name `R`)". A const whose value is not promotable fell
+// to the `&<binding>` arm (`lookup` answers for a const too) and borrowed the const's NAME; it now borrows a temporary
+// of the value, lowered under the declared type. rustc 1.98.1 --edition 2024: compiles, exit 7.
+package const_ref_type_addr_of_ice;
+const R: &i64 = &7;
+fn main() -> i32 {
+    let q = &R;
+    return **q as i32;
+}

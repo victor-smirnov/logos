@@ -18,7 +18,7 @@
 // so only the protocol, the capabilities and the BORROWED batch view live
 // here. `Buffer<R>` — the degenerate one-packet stream over a `Vec` (ADR §4)
 // — needs the heap and therefore sits one tier up in `logos.mem.stream`
-// (`stdlib/mem/stream/buffer.logos`).
+// (`stdlib/mem/core/stream/buffer.logos`).
 //
 // Not in the prelude on purpose: `BatchStream::next` and `Iterator::next` have
 // the same name and receiver shape, so putting this module in the implicit

@@ -1,0 +1,38 @@
+// ADR 0053 R5 (W2, D1, D5): a literal in a loop body makes a distinct value per iteration (its captures inline,
+// never one cell per literal per frame): three boxed `dyn Fn`, three closures in a `Vec<F>`, and three owning a
+// `D` each, which drop once each, in Vec order, when their vector drops.
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text with `use std::vec::Vec;`).
+package a53_r5_closure_loop_literal;
+use logos.std.fmt; use logos.mem.boxed; use logos.mem.collections.vec;
+struct D { v: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop {}", self.v); } }
+impl D { fn get(&self) -> i64 { self.v } }
+fn main() {
+    let mut v: Vec<Box<dyn Fn(i64) -> i64>> = Vec::new();
+    let mut fs = Vec::new();
+    for i in 0..3 {
+        v.push(Box::new(move |x: i64| -> i64 { x + i }));
+        fs.push(move |x: i64| -> i64 { x * 10 + i });
+    }
+    println!("{} {} {}", v[0](10), v[1](10), v[2](10));
+    println!("{} {} {}", fs[0](1), fs[1](1), fs[2](1));
+    let mut ds: Vec<Box<dyn Fn() -> i64>> = Vec::new();
+    for i in 0..3 {
+        let d = D { v: 10 + i };
+        ds.push(Box::new(move || -> i64 { d.get() * 2 }));
+    }
+    println!("{} {} {}", ds[0](), ds[1](), ds[2]());
+    let mut j = 0i64;
+    let mut held = Vec::new();
+    while j < 3 {
+        let d = D { v: 20 + j };
+        let c = move || -> i64 { d.get() + 1 };
+        held.push(c);
+        j += 1;
+    }
+    println!("{} {} {}", held[0](), held[1](), held[2]());
+    drop(ds);
+    println!("ds dropped");
+    drop(held);
+    println!("end");
+}

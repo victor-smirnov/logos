@@ -1,8 +1,8 @@
 // `rt_eq`'s FLOAT ARM, through the only position that still reaches it.
 //
 // ⚠ WHY THIS FILE EXISTS. `fn rt_eq` lives in the surviving
-// `stdlib/mem/deem/deem.logos`; after P5 its only call sites in the whole tree
-// are `stdlib/mem/deem/tpl.logos`'s `OP_EQ()`/`OP_NE()` arms, reached through
+// `stdlib/mem/wql/deem/deem.logos`; after P5 its only call sites in the whole tree
+// are `stdlib/mem/wql/deem/tpl.logos`'s `OP_EQ()`/`OP_NE()` arms, reached through
 // `Tpl::compile` + `Tpl::render`. The fixture that pinned this arm —
 // `tests/logos/pass/vfy_nan_key_probe.logos`, census row 59 — was deleted with
 // the interpreter, and the census priced that row for its OTHER half (the

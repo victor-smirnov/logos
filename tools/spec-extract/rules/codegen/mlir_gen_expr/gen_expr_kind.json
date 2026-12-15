@@ -160,9 +160,9 @@
       "id": "layout.place.element-slot-by-repr",
       "domain": "layout",
       "title": "Place/element slot type preserves full footprint",
-      "statement": "An lvalue place slot (array/Vec element stride) uses the type's full storage footprint: the concrete aggregate type for inline Struct/ZonedStruct/Tuple, the full inline {disc,payload} footprint for a tagged Enum element, and the reference repr's storage type for any reference kind — a thin pointer is 8 bytes while every fat reference (dyn trait object {data,vtable}, closure {fn,env}, slice {ptr,len}, custom-DST ref {ptr,len}) is its 16-byte pair. A self-describing DST is a thin pointer (8 bytes).",
+      "statement": "An lvalue place slot (array/Vec element stride) uses the type's full storage footprint: the concrete aggregate type for inline Struct/ZonedStruct/Tuple and for a Closure (its capture struct), the full inline {disc,payload} footprint for a tagged Enum element, and the reference repr's storage type for any reference kind — a thin pointer is 8 bytes while every fat reference (dyn trait object {data,vtable}, slice {ptr,len}, custom-DST ref {ptr,len}) is its 16-byte pair. A self-describing DST is a thin pointer (8 bytes).",
       "evidence": [
-        "src/compiler/mlir_gen_expr.cpp#L1209-L1242"
+        "src/compiler/mlir_gen_expr.cpp (MLIRGenImpl::place_slot_type)"
       ]
     },
     {

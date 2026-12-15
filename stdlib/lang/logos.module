@@ -2,5 +2,5 @@ module logos-lang
 id logos-lang
 version 0.1
 root stdlib/lang/
-tier lang
+group lang
 prelude logos.lang.prelude

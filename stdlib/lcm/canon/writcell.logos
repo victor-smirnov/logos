@@ -83,6 +83,25 @@ pub trait BytesMap<K> {
     fn bm_ctr_id(self: &Self) -> u64;
 }
 
+/// The face of a bounded set keyed by a tuple, `entry { key: (A, …), val: () }`
+/// (ADR 0048 R7.3): what the unique index is built on. `K` is the key as the
+/// handle reads it back (`String` for a `str` component).
+pub trait KeySet<K> {
+    /// Adds `key`; false when it was there.
+    fn ks_insert(self: &mut Self, key: K) -> Result<bool, StoreError>;
+    fn ks_has(self: &Self, key: &K) -> bool;
+    /// False when absent.
+    fn ks_remove(self: &mut Self, key: &K) -> Result<bool, StoreError>;
+    fn ks_len(self: &Self) -> u64;
+    /// The keys in order: all of them, `>= lo`, `<= hi`.
+    type KKeys: Iterator<Item = K>;
+    fn ks_keys(self: &Self) -> Self::KKeys;
+    fn ks_keys_ge(self: &Self, lo: K) -> Self::KKeys;
+    fn ks_keys_le(self: &Self, hi: K) -> Self::KKeys;
+    fn ks_snap(self: &Self) -> &Rc<dyn Snapshot>;
+    fn ks_ctr_id(self: &Self) -> u64;
+}
+
 pub trait WritMap<K> {
     /// Insert or replace `key` -> `v`; a bounded map refuses an object over its
     /// frame limit and is left unchanged.

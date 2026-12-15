@@ -148,6 +148,16 @@ pub fn lib_archive_path(profile: &str, lib_name: &str) -> String {
     return p;
 }
 
+// The metadata archive a whole-module lib job writes first (ADR 0051 R4); a dependent
+// compiles against it while the lib's codegen runs.
+pub fn meta_archive_path(profile: &str, lib_name: &str) -> String {
+    let mut p: String = out_dir_for(profile);
+    p.push_str("/_meta/lib");
+    p.push_str(lib_name);
+    p.push_str(".a");
+    return p;
+}
+
 // Path of the bin executable a bin target produces.
 pub fn bin_path(profile: &str, bin_name: &str) -> String {
     let mut p: String = out_dir_for(profile);
@@ -160,6 +170,34 @@ pub fn bin_path(profile: &str, bin_name: &str) -> String {
 // same name (consumer's t.deps already declared the name; the project that
 // defines a lib with that name wins). Order preserved from the bin target's
 // manifest.
+// `deps` and, for each sibling among them, its deps, transitively (first seen first, no
+// repeats; an external name is kept): a consumer names every archive it reads, since -L is
+// never scanned (ADR 0046). The direct deps alone left a chain a <- b <- c unbuildable.
+pub fn dep_closure(targets: &Vec<Target>, deps: &Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::<String>::new();
+    let mut i: usize = 0;
+    while i < deps.length() { push_new(&mut out, deps.borrow(i)); i = i + 1; }
+    i = 0;
+    while i < out.length() {
+        let k: i64 = find_target_index(targets, out.borrow(i).as_str());
+        if k >= 0 as i64 {
+            let ds: &Vec<String> = &targets.borrow(k as usize).deps;
+            let mut j: usize = 0;
+            while j < ds.length() { push_new(&mut out, ds.borrow(j)); j = j + 1; }
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn push_new(v: &mut Vec<String>, s: &String) {
+    let mut i: usize = 0;
+    while i < v.length() { if str_eq_local(v.borrow(i).as_str(), s.as_str()) { return; } i = i + 1; }
+    let mut c: String = String::new();
+    c.push_str(s.as_str());
+    v.push(c);
+}
+
 pub fn dep_archive_paths(targets: &Vec<Target>, deps: &Vec<String>, profile: &str,
                                 externals: &Vec<ExternalLib>) -> Vec<String> {
     let mut out: Vec<String> = Vec::<String>::new();

@@ -1,5 +1,6 @@
 // Logos project — https://github.com/victor-smirnov/logos
 
+#include <bit>
 #include <logos/compiler/op_lang_items.hpp>
 #include "sema_impl.hpp"
 #include <logos/compiler/probe.hpp>
@@ -241,62 +242,6 @@ lir::LExprPtr SemaChecker::compound_rhs_first(lir::LExprPtr rhs, TypeRef pt,
     std::string nm = std::format("__rtmp_{}", destruct_counter_++);
     register_stmt_temp(nm, rt, std::move(rhs), false);
     return builder().var_ref(nm, rt);
-}
-
-// The names a function RETURNS by value (`return c;`, or `c` as the body's
-// tail) that were bound to a closure literal: that literal escapes, its env is
-// heap (escaping_closure_lets_) and the returned value owns it. Closures and
-// nested fns are their own functions.
-void SemaChecker::collect_returned_closure_lets_(TinyMapView body) {
-    namespace lh = logos::writ;
-    escaping_closure_lets_.clear();
-    escaping_closure_names_.clear();
-    std::unordered_set<std::string> returned;
-    auto var_name = [&](AnyVal av) -> std::string {
-        if (av.is_null() || !av.is_pointer()) return {};
-        auto v = unwrap_paren_node(map_of(av));
-        return code_of(v) == la::VAR_REF ? std::string(str_of(v.get(la::NAME.code))) : std::string();
-    };
-    std::vector<std::pair<std::string, const void*>> lets;
-    std::function<void(TinyMapView)> walk = [&](TinyMapView n) {
-        if (n.is_null()) return;
-        int32_t c = code_of(n);
-        if (c == la::CLOSURE_EXPR || c == la::NESTED_FN) return;
-        if (c == la::RETURN && n.has_key(la::VALUE))
-            if (auto nm = var_name(n.get(la::VALUE.code)); !nm.empty()) returned.insert(nm);
-        if (c == la::LET && n.has_key(la::VALUE) && n.has_key(la::NAME)) {
-            auto v = unwrap_paren_node(map_of(n.get(la::VALUE.code)));
-            if (code_of(v) == la::CLOSURE_EXPR)
-                lets.emplace_back(std::string(str_of(n.get(la::NAME.code))), v.ptr());
-        }
-        uint64_t bm = n.bitmap();
-        for (uint8_t key = 0; key < writ::TinyObjectMap::MAX_KEYS; ++key) {
-            if (!(bm & (1ULL << key))) continue;
-            AnyVal av = n.get(key);
-            if (av.is_null() || !av.is_pointer()) continue;
-            const uint8_t* pv = av.resolve();
-            if (!pv) continue;
-            uint64_t tc = lh::TypeTag::read_before(pv).type_code();
-            if (tc == lh::type_hash::TinyObjectMap) walk(map_of(av));
-            else if (tc == lh::type_hash::Array) {
-                auto arr = arr_of(av);
-                for (uint64_t i = 0; i < arr.size(); ++i) walk(map_of(arr.get(i)));
-            }
-        }
-    };
-    walk(body);
-    if (body.has_key(la::ITEMS)) {
-        auto items = arr_of(body.get(la::ITEMS.code));
-        for (int64_t i = (int64_t)items.size() - 1; i >= 0; --i) {
-            auto last = map_of(items.get(i));
-            if (last.is_null()) continue;
-            if (code_of(last) == la::TAIL_EXPR && last.has_key(la::VALUE))
-                if (auto nm = var_name(last.get(la::VALUE.code)); !nm.empty()) returned.insert(nm);
-            break;
-        }
-    }
-    for (auto& [nm, node] : lets)
-        if (returned.count(nm)) { escaping_closure_lets_.insert(node); escaping_closure_names_.insert(nm); }
 }
 
 bool SemaChecker::ast_has_break_or_continue(TinyMapView root) {
@@ -2161,7 +2106,7 @@ lir_view::StmtRef SemaChecker::lower_let(TinyMapView node) {
         // are inference variables (fill_inferred_from_rhs): the borrow checker
         // relates them, and expect_type above judged the type.
         if (rhs && ann && !rhs_is_expr_blob && !alias_holes_)
-            check_variance(rhs_type, ann, std::format("let '{}'", name),
+            check_variance(rhs_type == expr_type(rhs) ? variance_from_(rhs) : rhs_type, ann, std::format("let '{}'", name),
                            /*permissive=*/false);
         // T1-12 (audit-v2): `let r: &dyn Trait + Send = &not_send;` — the
         // dyn+auto-bound gate used to fire at arg-coercion only.
@@ -2381,6 +2326,10 @@ lir_view::StmtRef SemaChecker::lower_let(TinyMapView node) {
     if (name == "_" && rhs && vk_ != LogosType::Kind::Never && vk_ != LogosType::Kind::Void &&
         vk_ != LogosType::Kind::Error && !unit_) {
         if (is_place_expr_(expr_ref_of(rhs))) {
+            // ADR 0053 N11: in a closure body a place of the enclosing fn is not read at all, so not captured
+            // (RFC 2229: a wildcard pattern captures nothing).
+            if (place_root_is_upvar_(expr_ref_of(rhs)))
+                return builder().stmt_expr(builder().tuple_lit({}, void_t()), node_line_);
             // A FAKE READ of the place (MIR's `FakeRead(ForLet)`): it keeps the
             // borrows the place goes through live and conflicts with a `&mut`
             // of it (`let _ = *a;` after `&mut x.0` is E0502), but moves
@@ -2463,6 +2412,10 @@ lir_view::StmtRef SemaChecker::lower_let(TinyMapView node) {
     if (rhs && !self_rooted_move)
         mark_moved_expr(expr_ref_of(rhs));
 
+    if (ann && rhs && expr_ref_of(rhs).kind() == lir_schema::expr::Code::VarRef &&
+        (TypeRef(ann).kind() == LogosType::Kind::Ref || TypeRef(ann).kind() == LogosType::Kind::MutRef ||
+         (TypeRef(ann).kind() == LogosType::Kind::Slice && !TypeRef(ann).owning_slice())))
+        reborrow_let_values_.insert(expr_ref_of(rhs).addr());
     lir::SLet slet;
     slet.name   = std::string(name);
     slet.type   = var_type;
@@ -2948,16 +2901,16 @@ lir_view::StmtRef SemaChecker::lower_assign_to(std::string_view name, TinyMapVie
     // A FN-POINTER local's elided regions are binders, not inference variables:
     // re-assigning it a less general pointer is refused as at its `let`.
     if (var_type && rhs && TypeRef(var_type).kind() == LogosType::Kind::FnPtr)
-        check_variance(expr_type(rhs), var_type,
+        check_variance(variance_from_(rhs), var_type,
                        std::format("assignment to '{}'", name),
                        /*permissive=*/false);
     else if (logos::probe::on("lifereg_varassign") && var_type && rhs)
-        check_variance(expr_type(rhs), var_type,
+        check_variance(variance_from_(rhs), var_type,
                        std::format("assignment to '{}'", name),
                        /*permissive=*/false);
     // A write to a `static mut`: its declared elided regions are 'static. PROBES.md 2026-09-13d-staticdemand.
     if (is_static_mut && var_type && rhs)
-        check_variance(expr_type(rhs), static_item_regions_(var_type),
+        check_variance(variance_from_(rhs), static_item_regions_(var_type),
                        std::format("assignment to '{}'", name),
                        /*permissive=*/false);
     // Implicit safe integer widening on assignment.
@@ -3074,11 +3027,6 @@ lir::LExprPtr SemaChecker::lower_return_operand_(TinyMapView vnode) {
     // G167-3: a returned closure literal takes its signature from the return
     // type's callable, also WRAPPED (`-> Box<dyn Fn(..)>`, `-> impl Fn`): the
     // return type is the value's shape below (closure_shape_ peels it).
-    // A closure literal that IS the returned value outlives this frame
-    // (`fn mk() -> impl Fn() { move || k }`): its env must be heap.
-    auto saved_ret_value_ = returned_closure_node_;
-    returned_closure_node_ = unwrap_paren_node(vnode).ptr();
-    struct RetValGuard_ { const void*& f; const void* v; ~RetValGuard_() { f = v; } } ret_val_guard_{returned_closure_node_, saved_ret_value_};
     // A tuple return type hints a tuple literal's elements, as a `let`
     // annotation does (`return ([4, 5], 1)` under `-> ([i64; 2], i64)`).
     // Box DerefMove in return position: `return *b;`.
@@ -3134,20 +3082,6 @@ lir_view::StmtRef SemaChecker::finish_return_(lir::LExprPtr val, TinyMapView vno
         // silently reinterpreted through the first type's layout/vtable,
         // a type-confusion misdispatch at runtime (corpus GAP10).
         TypeRef vt = expr_type(val);
-        // The returned closure LITERAL — or the local bound to one
-        // (escaping_closure_names_) — built its env on the heap: the
-        // caller's value owns it.
-        auto rv = unwrap_paren_node(vnode);
-        if (vt && TypeRef(vt).kind() == LogosType::Kind::Closure &&
-            (code_of(rv) == la::CLOSURE_EXPR ||
-             (code_of(rv) == la::VAR_REF &&
-              escaping_closure_names_.count(std::string(str_of(rv.get(la::NAME.code)))))) &&
-            !TypeRef(vt).closure_owns_env()) {
-            auto b = TypeRef(vt).to_builder();
-            b.const_val = int64_t(uint64_t(b.const_val.value_or(0)) | TypeRef::OWNED_ENV_BIT);
-            vt = pool_->alloc(std::move(b));
-            builder().retype_expr(val, vt);
-        }
         // A diverging value (`!`) fixes no hidden type; nor does this function's own
         // opaque type (a recursive call, `return f(n - 1)`): it IS the hidden type.
         if (TypeRef(vt).kind() != LogosType::Kind::Error &&
@@ -3174,7 +3108,7 @@ lir_view::StmtRef SemaChecker::finish_return_(lir::LExprPtr val, TinyMapView vno
         // diagnostic already emitted by the judgment
     } else if (ret_type_) {
         lt_static_yield() = true;
-        check_variance(expr_type(val), ret_type_, "return type mismatch",
+        check_variance(variance_from_(val), ret_type_, "return type mismatch",
                        /*permissive=*/false);
         lt_static_yield() = false;
         // T1-12: dyn+auto bound at return coercion.
@@ -7485,7 +7419,7 @@ std::optional<lir_view::StmtRef> SemaChecker::try_schema_field_write(
                 }
         }
         TypeRef alloc_ptr = make_ptr(true, make_synth_struct("Allocator"));
-        auto z_raw = builder().field_read(builder().var_ref(recv_name, rt), "z",
+        auto z_raw = builder().field_read(builder().var_ref(recv_name, rt, lookup_slot(recv_name)), "z",
                                           make_ptr(true, u8_t()));
         auto z = builder().cast(std::move(z_raw), alloc_ptr);
         std::vector<lir::LExprPtr> args;
@@ -7502,7 +7436,8 @@ std::optional<lir_view::StmtRef> SemaChecker::try_schema_field_write(
 
     // (&mut * p.m).set(key, wany).  m is *const WMap<Wu6,WAny>; reinterpret to &mut.
     TypeRef wmap = make_synth_generic_struct("WMap", {make_synth_struct("Wu6"), make_synth_enum("WAny")});
-    auto recv_expr = builder().var_ref(recv_name, rt);
+    // With the binding's slot: a closure body's capture rewrite matches name AND slot.
+    auto recv_expr = builder().var_ref(recv_name, rt, lookup_slot(recv_name));
     auto m_ptr = builder().field_read(std::move(recv_expr), "m", make_ptr(false, wmap));
     auto m_mut = builder().cast(std::move(m_ptr), make_ref(true, wmap));
     std::vector<lir::LExprPtr> sargs;
@@ -7589,7 +7524,7 @@ lir_view::StmtRef SemaChecker::lower_deref_write_(TinyMapView ptr_node, TinyMapV
         expect_type(val, TypeRef(pt).pointee(), CoercePos::PlaceWrite, at + ": type mismatch —");
     }
     if (val && TypeRef(pt).pointee() && !ptr_in_inferred_local)
-        check_variance(expr_type(val), TypeRef(pt).pointee(),
+        check_variance(variance_from_(val), TypeRef(pt).pointee(),
                        "deref-write '*ptr = …'", /*permissive=*/false);
     // T1.5 (whole-referent form): `*r = new` through a `&mut` overwrites a
     // LIVE value exactly as `(*r).f = new` overwrites a live field, and
@@ -7600,13 +7535,12 @@ lir_view::StmtRef SemaChecker::lower_deref_write_(TinyMapView ptr_node, TinyMapV
     // clean build (found 07-20 by PdtHolder's growth path: 45KB across one
     // gate run).
     //
-    // The reference/raw split is the convention the field arm already
-    // documents: a `&mut` referent is fully initialised by construction
-    // and cannot be moved out of, so its old value is live; a raw
-    // `*mut`/`*const` stays MANUAL, because writing into uninitialised
-    // memory is the whole point of a raw pointer and an implicit drop of
-    // whatever bytes were there would be wrong.
-    bool drop_old_referent = is_mut_ref && TypeRef(pt).pointee() &&
+    // As in Rust, `*p = v` drops the old referent whether `p` is `&mut T` or
+    // `*mut T`: the assignment asserts the place holds a live value. A store
+    // into uninitialised or moved-out memory is `ptr::write` (lang item
+    // ptr_write, lower_ptr_write_intrinsic_), which never drops.
+    const bool is_raw_mut = TypeRef(pt).kind() == LogosType::Kind::Ptr && TypeRef(pt).mut_ptr();
+    bool drop_old_referent = (is_mut_ref || is_raw_mut) && TypeRef(pt).pointee() &&
         (TypeRef(TypeRef(pt).pointee()).handle_kind().owning_object() ||
          !drop_fn_for(TypeRef(pt).pointee()).empty() ||
          has_droppable_fields(TypeRef(pt).pointee()));
@@ -7735,7 +7669,7 @@ lir_view::StmtRef SemaChecker::lower_place_assign(TinyMapView node) {
                 // `&mut` referent: fully initialised and never moved out of, so
                 // the written place's old value is LIVE (`v[i] = x` is
                 // `*index_mut(&mut v, i) = x` and drops it; it leaked). A raw
-                // pointer buffer stays manual.
+                // pointer buffer is answered by old_value_live_through_indirection_.
                 if (recv_t && (TypeRef(recv_t).kind() == LogosType::Kind::Slice ||
                                (TypeRef(recv_t).kind() == LogosType::Kind::Struct &&
                                 implements_lang_("index_mut", recv_t)))) {
@@ -7783,9 +7717,9 @@ lir_view::StmtRef SemaChecker::lower_place_assign(TinyMapView node) {
             // (without this, `self.f = x` leaked f's old value). A `&mut`
             // referent is always fully initialised and cannot have a moved-out
             // field (you cannot move out of a borrow), so its field is live.
-            // A shared `&` is not assignable; a raw `*mut`/`*const` stays
-            // MANUAL (no implicit drop — writing into uninit memory is the
-            // whole point of a raw pointer). Also require the path/ancestors
+            // A shared `&` is not assignable; a raw pointer root is answered
+            // by old_value_live_through_indirection_ (live, as `*p = v` in
+            // Rust; `ptr::write` is the non-dropping store). Also require the path/ancestors
             // not moved out (a moved-out value is already gone). A moved
             // DESCENDANT (`path.x`) still leaves siblings live — but the
             // whole-field memcpy store overwrites them, so the broad overlap
@@ -7964,7 +7898,7 @@ lir_view::StmtRef SemaChecker::lower_place_assign(TinyMapView node) {
         if (auto* vi = lookup_var_info(rn)) place_in_inferred_local = vi->regions_inferred;
     }
     if (pt && val && !place_in_inferred_local)
-        check_variance(expr_type(val),
+        check_variance(variance_from_(val),
                        place_in_static_mut ? static_item_regions_(pt) : pt,
                        std::format("assignment to '{}'",
                                    render_place_node(place_node)),
@@ -7990,10 +7924,6 @@ lir_view::StmtRef SemaChecker::lower_place_assign(TinyMapView node) {
                                       drop_old_place);
 }
 
-// The old value at a place is live by the NEAREST indirection between the
-// place and its root: a `&mut` referent is fully initialised and cannot be
-// moved out of (live); a raw pointer's referent is manual (never dropped
-// implicitly). No indirection: nullopt — the root's own move state answers.
 // `ptr::write(dst, src)` (the `ptr_write` lang item) is Rust's intrinsic: a store
 // into `*dst` that never drops what `*dst` held. Picked by the callee's identity.
 std::optional<lir_view::StmtRef> SemaChecker::lower_ptr_write_intrinsic_(lir_view::ExprRef e) {
@@ -8008,6 +7938,11 @@ std::optional<lir_view::StmtRef> SemaChecker::lower_ptr_write_intrinsic_(lir_vie
     return builder().stmt_deref_write(args[0], args[1], node_line_, /*drop_old=*/false);
 }
 
+// The old value at a place is live by the NEAREST indirection between the
+// place and its root: a `&mut` referent is fully initialised and cannot be
+// moved out of (live); so is a `*mut` referent, as in Rust (a store into
+// uninitialised memory is `ptr::write`). A shared `&` is not live.
+// No indirection: nullopt — the root's own move state answers.
 std::optional<bool> SemaChecker::old_value_live_through_indirection_(lir_view::ExprRef r) {
     using C = lir_schema::expr::Code;
     const auto& pool = cur_prog_->type_pool.impl();
@@ -8015,7 +7950,8 @@ std::optional<bool> SemaChecker::old_value_live_through_indirection_(lir_view::E
         TypeRef bt = base ? base.type(pool) : TypeRef{};
         if (!bt) return std::nullopt;
         if (bt.kind() == LogosType::Kind::MutRef) return true;
-        if (bt.kind() == LogosType::Kind::Ptr || bt.kind() == LogosType::Kind::Ref) return false;
+        if (bt.kind() == LogosType::Kind::Ptr) return true;   // `(*p).f = v`, `p[i] = v`: as `*p = v`
+        if (bt.kind() == LogosType::Kind::Ref) return false;
         return std::nullopt;
     };
     for (int d = 0; r && d < 64; ++d) {
@@ -10042,38 +9978,108 @@ void SemaChecker::check_unused_must_use_(TinyMapView stmt, lir_view::ExprRef e, 
                           owner.empty() ? "" : owner + "::", m));
 }
 
+namespace {
+// rustc's lints and lint groups (scripts/gen_rustc_lints.py).
+struct RustcLints {
+    std::unordered_map<std::string_view, bool> known;   // lint or group name -> is a group
+    std::unordered_map<std::string_view, char> dflt;    // lint -> its default level: 'A'llow, 'W'arn, 'D'eny
+    std::unordered_map<std::string_view, std::vector<std::string_view>> groups;
+    RustcLints() {
+#define RUSTC_LINT(n, d) known.emplace(#n, false); dflt.emplace(#n, #d[0]);
+#define RUSTC_LINT_GROUP(g, ms)                                                                  \
+        known[#g] = true;                                                                        \
+        for (std::string_view m = ms; !m.empty();) {                                             \
+            const size_t sp = m.find(' ');                                                       \
+            groups[#g].push_back(m.substr(0, sp));                                               \
+            m = sp == std::string_view::npos ? std::string_view{} : m.substr(sp + 1);            \
+        }
+#include "rustc_lints.inc"
+#undef RUSTC_LINT
+#undef RUSTC_LINT_GROUP
+    }
+    bool in_group(std::string_view g, std::string_view lint) const {
+        auto it = groups.find(g);
+        return it != groups.end() && std::find(it->second.begin(), it->second.end(), lint) != it->second.end();
+    }
+};
+const RustcLints& rustc_lints() { static const RustcLints t; return t; }
+
+// rustc's find_best_match_for_name over the lint names: a case-insensitive equal, else the closest by edit
+// distance within a third of the name's length.
+std::string_view closest_lint(std::string_view n) {
+    auto lower = [](std::string_view s) { std::string r(s); for (auto& c : r) c = char(std::tolower(c)); return r; };
+    const std::string ln = lower(n);
+    std::string_view best;
+    const size_t max_d = std::max<size_t>(n.size(), 3) / 3;
+    size_t best_d = max_d;
+    for (auto& [k, g] : rustc_lints().known) {
+        if (lower(k) == ln) return k;
+        std::vector<size_t> row(k.size() + 1);
+        for (size_t j = 0; j <= k.size(); ++j) row[j] = j;
+        for (size_t i = 1; i <= n.size(); ++i) {
+            size_t diag = row[0];
+            row[0] = i;
+            for (size_t j = 1; j <= k.size(); ++j) {
+                const size_t up = row[j];
+                row[j] = std::min({row[j] + 1, row[j - 1] + 1, diag + (n[i - 1] == k[j - 1] ? 0 : 1)});
+                diag = up;
+            }
+        }
+        if (const size_t d = row[k.size()]; d <= max_d && (best.empty() || d < best_d || (d == best_d && k < best))) {
+            best = k;
+            best_d = d;
+        }
+    }
+    return best;
+}
+} // namespace
+
 // The level of `lint` at `site`, from the lint attributes on the site's ancestors, outermost first: the path is
 // found from the module root by SRC_SPAN containment (a desugared node keeps its construct's span). An outer
 // attribute is an ANNOTATION sibling before the node it applies to; an inner one is an INNER_ANNOTATION in the
-// node's ITEMS. A name applies to its lint and to the lint's group (`unused`); `warnings` re-levels a lint that
-// ends at warn. `expect` suppresses as `allow` (its unfulfilled-expectation warning is not implemented).
-SemaChecker::LintLevel SemaChecker::lint_level_(std::string_view lint, LintLevel dflt, TinyMapView site) {
+// node's ITEMS. A name applies to its lint and to a rustc group holding it; `warnings` re-levels a lint that
+// ends at warn. `expect` suppresses as `allow` and reports the name it fulfils (`src->expect_at`). A site
+// inside a lint attribute (a lint name) sees only the names before it. A `forbid` of the lint itself holds; one
+// through a group yields to a later level (rustc's forbidden_lint_groups).
+SemaChecker::LintLevel SemaChecker::lint_level_(std::string_view lint, LintLevel dflt, TinyMapView site,
+                                                LintSrc* src, bool whole) {
     namespace lh = logos::writ;
-    std::optional<LintLevel> own, warnings;
-    bool own_forbid = false, warnings_forbid = false;
+    struct Slot { std::optional<LintLevel> lv; bool forbid = false, group = false; TinyMapView expect_at; };
+    Slot own, warnings;
+    const int64_t ts = get_span(site);
+    const int32_t site_code = code_of(site);
+    auto is_kind = [](AnyVal v, uint64_t tc) {
+        return !v.is_null() && v.is_pointer() && v.resolve() && lh::TypeTag::read_before(v.resolve()).type_code() == tc;
+    };
+    auto is_site = [&](TinyMapView n) { return code_of(n) == site_code && get_span(n) == ts; };
+    // Applies `ann`'s names up to the site (all of them when `whole`); true when the site is one of them.
     auto apply = [&](TinyMapView ann) {
+        bool hit = false;
         const std::string_view an = str_of(ann.get(la::NAME.code));
         const bool forbid = an == "forbid";
         const LintLevel lv = an == "allow" || an == "expect" ? LintLevel::Allow
                            : an == "warn" ? LintLevel::Warn : LintLevel::Deny;
-        if (!forbid && an != "deny" && an != "allow" && an != "expect" && an != "warn") return;
-        if (!ann.has_key(la::ARGS)) return;
+        if (!forbid && an != "deny" && an != "allow" && an != "expect" && an != "warn") return false;
+        if (!ann.has_key(la::ARGS)) return false;
         auto args = map_of(ann.get(la::ARGS.code));
-        if (!args.has_key(la::ITEMS)) return;
+        if (!args.has_key(la::ITEMS)) return false;
         auto items = arr_of(args.get(la::ITEMS.code));
         for (uint64_t i = 0; i < items.size(); ++i) {
             auto a = map_of(items.get(i));
+            if (is_site(a)) {
+                if (!whole) return true;
+                hit = true;
+            }
             if (a.is_null() || code_of(a) != -1 || !a.has_key(la::NAME)) continue;   // a bare lint name
             const std::string_view n = str_of(a.get(la::NAME.code));
-            const bool is_own = n == lint || (n == "unused" && lint == "unused_must_use");
+            const bool is_own = n == lint || rustc_lints().in_group(n, lint);
             if (!is_own && n != "warnings") continue;
-            auto [slot, held] = is_own ? std::tie(own, own_forbid) : std::tie(warnings, warnings_forbid);
-            if (held) continue;
-            slot = lv;
-            held = forbid;
+            Slot& slot = is_own ? own : warnings;
+            if (slot.forbid && !slot.group) continue;
+            slot = {lv, forbid, n != lint || n == "warnings", an == "expect" ? a : TinyMapView{}};
         }
+        return hit;
     };
-    const int64_t ts = get_span(site);
     auto rit = ast_roots_.find(holder_);
     if (ts && rit != ast_roots_.end()) {
         constexpr uint64_t len_mask = (1ULL << 23) - 1;
@@ -10084,17 +10090,21 @@ SemaChecker::LintLevel SemaChecker::lint_level_(std::string_view lint, LintLevel
             const uint64_t ns = uint64_t(sp) >> 23, nl = uint64_t(sp) & len_mask;
             return ns <= s && (nl == len_mask || e <= ns + nl);
         };
-        const int32_t site_code = code_of(site);
-        for (TinyMapView n = rit->second; !n.is_null();) {
-            if (n.has_key(la::ITEMS) && n.get(la::ITEMS.code).is_pointer()) {   // inner attributes
-                auto items = arr_of(n.get(la::ITEMS.code));
-                for (uint64_t i = 0; i < items.size(); ++i)
-                    if (auto it = map_of(items.get(i)); code_of(it) == la::INNER_ANNOTATION) apply(it);
+        bool done = false;
+        for (TinyMapView n = rit->second; !n.is_null() && !done;) {
+            // Inner attributes sit in an ITEMS array (module, block, impl, trait). An enum's or a variant's ITEMS
+            // is its brace list's own map, reached by the descent below.
+            if (AnyVal iv = n.get(la::ITEMS.code); n.has_key(la::ITEMS) && is_kind(iv, lh::type_hash::Array)) {
+                auto items = arr_of(iv);
+                for (uint64_t i = 0; i < items.size() && (!done || whole); ++i)
+                    if (AnyVal ev = items.get(i); is_kind(ev, lh::type_hash::TinyObjectMap) &&
+                                                  code_of(map_of(ev)) == la::INNER_ANNOTATION)
+                        done = apply(map_of(ev)) || done;
             }
-            if (code_of(n) == site_code && get_span(n) == ts) break;
+            if (done || is_site(n)) break;
             TinyMapView next;
             const uint64_t bm = n.bitmap();
-            for (uint8_t key = 0; key < lh::TinyObjectMap::MAX_KEYS && next.is_null(); ++key) {
+            for (uint8_t key = 0; key < lh::TinyObjectMap::MAX_KEYS && next.is_null() && !done; ++key) {
                 if (!(bm & (1ULL << key))) continue;
                 AnyVal av = n.get(key);
                 if (av.is_null() || !av.is_pointer() || !av.resolve()) continue;
@@ -10110,6 +10120,18 @@ SemaChecker::LintLevel SemaChecker::lint_level_(std::string_view lint, LintLevel
                             lh::TypeTag::read_before(ev.resolve()).type_code() != lh::type_hash::TinyObjectMap) continue;
                         auto el = map_of(ev);
                         const int32_t c = code_of(el);
+                        if (c == la::ANNOTATION && contains(el)) {   // the site is a name in this attribute
+                            for (auto& o : outer) apply(o);
+                            done = apply(el);
+                            for (uint64_t j = i + 1; whole && j < arr.size(); ++j) {   // the node's later attributes
+                                if (!is_kind(arr.get(j), lh::type_hash::TinyObjectMap)) continue;
+                                auto later = map_of(arr.get(j));
+                                const int32_t lc = code_of(later);
+                                if (lc == la::ANNOTATION) apply(later);
+                                else if (lc != la::DOC_LINE_LIT && lc != la::DOC_BLOCK_LIT) break;
+                            }
+                            break;
+                        }
                         if (c == la::ANNOTATION) { outer.push_back(el); continue; }
                         if (c == la::DOC_LINE_LIT || c == la::DOC_BLOCK_LIT) continue;
                         if (contains(el)) {
@@ -10124,16 +10146,154 @@ SemaChecker::LintLevel SemaChecker::lint_level_(std::string_view lint, LintLevel
             n = next;
         }
     }
-    LintLevel lv = own.value_or(dflt);
-    if (lv == LintLevel::Warn && warnings) lv = *warnings;
-    return lv;
+    Slot fin = own.lv ? own : Slot{dflt};
+    if (fin.lv == LintLevel::Warn && warnings.lv) fin = warnings;
+    if (src) *src = {fin.forbid, fin.group, fin.expect_at};
+    return *fin.lv;
 }
 
 void SemaChecker::lint_(std::string_view lint, LintLevel dflt, TinyMapView site, std::string msg) {
-    switch (lint_level_(lint, dflt, site)) {
-    case LintLevel::Allow: return;
+    LintSrc src;
+    switch (lint_level_(lint, dflt, site, &src)) {
+    case LintLevel::Allow:
+        if (!src.expect_at.is_null()) lint_fulfilled_.insert({holder_, get_span(src.expect_at)});
+        return;
     case LintLevel::Warn: warn(std::move(msg)); return;
-    case LintLevel::Deny: error(std::move(msg)); return;
+    case LintLevel::Deny: ++lint_errors_; error(std::move(msg)); return;
+    }
+}
+
+void SemaChecker::check_lint_expectations_() {
+    const size_t errors = std::count_if(result_.diags.begin(), result_.diags.end(),
+                                        [](const Diag& d) { return d.level == Diag::Level::Error; });
+    if (metaprog_mode_ || errors > lint_errors_) return;   // a metaprog round may stub the bodies
+    const auto saved_holder = holder_;
+    const std::string saved_file = file_, saved_ctx = ctx_;
+    const uint32_t saved_line = node_line_;
+    const int64_t saved_span = node_span_;
+    for (auto& e : lint_expects_) {
+        std::string msg = "this lint expectation is unfulfilled";
+        if (e.name == "unfulfilled_lint_expectations")
+            msg += ": the `unfulfilled_lint_expectations` lint can't be expected and will always produce this message";
+        else if (e.name != "unused_must_use" || lint_fulfilled_.contains({e.holder, get_span(e.at)})) continue;
+        else if (!e.reason.empty()) msg += ": " + e.reason;
+        holder_ = e.holder;
+        file_ = e.file;
+        ctx_ = e.ctx;
+        enter_node_pos_(e.at);
+        msg += " (unfulfilled_lint_expectations)";
+        LintSrc src;
+        const LintLevel lv = lint_level_("unfulfilled_lint_expectations", LintLevel::Warn, e.at, &src, true);
+        if (lv == LintLevel::Deny) error(std::move(msg));
+        else if (lv == LintLevel::Warn || !src.expect_at.is_null()) warn(std::move(msg));   // it can't be expected
+    }
+    holder_ = saved_holder;
+    file_ = saved_file;
+    ctx_ = saved_ctx;
+    node_line_ = saved_line;
+    node_span_ = saved_span;
+}
+
+// rustc's checks of the lint attributes themselves, over every non-binary AST: a name rustc does not know is
+// `unknown lint` (the unknown_lints lint, warn; its level at the name), a scoped lint of a tool rustc does not
+// register is E0710.
+void SemaChecker::check_lint_attrs_(const std::vector<writ::Writ>& asts) {
+    namespace lh = logos::writ;
+    const auto saved_holder = holder_;
+    const std::string saved_file = file_, saved_ctx = ctx_;
+    const uint32_t saved_line = node_line_;
+    const int64_t saved_span = node_span_;
+    for (size_t i = 0; i < asts.size(); ++i) {
+        if (from_binary_ && i < from_binary_->size() && (*from_binary_)[i]) continue;
+        holder_ = asts[i].holder();
+        file_ = filenames_ && i < filenames_->size() ? (*filenames_)[i] : std::string{};
+        std::vector<TinyMapView> stack{asts[i].root_object().as_tiny_map()};
+        while (!stack.empty()) {
+            TinyMapView n = stack.back();
+            stack.pop_back();
+            const int32_t c = code_of(n);
+            if (c == la::ANNOTATION || c == la::INNER_ANNOTATION) { check_lint_attr_(n); continue; }
+            uint64_t bm = n.bitmap();
+            if constexpr (lh::TinyObjectMap::MAX_KEYS < 64) bm &= (1ULL << lh::TinyObjectMap::MAX_KEYS) - 1;
+            while (bm) {   // the present keys, highest first: popped in source order
+                const uint8_t key = static_cast<uint8_t>(63 - std::countl_zero(bm));
+                bm &= ~(1ULL << key);
+                AnyVal av = n.get(key);
+                if (av.is_null() || !av.is_pointer() || !av.resolve()) continue;
+                const uint64_t tc = lh::TypeTag::read_before(av.resolve()).type_code();
+                if (tc == lh::type_hash::TinyObjectMap) stack.push_back(map_of(av));
+                else if (tc == lh::type_hash::Array) {
+                    auto arr = arr_of(av);
+                    for (uint64_t j = arr.size(); j-- > 0;) {
+                        AnyVal ev = arr.get(j);
+                        if (!ev.is_null() && ev.is_pointer() && ev.resolve() &&
+                            lh::TypeTag::read_before(ev.resolve()).type_code() == lh::type_hash::TinyObjectMap)
+                            stack.push_back(map_of(ev));
+                    }
+                }
+            }
+        }
+    }
+    holder_ = saved_holder;
+    file_ = saved_file;
+    ctx_ = saved_ctx;
+    node_line_ = saved_line;
+    node_span_ = saved_span;
+}
+
+void SemaChecker::check_lint_attr_(TinyMapView ann) {
+    const std::string_view an = str_of(ann.get(la::NAME.code));
+    if (an != "allow" && an != "expect" && an != "warn" && an != "deny" && an != "forbid") return;
+    if (!ann.has_key(la::ARGS)) return;
+    auto args = map_of(ann.get(la::ARGS.code));
+    if (!args.has_key(la::ITEMS)) return;
+    auto items = arr_of(args.get(la::ITEMS.code));
+    std::string reason;   // `reason = ".."`
+    for (uint64_t i = 0; i < items.size(); ++i)
+        if (auto a = map_of(items.get(i)); code_of(a) == la::ANNOT_KV && str_of(a.get(la::NAME.code)) == "reason")
+            if (auto v = map_of(a.get(la::VALUE.code)); code_of(v) == la::LIT_STR) {
+                reason = std::string(str_of(v.get(la::VALUE.code)));
+                if (reason.size() >= 2 && reason.front() == '"' && reason.back() == '"')
+                    reason = reason.substr(1, reason.size() - 2);
+            }
+    for (uint64_t i = 0; i < items.size(); ++i) {
+        auto a = map_of(items.get(i));
+        if (a.is_null()) continue;
+        ctx_ = std::format("#{}[{}]", code_of(ann) == la::INNER_ANNOTATION ? "!" : "", an);
+        enter_node_pos_(a);
+        if (code_of(a) == la::ANNOT_POS && a.has_key(la::VALUE)) {   // `tool::lint`
+            auto v = map_of(a.get(la::VALUE.code));
+            if (code_of(v) != la::ENUM_LIT) continue;
+            static constexpr std::string_view tools[] = {"clippy", "rustdoc", "rustc", "rustfmt", "diagnostic",
+                                                         "miri", "rust_analyzer"};
+            const std::string_view tool = str_of(v.get(la::NAME.code));
+            if (std::find(std::begin(tools), std::end(tools), tool) == std::end(tools))
+                error(std::format("unknown tool name `{}` found in scoped lint: `{}::{}` (E0710)", tool, tool,
+                                  str_of(v.get(la::FIELD.code))));
+            continue;
+        }
+        if (code_of(a) != -1 || !a.has_key(la::NAME)) continue;
+        const std::string_view n = str_of(a.get(la::NAME.code));
+        if (rustc_lints().known.contains(n)) {
+            if (an == "expect") lint_expects_.push_back({holder_, file_, ctx_, a, std::string(n), reason});
+            if (an == "deny" || an == "forbid") continue;
+            const auto& t = rustc_lints();
+            auto g = t.groups.find(n);
+            for (std::string_view m : g != t.groups.end() ? g->second : std::vector<std::string_view>{n}) {
+                const char d = m == "unused_must_use" ? 'D' : t.dflt.at(m);
+                LintSrc src;
+                lint_level_(m, d == 'A' ? LintLevel::Allow : d == 'W' ? LintLevel::Warn : LintLevel::Deny, a, &src);
+                if (!src.forbid) continue;
+                const std::string msg = std::format("{}({}) incompatible with previous forbid", an, n);
+                if (src.group) lint_("forbidden_lint_groups", LintLevel::Warn, a, msg + " (forbidden_lint_groups)");
+                else error(msg + " (E0453)");
+            }
+            continue;
+        }
+        const std::string_view near = closest_lint(n);
+        lint_("unknown_lints", LintLevel::Warn, a,
+              std::format("unknown lint: `{}`{} (unknown_lints)", n,
+                          near.empty() ? "" : std::format(": did you mean `{}`", near)));
     }
 }
 } // namespace logos::compiler

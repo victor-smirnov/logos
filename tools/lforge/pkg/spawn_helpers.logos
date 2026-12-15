@@ -11,12 +11,9 @@ use logos.std.process;
 
 use lforge.proc;
 
-// Spawn an action without piping stdout/stderr — child inherits the
-// parent's fds. Used for parallel fan-out where capturing N concurrent
-// pipes would either serialise them or require multiplexing. Output
-// interleaving is per-line-atomic on libc-line-buffered streams; good
-// enough for build progress.
-pub fn spawn_inherit(argv: &Vec<String>) -> Child {
+// Spawn a job; stderr is inherited, stdout too unless `pipe_out` (the scheduler reads
+// it: ADR 0051 D5 a). Output interleaving is per-line-atomic on line-buffered streams.
+pub fn spawn_job(argv: &Vec<String>, pipe_out: bool) -> Child {
     let n: usize = argv.length();
     let argv_buf: *mut *const u8 = alloc((n + 1) * 8) as *mut *const u8;
     let mut i: usize = 0;
@@ -28,7 +25,7 @@ pub fn spawn_inherit(argv: &Vec<String>) -> Child {
         }
         argv_buf[n] = 0 as *const u8;
     }
-    let child: Child = unsafe { spawn(argv_buf as *const *const u8, false, false, false) };
+    let child: Child = unsafe { spawn(argv_buf as *const *const u8, false, pipe_out, false) };
     dealloc(argv_buf as *mut u8);
     return child;
 }
@@ -67,9 +64,9 @@ pub fn native_obj_path(dir: &String, src_path: &String) -> String {
     return p;
 }
 
-// Spawn `cc -c <src> -o <obj>` for a single C/asm file. cc handles both
+// `cc -c <src> -o <obj>` for a single C/asm file. cc handles both
 // .c and .S via file extension, so this one helper covers both.
-pub fn spawn_native_compile(src_path: &String, obj_path: &String, profile: &str) -> Child {
+pub fn native_compile_argv(src_path: &String, obj_path: &String, profile: &str) -> Vec<String> {
     let mut argv: Vec<String> = Vec::<String>::new();
     push_arg(&mut argv, "cc");
     push_arg(&mut argv, "-c");
@@ -79,5 +76,5 @@ pub fn spawn_native_compile(src_path: &String, obj_path: &String, profile: &str)
     push_string_arg(&mut argv, src_path);
     push_arg(&mut argv, "-o");
     push_string_arg(&mut argv, obj_path);
-    return spawn_inherit(&argv);
+    return argv;
 }

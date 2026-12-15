@@ -1341,7 +1341,7 @@ The accessed field name is taken from the FIELD slot; if empty (e.g. a substitut
 
 ### `expr.field.dst-ref-unsafe` — Field read through a custom-DST fat-pointer reference requires unsafe unless self-describing
 
-Reading any field through a fat-pointer (DstRef) receiver `&CustomDstStruct` requires an enclosing `unsafe` context, UNLESS the struct is declared `#[self_describing]` — its tail length is recovered in-band, making the borrow a complete, safe reference. Otherwise the program is rejected with: "field read through `&DstStruct` requires unsafe context (custom-DST field access is raw-pointer-shaped)".
+Reading any field through a fat-pointer (DstRef) receiver `&CustomDstStruct` requires an enclosing `unsafe` context, UNLESS the struct is declared `#[self_describing]` — its tail length is recovered in-band, making the borrow a complete, safe reference. Otherwise the program is rejected with: "field read through `&DstStruct` requires unsafe context (custom-DST field access is raw-pointer-shaped)". A `dyn`-tail reference (`&S<dyn Tr>`, `Box<S<dyn Tr>>`) is complete — its metadata is the vtable — and is read safely, as in Rust (ADR 0052 W12); only its raw pointer needs `unsafe`.
 
 *Divergence:* B2 — custom-DST raw-pointer-shaped field access (see DIVERGENCES.md).
 
@@ -1641,9 +1641,9 @@ A tagged (payload-carrying) enum is pointer-to-inline-storage, so `*p` over a `&
 
 ### `expr.deref.fatslice-pointer-identity` — *p on a fat-slice pointee (str / &[T]) is a no-op reinterpret
 
-`*p` where p's reference-representation kind is FatSlice (a `str`/`&[T]` pointee) yields the same pointer (no load): the slice value convention is pointer-to-{data,len}-pair storage, so the pair's address IS the dereferenced value. Restricted to FatSlice among fat kinds: a Closure value is a distinct 8-byte pointer-to-{fn,env} handle and still loads; TraitObject has its own identity rule; other fat kinds (RelOffset, FatCustomDst, FatZoneMut) remain on the load branch as unexercised.
+`*p` where p's reference-representation kind is FatSlice (a `str`/`&[T]` pointee) yields the same pointer (no load): the slice value convention is pointer-to-{data,len}-pair storage, so the pair's address IS the dereferenced value. Restricted to FatSlice among fat kinds: a closure is an aggregate, read through `*p` as a tuple is; TraitObject has its own identity rule; other fat kinds (RelOffset, FatCustomDst, FatZoneMut) remain on the load branch as unexercised.
 
-*Source:* `src/compiler/mlir_gen_expr.cpp#L1827-L1845`
+*Source:* `gen_expr_kind(EDerefView)` (`src/compiler/mlir_gen_expr.cpp`)
 
 ### `expr.deref.zoned-enum-materialize` — *p over an at-rest zoned niche-enum slot materializes the value
 
@@ -1703,9 +1703,9 @@ Writing through a pointer/place to an owned droppable location runs the OLD valu
 
 ### `expr.deref-write.aggregate-by-value-copy` — Deref-write of an aggregate/fat value copies the full footprint by value
 
-A deref/place write `*p = v` where v is an aggregate or fat value copies the full value footprint, not an 8-byte pointer: a struct/zoned-struct, tuple, embedded datatype, or fixed-array pointee is memcpy'd by size; a closure or slice value copies its 16-byte fat pair; a bare fat `dyn` (TraitObject) or slice-tailed custom-DST destination copies 16 bytes via the reference repr. An enum pointee copies its inline {disc,payload} footprint (this is how `Option::take`/`*self = None` mutate through inline storage); a C-like (discriminant-only) enum falls to a scalar store.
+A deref/place write `*p = v` where v is an aggregate or fat value copies the full value footprint, not an 8-byte pointer: a struct/zoned-struct, tuple, closure (its capture struct), embedded datatype, or fixed-array pointee is memcpy'd by size; a slice value copies its 16-byte fat pair; a bare fat `dyn` (TraitObject) or slice-tailed custom-DST destination copies 16 bytes via the reference repr. An enum pointee copies its inline {disc,payload} footprint (this is how `Option::take`/`*self = None` mutate through inline storage); a C-like (discriminant-only) enum falls to a scalar store.
 
-*Source:* `src/compiler/mlir_gen_stmt.cpp#L1281-L1311`, `src/compiler/mlir_gen_stmt.cpp#L1312-L1366`, `src/compiler/mlir_gen_stmt.cpp#L1367-L1386`
+*Source:* `gen_stmt_kind(SDerefWriteView)` (`src/compiler/mlir_gen_stmt.cpp`)
 
 ## Address-of (`expr.addr-of`)
 
@@ -1944,9 +1944,9 @@ Calling a tuple-struct's name as a function, `Foo(a, b, …)`, constructs Foo as
 
 ### `expr.call.callable-resolution` — Which local-name calls are closure/fn-ptr calls (not named-fn calls)
 
-`callee(args)` where `callee` names a local binding is treated as a closure/fn-pointer call (not a resolved named-function call) when the binding's type is: Closure; any fn-value kind; `Box<Closure>` (unwrapped to the inner Closure, flagged callee_is_box_closure — the box's value is the heap pointer to the {fn_ptr,env_ptr} pair); a `Ref`/`MutRef` to a callable (unwrapped, flagged callee_is_ref_fn); or a type-parameter bounded by an Fn/FnMut/FnOnce-family bound (synthesizes a Closure type from the bound's fn_params/fn_ret, flagged is_fn_bound), including through exactly one layer of `&`/`&mut` to that bounded type-param.
+`callee(args)` where `callee` names a local binding is a closure/fn-pointer call when the binding's type is a closure, a fn value, or a type parameter bounded by an Fn-family bound, directly or through one `&`/`&mut` (a `Closure` type is synthesised from the bound's parameters and return; a lone `FnOnce` bound makes the call consume the callee). Any other local of reference, struct or `dyn Fn*` type (`&dyn Fn`, `&mut dyn FnMut`, `Box<dyn Fn>`, `Rc<dyn Fn>`, `&Box<dyn Fn>`) goes through the callee resolver `lower_invoke_on`, which autoderefs to the callable; a `dyn Fn*` object is called through its vtable slot (`type.dyn.fn-family-is-closure`).
 
-*Source:* `src/compiler/sema_expr.cpp#L2878-L2960`
+*Source:* `SemaChecker::lower_call` (the local-callee classification), `SemaChecker::lower_invoke_on`
 
 ### `expr.call.callable-autoderef-ref` — Calling through a reference to a callable auto-derefs one layer
 
@@ -3112,17 +3112,17 @@ For `e?` with `e: Result<T,E_inner>` in a function returning `Result<U,E_outer>`
 
 ## Closures (`expr.closure`)
 
-### `expr.closure.env-capture-binding` — A capturing closure binds captures from an environment record
+### `expr.closure.env-capture-binding` — A closure body binds its captures from `self`'s fields
 
-A capturing closure is a {fn_ptr, env_ptr} value; the body receives env_ptr as a hidden leading parameter and each capture is bound from env field i+1 (env field 0 reserved for drop glue). Aggregate (struct/array/tuple/enum/dyn) captures are stored/bound by pointer; scalar captures are stored by value and re-allocated locally in the body.
+A closure body receives the closure value as `self` (by reference for `Fn` / `FnMut`, by value for `FnOnce`); each capture is a field projection of `self`, through the reference for a by-reference field. A by-value capture the body mutates is the field itself, so its state persists in the closure value across calls and a copy of the closure has its own.
 
-*Source:* `src/compiler/mlir_gen_dyn.cpp#L1843-L1849`, `src/compiler/mlir_gen_dyn.cpp#L1957-L2048`, `src/compiler/mlir_gen_dyn.cpp#L2216-L2228`
+*Source:* `MLIRGenImpl::gen_closure` (`src/compiler/mlir_gen_dyn.cpp`)
 
-### `expr.closure.uniform-drop-glue-slot` — Closure env carries a uniform drop-glue slot
+### `expr.closure.uniform-drop-glue-slot` — A closure carries no drop-glue slot
 
-Every closure env reserves field 0 for a `drop_glue: ptr` slot for a uniform drop protocol; the slot holds the address of generated drop glue when the closure owns droppable captures or has a heap env (which must be freed), otherwise null (drop is a no-op).
+A closure's struct holds only its capture fields: no drop-glue or function-pointer slot. Its drop is its type's drop glue (`type.drop.closure-value-not-auto-dropped`), keyed per closure type, so a vtable's `drop_in_place` for a closure implementor drops that closure's fields. The id is historical.
 
-*Source:* `src/compiler/mlir_gen_dyn.cpp#L1843-L1849`, `src/compiler/mlir_gen_dyn.cpp#L2117-L2165`
+*Source:* `MLIRGenImpl::gen_drop_value` (`src/compiler/mlir_gen_stmt.cpp`), `MLIRGenImpl::fn_trait_shim_` (`src/compiler/mlir_gen_dyn.cpp`)
 
 ### `expr.closure.param-type-inference` — Closure parameter type may be omitted
 
@@ -3162,13 +3162,13 @@ let f: fn(i32) -> i32 = |x| x + 1;
 
 ### `expr.closure.hint-peels-callable-wrappers` — Closure-formal hint peels through refs/pointers and single-arg wrappers to a callable
 
-When inferring closure param types from an expected type, the expected type is peeled (up to 8 levels) through `&T`/`&mut T`/`*T` (to pointee) and through a Struct/ZonedStruct with exactly one type argument (to that argument) until a Closure or FnPtr type is reached; the resulting callable's parameter list supplies the param-type hints. This lets `Box<dyn Fn(..)>`/`&dyn Fn(..)`-typed contexts still drive inference.
+When inferring closure param types from an expected type, the expected type is peeled (up to 8 levels) through `&T`/`&mut T`/`*T` (to pointee) and through a Struct/ZonedStruct with exactly one type argument (to that argument) until a Closure or FnPtr type, or a `dyn Fn*` object (its parameters and `Output`), is reached; the resulting callable's parameter list supplies the param-type hints. This lets `Box<dyn Fn(..)>`/`&dyn Fn(..)`-typed contexts drive inference.
 
 ```logos
 let b: Box<dyn Fn(i32) -> i32> = box_new(|x| x + 1);
 ```
 
-*Source:* `src/compiler/sema_expr.cpp#L14082-L14099`, `src/compiler/sema_expr.cpp#L14138-L14148`
+*Source:* `SemaChecker::peel_to_callable`, `SemaChecker::fn_object_sig_`
 
 ### `expr.closure.ref-bind-param` — `|ref x: T|` binds x as &T
 
@@ -3224,9 +3224,9 @@ let f = |x: i32| { if x > 0 { return 1; } 2 };
 
 ### `expr.closure.body-is-drop-boundary` — Closure body scope is a drop boundary
 
-A closure body is lowered in its own scope that is a drop boundary: a `return` inside the body drops only the closure's own frames, not the enclosing function's locals captured by the closure (those are owned by their original bindings or borrowed by the env).
+A closure body is lowered in its own scope that is a drop boundary: a `return` inside the body drops only the closure's own frames, not the enclosing function's locals captured by the closure (those are borrowed by the closure, owned by their bindings, or moved into the closure's fields).
 
-*Source:* `src/compiler/sema_expr.cpp#L14243-L14247`, `src/compiler/sema_expr.cpp#L14334-L14338`
+*Source:* `SemaChecker::lower_closure_expr` (`src/compiler/sema_expr.cpp`)
 
 ### `expr.closure.body-own-unsafe-scope` — Closure body does not inherit enclosing unsafe context
 
@@ -3248,15 +3248,15 @@ A captured variable that is the target of a mutation in the body (assignment / f
 
 *Source:* `src/compiler/sema_expr.cpp#L14395-L14420`
 
-### `expr.closure.disjoint-field-capture` — Closures capture disjoint fields (RFC-2229)
+### `expr.closure.disjoint-field-capture` — Closures capture disjoint places (RFC-2229)
 
-When a closure body reads a precise dotted field path `root.x.y` rooted at a captured variable, the capture is recorded at that path; multiple paths off the same root are widened to their lowest common ancestor segment (`lca("p.x","p.y")="p"`, widening to a larger/less precise borrow which is sound). The capture's slot is sized at the leaf field type when the path walks entirely through plain `Struct` fields; otherwise the whole root is captured. Paths are extracted only when the head is a plain variable reference followed by field reads (indexing or deref-through-box falls back to whole-variable capture).
+When a closure body uses a place `root.x.y` (field and tuple-element steps, and derefs through `&mut` and `Box`), the capture is recorded at that place; two places of one root are two captures unless one is a prefix of the other, when the shorter covers it (no lowest-common-ancestor widening). The capture's field is the place's type. A place is cut at an index, a union field, a raw-pointer deref, a shared `&` (the reference is held), and, for a by-value capture, at its first deref and at a type with `Drop`.
 
 ```logos
 let g = |p: &Pt| { use(p.x); use(p.y); };
 ```
 
-*Source:* `src/compiler/sema_expr.cpp#L14433-L14528`, `src/compiler/sema_expr.cpp#L14455-L14482`, `src/compiler/sema_expr.cpp#L14486-L14506`
+*Source:* `place_walk`, `add_capture_path` (`src/compiler/sema_expr.cpp`)
 
 ### `expr.closure.capture-free-vars` — Closure captures the free variables referenced in its body
 
@@ -3276,13 +3276,13 @@ A captured variable that the closure body mutates is captured by reference. Muta
 
 *Source:* `src/compiler/sema_expr.cpp#L14594-L14602`, `src/compiler/sema_expr.cpp#L14699-L14704`, `src/compiler/sema_expr.cpp#L14724-L14746`
 
-### `expr.closure.capture-disjoint-fields` — Disjoint closure capture by precise field path (RFC 2229)
+### `expr.closure.capture-disjoint-fields` — Disjoint closure capture by precise place (RFC 2229)
 
-When a closure body accesses fields of a variable through a pure `root.field*` dotted chain, the capture is the precise path rather than the whole root; multiple paths off the same root are widened to their lowest-common-ancestor path. If the access head is not a pure VarRef/FieldRead chain (e.g. `(*box).x`), the whole root is captured instead.
+When a closure body accesses a variable through a place chain (fields, tuple elements, derefs through `&mut` / `Box`, spelt `r.*.a` for `(*r).a`), the capture is that place rather than the whole root; several places off one root are kept as several captures, the shortest ancestor covering any place under it. Where the chain is cut (`expr.closure.disjoint-field-capture`), the capture is the place up to the cut.
 
 *Related:* `expr.closure.capture-free-vars`
 
-*Source:* `src/compiler/sema_expr.cpp#L14563-L14569`, `src/compiler/sema_expr.cpp#L14805`
+*Source:* `place_walk`, `add_capture_path` (`src/compiler/sema_expr.cpp`)
 
 ### `expr.closure.nested-transitive-capture` — Outer closure transitively captures a nested closure's free vars
 
@@ -3302,37 +3302,37 @@ Variables referenced via `$`-capture expressions inside a Writ literal in a clos
 
 ### `expr.closure.move-marks-moved` — move closure consumes its move-type captures at the capture site
 
-In a `move` closure, each captured variable (or, for an escaping narrow capture, the captured field path) whose type is a move type is marked moved at the closure site, making subsequent use of that variable/path a use-after-move error. Copy-type captures are not consumed.
+In a `move` closure, each captured place whose type is a move type is marked moved at the closure site, making a later use of that place (or of the whole variable) a use-after-move error, while its disjoint siblings stay usable. Copy-type captures are copied, not consumed.
 
-*Source:* `src/compiler/sema_expr.cpp#L14811-L14848`
+*Source:* `SemaChecker::lower_closure_expr` (`src/compiler/sema_expr.cpp`)
 
-### `expr.closure.escaping-env-owns-captures` — Escaping move closure owns droppable captures in its environment
+### `expr.closure.escaping-env-owns-captures` — A closure owns its by-value captures, wherever it goes
 
-An escaping (heap-environment / boxed) `move` closure that captures a droppable struct/array/tuple/enum moves it into the closure environment by value; the environment's drop glue drops it, so the originating scope does not. A non-escaping (stack-environment) `move` closure borrows the source storage, so the source scope still drops the value unless the body itself already moved the capture onward.
+A closure moves each by-value capture (a `move` closure's captures, or a place the body consumes) into its own field: the closure value owns it, the originating scope does not drop it, and the closure's drop glue does. This holds for every closure, whatever carries it (a local, a struct field, a `Vec`, an `Option`, an array, a `Box`, an `impl Fn` return); a by-reference capture is a borrow held by the closure value. The id is historical: there is no escape analysis.
 
 *Related:* `expr.closure.boxing-escapes`
 
-*Source:* `src/compiler/sema_expr.cpp#L14855-L14888`
+*Source:* `SemaChecker::lower_closure_expr` (`src/compiler/sema_expr.cpp`), `MLIRGenImpl::gen_closure` (`src/compiler/mlir_gen_dyn.cpp`)
 
-### `expr.closure.boxing-escapes` — A closure assigned to a Box&lt;...Fn...&gt; escapes
+### `expr.closure.boxing-escapes` — Boxing a closure boxes its struct
 
-A closure lowered against an expected type that peels (through a Box / struct wrapper) to a callable Fn type is treated as escaping: its captured environment lives on the heap. A bare or reference-wrapped Fn expectation (e.g. an iterator-adapter argument) does not escape and keeps a stack environment.
+A closure lowered against an expected `Box<..>` / struct / `dyn Fn*` type is built as its capture struct, as everywhere; `Box::new(c)` moves the struct into one heap block (none for a capture-free closure: `Box::new` of a zero-sized value allocates nothing and holds a dangling aligned pointer, as Rust's), and `Box<dyn Fn*>` points its data half at that block. A closure's expected type decides its signature, never where its captures live. The id is historical.
 
-*Source:* `src/compiler/sema_expr.cpp#L14787-L14793`
+*Source:* `box_new` (`stdlib/mem/core/boxed/boxed.logos`), `SemaChecker::lower_closure_expr` (`src/compiler/sema_expr.cpp`)
 
-### `expr.closure.narrow-move-requires-escape` — Narrow (field) move capture applies only to escaping closures; user Drop on root forces whole-var
+### `expr.closure.narrow-move-requires-escape` — Precise (place) captures apply to every closure; a Drop type ends a by-value place
 
-RFC-2229 narrow move capture (moving only a field path, leaving sibling fields usable) applies only when the closure escapes; a non-escaping narrow capture moves nothing and the root keeps ownership. However, a `move` closure capturing a path whose root type has a user `impl Drop` captures the whole variable (so the value drops with the closure); mere drop glue from droppable fields keeps disjoint capture.
+Every closure captures places, not variables (edition-2021 precise captures, rustc's min-captures): `move || a.d` moves only `a.d`, the rest of `a` stays usable and drops at its scope end. A by-value place is cut at its first deref and at a type with a user `impl Drop` (moving a field out of it is not allowed, so the closure captures the `Drop` ancestor whole); a place is also cut at an index, a union field or a raw-pointer deref. The id is historical.
 
 *Related:* `expr.closure.capture-disjoint-fields`, `expr.closure.escaping-env-owns-captures`
 
-*Source:* `src/compiler/sema_expr.cpp#L14820-L14854`
+*Source:* `place_walk`, `add_capture_path` in `SemaChecker::lower_closure_expr` (`src/compiler/sema_expr.cpp`)
 
-### `expr.closure.capture-drop-order` — Source-scope-dropped captures drop with the closure in capture order
+### `expr.closure.capture-drop-order` — A closure's by-value captures drop in capture order
 
-Captures whose destructor the source scope still runs are dropped at the closure binding's slot in capture order, not at their own variable-order slots, matching Rust's closure capture drop order.
+When a closure value is dropped, its by-value captures drop in field order, which is capture order: roots in order of first mention in the body, one root's places together, ordered by their field indices (`move` over `(&b.z, &a.y, &a.x, &b.x)` drops `b.x b.z a.x a.y`), as rustc.
 
-*Source:* `src/compiler/sema_expr.cpp#L14892-L14897`
+*Source:* `add_capture_path` in `SemaChecker::lower_closure_expr` (`src/compiler/sema_expr.cpp`), `MLIRGenImpl::gen_drop_value` (`src/compiler/mlir_gen_stmt.cpp`)
 
 ### `expr.closure.infer-param-types-from-call-site` — Untyped closure parameters infer their types from the call-site's expected formal
 
@@ -3348,11 +3348,11 @@ An untyped closure literal (`|x| ..`) appearing where an Fn-family-bounded type-
 
 ### `expr.closure.infer-through-wrapped-callable` — Closure-literal Fn-bound inference peels through Ref/MutRef and single-arg generic wrappers
 
-When the expected type for an untyped closure literal is not itself a bare Fn-bounded TypeVar but a Ref/MutRef or a single-type-arg generic wrapper around a callable (e.g. `Box<dyn Fn(..)>`), the compiler first peels the reference and the wrapper to expose the inner Closure/FnPtr signature, then applies Fn-bound parameter inference (rule expr.closure.infer-params-from-fn-bound) against that inner signature — e.g. inferring closure param types for `box_new(|x| ..)` where the enclosing fn's return type is `Box<dyn Fn(..)>`.
+When the expected type for an untyped closure literal is not itself a bare Fn-bounded TypeVar but a Ref/MutRef or a single-type-arg generic wrapper around a callable (e.g. `Box<dyn Fn(..)>`), the compiler first peels the reference and the wrapper to expose the inner Closure/FnPtr signature or `dyn Fn*` object (its parameters and `Output`), then applies Fn-bound parameter inference (rule expr.closure.infer-params-from-fn-bound) against that signature — e.g. inferring closure param types for `box_new(|x| ..)` where the enclosing fn's return type is `Box<dyn Fn(..)>`.
 
 *Related:* `expr.closure.infer-params-from-fn-bound`
 
-*Source:* `src/compiler/sema_impl.hpp#L4000-L4005`
+*Source:* `src/compiler/sema_impl.hpp#L4000-L4005`, `SemaChecker::peel_to_callable`
 
 ## Comprehensions (`expr.comprehension`)
 
@@ -3552,11 +3552,11 @@ Dropping a tuple drops its droppable elements in INDEX order (.0, then .1, …);
 
 *Source:* `src/compiler/mlir_gen_stmt.cpp#L1099-L1117`, `src/compiler/mlir_gen_stmt.cpp#L1164-L1174`, `src/compiler/mlir_gen_stmt.cpp#L1416-L1434`
 
-### `expr.drop.closure-env-glue` — Closure drop runs the captured environment's drop glue
+### `expr.drop.closure-env-glue` — Closure drop runs its capture struct's drop glue
 
-Dropping a closure value ({fn, env} 16-byte handle) loads env = handle[1]; if env != null, loads glue = env[0]; if glue != null, calls glue(env). A non-owning closure has a null env (or null glue) so its drop is a guarded no-op. Closures are not auto-recursed via the needs-drop predicate; their drop is driven explicitly.
+Dropping a closure value drops its by-value capture fields in field order, as a tuple's elements; a closure with no field needing drop has a no-op drop. Moving the closure moves the obligation with it. The id is historical.
 
-*Source:* `src/compiler/mlir_gen_stmt.cpp#L868-L869`, `src/compiler/mlir_gen_stmt.cpp#L996-L1034`
+*Source:* `MLIRGenImpl::gen_drop_value` (`src/compiler/mlir_gen_stmt.cpp`)
 
 ### `expr.drop.skip-moved-paths` — Moved-out fields/elements are suppressed during scope drop
 
@@ -4747,11 +4747,11 @@ When the `Ordering` argument of an `_ord` atomic is not a compile-time `Ordering
 
 ## Closures (`intrinsic.closure`)
 
-### `intrinsic.closure.drop-glue` — Owned closures drop their owned captures then free an escaping env
+### `intrinsic.closure.drop-glue` — An FnOnce body drops the fields it did not move out
 
-Dropping an owned closure value runs per-closure-id drop glue, `__closure_drop__<id>(env_ptr)` (deduplicated per closure-id), that drops each owned droppable capture (the narrow captured FIELD when a per-capture narrow field type is set — RFC-2229-style disjoint capture — else the whole captured root), then, if the env is heap-allocated (an escaping closure), frees the env. Its symbol is stored at closure-env field 0.
+A call of an `FnOnce` closure consumes `self`; its body, at each return, drops the by-value capture fields it did not move out (`__closure_once__<id>(self)`), as any by-value parameter. A by-value call (`call_once`) of an `Fn` / `FnMut` closure drops the struct after the call. A closure value that is not called by value drops through its type's drop glue (`expr.drop.closure-env-glue`).
 
-*Source:* `src/compiler/mlir_gen_impl.hpp#L494-L510`
+*Source:* `MLIRGenImpl::emit_closure_drop_glue` (`src/compiler/mlir_gen_dyn.cpp`), `MLIRGenImpl::call_closure_body_`
 
 ## Unknown callee (`intrinsic.unknown-callee`)
 
@@ -4899,11 +4899,11 @@ A callee not matching any recognized type-intrinsic name yields no lowering here
 
 *Source:* `src/compiler/mlir_gen_dyn.cpp#L971-L998`
 
-### `intrinsic.drop.closure-env-drop-glue` — closure drop glue drops captures then frees heap env
+### `intrinsic.drop.closure-env-drop-glue` — A closure type's drop glue drops its by-value fields
 
-A closure's drop glue takes the env pointer and drops each owned droppable capture at env field i+1 (field 0 reserved for the function pointer); under RFC-2229 narrowing the dropped type is the captured narrow field type when present, else the root capture type. If the env is heap-allocated (escaping closure), the env block is freed after the captures are dropped.
+A closure type's drop glue drops each by-value capture field in field order (a precise capture drops its place's value); it frees nothing, since a closure owns no heap block of its own. It is keyed per closure type (`type_symbol_code`), so two literals of one signature never share a glue; a `dyn Fn*` vtable's `drop_in_place` is it.
 
-*Source:* `src/compiler/mlir_gen_dyn.cpp#L1001-L1053`
+*Source:* `MLIRGenImpl::gen_drop_value` (`src/compiler/mlir_gen_stmt.cpp`), `MLIRGenImpl::fn_trait_shim_` (`src/compiler/mlir_gen_dyn.cpp`)
 
 ### `intrinsic.drop.recursive-by-type` — Drop recurses structurally by type shape
 
@@ -4937,19 +4937,19 @@ Drop of a value **whose type does not implement `Drop`** suppresses sub-values t
 
 A move whose place is a sub-value (a field, a tuple element, an enum payload, a struct- or tuple-pattern binding, a functional-update base) of a value whose type implements `Drop` is REFUSED at compile time with Rust's E0509 diagnostic, at every door that can express it: a dotted path, a destructuring `let`, a tuple-struct pattern, a `match` pattern, a functional-update base, and the `self` of the `Drop::drop` body itself. The owner's destructor is guaranteed to observe the whole value, so no sub-value of it may be taken away first.
 
-The escape hatch is Rust's: wrap the sub-value in `ManuallyDrop<T>` (`#[no_auto_drop]`, so the owner's glue does not recurse into it) and take it with `ptr::read`, or sink the whole owner into a `ManuallyDrop` before taking a field out of it. `stdlib/mem/manually_drop`'s `DropGuard` is written that way.
+The escape hatch is Rust's: wrap the sub-value in `ManuallyDrop<T>` (`#[no_auto_drop]`, so the owner's glue does not recurse into it) and take it with `ptr::read`, or sink the whole owner into a `ManuallyDrop` before taking a field out of it. `stdlib/mem/core/manually_drop`'s `DropGuard` is written that way.
 
 *Related:* `intrinsic.drop.skip-moved-out-paths`, `intrinsic.drop.owner-drops-fields-after-user-drop`
 
 *Source:* `src/compiler/borrow_check.cpp` — the E0509 door in the `moving` branch
 
-### `intrinsic.drop.owning-dyn-handle` — Drop of owning Box&lt;dyn&gt; calls vtable[0], frees data, frees handle
+### `intrinsic.drop.owning-dyn-handle` — Drop of owning Box&lt;dyn&gt; calls vtable[0], frees data
 
-Dropping an owning `Box<dyn Trait>` whose binding storage is the 8-byte heap handle to a 16-byte {data, vtable} fat pair runs (null-guarded): load data and vtable; call vtable[0](data) (drop_in_place: concrete destructor + owned fields); free(data); free(handle).
+An owning `Box<dyn Trait>` (`dyn Fn*` included) is the inline 16-byte {data, vtable} pair. Dropping it runs (null-guarded on data, a moved-from handle being null): load data and vtable; call vtable[0](data) (drop_in_place: concrete destructor + owned fields); free(data). `Rc<dyn>` / `Arc<dyn>` drop through their stdlib `Drop` body, never here.
 
 *Related:* `layout.dyn.box-dyn-collapses-to-trait-object`, `intrinsic.drop.dyn-in-place`
 
-*Source:* `src/compiler/mlir_gen_impl.hpp#L1196-L1201`
+*Source:* `MLIRGenImpl::gen_drop_owning_dyn_handle`
 
 ### `intrinsic.drop.owning-slice` — Drop of owning Box&lt;[T]&gt; drops each element then frees the buffer
 

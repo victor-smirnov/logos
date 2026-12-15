@@ -20,8 +20,8 @@
     {
       "id": "layout.dst.dyn-tail-ref-is-thin",
       "domain": "layout",
-      "title": "Ref to a struct with a dyn tail is a thin 8-byte pointer",
-      "statement": "A reference whose pointee struct has a `dyn`-tail (e.g. `&RcInner<dyn>`) is physically thin (single 8-byte pointer); the vtable lives in the heap object rather than in the reference, distinguishing it from the 16-byte {data,len} custom-DST fat reference.",
+      "title": "Ref to a struct with a dyn tail is a 16-byte {data, vtable} pointer",
+      "statement": "A reference or pointer whose pointee struct has a `dyn` tail (`&S<dyn Tr>`, `*mut RcInner<dyn Tr>`) is the 16-byte fat pair `{data, vtable}`: `data` addresses the start of the struct, `vtable` is the tail's. The vtable is not stored in the heap object. As Rust. The id is historical (ADR 0052 D1).",
       "evidence": [
         "src/compiler/mlir_gen_impl.hpp#L968-L973"
       ],
@@ -46,7 +46,7 @@
       "id": "layout.dyn.fat-pair-16-byte",
       "domain": "layout",
       "title": "Trait object is a 16-byte {data, vtable} fat pair",
-      "statement": "A trait object (`dyn Trait`) has value representation as a 16-byte fat pair {data_ptr, vtable_ptr}. `&dyn`/`&mut dyn` are this value-fat-pair on the stack; an owning trait object (Box<dyn>, *const/*mut dyn) is held via an 8-byte heap handle to such a 16-byte pair.",
+      "statement": "A trait object (`dyn Trait`, `dyn Fn*` included) has value representation as a 16-byte fat pair {data_ptr, vtable_ptr}. Every handle is this pair: `&dyn`, `&mut dyn`, `*const/*mut dyn` and the owning `Box<dyn>` (16 bytes each, as rustc); `Rc<dyn>` / `Arc<dyn>` / `Weak<dyn>` hold it as their `inner` (`{block, vtable}`).",
       "evidence": [
         "src/compiler/mlir_gen_impl.hpp#L1046-L1047",
         "src/compiler/mlir_gen_impl.hpp#L1068-L1077"
@@ -107,8 +107,8 @@
     {
       "id": "intrinsic.drop.owning-dyn-handle",
       "domain": "intrinsic",
-      "title": "Drop of owning Box<dyn> calls vtable[0], frees data, frees handle",
-      "statement": "Dropping an owning `Box<dyn Trait>` whose binding storage is the 8-byte heap handle to a 16-byte {data, vtable} fat pair runs (null-guarded): load data and vtable; call vtable[0](data) (drop_in_place: concrete destructor + owned fields); free(data); free(handle).",
+      "title": "Drop of owning Box<dyn> calls vtable[0], frees data",
+      "statement": "An owning `Box<dyn Trait>` (`dyn Fn*` included) is the inline 16-byte {data, vtable} pair. Dropping it runs (null-guarded on data, a moved-from handle being null): load data and vtable; call vtable[0](data) (drop_in_place: concrete destructor + owned fields); free(data). `Rc<dyn>` / `Arc<dyn>` drop through their stdlib `Drop` body, never here.",
       "evidence": [
         "src/compiler/mlir_gen_impl.hpp#L1196-L1201"
       ],
@@ -183,8 +183,8 @@
     {
       "id": "coerce.unsize.dyn-storage-stack-vs-heap",
       "domain": "coerce",
-      "title": "Coercing to a dyn fat pair allocates on the stack for a borrow, on the heap for an owning handle",
-      "statement": "Building a `{data, vtable}` fat pair for a trait-object coercion places the pair on the stack (alloca) when the destination is a BORROWING handle (`&dyn`/`&mut dyn` — value-fat-pair model; the consumer copies the 16 bytes if it escapes a struct field / array / by-value return), and on the heap (malloc(16)) when the destination is an OWNING handle (`Box<dyn>`, raw `*const/*mut dyn`) whose single 8-byte handle is itself stored/escapes and is freed by that handle's drop.",
+      "title": "Coercing to a dyn fat pair builds the 16-byte pair in place",
+      "statement": "Building a `{data, vtable}` fat pair for a trait-object coercion builds the 16-byte pair in a stack slot for every handle form, borrowing (`&dyn`, `&mut dyn`, raw `*const/*mut dyn`) and owning (`Box<dyn>`); the consumer copies the 16 bytes where the handle is stored or returned (a field, an element, a by-value return). No handle allocates the pair on the heap: an owning `Box<dyn>`'s heap block is its data half, the boxed value. The id is historical.",
       "evidence": [
         "src/compiler/mlir_gen_impl.hpp#L1068-L1077"
       ],

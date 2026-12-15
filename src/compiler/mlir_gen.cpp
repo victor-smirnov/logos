@@ -16,6 +16,8 @@
 #include <mlir/Dialect/DLTI/DLTI.h>
 #include <mlir/Target/LLVMIR/Import.h>
 #include <llvm/IR/DataLayout.h>
+#include <llvm/ADT/StringMap.h>
+#include <llvm/ADT/StringSet.h>
 #include <chrono>
 #include <cstring>
 #include <algorithm>
@@ -81,8 +83,22 @@ void MLIRGenImpl::attach_target_data_layout(mlir::ModuleOp mod) {
     // The spec attribute is a DLTI attribute — the dialect must be loaded no
     // matter which of mlir_gen's callers built the context.
     builder_.getContext()->getOrLoadDialect<mlir::DLTIDialect>();
-    if (auto spec = mlir::translateDataLayout(dl, builder_.getContext()))
-        mod->setAttr(mlir::DLTIDialect::kDataLayoutAttrName, spec);
+    if (auto spec = mlir::translateDataLayout(dl, builder_.getContext())) {
+        std::vector<std::pair<std::string, mlir::DataLayoutEntryInterface>> keyed;
+        for (mlir::DataLayoutEntryInterface e : spec.getEntries()) {
+            std::string key;
+            llvm::raw_string_ostream os(key);
+            if (auto t = llvm::dyn_cast<mlir::Type>(e.getKey())) t.print(os);
+            else llvm::cast<mlir::StringAttr>(e.getKey()).print(os);
+            keyed.emplace_back(std::move(key), e);
+        }
+        std::sort(keyed.begin(), keyed.end(),
+                  [](const auto& a, const auto& b) { return a.first < b.first; });
+        std::vector<mlir::DataLayoutEntryInterface> entries;
+        for (auto& [key, e] : keyed) entries.push_back(e);
+        mod->setAttr(mlir::DLTIDialect::kDataLayoutAttrName,
+                     mlir::DataLayoutSpecAttr::get(builder_.getContext(), entries));
+    }
     mod->setAttr("llvm.data_layout", builder_.getStringAttr(dl_str));
 }
 
@@ -310,17 +326,24 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
     // available_externally (LLVM may inline it; a call it keeps goes to the archive's one definition).
     auto available_externally = [&prog, this](lir_view::FunctionView fn) -> bool {
         namespace dk = lir_schema::decl_keys;
-        return (fn.fn_hints() & (dk::HintInline | dk::HintAlways)) && (bool)fn.body() &&
+        // ADR 0050 D9: a generic instance too when generics are not shared (-O1+), as rustc.
+        return ((fn.fn_hints() & (dk::HintInline | dk::HintAlways)) || (!prog.share_generics && !fn.origin().empty())) &&
+               (bool)fn.body() &&
                prog.binary_symbols.has(link_name(fn)) > 0;
     };
-    auto is_binary_skip = [&prog, this, &available_externally](lir_view::FunctionView fn) -> bool {
+    // ADR 0050 D9: with codegen units an available_externally body is kept only in a unit that
+    // reaches it from its own functions (a pruned one is a declaration: the call goes to the archive).
+    const bool prune_ae = shard_count_ > 1 && shard_index_ >= 0 && !prog.share_generics;
+    std::unordered_set<std::string> unit_reach;
+    bool unit_reach_ready = false;
+    auto is_binary_skip = [&prog, this, &available_externally, &unit_reach, &unit_reach_ready](lir_view::FunctionView fn) -> bool {
         if (fn.is_extern()) return false;
-        // SHARDING: a body outside this shard is forward-declared, exactly like
-        // a dependency-archive symbol. The selector is a stable hash of the LINK
-        // name so the partition is a pure function of the program — it cannot
-        // depend on iteration order, on scheduling, or on how many workers ran.
-        // Reproducibility is the property; balance is the goal.
-        if (shard_count_ > 1 && shard_index_ >= 0) {
+        if (unit_reach_ready && available_externally(fn) && !unit_reach.count(std::string(fn.name()))) return true;
+        // Codegen units (ADR 0049): a body outside this unit is declared, as a
+        // dependency-archive symbol is. The unit is a hash of the link name, so
+        // the partition is a function of the program alone. An available_externally
+        // body defines no symbol, so every unit keeps it for its own inlining.
+        if (shard_count_ > 1 && shard_index_ >= 0 && !available_externally(fn)) {
             std::string ln = link_name(fn);
             uint64_t h = 1469598103934665603ull;           // FNV-1a
             for (unsigned char c : ln) { h ^= c; h *= 1099511628211ull; }
@@ -351,7 +374,7 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
                 if (m && m.from_lazy_module()) any_lazy = true;
             });
 
-    if (any_lazy) {
+    if (any_lazy || prune_ae) {
         // Index all fn definitions for cheap callee→fn lookup.
         std::unordered_map<std::string, lir_view::FunctionView> by_name;
         for (auto& fn : prog.functions) if (fn) by_name[std::string(fn.name())] = fn;
@@ -361,14 +384,7 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
             });
 
         std::deque<std::string> worklist;
-        auto seed_root = [&](lir_view::FunctionView fn) {
-            if (fn.from_lazy_module()) return;     // not a root
-            std::string nm(fn.name());
-            if (lazy_emit.insert(nm).second) worklist.push_back(nm);
-        };
-        for (auto& fn : prog.functions) if (fn) seed_root(fn);
-        for (auto& sd : prog.structs)
-            sd.each_method([&](lir_view::FunctionView m) { if (m) seed_root(m); });
+        std::unordered_set<std::string>* reach_set = &lazy_emit;
 
         // prog is const; use the const arena() accessor (returns nullptr if
         // the pool was never initialised — in that case there are no bodies
@@ -382,7 +398,7 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
             if (name.empty()) return;
             std::string s(name);
             if (by_name.find(s) == by_name.end()) return;
-            if (lazy_emit.insert(s).second) worklist.push_back(std::move(s));
+            if (reach_set->insert(s).second) worklist.push_back(std::move(s));
         };
 
         walk_expr = [&](lir_view::ExprRef e) {
@@ -410,6 +426,8 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
             }
             case C::FnPtrCall: {
                 lir_view::EFnPtrCallView v{e};
+                if (TypeRef ct = v.callee().type(pool_impl()); ct && ct.kind() == LogosType::Kind::FnItem)
+                    note_callee(ct.struct_name());   // a call of a fn item calls the item
                 walk_expr(v.callee());
                 v.each_arg([&](lir_view::ExprRef a) { walk_expr(a); });
                 break;
@@ -511,15 +529,33 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
             b.each_stmt([&](lir_view::StmtRef s) { walk_stmt(s); });
         };
 
-        while (walk_arena_p && !worklist.empty()) {
-            auto name = std::move(worklist.front());
-            worklist.pop_front();
-            auto it = by_name.find(name);
-            if (it == by_name.end()) continue;
-            auto fn = it->second;
-            auto fb = fn.body();
-            if (!fb) continue;
-            walk_block(fb);
+        // Reach from the functions `root` accepts into `set`.
+        auto reach = [&](std::unordered_set<std::string>& set, auto root) {
+            reach_set = &set;
+            auto seed = [&](lir_view::FunctionView fn) {
+                if (fn && root(fn) && set.insert(std::string(fn.name())).second) worklist.push_back(std::string(fn.name()));
+            };
+            for (auto& fn : prog.functions) seed(fn);
+            for (auto& sd : prog.structs) sd.each_method(seed);
+            while (walk_arena_p && !worklist.empty()) {
+                auto name = std::move(worklist.front());
+                worklist.pop_front();
+                auto it = by_name.find(name);
+                if (it == by_name.end()) continue;
+                auto fb = it->second.body();
+                if (!fb) continue;
+                walk_block(fb);
+            }
+        };
+        if (any_lazy) reach(lazy_emit, [](lir_view::FunctionView fn) { return !fn.from_lazy_module(); });
+        if (prune_ae) {
+            // A drop is called implicitly (scope end, drop glue), not by a call the walk sees: every one is a root.
+            std::unordered_set<std::string_view> drops;
+            for (auto& [k, d] : prog.drop_symbols) if (!d.empty()) drops.insert(d);
+            reach(unit_reach, [&](lir_view::FunctionView fn) {
+                return (!is_binary_skip(fn) && !available_externally(fn)) || drops.count(fn.name());
+            });
+            unit_reach_ready = true;
         }
 
         if (std::getenv("LOGOS_TRACE_PHASES")) {
@@ -564,11 +600,20 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
     // Phase 6: lazy fns unreached by any non-lazy caller are skipped
     // entirely (no forward-decl, no body) — nothing references them, so
     // there's nothing to link against.
+    // The op forward_declare made for `fn`; a module scan (counted) only for
+    // a symbol it did not create.
+    size_t scan_lookups = 0;
+    auto func_of = [&](lir_view::FunctionView fn) {
+        const std::string& l = link_name(fn);
+        if (auto it = declared_funcs_.find(l); it != declared_funcs_.end()) return it->second;
+        ++scan_lookups;
+        return mod.lookupSymbol<mlir::func::FuncOp>(l);
+    };
     auto declare = [&](lir_view::FunctionView fn) {
         if (is_lazy_skip(fn)) return;
         forward_declare(mod, fn, is_binary_skip(fn));
-        if (!fn.is_extern() && available_externally(fn))
-            if (auto f = mod.lookupSymbol<mlir::func::FuncOp>(link_name(fn)))
+        if (!fn.is_extern() && available_externally(fn) && !is_binary_skip(fn))
+            if (auto f = func_of(fn))
                 f->setAttr("llvm.linkage", mlir::LLVM::LinkageAttr::get(builder_.getContext(),
                                                                         mlir::LLVM::Linkage::AvailableExternally));
     };
@@ -627,40 +672,105 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
         builder_.create<mlir::LLVM::Trap>(loc_);
         builder_.create<mlir::LLVM::UnreachableOp>(loc_);
     };
-    for (auto& sd : prog.structs) {
-        bool method_failed = false;
-        sd.each_method([&](lir_view::FunctionView m) {
-            if (method_failed) return;
-            if (is_binary_skip(m) || is_lazy_skip(m)) return;
-            auto func = mod.lookupSymbol<mlir::func::FuncOp>(link_name(m));
-            if (prog.poisoned_fns.count(link_name(m))) {
-                trap_demotion_check(link_name(m));
-                emit_trap_body(func);
-                ++method_bodies; ++bodies_emitted;
-                return;
-            }
-            if (!gen_function_body(func, m)) { method_failed = true; return; }
-            ++method_bodies; ++bodies_emitted;
-        });
-        if (method_failed) return nullptr;
-    }
-    for (auto& fn : prog.functions) {
-        if (fn.is_extern() || is_binary_skip(fn) || is_lazy_skip(fn)) continue;
+    // One body; false = the body failed to lower.
+    auto emit_body = [&](lir_view::FunctionView fn, bool method) {
+        auto func = func_of(fn);
         if (prog.poisoned_fns.count(link_name(fn))) {
             trap_demotion_check(link_name(fn));
-            auto func = mod.lookupSymbol<mlir::func::FuncOp>(link_name(fn));
             emit_trap_body(func);
-            ++fn_bodies; ++bodies_emitted;
-            continue;
+        } else if (!gen_function_body(func, fn)) {
+            return false;
         }
-        auto func = mod.lookupSymbol<mlir::func::FuncOp>(link_name(fn));
-        if (!gen_function_body(func, fn)) return nullptr;
-        ++fn_bodies; ++bodies_emitted;
+        ++(method ? method_bodies : fn_bodies); ++bodies_emitted;
+        return true;
+    };
+    auto wants_body = [&](lir_view::FunctionView fn, bool method) {
+        return !(method ? false : fn.is_extern()) && !is_binary_skip(fn) && !is_lazy_skip(fn);
+    };
+    if (!body_roots_) {
+        for (auto& sd : prog.structs) {
+            bool method_failed = false;
+            sd.each_method([&](lir_view::FunctionView m) {
+                if (method_failed || !wants_body(m, true)) return;
+                if (!emit_body(m, true)) method_failed = true;
+            });
+            if (method_failed) return nullptr;
+        }
+        for (auto& fn : prog.functions)
+            if (wants_body(fn, false) && !emit_body(fn, false)) return nullptr;
+    } else {
+        // Only what the roots reach: a body is emitted when an emitted op
+        // names it (for_each_symbol_use), and every global's initializer is a
+        // root, as in the JIT's LLVM-level closure. A vtable slot is named
+        // only in dyn_vtable_specs_ until lowering, so a recorded vtable's
+        // slots count as named.
+        struct Pending { lir_view::FunctionView fn; bool method; bool queued = false; };
+        llvm::StringMap<Pending> pending;
+        for (auto& sd : prog.structs)
+            sd.each_method([&](lir_view::FunctionView m) {
+                if (wants_body(m, true)) pending.try_emplace(link_name(m), Pending{m, true});
+            });
+        for (auto& fn : prog.functions)
+            if (wants_body(fn, false)) pending.try_emplace(link_name(fn), Pending{fn, false});
+        std::vector<Pending*> work;
+        llvm::StringSet<> named;                              // non-pending symbols named so far
+        std::unordered_set<mlir::Operation*> scanned;
+        auto name_sym = [&](llvm::StringRef n) {
+            auto it = pending.find(n);
+            if (it == pending.end()) { named.insert(n); return; }
+            if (!it->second.queued) { it->second.queued = true; work.push_back(&it->second); }
+        };
+        auto scan = [&](mlir::Operation* op) {
+            if (scanned.insert(op).second) for_each_symbol_use(op, name_sym);
+        };
+        for (const auto& r : *body_roots_) {
+            if (r.empty()) continue;
+            if (auto it = declared_funcs_.find(r); it != declared_funcs_.end()) {
+                if (pending.count(r)) name_sym(r);
+                else if (!it->second.isExternal()) scan(it->second);
+                continue;
+            }
+            for (auto f : mod.getOps<mlir::func::FuncOp>()) {
+                const auto fname = f.getName();
+                if (!fname.contains(r) || (f.isExternal() && !pending.count(fname))) continue;
+                if (pending.count(fname)) name_sym(fname); else scan(f);
+                break;
+            }
+        }
+        size_t specs_seen = 0;
+        for (;;) {
+            while (!work.empty()) {
+                Pending* p = work.back(); work.pop_back();
+                if (!emit_body(p->fn, p->method)) return nullptr;
+                scan(func_of(p->fn));
+            }
+            for (; specs_seen < dyn_vtable_specs_.size(); ++specs_seen)
+                for (const auto& m : dyn_vtable_specs_[specs_seen].second) name_sym(m);
+            // Globals, and the bodies mlir_gen made itself (shims, glue) once named.
+            for (auto& op : mod.getBody()->getOperations()) {
+                if (mlir::isa<mlir::LLVM::GlobalOp>(op)) { scan(&op); continue; }
+                auto f = mlir::dyn_cast<mlir::func::FuncOp>(op);
+                if (!f) {
+                    auto lf = mlir::dyn_cast<mlir::LLVM::LLVMFuncOp>(op);
+                    if (lf && !lf.isExternal() && named.contains(lf.getName())) scan(&op);
+                    continue;
+                }
+                if (!f.isExternal() && named.contains(f.getName())) scan(&op);
+            }
+            if (work.empty()) break;
+        }
+        // The bodies no root reaches stay declarations.
+        for (auto& [ln, p] : pending) {
+            if (p.queued) continue;
+            auto f = func_of(p.fn);
+            f.setPrivate();
+            f->removeAttr("llvm.linkage");
+        }
     }
     pt.tick("pass2 body emit");
     if (pt.enabled) {
-        std::fprintf(stderr, "[mlir-phase]   bodies_emitted=%zu (methods=%zu fns=%zu)\n",
-                     bodies_emitted, method_bodies, fn_bodies);
+        std::fprintf(stderr, "[mlir-phase]   bodies_emitted=%zu (methods=%zu fns=%zu) scan_lookups=%zu\n",
+                     bodies_emitted, method_bodies, fn_bodies, scan_lookups);
     }
 
     // Pass 3: inject dispatch table init calls at the start of main().
@@ -726,7 +836,7 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
     // whole-module walks. If a regression ever reintroduces a bare-callee leak,
     // route that emission site through find_func_op rather than reviving this.
 
-    // Carry the static-vtable specs to the pipeline tail (lower_and_emit_object):
+    // Carry the static-vtable specs to the lowering (lower_mlir_to_llvm_dialect):
     // after func→llvm lowering it materialises each placeholder `[N x ptr]`
     // vtable global's initializer with `addressof` of the method symbols (valid
     // only once they are `llvm.func`) → a true .rodata/.data.rel.ro static
@@ -1766,6 +1876,12 @@ mlir::Value MLIRGenImpl::gen_arr_lit(lir_view::EArrLitView v, mlir::Type elem_ty
 // Public API
 // ---------------------------------------------------------------------------
 
+void for_each_symbol_use(mlir::Operation* op, llvm::function_ref<void(llvm::StringRef)> f) {
+    op->walk([&](mlir::Operation* o) {
+        o->getAttrDictionary().walk([&](mlir::SymbolRefAttr r) { f(r.getRootReference().getValue()); });
+    });
+}
+
 mlir::OwningOpRef<mlir::ModuleOp> mlir_gen(mlir::MLIRContext& ctx,
                                             const LProgram& prog,
                                             bool debug_info,
@@ -1775,11 +1891,13 @@ mlir::OwningOpRef<mlir::ModuleOp> mlir_gen(mlir::MLIRContext& ctx,
                                             std::string_view target_cpu,
                                             int shard_index,
                                             int shard_count,
-                                            bool metaprog_round) noexcept
+                                            bool metaprog_round,
+                                            const std::vector<std::string>* body_roots) noexcept
 {
     auto t0 = std::chrono::steady_clock::now();
     MLIRGenImpl gen(ctx);
     gen.set_metaprog_round(metaprog_round);
+    gen.set_body_roots(body_roots);
     gen.set_debug_info(debug_info);
     gen.set_overflow_checks(overflow_checks);
     gen.set_target_bmi2(target_has_bmi2);
@@ -1793,8 +1911,9 @@ mlir::OwningOpRef<mlir::ModuleOp> mlir_gen(mlir::MLIRContext& ctx,
     // nullptr from inside generate). Declines recorded from here on belong to
     // the next round's program snapshot, and only the round whose mlir-gen
     // emits the object is the one `verify_layout_engines` can judge against
-    // `llvm::DataLayout`. See the note over `layout::Decline`.
-    layout::end_gen_round();
+    // `llvm::DataLayout`. See the note over `layout::Decline`. A codegen unit's
+    // round is the module's, ended once by lower_codegen_units.
+    if (shard_count <= 1) layout::end_gen_round();
     auto t_gen = std::chrono::steady_clock::now();
     if (const char* e = std::getenv("LOGOS_MLIR_PHASE_TIMING"); e && e[0] && e[0] != '0') {
         auto ctor_us = std::chrono::duration_cast<std::chrono::microseconds>(t_ctor - t0).count();

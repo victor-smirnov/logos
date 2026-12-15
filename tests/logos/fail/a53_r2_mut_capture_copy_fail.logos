@@ -1,0 +1,11 @@
+// ADR 0053 R2 (W4): a closure is Copy iff every capture field is; a `&mut n` capture is not, so `let b = a;` then a call of `a` is rustc E0382
+// (rustc 1.98.1 --edition 2024 refuses the twin: use of moved value). Admitted and run on d0b06fafe.
+package a53_r2_mut_capture_copy_fail;
+use logos.std.fmt;
+fn main() {
+    let mut n = 5i64;
+    let mut a = || -> i64 { n = n + 1; return n; };
+    let mut b = a;
+    println!("{}", a());
+    println!("{}", b());
+}

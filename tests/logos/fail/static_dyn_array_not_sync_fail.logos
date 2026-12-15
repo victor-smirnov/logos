@@ -1,0 +1,11 @@
+// squeue static_non_sync_type_admitted, neighbour: a `static` of an array of `&dyn Tr` is refused: its type is
+// not `Sync`. rustc 1.98.1 --edition 2024: E0277, cannot be shared between threads safely.
+package static_dyn_array_not_sync_fail;
+use logos.std.fmt;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+static GA: [&dyn Tr; 2] = [&D { k: 1 }, &D { k: 2 }];
+fn main() {
+    println!("{}", GA[1].get());
+}

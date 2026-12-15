@@ -52,7 +52,7 @@
 // are the ones a caller reaches that those three do not:
 //
 //   A   TWO DISCONNECTED COMPONENTS, retracting inside one. The interpreter's
-//       measured anti-example (`stdlib/mem/deem/incr_rec.logos`, `fn dred`)
+//       measured anti-example (`stdlib/mem/wql/deem/incr_rec.logos`, `fn dred`)
 //       loses a fact in a DIFFERENT connected component; nothing else in the
 //       tree asks the emitted driver that question.
 //   A2  AN EMPTY DE — a retraction of nothing must be an exact no-op, |OD| and

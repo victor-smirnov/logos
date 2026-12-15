@@ -1,0 +1,9 @@
+// ADR 0052 R5b W6: the Arc form, `Arc<dyn Fn() -> i64 + Send + Sync>` from a closure capturing an `Rc`; rustc 1.98.1
+// refuses the twin (E0277 not Send, not Sync). The CoerceUnsized of a smart pointer checked the trait, not its auto bits.
+package a52_r5b_arc_dyn_fn_send_sync_fail;
+use logos.mem.sync; use logos.lang.rc;
+fn main() {
+    let r = Rc::new(5i64);
+    let a: Arc<dyn Fn() -> i64 + Send + Sync> = Arc::new(move || -> i64 { return *r; });
+    let _ = a();
+}

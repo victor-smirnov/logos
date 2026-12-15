@@ -1,0 +1,45 @@
+// `*p = v` through a raw `*mut T` drops the old value in every spelling, as in Rust: `*p`, `(*p).f`, `(*q)[i]`,
+// `*p.add(i)`, a generic `*p = v` at a droppable instance, a raw pointer held in a field. `ptr::write` (lang item
+// ptr_write) never drops, into a whole referent or a field place. rustc 1.98.1 --edition 2024 prints the same.
+package raw_store_drops_old_every_spelling;
+use logos.std.fmt; use logos.mem.boxed; use logos.lang.rc; use logos.mem.collections.vec; use logos.mem.string; use logos.lang.option; use logos.lang.result;
+use logos.lang.ptr;
+static mut LOG: i64 = 0;
+struct D { v: i64 }
+impl Drop for D { fn drop(&mut self) { unsafe { LOG = LOG * 10 + self.v; } } }
+struct W { d: D, k: i64 }
+struct H { p: *mut D }
+fn put<T>(p: *mut T, v: T) { unsafe { *p = v; } }
+fn wput<T>(p: *mut T, v: T) { unsafe {
+logos.lang.ptr::write(p, v);
+} }
+fn take() -> i64 { let l = unsafe { LOG }; unsafe { LOG = 0; } return l; }
+fn main() -> i32 {
+    // a: `*p = v`
+    { let mut x = D { v: 1 }; let p: *mut D = &mut x; unsafe { *p = D { v: 0 }; } }
+    println!("a {}", take());
+    // b: `(*p).d = v` through a struct
+    { let mut w = W { d: D { v: 2 }, k: 0 }; let p: *mut W = &mut w; unsafe { (*p).d = D { v: 0 }; } }
+    println!("b {}", take());
+    // c: `(*q)[i] = v` through an array
+    { let mut a: [D; 2] = [D { v: 3 }, D { v: 4 }]; let q: *mut [D; 2] = &mut a; unsafe { (*q)[1] = D { v: 0 }; } }
+    println!("c {}", take());
+    // d: `*p.add(i) = v` into an element
+    { let mut a: [D; 2] = [D { v: 5 }, D { v: 6 }]; let p: *mut D = &mut a[0]; unsafe { *p.add(1) = D { v: 0 }; } }
+    println!("d {}", take());
+    // e: generic `*p = v` at a droppable instance
+    { let mut x = D { v: 7 }; put(&mut x as *mut D, D { v: 0 }); }
+    println!("e {}", take());
+    // f: through a raw pointer held in a field
+    { let mut x = D { v: 8 }; let h = H { p: &mut x }; unsafe { *h.p = D { v: 0 }; } }
+    println!("f {}", take());
+    // g: ptr::write never drops (the old 9 leaks; only the new 0 drops at scope end)
+    { let mut x = D { v: 9 }; wput(&mut x as *mut D, D { v: 0 }); }
+    println!("g {}", take());
+    // h: ptr::write into a field place
+    { let mut w = W { d: D { v: 2 }, k: 0 }; let p: *mut W = &mut w; unsafe {
+logos.lang.ptr::write(&mut (*p).d as *mut D, D { v: 0 });
+    } }
+    println!("h {}", take());
+    return 0;
+}

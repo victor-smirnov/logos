@@ -1,0 +1,14 @@
+// ADR 0048 R7: a tuple key orders the tree, so Canon needs an order for every
+// component. A user type is not one it sees yet (OQ27): refused at the
+// declaration, not stored as unordered bytes.
+package test;
+
+use logos.lcm.canon.container_item;
+
+struct Foo { a: i64 }
+
+container S { kind ordered_map; entry { key: (i64, Foo), val: () } measure max(key); }
+
+fn main() -> i32 {
+    return 0i32;
+}

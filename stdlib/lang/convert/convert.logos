@@ -652,8 +652,8 @@ impl TryFrom<char> for u16 {
 // lower — operand-type mismatch in the synthetic body). Filed as a
 // follow-up; for now identity impls are per-primitive. Cross-shape
 // impls (`impl Borrow<str> for String`, `impl Borrow<[T]> for
-// Vec<T>`) ship alongside the consuming collections (mem/string,
-// mem/collections).
+// Vec<T>`) ship alongside the consuming collections (mem/core/string,
+// mem/core/collections).
 
 /// Borrows `self` as a `&Borrowed` view.
 ///

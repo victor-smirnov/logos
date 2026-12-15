@@ -1,0 +1,52 @@
+// ADR 0053 R3 (D4): a zero-sized fn item carried by value and called through
+// every carrier: a generic `F: Fn*` (args interleaved with ZSTs), `&mut F`,
+// `Box<F>` consumed by `FnOnce`, `Box<dyn Fn>` / `&dyn Fn` (the vtable shim
+// reads no pointer from the zero bytes), a `-> impl Fn` return, a struct
+// returned through a generic, a `Vec` of structs, and every coercion to a fn
+// pointer (let, arg, return, the LUB of two items, `as`, a struct field, a Vec).
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text with `use std::mem::{size_of, size_of_val};`).
+package a53_r3_fnitem_carriers;
+use logos.std.fmt; use logos.lang.mem; use logos.lang.option; use logos.mem.boxed; use logos.mem.collections.vec;
+fn fi1(x: i64) -> i64 { x + 9 }
+fn fi2(x: i64) -> i64 { x * 3 }
+struct H<F> { f: F, tag: i64 }
+fn apm<F: FnMut(i64) -> i64>(mut f: F, x: i64) -> i64 { f(x) + f(1) }
+fn eat<F: FnOnce(i64) -> i64>(f: F) -> i64 { f(20) }
+fn two<F: Fn(i64) -> i64, G: Fn(i64) -> i64>(a: i64, f: F, b: i64, g: G, c: i64) -> i64 { f(a) * 10000 + g(b) * 100 + c }
+fn callm<F: FnMut(i64) -> i64>(f: &mut F) -> i64 { f(6) }
+fn takep(p: fn(i64) -> i64, x: i64) -> i64 { p(x) * 2 }
+fn retp(b: bool) -> fn(i64) -> i64 { if b { fi1 } else { fi2 } }
+fn reti() -> impl Fn(i64) -> i64 { fi1 }
+fn wrap<F: Fn(i64) -> i64>(f: F) -> H<F> { H { f: f, tag: 44 } }
+fn main() {
+    println!("generic {} {} {}", apm(fi2, 5), eat(fi1), two(1, fi1, 2, fi2, 3));
+    let mut f = fi1;
+    println!("mutref {}", callm(&mut f));
+    let b = Box::new(fi2);
+    println!("box {} {}", b(3), eat(b));
+    let bp = Box::new(fi1 as fn(i64) -> i64);
+    println!("boxptr {}", eat(bp));
+    let d: Box<dyn Fn(i64) -> i64> = Box::new(fi1);
+    let r: &dyn Fn(i64) -> i64 = &fi2;
+    println!("dyn {} {}", d(7), r(8));
+    let mut v: Vec<Box<dyn Fn(i64) -> i64>> = Vec::new();
+    v.push(Box::new(fi1));
+    v.push(Box::new(fi2));
+    println!("dynvec {} {}", v[0](1), v[1](1));
+    let ri = reti();
+    let w = wrap(fi2);
+    println!("ret {} {} {}", ri(1), (w.f)(5), w.tag);
+    let mut hs = Vec::new();
+    hs.push(H { f: fi1, tag: 1 });
+    hs.push(H { f: fi1, tag: 2 });
+    println!("vec {} {} {}", hs.len(), (hs[1].f)(3), hs[0].tag);
+    let p: fn(i64) -> i64 = fi1;
+    let q = fi2 as fn(i64) -> i64;
+    let c = if p(0) > 5 { fi1 } else { fi2 };
+    let hp: H<fn(i64) -> i64> = H { f: fi2, tag: 9 };
+    let mut vp: Vec<fn(i64) -> i64> = Vec::new();
+    vp.push(fi1);
+    vp.push(fi2);
+    println!("ptr {} {} {} {} {} {} {} {}", p(1), q(2), takep(fi1, 3), retp(false)(4), c(10), (hp.f)(11), vp[0](2), vp[1](2));
+    println!("addr {}", (fi1 as usize) != 0);
+}

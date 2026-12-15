@@ -27,8 +27,8 @@ fn apply_impl(f: impl Fn(i64) -> i64, x: i64) -> i64 { return f(x); }
 // fn-pointer-typed parameter (bare function pointer type)
 fn run_fp(f: fn(i64) -> i64, x: i64) -> i64 { return f(x); }
 
-// closure-typed parameter
-fn run_closure(f: |i64| -> i64, x: i64) -> i64 { return f(x); }
+// Fn-bounded impl parameter taking a closure literal
+fn run_closure(f: impl Fn(i64) -> i64, x: i64) -> i64 { return f(x); }
 
 // dyn trait object parameter (fat pointer)
 fn via_dyn(s: &dyn Speak) -> i64 { return s.val(); }

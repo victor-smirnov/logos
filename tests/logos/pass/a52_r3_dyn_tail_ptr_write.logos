@@ -1,0 +1,33 @@
+// ADR 0052 R3 (W3): a `*const S<dyn Tr>` is a 16-byte pair wherever it is stored. Reassigning a
+// struct field of that type wrote only the pair's address (the store tested for a `[T]` tail), and a
+// local's slot held a pointer to its initialiser's pair, so `*r = p` through `&mut q` overran it and
+// `let q2 = q` shared it. Expected output: rustc 1.98.1 --edition 2024 on the twin.
+package a52_r3_dyn_tail_ptr_write;
+use logos.std.fmt;
+trait Tr { fn get(&self) -> i64; }
+struct A { n: i64 }
+impl Tr for A { fn get(&self) -> i64 { return self.n; } }
+struct B { n: i64, m: i64 }
+impl Tr for B { fn get(&self) -> i64 { return self.n * 1000 + self.m; } }
+struct S<T: ?Sized> { k: i64, t: T }
+struct H { p: *const S<dyn Tr> }
+fn swap_in(r: &mut *const S<dyn Tr>, p: *const S<dyn Tr>) { *r = p; }
+fn main() {
+    let sa = S { k: 1, t: A { n: 5 } };
+    let sb = S { k: 2, t: B { n: 1, m: 6 } };
+    let mut h = H { p: &sa as *const S<A> as *const S<dyn Tr> };
+    unsafe { println!("field {} {}", (*h.p).k, (*h.p).t.get()); }
+    h.p = &sb as *const S<B> as *const S<dyn Tr>;
+    unsafe { println!("field {} {}", (*h.p).k, (*h.p).t.get()); }
+    let mut q: *const S<dyn Tr> = &sa;
+    let q2 = q;
+    let r = &mut q;
+    *r = &sb;
+    unsafe { println!("local {} {} kept {} {}", (*q).k, (*q).t.get(), (*q2).k, (*q2).t.get()); }
+    swap_in(&mut q, q2);
+    swap_in(&mut h.p, q2);
+    unsafe { println!("back {} {} {}", (*q).t.get(), (*h.p).t.get(), (*q2).t.get()); }
+    let mut x: *const S<dyn Tr> = &sb;
+    x = q2;
+    unsafe { println!("rebind {}", (*x).t.get()); }
+}

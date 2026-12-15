@@ -15,7 +15,7 @@
 package fatret_closure_returning_closure;
 
 fn main() -> i32 {
-    let outer = || -> (|| -> i64) { return || -> i64 { return 42i64; }; };
+    let outer = || { return || -> i64 { return 42i64; }; };
     let inner = outer();
     if inner() != 42i64 { return 1i32; }
     if inner() != 42i64 { return 2i32; }

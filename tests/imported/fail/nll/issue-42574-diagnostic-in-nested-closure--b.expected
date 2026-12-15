@@ -1,1 +1,1 @@
-cannot borrow 'data' as mutable, as it is not declared as mutable
+captured variable cannot escape `FnMut` closure body

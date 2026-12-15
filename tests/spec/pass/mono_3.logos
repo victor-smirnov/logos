@@ -50,8 +50,8 @@ trait Add { fn add(self: Self, rhs: Self) -> Self; }
 trait Eq  { fn eq(self: Self, rhs: Self) -> bool; }
 trait Ord { fn lt(self: Self, rhs: Self) -> bool; }
 struct Num { v: i64 }
-impl Neg for Num { type Output = Num; fn neg(self: Num) -> Num { return Num { v: 0i64 - self.v }; } }
-impl Add for Num { type Output = Num; fn add(self: Num, rhs: Num) -> Num { return Num { v: self.v + rhs.v }; } }
+impl Neg for Num { fn neg(self: Num) -> Num { return Num { v: 0i64 - self.v }; } }
+impl Add for Num { fn add(self: Num, rhs: Num) -> Num { return Num { v: self.v + rhs.v }; } }
 impl Eq  for Num { fn eq(self: Num, rhs: Num) -> bool { return self.v == rhs.v; } }
 impl Ord for Num { fn lt(self: Num, rhs: Num) -> bool { return self.v < rhs.v; } }
 // Drive the operators through a generic fn so substitution precedes the rewrite.
@@ -96,8 +96,14 @@ fn invoke<F: FnOnce() -> i64>(f: F) -> i64 { return f(); }
 
 // ── ClosureCall whose callee monomorphizes to a struct impl'ing Fn → method ──
 struct Adder { bias: i64 }
-impl Fn<i64> for Adder {
+impl FnOnce<i64> for Adder {
     type Output = i64;
+    fn call_once(self: Adder, x: i64) -> i64 { return self.bias + x; }
+}
+impl FnMut<i64> for Adder {
+    fn call_mut(&mut self, x: i64) -> i64 { return self.bias + x; }
+}
+impl Fn<i64> for Adder {
     fn call(&self, x: i64) -> i64 { return self.bias + x; }
 }
 fn apply<F: Fn(i64) -> i64>(f: F, x: i64) -> i64 { return f(x); }

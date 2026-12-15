@@ -103,11 +103,11 @@ fn addr_of(v: &Cfg) -> i64 {
 
 // Producer 2 (leg C) is the DYNAMIC Writ walker. It used to be reached as
 // `QEnv::bind_source_tree` + `Query::compile`/`Query::run`, but `QEnv` and
-// `Query` live in stdlib/mem/deem/query.logos and the walker's only caller was
+// `Query` live in stdlib/mem/wql/deem/query.logos and the walker's only caller was
 // the QB_TSRC arm of `exec_rexpr` (exec.logos) — both on the P5 deletion list.
 // Three producers held by one interpreter is two producers after the cut, and
 // this file's whole subject is that the coordinate triple is agreed by THREE.
-// `dyn_graph_edge_rows` (stdlib/mem/deem/graphsrc.logos) is the walker's own
+// `dyn_graph_edge_rows` (stdlib/mem/wql/deem/graphsrc.logos) is the walker's own
 // surviving entry point; the columns keep their names, so the queries below
 // are the same queries over the same walk.
 pub deem d_parent(edges: &[DynEdge]) { from edges e select e.parent }

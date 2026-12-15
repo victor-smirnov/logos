@@ -1,0 +1,5 @@
+package mg.c;
+
+use mg.a;
+
+pub fn fc() -> i64 { return keep::<i64>(5); }

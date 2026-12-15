@@ -25,7 +25,7 @@
 // static skip turns the double free into a LEAK. The canonical rule removes the
 // question by refusing the program.
 //
-// ⚠ THIS IS THE STDLIB'S OWN SHAPE. `stdlib/mem/manually_drop`'s `DropGuard`
+// ⚠ THIS IS THE STDLIB'S OWN SHAPE. `stdlib/mem/core/manually_drop`'s `DropGuard`
 // was written exactly like this, and was repaired the same day with Rust's
 // escape hatch (`ManuallyDrop<F>` + `ptr::read`) — see
 // tests/logos/pass/drop_guard_instantiated.

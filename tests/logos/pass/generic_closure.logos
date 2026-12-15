@@ -1,6 +1,6 @@
 package generic_closure;
 
-fn apply<T>(f: |T| -> T, x: T) -> T { return f(x); }
+fn apply<T>(f: impl Fn(T) -> T, x: T) -> T { return f(x); }
 
 fn main() -> i32 { unsafe {
     return apply::<i32>(|x: i32| -> i32 { return x * 2; }, 21);

@@ -1,11 +1,12 @@
 // Logos standard library — logos.lcm.canon.rowindex
 //
 // The secondary indexes of ADR 0027 S12 (D12: `indexed value -> identity`),
-// LIBRARY wrappers over an unbounded (BTFL) map seen through `BytesMap<K>`.
-// Both shapes, as decided (User):
+// LIBRARY wrappers over a base container seen through a face. Both shapes,
+// as decided (User):
 //
-//   UniqueIndex<V, I, M>  a SET keyed by the pair (value, identity) with an
-//                         empty value; one identity per value, by the shape;
+//   UniqueIndex<V, I, M>  a SET keyed by the pair (value, identity), a bounded
+//                         set through `KeySet<(V, I)>` (ADR 0048 R7.3); one
+//                         identity per value, by the shape;
 //   MultiIndex<V, I, M>   a MULTIMAP keyed by the value whose run is the
 //                         identities, 8 bytes each (D10: `K -> sequence`).
 //
@@ -16,7 +17,7 @@
 package logos.lcm.canon.rowindex;
 
 use logos.lang.marker;
-use logos.lcm.canon.writcell;     // BytesMap
+use logos.lcm.canon.writcell;     // KeySet, BytesMap
 use logos.mem.writ.table;         // TableError
 use logos.mem.bt.resolution;      // StoreError — the index container's refusals
 use logos.lang.writ.anyval;
@@ -100,16 +101,16 @@ impl IndexValue for String {
 /// A unique index on column `col`: at most one identity per value.
 pub struct UniqueIndex<_V, _I, M> { m: M, col: i64, _t: PhantomData<(_V, _I)> }
 
-pub fn unique_index<V: IndexValue, I: IndexId, M: BytesMap<(V, I)>>(m: M, col: i64) -> UniqueIndex<V, I, M> {
+pub fn unique_index<V: IndexValue, I: IndexId, M: KeySet<(V, I)>>(m: M, col: i64) -> UniqueIndex<V, I, M> {
     return UniqueIndex { m: m, col: col, _t: PhantomData {} };
 }
 
-impl<V: IndexValue, I: IndexId, M: BytesMap<(V, I)>> UniqueIndex<V, I, M> {
+impl<V: IndexValue, I: IndexId, M: KeySet<(V, I)>> UniqueIndex<V, I, M> {
     pub fn col(self: &Self) -> i64 { return self.col; }
     /// The identity holding `v`: the first pair at or after `(v, MIN)`, when its
     /// value is `v`.
     pub fn lookup(self: &Self, v: V) -> Option<I> {
-        let mut ks = self.m.bm_keys_ge((v.clone(), I::id_min()));
+        let mut ks = self.m.ks_keys_ge((v.clone(), I::id_min()));
         let first: Option<(V, I)> = ks.next();
         return match first {
             Option::Some(k) => if k.0 == v { Option::Some(k.1) } else { Option::None },
@@ -126,15 +127,14 @@ impl<V: IndexValue, I: IndexId, M: BytesMap<(V, I)>> UniqueIndex<V, I, M> {
             }
             Option::None => {}
         }
-        let none: Vec<u8> = Vec::new();
-        match self.m.bm_put((v, id), none.as_slice()) { Result::Ok(_u) => {} Result::Err(e) => { return Result::Err(ix_store(e)); } }
+        match self.m.ks_insert((v, id)) { Result::Ok(_u) => {} Result::Err(e) => { return Result::Err(ix_store(e)); } }
         return Result::Ok(());
     }
     /// False when the pair is absent.
     pub fn remove(self: &mut Self, v: V, id: I) -> Result<bool, TableError> {
-        return match self.m.bm_remove((v, id)) { Result::Ok(b) => Result::Ok(b), Result::Err(e) => Result::Err(ix_store(e)) };
+        return match self.m.ks_remove(&(v, id)) { Result::Ok(b) => Result::Ok(b), Result::Err(e) => Result::Err(ix_store(e)) };
     }
-    pub fn len(self: &Self) -> u64 { return self.m.bm_len(); }
+    pub fn len(self: &Self) -> u64 { return self.m.ks_len(); }
     pub fn base(self: &Self) -> &M { return &self.m; }
 }
 
@@ -219,12 +219,12 @@ pub trait RowIndex<K> {
     fn ix_drop(self: &mut Self, v: WAny, id: K) -> Result<(), TableError>;
 }
 
-impl<V: IndexValue, I: IndexId, M: BytesMap<(V, I)>> RowIndex<I> for UniqueIndex<V, I, M> {
+impl<V: IndexValue, I: IndexId, M: KeySet<(V, I)>> RowIndex<I> for UniqueIndex<V, I, M> {
     fn ix_col(self: &Self) -> i64 { return self.col; }
     fn ix_unique(self: &Self) -> bool { return true; }
-    fn ix_ctr(self: &Self) -> u64 { return self.m.bm_ctr_id(); }
+    fn ix_ctr(self: &Self) -> u64 { return self.m.ks_ctr_id(); }
     fn ix_domain(self: &Self) -> ColType { return V::domain(); }
-    fn ix_len(self: &Self) -> u64 { return self.m.bm_len(); }
+    fn ix_len(self: &Self) -> u64 { return self.m.ks_len(); }
     fn ix_admits(self: &Self, v: WAny, id: I) -> bool {
         return match V::from_cell(v) {
             Option::Some(x) => match self.lookup(x) { Option::Some(h) => h == id, Option::None => true },
@@ -273,8 +273,8 @@ impl<V: IndexValue, I: IndexId, M: BytesMap<V>> RowIndex<I> for MultiIndex<V, I,
 // read by a join of the index with its table on the identity.
 
 /// A unique index's pairs in order; `only` stops the walk past one value.
-pub struct UniqueRows<'a, V, I, M: BytesMap<(V, I)>> { m: &'a M, ks: M::BKeys, only: Option<V>, done: bool, _t: PhantomData<*mut I> }
-impl<'a, V: IndexValue, I: IndexId, M: BytesMap<(V, I)>> Iterator for UniqueRows<'a, V, I, M> {
+pub struct UniqueRows<'a, V, I, M: KeySet<(V, I)>> { m: &'a M, ks: M::KKeys, only: Option<V>, done: bool, _t: PhantomData<*mut I> }
+impl<'a, V: IndexValue, I: IndexId, M: KeySet<(V, I)>> Iterator for UniqueRows<'a, V, I, M> {
     type Item = (V, I);
     fn next(self: &mut Self) -> Option<(V, I)> {
         if self.done { return Option::None; }
@@ -290,23 +290,23 @@ impl<'a, V: IndexValue, I: IndexId, M: BytesMap<(V, I)>> Iterator for UniqueRows
         return Option::None;
     }
 }
-impl<'a, V: IndexValue, I: IndexId, M: BytesMap<(V, I)>> OrderedBy<V> for UniqueRows<'a, V, I, M> { }
+impl<'a, V: IndexValue, I: IndexId, M: KeySet<(V, I)>> OrderedBy<V> for UniqueRows<'a, V, I, M> { }
 
-pub fn unique_rows<'a, V: IndexValue, I: IndexId, M: BytesMap<(V, I)>>(x: &'a UniqueIndex<V, I, M>) -> UniqueRows<'a, V, I, M> {
-    return UniqueRows { m: &x.m, ks: x.m.bm_keys(), only: Option::None, done: false, _t: PhantomData {} };
+pub fn unique_rows<'a, V: IndexValue, I: IndexId, M: KeySet<(V, I)>>(x: &'a UniqueIndex<V, I, M>) -> UniqueRows<'a, V, I, M> {
+    return UniqueRows { m: &x.m, ks: x.m.ks_keys(), only: Option::None, done: false, _t: PhantomData {} };
 }
-pub fn unique_rows_eq<'a, V: IndexValue, I: IndexId, M: BytesMap<(V, I)>>(x: &'a UniqueIndex<V, I, M>, v: V) -> UniqueRows<'a, V, I, M> {
-    return UniqueRows { m: &x.m, ks: x.m.bm_keys_ge((v.clone(), I::id_min())), only: Option::Some(v), done: false, _t: PhantomData {} };
+pub fn unique_rows_eq<'a, V: IndexValue, I: IndexId, M: KeySet<(V, I)>>(x: &'a UniqueIndex<V, I, M>, v: V) -> UniqueRows<'a, V, I, M> {
+    return UniqueRows { m: &x.m, ks: x.m.ks_keys_ge((v.clone(), I::id_min())), only: Option::Some(v), done: false, _t: PhantomData {} };
 }
-pub fn unique_rows_ge<'a, V: IndexValue, I: IndexId, M: BytesMap<(V, I)>>(x: &'a UniqueIndex<V, I, M>, lo: V) -> UniqueRows<'a, V, I, M> {
-    return UniqueRows { m: &x.m, ks: x.m.bm_keys_ge((lo, I::id_min())), only: Option::None, done: false, _t: PhantomData {} };
+pub fn unique_rows_ge<'a, V: IndexValue, I: IndexId, M: KeySet<(V, I)>>(x: &'a UniqueIndex<V, I, M>, lo: V) -> UniqueRows<'a, V, I, M> {
+    return UniqueRows { m: &x.m, ks: x.m.ks_keys_ge((lo, I::id_min())), only: Option::None, done: false, _t: PhantomData {} };
 }
-pub fn unique_rows_le<'a, V: IndexValue, I: IndexId, M: BytesMap<(V, I)>>(x: &'a UniqueIndex<V, I, M>, hi: V) -> UniqueRows<'a, V, I, M> {
-    return UniqueRows { m: &x.m, ks: x.m.bm_keys_le((hi, I::id_max())), only: Option::None, done: false, _t: PhantomData {} };
+pub fn unique_rows_le<'a, V: IndexValue, I: IndexId, M: KeySet<(V, I)>>(x: &'a UniqueIndex<V, I, M>, hi: V) -> UniqueRows<'a, V, I, M> {
+    return UniqueRows { m: &x.m, ks: x.m.ks_keys_le((hi, I::id_max())), only: Option::None, done: false, _t: PhantomData {} };
 }
-pub fn unique_size<V: IndexValue, I: IndexId, M: BytesMap<(V, I)>>(x: &UniqueIndex<V, I, M>) -> u64 { return x.m.bm_len(); }
+pub fn unique_size<V: IndexValue, I: IndexId, M: KeySet<(V, I)>>(x: &UniqueIndex<V, I, M>) -> u64 { return x.m.ks_len(); }
 
-impl<'a, V: IndexValue, I: IndexId, M: BytesMap<(V, I)>> OrderedMapSource<V, I> for UniqueIndex<V, I, M> {
+impl<'a, V: IndexValue, I: IndexId, M: KeySet<(V, I)>> OrderedMapSource<V, I> for UniqueIndex<V, I, M> {
     rel entry = unique_rows;
     op entry.key eq = unique_rows_eq exact;
     op entry.key ge = unique_rows_ge exact;

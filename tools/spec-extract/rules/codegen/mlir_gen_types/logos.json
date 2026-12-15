@@ -26,8 +26,11 @@
       "id": "layout.fat-ptr.sixteen-byte",
       "domain": "layout",
       "title": "Fat-pointer kinds are 16 bytes, 8-byte aligned",
-      "statement": "Slice (incl. `str`), Closure, TraitObject (`dyn Trait`), and DstRef (custom-DST fat pointer) each have storage layout {16,8} — a two-word {data,meta} pair. Thin pointer-like kinds (Ptr/Ref/MutRef/FnPtr/TaggedPtr/Usize/Isize) are {8,8}.",
-      "evidence": ["src/compiler/mlir_gen_types.cpp#L462-L469", "src/compiler/mlir_gen_types.cpp#L296-L321"],
+      "statement": "Slice (incl. `str`), TraitObject (`dyn Trait`), and DstRef (custom-DST fat pointer) each have storage layout {16,8} — a two-word {data,meta} pair. Thin pointer-like kinds (Ptr/Ref/MutRef/FnPtr/TaggedPtr/Usize/Isize) are {8,8}. A Closure is laid out as the struct of its captures, a FnItem as {0,1}.",
+      "evidence": [
+        "include/logos/compiler/sema.hpp (LogosType::scalar_layout)",
+        "src/compiler/mlir_gen_types.cpp (MLIRGenImpl::repr_storage_layout)"
+      ],
       "testability": "behavioral"
     },
     {
@@ -123,8 +126,10 @@
       "id": "type.ref-repr.thin-vs-fat-classification",
       "domain": "type",
       "title": "Reference SSA value is always thin; fat pair lives only in storage",
-      "statement": "For every reference-like kind, the SSA/register VALUE type is uniformly a thin pointer — the fat {data,meta} pair (for Slice/Closure/TraitObject/DstRef) exists only in memory storage (a struct field, array element, or local slot), never as a register value; a plain reference value is a pointer TO that storage.",
-      "evidence": ["src/compiler/mlir_gen_types.cpp#L33-L38", "src/compiler/mlir_gen_types.cpp#L448-L453"],
+      "statement": "For every reference-like kind, the SSA/register VALUE type is uniformly a thin pointer — the fat {data,meta} pair (for Slice/TraitObject/DstRef) exists only in memory storage (a struct field, array element, or local slot), never as a register value; a plain reference value is a pointer TO that storage. A closure is an aggregate, handled as a tuple is: its value is the address of its capture struct's storage.",
+      "evidence": [
+        "src/compiler/mlir_gen_types.cpp (MLIRGenImpl::logos_to_mlir)"
+      ],
       "testability": "transitive"
     },
     {
@@ -163,10 +168,13 @@
     {
       "id": "type.closure.fat-fn-env-repr",
       "domain": "type",
-      "title": "Closures represent uniformly as a 16-byte {fn,env} fat pair",
-      "statement": "Every closure value (the `Closure` kind, which also covers `dyn Fn`/`FnMut`/`FnOnce`) has a FIXED 16-byte {fn-ptr, env-ptr} storage representation — not a per-closure anonymous capture struct sized by its captures. Stored inline in aggregates/arrays exactly like a Slice; a plain closure value elsewhere is a pointer to this 16-byte storage.",
-      "evidence": ["src/compiler/mlir_gen_types.cpp#L111-L112", "src/compiler/mlir_gen_types.cpp#L130", "src/compiler/mlir_gen_types.cpp#L314-L321", "src/compiler/mlir_gen_types.cpp#L468-L469"],
-      "divergence": "A10",
+      "title": "A closure value is the struct of its captures",
+      "statement": "A closure literal's value is an anonymous struct whose fields are its captures, in capture order, as Rust's: a by-reference capture is a `&T` / `&mut T` field, a by-value capture (`move`, or consumed in the body) the value, a precise place (`a.v.n`) its place's type. It is laid out by Logos's struct rule (declaration order, no reordering; ADR 0053 Q3), so it is as large as its fields: a capture-free closure is zero-sized (align 1), one `&i64` capture 8 bytes, a moved `String` 24. It is stored, copied, moved and dropped as any aggregate: inline in a struct, tuple, array, enum payload, `Vec` or `Box`. There is no `{fn, env}` pair, environment cell or heap environment. The id is historical (ADR 0053 D1).",
+      "evidence": [
+        "src/compiler/sema.cpp (SemaChecker::sema_abi_layout)",
+        "src/compiler/mono_clone.cpp (Mono::mono_abi_layout)",
+        "src/compiler/mlir_gen_impl.hpp (MLIRGenImpl::tuple_like_)"
+      ],
       "testability": "behavioral"
     }
   ]

@@ -1,0 +1,52 @@
+s5 count 0: 10051
+s5 rank 0 15047: 4986
+s5 range 0 10031..20062: 3329
+s5 select 0 0: 3
+s5 select 0 5025: 15161
+s5 select 0 10050: 30090
+s5 select 0 10051: none
+s5 rk by sym 0: 10051 1014838114555
+s5 count 3: 64
+s5 rank 3 15047: 30
+s5 range 3 10031..20062: 20
+s5 select 3 0: 507
+s5 select 3 32: 16294
+s5 select 3 63: 30084
+s5 select 3 64: none
+s5 rk by sym 3: 64 41567772
+s5 count 4: none
+s5 rank 4 15047: none
+s5 range 4 10031..20062: none
+s5 select 4 0: none
+s5 select 4 0: none
+s5 select 4 0: none
+s5 rk by sym 4: 0 0
+s5 rk from 15047: 15047 2638263472707
+s5 count by sym: 0:10051 1:9910 2:10069 3:64
+s5 gt 0 15047: 5065
+s5 gt max 0: none
+s5 lt min 0: none
+s256 count 0: 42
+s256 rank 0 6055: 25
+s256 range 0 4037..8074: 17
+s256 select 0 0: 74
+s256 select 0 21: 5445
+s256 select 0 41: 12103
+s256 select 0 42: none
+s256 rk by sym 0: 42 6678082
+s256 count 254: 10
+s256 rank 254 6055: 4
+s256 range 254 4037..8074: 1
+s256 select 254 0: 1082
+s256 select 254 5: 8163
+s256 select 254 9: 11656
+s256 select 254 10: none
+s256 rk by sym 254: 10 405567
+s256 count 255: none
+s256 rank 255 6055: none
+s256 range 255 4037..8074: none
+s256 select 255 0: none
+s256 select 255 0: none
+s256 select 255 0: none
+s256 rk by sym 255: 0 0
+s256 rk from 6055: 6056 2036840754

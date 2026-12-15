@@ -167,9 +167,11 @@ struct LogosType {
                                   //            resolve time. `trait_name()` + `type_args()` carry
                                   //            the trait identity and parameters.
         DstRef,                   // Phase 1B-14: `&DstStruct` / `*const DstStruct` — fat pointer
-                                  //              {data_ptr, i64 tail_len}. Represents a reference
-                                  //              to a custom-DST struct (struct with `[T]` last
-                                  //              field). ABI mirrors Kind::Slice (fat pair stored
+                                  //              {data_ptr, meta}: the tail's length for a `[T]`
+                                  //              tail, its vtable for a `dyn` tail (ADR 0052 D1;
+                                  //              `Rc<dyn Tr>`'s `inner` is one). Represents a reference
+                                  //              to a custom-DST struct (struct whose last field is
+                                  //              or reaches the unsized tail). ABI mirrors Kind::Slice (fat pair stored
                                   //              in memory, addressed by pointer). `struct_name`
                                   //              / `pkg_name` carry the DST struct identity;
                                   //              `mut_ptr` flags `&mut` vs `&`. Mono substitutes
@@ -299,16 +301,16 @@ struct LogosType {
 
     static constexpr ScalarLayout scalar_layout(Kind k) noexcept {
         switch (k) {
-        case Kind::Void: case Kind::Never:                return {0, 1};
-        // A `dyn` TAIL contributes no bytes of its own but forces the enclosing
-        // custom-DST struct to POINTER alignment: `Wrap<dyn Tr>` and the sized
-        // `Wrap<A>` whose data it aliases must agree on where the tail starts,
-        // and the compiler cannot know A. 8 is the conservative assumption
-        // every phase must share — mono had it (by accident, via a
-        // `default: 8`), mlir-gen and sema said 1, and the disagreement moved
-        // the tail of `Inner<i32, dyn Tr>` from offset 8 to offset 4 depending
-        // on which phase was asked. (`[T]` is NOT here: its alignment is
-        // align_of(T), which IS knowable, so it needs `elem()`.)
+        case Kind::Void: case Kind::Never:
+        case Kind::FnItem:                                return {0, 1};   // ADR 0053 D4: a ZST
+        // A `dyn` TAIL contributes no bytes of its own. Its offset is NOT this
+        // align: ADR 0052 D2 places it at round_up(prefix end, vtable align),
+        // computed at run time (`LirBuilder::dyn_tail_addr`), as Rust's
+        // `Layout::extend` with `align_of_val`; no consumer of the tail's
+        // offset reads the 8 here. It remains the static answer for the
+        // readers that size a struct never laid out with a `dyn` tail.
+        // (`[T]` is NOT here: its alignment is align_of(T), which IS knowable,
+        // so it needs `elem()`.)
         case Kind::UnsizedDyn:                           return {0, 8};
         case Kind::Bool:                                 return int_layout(1);
         case Kind::I8:   case Kind::U8: case Kind::Str:  return int_layout(8);
@@ -320,11 +322,12 @@ struct LogosType {
         case Kind::I64:  case Kind::U64: case Kind::F64:
         case Kind::FloatLit:
         case Kind::Ptr:  case Kind::Ref: case Kind::MutRef:
-        case Kind::FnPtr: case Kind::FnItem: case Kind::TaggedPtr:
+        case Kind::FnPtr: case Kind::TaggedPtr:
         case Kind::Usize: case Kind::Isize:              return int_layout(64);
         case Kind::I128: case Kind::U128:                return int_layout(128);
-        // Fat pairs — two pointers wide, pointer-aligned.
-        case Kind::Slice: case Kind::Closure:
+        // Fat pairs — two pointers wide, pointer-aligned. (A closure is the
+        // struct of its captures, ADR 0053 D1: an aggregate, not a leaf.)
+        case Kind::Slice:
         case Kind::TraitObject: case Kind::DstRef:       return {16, 8};
         default:                                         return {0, 0};
         }
@@ -486,13 +489,9 @@ public:
     enum class OwningKind : uint8_t { Borrow = 0, Box = 1, Rc = 2, Arc = 3 };
     // ADR 0047 D1: the one handle query (HandleKind, below; defined in sema.cpp).
     HandleKind handle_kind() const noexcept;
-    // ADR 0028: a `dyn Fn*` object resolves to Kind::Closure (not TraitObject),
-    // and the FORM it was written in is part of its identity, as it is for a
-    // trait object: `Box<dyn Fn>` carries OwningKind::Box in const_val, a
-    // borrowed one carries none. The BORROW'S MUTABILITY was dropped, so
-    // `&dyn FnMut` and `&mut dyn FnMut` were one type and neither checker
-    // could tell a reborrow of `*f` from a `&mut` of the binding `f`. Bit 18,
-    // clear of the owning kind (low byte) and of RAW_FAT_BIT (16).
+    // #741: the borrow's mutability of a trait object (`&mut dyn Tr` vs `&dyn Tr`)
+    // is part of its identity, as in Rust. Bit 18, clear of the owning kind
+    // (low byte) and of RAW_FAT_BIT (16).
     static constexpr uint64_t DYN_MUT_BORROW_BIT = 1ull << 18;
     // ADR 0028 / #440: the Fn-family of a CALLABLE, as Rust has it — in Rust the
     // family is the type's (a closure's anonymous type implements one or more of
@@ -532,36 +531,8 @@ public:
         if (!cv) return FnFamily::Unstated;
         return FnFamily((uint64_t(*cv) & FN_FAMILY_MASK) >> FN_FAMILY_SHIFT);
     }
-    // A `dyn Fn*` object, as opposed to a closure literal's type: only the
-    // former carries its family in `trait_name()`.
-    bool dyn_callable() const noexcept {
-        return kind() == LogosType::Kind::Closure && !trait_name().empty();
-    }
-    // Written as a reference (`&dyn Fn*` / `&mut dyn Fn*`): the value IS the
-    // fat borrow, so the local holding it is a reference, not an owner.
-    bool borrowed_dyn_callable() const noexcept {
-        if (!dyn_callable()) return false;
-        auto cv = const_val();
-        return !cv || (uint64_t(*cv) & 0xffull) == uint64_t(OwningKind::Borrow);
-    }
-    // A closure value that OWNS its heap env — the value of a closure literal
-    // returned as `impl Fn*`, whose env outlives the frame that built it. Such
-    // a value is dropped (its env glue drops the captures and frees the env)
-    // and moved, as Rust's closure owning a non-Copy capture is. Bit 17, clear
-    // of the owning kind (low byte), RAW_FAT_BIT (16) and DYN_MUT_BORROW_BIT.
-    static constexpr uint64_t OWNED_ENV_BIT = 1ull << 17;
-    bool closure_owns_env() const noexcept {
-        if (kind() != LogosType::Kind::Closure) return false;
-        auto cv = const_val();
-        return cv && (uint64_t(*cv) & OWNED_ENV_BIT);
-    }
-    // #741: a `&mut dyn Tr` (a borrowed trait object written `&mut`); `&dyn Tr`
-    // and `&mut dyn Tr` are distinct types, as in Rust.
-    bool mut_borrowed_dyn_callable() const noexcept {
-        auto cv = const_val();
-        return borrowed_dyn_callable() && cv && (uint64_t(*cv) & DYN_MUT_BORROW_BIT);
-    }
-    // ADR 0047 D4: an EXCLUSIVE borrow (`&mut T`, `&mut dyn Tr`, `&mut dyn FnMut`)
+    // ADR 0047 D4: an EXCLUSIVE borrow (`&mut T`, `&mut [T]`, `&mut str`, `&mut dyn Tr`,
+    // `&mut dyn FnMut`, `&mut DstStruct`)
     // owns nothing but is not Copy: a by-value use moves it. A raw fat pointer is
     // not a borrow. The one answer every Copy / move classifier asks.
     bool exclusive_borrow() const noexcept;
@@ -677,16 +648,16 @@ public:
 struct HandleKind {
     enum class Form : uint8_t { None, OwnBox, OwnRc, OwnArc, Ref, RefMut, Raw, Pointee };
     Form form = Form::None;
-    bool callable = false;   // a `dyn Fn*` object (Kind::Closure, ADR 0047 D2 pending)
     bool smart = false;      // the Rc / Arc STRUCT at T = `dyn Tr` (lang items rc / arc)
+    TypeRef::FnFamily fn = TypeRef::FnFamily::Unstated;   // ADR 0052 D5: `dyn Fn*`, the lang Fn trait it names
     bool mut = false;        // `&mut dyn` / `*mut dyn`
     bool send = false, sync = false;
-    TypeRef object;          // trait, arguments, bindings: the pair, the closure or the `dyn Tr`
+    TypeRef object;          // trait, arguments, bindings: the pair or the `dyn Tr`
     explicit operator bool() const noexcept { return form != Form::None; }
     bool owning() const noexcept { return form == Form::OwnBox || form == Form::OwnRc || form == Form::OwnArc; }
     bool borrowed() const noexcept { return form == Form::Ref || form == Form::RefMut; }
-    // The 16-byte TraitObject pair, any form: not the pointee, the smart struct or a `dyn Fn*`.
-    bool trait_object() const noexcept { return form != Form::None && form != Form::Pointee && !smart && !callable; }
+    // The 16-byte TraitObject pair, any form: not the pointee or the smart struct.
+    bool trait_object() const noexcept { return form != Form::None && form != Form::Pointee && !smart; }
     bool owning_object() const noexcept { return trait_object() && owning(); }
     bool mut_object() const noexcept { return trait_object() && mut; }
     TypeRef::OwningKind owning_kind() const noexcept {
@@ -696,9 +667,14 @@ struct HandleKind {
     }
 };
 inline bool TypeRef::exclusive_borrow() const noexcept {
-    if (kind() == LogosType::Kind::MutRef) return true;
+    switch (kind()) {
+        case LogosType::Kind::MutRef: return true;
+        case LogosType::Kind::Slice: return mut_ptr() && !owning_slice() && !raw_fat();
+        case LogosType::Kind::DstRef: return mut_ptr() && !owning_dst() && !raw_fat();
+        default: break;
+    }
     const HandleKind h = handle_kind();
-    return h.form == HandleKind::Form::RefMut && (h.trait_object() || h.callable);
+    return h.form == HandleKind::Form::RefMut && h.trait_object();
 }
 inline bool TypeRef::trait_object_copy() const noexcept {
     const HandleKind h = handle_kind();
@@ -709,7 +685,7 @@ inline bool TypeRef::fat_borrow() const noexcept {
     if (k == LogosType::Kind::UnsizedSlice) return true;
     if (k == LogosType::Kind::Slice) return !owning_slice() && !raw_fat();
     const HandleKind h = handle_kind();
-    return h.borrowed() && (h.trait_object() || h.callable);   // `&dyn Tr`, `&dyn Fn*` (ADR 0047 R6b)
+    return h.borrowed() && h.trait_object();   // `&dyn Tr`, `&dyn Fn*`
 }
 
 // Resolving a symbolic array length against a substitution was implemented
@@ -1084,13 +1060,23 @@ std::vector<std::string> array_impl_lookup_keys(TypeRef concrete);
 // item? A package-less TypeRef matches on the name alone.
 const lir_view::ObjectMapRef* set_lang_items(const lir_view::ObjectMapRef* m);
 bool type_is_lang_item(TypeRef t, std::string_view lang);
+// ADR 0052 W4/R3b: in an unsize `src` -> `tgt` of one generic struct (`S<A, u8>` -> `S<dyn Tr, u8>`,
+// `RcInner<S<A>>` -> `RcInner<S<dyn Tr>>`), the `dyn` argument the unsize changes and the sized one
+// it replaces, at any depth. False when no argument changes so.
+bool unsize_changed_arg(TypeRef tgt, TypeRef src, TypeRef& dyn_out, TypeRef& sized_out);
 // ADR 0043 D1: the `dyn Tr` a trait object stands for (trait, arguments,
 // associated bindings and the Send/Sync bits kept; form and region dropped).
 LogosTypeBuilder unsized_dyn_builder(TypeRef object);
+// `dyn Tr<Out = X>`'s binding of `name` (gat_args, in the order assoc_type_name
+// names them), or null. ADR 0052 D5: a `dyn Fn*` object's `Output`.
+TypeRef object_binding(TypeRef obj, std::string_view name);
 // Rust's auto traits of a trait object, both phases: `dyn Tr + Send` is Send,
 // `Box<dyn Tr>` is what it holds, `&dyn Tr` is Send/Sync iff the object is Sync,
-// `&mut dyn Tr` iff it is that trait. Null for any other type.
-std::optional<bool> trait_object_auto(TypeRef t, std::string_view auto_trait);
+// `&mut dyn Tr` iff it is that trait. Null for any other type. `sup_send` /
+// `sup_sync`: the object's trait has Send / Sync among its supertraits
+// (`trait Tr: Sync` makes `dyn Tr` Sync, as `+ Sync` does); the caller asks.
+std::optional<bool> trait_object_auto(TypeRef t, std::string_view auto_trait,
+                                      bool sup_send = false, bool sup_sync = false);
 // The `pkg::Name` the active lang-item table binds `lang` to, or empty.
 std::string_view lang_item_identity(std::string_view lang);
 // The same, for a TypeRef that carries its package (a package-less one is not).

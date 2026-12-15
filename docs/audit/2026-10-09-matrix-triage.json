@@ -585,7 +585,7 @@
    "pairs-5_11"
   ],
   "still_reproduces": false,
-  "actual_mechanism": "Drop glue for Box<dyn>/Rc<dyn> in VecDeque/BTreeMap/HashMap is FIXED: a faithful port (direct calls in unsafe{}) prints rustc's exact drop sequence. The remaining diff is a corpus defect: the .logos calls `pd.push_back(..)` on a `*mut VecDeque<..>` raw pointer, which Logos now correctly refuses (E0599, as rustc would). Side finding: VecDeque::push_back/pop_front and HashMap::insert are declared `pub unsafe fn` in the Logos stdlib (stdlib/mem/collections deque.logos:54,72) so safe-Rust calls need unsafe{} \u2014 stdlib API divergence; and the E0599 message renders Box<dyn Animal> as `&dyn Animal` (cosmetic).",
+  "actual_mechanism": "Drop glue for Box<dyn>/Rc<dyn> in VecDeque/BTreeMap/HashMap is FIXED: a faithful port (direct calls in unsafe{}) prints rustc's exact drop sequence. The remaining diff is a corpus defect: the .logos calls `pd.push_back(..)` on a `*mut VecDeque<..>` raw pointer, which Logos now correctly refuses (E0599, as rustc would). Side finding: VecDeque::push_back/pop_front and HashMap::insert are declared `pub unsafe fn` in the Logos stdlib (stdlib/mem/core/collections deque.logos:54,72) so safe-Rust calls need unsafe{} \u2014 stdlib API divergence; and the E0599 message renders Box<dyn Animal> as `&dyn Animal` (cosmetic).",
   "adr_step": "outside (corpus twin defect; residual = stdlib API: collection mutators declared unsafe)",
   "severity": null,
   "min_repro": "package p;\nuse logos.std.fmt;\nuse logos.mem.collections.deque;\nuse logos.mem.collections.hashmap;\nfn main() { let mut dq: VecDeque<i64> = VecDeque::new(); dq.push_back(1); let mut m: HashMap<i64, i64> = HashMap::new(); m.insert(1, 2); println!(\"{} {}\", dq.len(), m.len()); }",
@@ -736,7 +736,7 @@
   ],
   "still_reproduces": true,
   "actual_mechanism": "The macro parse works now (`vec![7i64; 3]` runs). sema lowers `vec![e; n]` to the stdlib `vec_from_elem(elem: T, n: i64)`, so a `usize` count is refused ('vec_from_elem arg 2: expected i64, got usize') and an `i64` count is accepted, which rustc refuses with E0308 (checked with vr3).",
-  "adr_step": "outside: stdlib API. `vec_from_elem` in stdlib/mem/collections/vec/vec.logos takes `n: i64` instead of `usize`; the R0 part is closed",
+  "adr_step": "outside: stdlib API. `vec_from_elem` in stdlib/mem/core/collections/vec/vec.logos takes `n: i64` instead of `usize`; the R0 part is closed",
   "severity": 3,
   "min_repro": "package m; <+ the `use` lines of the cluster member> \nfn main() { let n: usize = 3; let v = vec![7i64; n]; println!(\"{}\", v.len()); }",
   "rustc_expected": "stdout '3', exit 0"

@@ -46,7 +46,7 @@
       "id": "layout.field-align.unsized-tail",
       "domain": "layout",
       "title": "Alignment of unsized tail fields",
-      "statement": "Field alignment is min(byte_size,8) for sized fields (treating size-0 as align 1); an unsized `[T]` slice tail aligns to min(sizeof(T),8); an unsized `dyn` tail aligns to 8 (pointer width).",
+      "statement": "Field alignment is min(byte_size,8) for sized fields (treating size-0 as align 1); an unsized `[T]` slice tail aligns to min(sizeof(T),8); an unsized `dyn` tail has no static alignment: its offset is rounded to the vtable's align at run time (`layout.dst.prefix-field-offset`).",
       "evidence": [
         "src/compiler/sema_expr.cpp#L17666-L17675"
       ],

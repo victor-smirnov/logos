@@ -1,5 +1,6 @@
 package b_btree;
 extern fn logos_argc() -> i32;
+extern fn printf(fmt: *const u8, ...) -> i32;
 extern fn logos_argv() -> *const *const u8;
 fn reps() -> i64 {
     unsafe {
@@ -32,4 +33,9 @@ fn kernel(reps: i64) -> i64 {
     }
     return acc;
 }
-fn main() -> i32 { return (kernel(reps()) & 1i64) as i32; }
+fn main() -> i32 {
+    let v: i64 = kernel(reps());
+    let f: &str = "%ld\n";
+    unsafe { printf(f.as_ptr(), v); }
+    return 0;
+}

@@ -136,9 +136,12 @@
     {
       "id": "type.drop.closure-value-not-auto-dropped",
       "domain": "type",
-      "title": "Closure value type is excluded from the generic recursive drop check",
-      "statement": "A `Closure` value type is never reported as needing drop by the generic recursive `value_needs_drop` check. A closure held as a struct field or iterator-adapter field is stored through one level of indirection (a pointer to the {fn, env} pair); treating it as an inline aggregate value in a generic recursive drop would misread the pointer bytes as the pair itself. Closure environment release is instead driven narrowly by the owning `Box<Closure>` release path.",
-      "evidence": ["src/compiler/mlir_gen_stmt.cpp#L506-L514"],
+      "title": "A closure needs drop iff one of its capture fields does",
+      "statement": "A `Closure` value type needs drop exactly when one of its capture fields does, as a tuple its elements: a by-reference capture never does, a by-value capture when its type does. Its drop glue is the struct's: the by-value fields in field (capture) order. It runs wherever the value is dropped (its binding's scope end, `drop(c)`, a consuming call, the drop of a struct, `Vec`, `Option` or `Box` holding it). The id is historical.",
+      "evidence": [
+        "src/compiler/sema.cpp (SemaChecker::has_droppable_fields)",
+        "src/compiler/mlir_gen_stmt.cpp (MLIRGenImpl::value_needs_drop, MLIRGenImpl::gen_drop_value)"
+      ],
       "testability": "behavioral"
     },
     {
@@ -186,7 +189,7 @@
       "id": "layout.rc.inner-struct-layout",
       "domain": "layout",
       "title": "`RcInner` heap-block layout for owning `Rc`/`Arc`",
-      "statement": "The heap block backing an owning `Rc<T>`/`Arc<T>` (including the `dyn Trait` case) is laid out as `RcInner = { strong: i32 (or atomic i32), weak: i32 (or atomic i32), val: T }`, with `val` at byte offset `round_up(8, align(T)) = (align(T) + 7) & ~(align(T) − 1)` from the block start (the two i32 counters occupy the first 8 bytes). The data pointer handed to consumers points at `val`; the block start is recovered by subtracting this offset from the data pointer.",
+      "statement": "The heap block of an `Rc<T>` / `Arc<T>` is `RcInner { strong: usize, weak: usize, val: T }` (`ArcInner { strong: AtomicUsize, weak: AtomicUsize, val: T }`), as Rust's: a 16-byte header, `val` at `round_up(16, align(T))`; at `T = dyn Tr` the offset takes the vtable's align at run time (`layout.dst.prefix-field-offset`). The handle's `inner` points at the block start; at an unsized `T` it is the `{block, vtable}` pair. `Weak::new()` allocates nothing: its `inner` is the address `usize::MAX`, and every liveness test (`upgrade`, `strong_count`, `weak_count`, the drop) compares that address.",
       "evidence": ["src/compiler/mlir_gen_stmt.cpp#L610-L629"],
       "testability": "transitive"
     },

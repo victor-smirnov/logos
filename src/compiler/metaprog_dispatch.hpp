@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include <logos/writ/compat.hpp>  // writ::Writ (= Own<WritView>)
@@ -44,10 +45,14 @@ struct CompileStats {
         std::string label;
         int64_t     ms;
         int         iter;   // -1 = top-level, 0+ = metaprog iter index
+        bool        count = false;   // `ms` holds a count, not a time
     };
     std::vector<Sample> samples;
     void add(std::string label, int64_t ms, int iter = -1) {
         samples.push_back({std::move(label), ms, iter});
+    }
+    void add_count(std::string label, int64_t n, int iter = -1) {
+        samples.push_back({std::move(label), n, iter, true});
     }
 };
 
@@ -68,6 +73,9 @@ struct MetaprogDispatchOpts {
     // skips body emission for fns whose pre-baked impl is in those .a
     // files. Empty disables the skip (legacy behaviour).
     SharedStrSet binary_symbols;
+    // Source files whose functions the final pass does not borrow-check (an
+    // emit-module's ast_only files): the round checks them.
+    std::unordered_set<std::string> round_only_files;
     // Optional: when non-null, dispatch records its per-phase timings here.
     CompileStats* stats_out = nullptr;
     // M5: persistent sema cache shared across every sema_lower in this

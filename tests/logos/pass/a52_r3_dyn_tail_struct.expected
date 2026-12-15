@@ -1,0 +1,15 @@
+exit: 0
+stdout:
+a 1 5
+w 2 77
+box 88 3
+mut 92 12
+m 12 92
+raw 92 12
+reb m
+drop A 5
+take 3
+drop A 88
+end
+drop W 92
+drop W 77

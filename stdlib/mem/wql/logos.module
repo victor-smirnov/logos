@@ -1,0 +1,8 @@
+module logos-mem-wql
+id logos-mem-wql
+version 0.1
+root stdlib/mem/wql/
+group mem
+prelude logos.mem.prelude
+depends logos-lang
+depends logos-mem-core

@@ -14,6 +14,12 @@
 #   3. `struct_name()` compared with "Box" / "Rc" / "Arc" -- a smart pointer
 #      recognised by spelling (D5: the lang items owned_box / rc / arc only;
 #      a user struct named Box is not a box).
+#   4. ADR 0052 R5c: a name of the erased-closure `dyn Fn*` model R5b deleted
+#      (`dyn_callable`, `borrowed_dyn_callable`, `mut_borrowed_dyn_callable`,
+#      `HandleKind::callable`, `fn_value_as_dyn_callable_`, `call_box_fn_once_`,
+#      `dyn_callable_in_`, `unsize_source_in_`, `fn_bound_fits_`,
+#      `fn_value_fits_`, `dyn_callable_behind_ref_`) -- in EVERY file, sema.hpp
+#      and sema.cpp included: `dyn Fn*` is a trait object, `handle_kind().fn`.
 # The pin is 0. A planted canary proves each pattern can fire.
 set -u
 ROOT="${1:-.}"
@@ -23,15 +29,18 @@ SRC="$ROOT/src/compiler"
 P1='\b(owning_trait_object|trait_owning_kind|mut_borrowed_trait_object)\('
 P2='Kind::TraitObject.*const_val|const_val.*Kind::TraitObject'
 P3='struct_name\(\)\)? *== *"(Box|Rc|Arc)"|\b[a-z_]+ *== *"(Box|Rc|Arc)" *\|\| *[a-z_]+ *== *"(Box|Rc|Arc)"'
+P4='\b(mut_borrowed_dyn_callable|borrowed_dyn_callable|dyn_callable|fn_value_as_dyn_callable_|call_box_fn_once_|dyn_callable_in_|unsize_source_in_|fn_bound_fits_|fn_value_fits_|dyn_callable_behind_ref_)\b|\.callable\b'
 
 # Canary: each pattern must match its planted line, or the lint measures nothing.
 echo 'x.owning_trait_object()' | grep -qE "$P1" || { echo "FAIL(2): canary 1 did not fire"; exit 2; }
 echo 'if (t.kind() == Kind::TraitObject && t.const_val())' | grep -qE "$P2" || { echo "FAIL(2): canary 2 did not fire"; exit 2; }
 echo 't.struct_name() == "Box"' | grep -qE "$P3" || { echo "FAIL(2): canary 3 did not fire"; exit 2; }
+echo 'if (h.callable || t.dyn_callable())' | grep -qE "$P4" || { echo "FAIL(2): canary 4 did not fire"; exit 2; }
 
-hits=$(python3 - "$ROOT" "$P1" "$P2" "$P3" <<'PY'
+hits=$(python3 - "$ROOT" "$P1" "$P2" "$P3" "$P4" <<'PY'
 import os, re, sys
 root, pats = sys.argv[1], [re.compile(p) for p in sys.argv[2:]]
+everywhere = pats.pop()   # P4: the deleted model's names, sema.hpp / sema.cpp included
 skip = {os.path.join(root, "include/logos/compiler/sema.hpp"), os.path.join(root, "src/compiler/sema.cpp")}
 for base in ("src/compiler", "include/logos/compiler"):
     for d, _, fs in os.walk(os.path.join(root, base)):
@@ -39,11 +48,11 @@ for base in ("src/compiler", "include/logos/compiler"):
             continue
         for f in sorted(fs):
             path = os.path.join(d, f)
-            if not f.endswith((".cpp", ".hpp", ".inc", ".h")) or path in skip:
+            if not f.endswith((".cpp", ".hpp", ".inc", ".h")):
                 continue
             for i, line in enumerate(open(path, errors="replace"), 1):
                 code = line.split("//", 1)[0]
-                if any(p.search(code) for p in pats):
+                if everywhere.search(code) or (path not in skip and any(p.search(code) for p in pats)):
                     print(f"{os.path.relpath(path, root)}:{i}:{line.rstrip()}")
 PY
 )

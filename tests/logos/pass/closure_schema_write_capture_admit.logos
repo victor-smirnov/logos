@@ -1,0 +1,24 @@
+// Closed with squeue closure_box_dst_addr_of_capture_ice: a schema field write `p.f = v` (ADR 0011) in a closure body
+// over a captured view `p`. try_schema_field_write re-read `p` as a VarRef with no slot (the `(&mut *p.m).set(..)` it
+// lowers to, and the allocator `p.z` of a boxed value), which the capture rewrite (name AND slot) left naming the
+// capture: an ICE in the BIR checker. Logos-only (no rustc twin); the same writes outside a closure are
+// pass/schema_box_write. Exit 7 = both writes landed.
+package closure_schema_write_capture_admit;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+
+schema Wide : code(0x0003000000000000) {
+    big: i64 = 0,
+    sm:  i64 = 3,
+}
+
+fn main() -> i32 {
+    let h: Writ = writ_new(256i64);
+    let p: Wide = h.make::<Wide>();
+    let c = || { p.sm = 42i64; p.big = 1152921504606846976i64; };
+    c();
+    if p.sm != 42i64 { return 1i32; }
+    if p.big != 1152921504606846976i64 { return 2i32; }
+    return 7i32;
+}

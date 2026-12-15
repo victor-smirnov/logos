@@ -14739,9 +14739,9 @@ return-position erasure; bck.C is mined.
     nonadte.$mut_ref_&mut i64 · nonadte.T · foreign.Vec$G1$A · specty.{List,P,Vec}$G1$…
     · sized.G · bndassoc.Foo. dropcall.m 1 · dropcall.q.Drop 2.
 ⇒ TWO STDLIB `Drop` IMPLS ARE REAL E0367 SHAPES, BY NAME: `impl<T> Drop for Box<T>`
-against `pub struct Box<T: ?Sized>` (mem/boxed/boxed.logos; rustc: `impl<T: ?Sized>
+against `pub struct Box<T: ?Sized>` (mem/core/boxed/boxed.logos; rustc: `impl<T: ?Sized>
 Drop for Box<T>`), and `impl<F: FnOnce() -> ()> Drop for DropGuard<F>` against `pub
-struct DropGuard<F>` (mem/manually_drop/manually_drop.logos). Each is a one-token repair
+struct DropGuard<F>` (mem/core/manually_drop/manually_drop.logos). Each is a one-token repair
 of the STDLIB (the impl's `?Sized`; the struct's bound). Until then the un-exempted
 arms refuse every program — that is what the 1133 column below IS.
 
@@ -18634,7 +18634,7 @@ THEIR CODE — the landed rule supersedes the arm they probed. `mvrawany` and
 DIFF: +47 / -36 lines, one file.
 
 ## 2. WHY THE `Box` HOP IS TRANSPARENT AND NOT A STOP
-Box has a real `impl Deref<T> for Box<T>` in `stdlib/mem/boxed/boxed.logos:92`,
+Box has a real `impl Deref<T> for Box<T>` in `stdlib/mem/core/boxed/boxed.logos:92`,
 so `bx.field` lowers to `Deref(Box__deref(&bx))` and is INDISTINGUISHABLE from
 `rc.field` by node shape — MEASURED: under 09-03j's `mvfldcall` the census bucket
 `mvsrc.fld.call` is 1 for BOTH. The separation is the call receiver's TYPE.
@@ -26340,7 +26340,7 @@ The sixth, the raw-pointer control, reads 1000 on both — which is the point of
 
 The index coarsening as the pricing probe wrote it — "a subscript has no static
 path, fall back to the CONTAINER" — is WRONG for every indexable whose elements
-live behind a POINTER. `stdlib/mem/collections/vec/vec.logos:63`, `self.ptr[self.len] = val;` inside
+live behind a POINTER. `stdlib/mem/core/collections/vec/vec.logos:63`, `self.ptr[self.len] = val;` inside
 `Vec::push` — `self.ptr` is a `*mut T` — parses as
 INDEX_READ(FIELD_READ(VAR_REF self)); coarsening to `self` answers "the root is a
 `&mut` struct, so the element is live", and the store then drops UNINITIALISED
@@ -29693,7 +29693,7 @@ controls silent: Drop-less owner · whole-value move · Copy field · `&s.f` ·
 `#[no_auto_drop]` wrapper · a drop body that only reads.
 
 ⚠ THE STDLIB `DropGuard` REPAIR IS NOT A BLOCKER, AND THE REASON IS A SECOND
-DEFECT. `stdlib/mem/manually_drop` has TWO E0509 sites (`drop_guard_disarm_into`
+DEFECT. `stdlib/mem/core/manually_drop` has TWO E0509 sites (`drop_guard_disarm_into`
 line 158 and the drop body line 164) and compiles SILENT under the arm, because
 NOTHING IN THE TREE INSTANTIATES `DropGuard` — a generic body is checked at its
 mono instance (the same shape with an explicit instantiation refuses, naming

@@ -1,1 +1,1 @@
-cast: expected Box<dyn Fn() -> i64>, got Box<|i64| -> i64
+casting `Box<|i64| -> i64>` as `Box<dyn Fn() -> i64>` is invalid

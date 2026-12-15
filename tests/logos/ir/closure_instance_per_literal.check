@@ -1,0 +1,17 @@
+; FileCheck spec for closure_instance_per_literal.logos (ADR 0053 R4, D3).
+;
+;   main calls two DIFFERENT instances of `apply`, one per closure literal: the
+;   closure type mangles with its literal's def-path (`cl_<item>$<index>`, the
+;   enclosing fn's symbol and the literal's index in it), so neither call names
+;   the shared signature-keyed `cl$1$i32$r$i32` instance of ADR 0029 D6.
+;   Control: on the R3 base both calls name `apply__g__F__i32__cl$1$i32$r$i32`.
+
+; CHECK-LABEL: define {{.*}}i32 @main()
+; CHECK-NOT: __cl$
+; CHECK: call i32 @"main$apply__g__F__i32__cl_main$0$1$i32$r$i32"(
+; CHECK-NOT: __cl$
+; CHECK: call i32 @"main$apply__g__F__i32__cl_main$1$1$i32$r$i32"(
+; CHECK: ret i32
+
+; CHECK-DAG: define {{.*}}i32 @"main$apply__g__F__i32__cl_main$0$1$i32$r$i32"(
+; CHECK-DAG: define {{.*}}i32 @"main$apply__g__F__i32__cl_main$1$1$i32$r$i32"(

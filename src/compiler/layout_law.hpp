@@ -308,13 +308,14 @@ enum class ArmKind : uint8_t {
     Other,          // anything that disqualifies
     Ref,            // `&T` / `&mut T` — never null
     RawPtr,         // `*T` — only trusted inside a `#[zoned2]` enum
-    NonNullWrapper, // `#[non_null]` single-8-byte-pointer struct (Box/Rc/Arc)
+    NonNullWrapper, // `#[non_null]` pointer struct (Box/Rc/Arc/Weak), a fat pointer (`nonnull_fat_word`)
     Int,            // integer / bool arm
 };
 
 struct ArmDesc {
     ArmKind  kind          = ArmKind::Other;
     uint64_t pointee_align = 0;      // Ref only — the low-bit niche needs ≥2
+    uint32_t null_off      = 0;      // NonNullWrapper only — the never-null word's offset
     uint32_t int_bits      = 0;      // Int only
     bool     int_signed    = false;  // Int only
 };
@@ -331,6 +332,7 @@ struct Niche {
     NicheKind kind   = NicheKind::None;
     bool      packed = false;
     int64_t   none_disc = 0, some_disc = 0;   // NullPtr
+    uint32_t  null_off  = 0;                  // NullPtr: offset of the null word
     int64_t   ptr_disc  = 0, val_disc  = 0;   // LowBit
     uint32_t  val_bits  = 0;
     bool      val_signed = false;
@@ -359,6 +361,7 @@ inline Niche classify_niche(bool zoned, std::span<const VariantDesc> vs) noexcep
         n.packed = true;
         n.none_disc = none_v->disc;
         n.some_disc = some_v->disc;
+        n.null_off = some_v->arm.null_off;
         return n;
     }
 
@@ -417,17 +420,43 @@ inline bool int_arm_of_kind(LogosType::Kind k, uint32_t& bits, bool& sgn) noexce
     }
 }
 
+// ADR 0052 D8: the word of a fat pointer that is never null by the handle's
+// form, as rustc's niche: the data half (0) of `&`/`&mut`/Box/Rc/Arc of `dyn`,
+// `[T]`, `str` or a custom DST; the vtable half (8) of a raw `*const/*mut dyn`
+// and of a raw pointer to a custom DST whose tail is `dyn` (`dyn_tail`: the
+// engine's registry answers it). -1: none (a raw slice or raw slice-tail DST
+// pointer may be null in both halves).
+inline int nonnull_fat_word(TypeRef t, bool dyn_tail) noexcept {
+    using K = LogosType::Kind;
+    const K k = t ? t.kind() : K::Void;
+    if (k != K::TraitObject && k != K::Slice && k != K::DstRef) return -1;
+    if (!t.raw_fat()) return 0;
+    return k == K::TraitObject || (k == K::DstRef && dyn_tail) ? 8 : -1;
+}
+// A `#[non_null]` struct is one pointer, thin (8) or fat (16, `Rc<dyn Tr>`),
+// whose first word is never null.
+constexpr bool nonnull_wrapper_size(uint64_t size) noexcept {
+    return size == 8 || size == 16;
+}
+
 // Build an `ArmDesc` for the payload types every engine can classify without
 // consulting a struct registry. `nonnull_wrapper` is the one question that
-// needs one (`#[non_null]` + exactly 8 bytes → Box/Rc/Arc); the caller answers
-// it, the law decides what it means.
-inline ArmDesc arm_desc_of_kind(LogosType::Kind k, uint64_t pointee_align,
-                                bool nonnull_wrapper) noexcept {
+// needs one (`#[non_null]` + `nonnull_wrapper_size` → Box/Rc/Arc/Weak); the
+// caller answers it, the law decides what it means; so is `dyn_tail` (a
+// `DstRef`'s tail is `dyn`, so its meta is a vtable).
+inline ArmDesc arm_desc_of_kind(TypeRef t, uint64_t pointee_align,
+                                bool nonnull_wrapper, bool dyn_tail) noexcept {
     using K = LogosType::Kind;
+    const K k = t.kind();
     ArmDesc a;
-    if (k == K::Ref || k == K::MutRef) {
+    if (int w = nonnull_fat_word(t, dyn_tail); w >= 0) {
+        a.kind = ArmKind::NonNullWrapper;
+        a.null_off = uint32_t(w);
+        return a;
+    }
+    if (k == K::Ref || k == K::MutRef || k == K::FnPtr) {   // never null: `Option<fn()>` is 8 (Rust)
         a.kind = ArmKind::Ref;
-        a.pointee_align = pointee_align;
+        a.pointee_align = k == K::FnPtr ? 1 : pointee_align;
         return a;
     }
     if (k == K::Ptr) { a.kind = ArmKind::RawPtr; return a; }
@@ -534,9 +563,9 @@ struct LedgerEntry {
     unsigned    round = 0;
 };
 
-// Not thread-safe by construction: logosc compiles one unit per process, and a
-// silent partial ledger would be the failure mode we are removing. The floor
-// the gate asserts on the recorded count is what makes an empty ledger red.
+// The floor the gate asserts on the recorded count is what makes an empty
+// ledger red. Written by one thread at a time: the codegen units (ADR 0049)
+// record into their own `UnitRecords` (below).
 std::vector<LedgerEntry>& ledger() noexcept;
 // The `Answer` — layout AND shape — goes in as one value, straight from the
 // law's own return. There is no overload that takes a bare `L`: a caller cannot
@@ -601,6 +630,21 @@ struct Decline {
 // so the round number advances exactly once per gen.
 unsigned gen_round() noexcept;
 void end_gen_round() noexcept;
+
+// ADR 0049: the N codegen units of one module lower ONE program snapshot, so
+// they are one round, bumped once after the pool (lower_codegen_units). A unit
+// records into its own buffer, and its verifier reads the ledger as it was
+// before the pool plus that buffer, never another unit's: what it judges does
+// not depend on the schedule. The buffers join the ledger after the pool, and
+// the verifier's report (`out`, and `fatal` for a disagreement) is printed
+// then, in unit order.
+struct UnitRecords {
+    std::vector<LedgerEntry> ledger;
+    std::vector<Decline>     declines;
+    std::string              out, fatal;
+};
+void set_unit_records(UnitRecords* u) noexcept;   // this thread's buffer, or none
+UnitRecords* unit_records() noexcept;
 
 // Declines are recorded whenever the ledger is recording, and are ALWAYS
 // counted — `n_declined` is a floor-zero field of the census line, so a decline

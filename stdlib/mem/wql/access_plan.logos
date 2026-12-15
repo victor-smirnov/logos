@@ -421,6 +421,8 @@ pub fn AG_REP_ROW() -> &'static str  { return "re-bound: the projection names a 
 // column" is the answer a person debugging a slow query actually needs, and it
 // is exactly the answer a decision recorded only on success cannot give.
 pub struct AccessPlan {
+    /// ADR 0048 R9.3 — the reporter call answering the entry aggregate, "" = none.
+    pub agg_call: String,
     pub kind: Vec<i32>,
     pub card: Vec<i32>,
     pub op: Vec<i64>,   // index into the flat op table, or -1 = scan
@@ -544,6 +546,7 @@ pub struct AccessPlan {
 
 pub fn access_plan_new(n: i64) -> AccessPlan {
     let mut ap: AccessPlan = AccessPlan {
+        agg_call: String::new(),
         kind: Vec::<i32>::new(),
         card: Vec::<i32>::new(),
         op: Vec::<i64>::new(),

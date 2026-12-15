@@ -76,7 +76,7 @@
       "id": "type.struct.non-null-niche",
       "domain": "type",
       "title": "non_null single-pointer wrapper yields Option niche",
-      "statement": "A struct annotated `#[non_null]` wrapping a single non-null pointer makes `Option<T>` use the null-pointer value as the None niche (no discriminant overhead).",
+      "statement": "A struct annotated `#[non_null]` wrapping a single non-null pointer, thin or fat, makes `Option<T>` use the null-pointer value as the None niche (no discriminant overhead).",
       "evidence": [
         "src/compiler/sema_decl.cpp#L1229-L1230"
       ],
@@ -192,8 +192,8 @@
     {
       "id": "const.def.type-checked-initializer",
       "domain": "const",
-      "title": "Const initializer must be compatible with the declared const type",
-      "statement": "For `const NAME: T = expr`, the type of `expr` must be compatible with the declared type `T`; an incompatible initializer is a compile error reported at sema. Error types on either side suppress the check.",
+      "title": "A const/static initializer is a coercion site",
+      "statement": "For `const NAME: T = expr` and `static NAME: T = expr`, `expr` is lowered with `T` as its expectation (as a `let` annotation hints it) and coerced to `T` with the `let` coercion set: unsizing (`&[T; N]` → `&[T]`, `&D` → `&dyn Tr`, `&S<D>` → `&S<dyn Tr>`), `&[]` taking its element type, tuple/array literal elements unsizing, integer widening. An initializer still incompatible after coercion is a compile error reported at sema; error types on either side suppress the check. Mono scans every const/static value, so the vtables its unsizes need are emitted.",
       "evidence": [
         "src/compiler/sema_decl.cpp#L1573-L1592"
       ]
@@ -257,6 +257,17 @@
       ],
       "testability": "behavioral",
       "uncertainty": "The collision/registration mechanics of find_trait_iter_scoped live outside this slice; only the consuming behavior at trait-lowering is directly evidenced here."
+    },
+    {
+      "id": "item.static.type-must-be-sync",
+      "domain": "item",
+      "title": "A static's type must be `Sync`",
+      "statement": "The type of a `static` that is neither `static mut` nor an extern-block static must be `Sync` (E0277, naming the offending field when there is one), as rustc: `static GD: &dyn Tr = &D { .. };` is refused unless `Tr: Sync` (or the object is `dyn Tr + Sync`); a raw pointer, `Cell`, `Rc` or a struct holding one is refused. The question is the engine every `T: Sync` bound asks (`trait.auto.trait-object`, `trait.auto.slice-via-sync`).",
+      "evidence": [
+        "src/compiler/sema_decl.cpp (SemaChecker::lower_const_def)",
+        "src/compiler/sema_auto_trait.cpp (SemaChecker::is_auto_trait_satisfied)"
+      ],
+      "testability": "diagnostic"
     }
   ]
 }

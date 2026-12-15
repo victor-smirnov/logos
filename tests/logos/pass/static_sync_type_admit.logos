@@ -1,0 +1,60 @@
+// squeue static_non_sync_type_admitted, the admit twins: a `static` whose type IS `Sync` (scalars, `&str`, `&[i64]`,
+// `&(dyn Tr + Sync)`, `&dyn TrS` with `trait TrS: Sync` and its sub-trait, a struct with `unsafe impl Sync`, generic and
+// enum instances over Sync arguments, `Option<Arc<i64>>`, `Option<Box<dyn Tr + Sync>>`, `PhantomData<i64>`, `&S<dyn TrS>`)
+// and a `static mut` of a type that is not (`&dyn Tr`, `*mut i64`, `Option<Rc<i64>>`: a static mut needs no `Sync`).
+// Expected = the stdout of rustc 1.98.1 --edition 2024.
+package static_sync_type_admit;
+use logos.std.fmt;
+use logos.lang.rc;
+use logos.mem.sync;
+use logos.mem.boxed;
+use logos.lang.marker;
+trait Tr { fn get(&self) -> i64; }
+trait TrS: Sync { fn get2(&self) -> i64; }
+trait TrSS: TrS { fn get3(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+impl TrS for D { fn get2(&self) -> i64 { return self.k * 2; } }
+impl TrSS for D { fn get3(&self) -> i64 { return self.k * 3; } }
+struct SP { p: *const i64 }
+unsafe impl Sync for SP {}
+struct G<T> { t: T }
+struct GO<T> { o: Option<T> }
+struct S<T: ?Sized> { a: i64, t: T }
+enum EO { A(i64), B }
+static A1: i64 = 5;
+static A2: usize = 6;
+static A3: char = 'a';
+static A4: &i64 = &7;
+static A5: &str = "abc";
+static A6: &[i64] = &[1, 2, 3];
+static A7: &(dyn Tr + Sync) = &D { k: 8 };
+static A8: &dyn TrS = &D { k: 9 };
+static A9: &dyn TrSS = &D { k: 10 };
+static B1: SP = SP { p: 0 as *const i64 };
+static B2: G<i64> = G { t: 11 };
+static B3: GO<&dyn TrS> = GO { o: Option::None };
+static B4: EO = EO::B;
+static B5: Option<Arc<i64>> = Option::None;
+static B6: Option<Box<dyn Tr + Sync>> = Option::None;
+static B7: PhantomData<i64> = PhantomData {};
+static B8: &S<dyn TrS> = &S { a: 12, t: D { k: 13 } };
+static B9: [&dyn TrS; 2] = [&D { k: 14 }, &D { k: 15 }];
+static C1: (i64, &dyn TrS) = (16, &D { k: 17 });
+static mut M1: &dyn Tr = &D { k: 18 };
+static mut M2: *mut i64 = 0 as *mut i64;
+static mut M3: Option<Rc<i64>> = Option::None;
+fn main() {
+    println!("{} {} {} {}", A1, A2, A3 as i64, *A4);
+    println!("{} {} {}", A5.len(), A6.len(), A6[2]);
+    println!("{} {} {}", A7.get(), A8.get2(), A9.get3());
+    println!("{} {} {}", (B1.p as usize) as i64, B2.t, B3.o.is_none() as i64);
+    println!("{} {} {}", match B4 { EO::B => 4, _ => 0 }, B5.is_none() as i64, B6.is_none() as i64);
+    println!("{} {}", B8.a, B8.t.get2());
+    println!("{} {} {}", B9[1].get2(), C1.0, C1.1.get2());
+    unsafe {
+        println!("{} {} {}", M1.get(), (M2 as usize) as i64, M3.is_none() as i64);
+        M1 = &D { k: 19 };
+        println!("{}", M1.get());
+    }
+}

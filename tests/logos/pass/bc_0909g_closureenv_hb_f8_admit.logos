@@ -5,7 +5,7 @@
 // A CLOSURE captured by a closure — Kind::Closure, the fourth fat kind, and
 // the one the struct-field arm also inlines. Boxed so the env is heap.
 package bc_0909g_closureenv_hb_f8_admit;
-fn f(inner: ||->i64, other: ||->i64) -> Box<dyn Fn() -> i64> {
+fn f(inner: impl Fn() -> i64 + 'static, other: impl Fn() -> i64 + 'static) -> Box<dyn Fn() -> i64> {
     return Box::new(move || { return inner() + other(); });
 }
 fn main() -> i32 {

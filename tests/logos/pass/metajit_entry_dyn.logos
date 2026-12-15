@@ -1,0 +1,24 @@
+// A program's metaprog hook dispatches through `&dyn Tv` to an impl in the entry file.
+package main;
+use logos.std.compiler.metaprog;
+use logos.mem.string;
+use logos.std.fmt;
+trait Tv { fn v(&self) -> i64; }
+struct A { x: i64 }
+impl Tv for A { fn v(&self) -> i64 { return self.x; } }
+fn through(d: &dyn Tv) -> i64 { return d.v(); }
+#[metaprog_handler("emit_ok")]
+fn emit_ok_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    let a: A = A { x: 41 };
+    if through(&a) == 41 { em.buf.push_str("pub fn made() -> i64 { return 41; }"); }
+    else { em.buf.push_str("pub fn made() -> i64 { return -1; }"); }
+    em.commit();
+    return;
+}
+#[emit_ok]
+struct Trigger { x: i32 }
+fn main() -> i32 { println!("made={}", made()); return 0i32; }

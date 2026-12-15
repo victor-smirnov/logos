@@ -1,0 +1,13 @@
+// ADR 0053 R2 (W4): a closure is Copy iff every capture field is; a by-value `&mut i64` capture is not, so a call of `a` after `id(a)` returned it is rustc E0382
+// (rustc 1.98.1 --edition 2024 refuses the twin: use of moved value). Admitted and run on d0b06fafe.
+package a53_r2_mut_capture_return_reuse_fail;
+use logos.std.fmt;
+fn id<F>(f: F) -> F { return f; }
+fn main() {
+    let mut n = 5i64;
+    let r = &mut n;
+    let mut a = move || -> i64 { *r = *r + 1; return *r; };
+    let mut b = id(a);
+    println!("{}", b());
+    println!("{}", a());
+}

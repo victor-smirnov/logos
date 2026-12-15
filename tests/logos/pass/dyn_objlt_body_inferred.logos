@@ -1,0 +1,22 @@
+// squeue dyn_trait_ref_type_arg_box_refused, its battery: the elided object lifetime of `dyn Get` written in a fn
+// body is inferred, so a `Box<dyn Get>` holding a borrow of a local is admitted at every body position — a `let`
+// annotation, an `as` cast, a turbofish, nested in Option / tuple / array / Vec annotations, a closure parameter
+// and a closure return type. Expected = the stdout of rustc 1.98.1 --edition 2024.
+package dyn_objlt_body_inferred;
+use logos.std.fmt; use logos.mem.collections.vec; use logos.mem.boxed;
+trait Get { fn get(&self) -> i64; }
+struct S<'a> { r: &'a i64 }
+impl<'a> Get for S<'a> { fn get(&self) -> i64 { return *self.r; } }
+fn main() {
+    let x: i64 = 9;
+    let b: Box<dyn Get> = Box::new(S { r: &x });                       // let annotation
+    let c = Box::new(S { r: &x }) as Box<dyn Get>;                      // cast
+    let mut v = Vec::<Box<dyn Get>>::new(); v.push(Box::new(S { r: &x }));  // turbofish
+    let o: Option<Box<dyn Get>> = Some(Box::new(S { r: &x }));         // nested in let
+    let t: (i64, Box<dyn Get>) = (1, Box::new(S { r: &x }));           // tuple in let
+    let f = |q: Box<dyn Get>| -> i64 { return q.get(); };              // closure param
+    let g = || -> Box<dyn Get> { return Box::new(S { r: &x }); };      // closure return
+    let mut w: Vec<Box<dyn Get>> = Vec::new(); w.push(Box::new(S { r: &x }));
+    let a: [Box<dyn Get>; 1] = [Box::new(S { r: &x })];
+    println!("{}", b.get() + c.get() + v[0].get() + o.unwrap().get() + t.1.get() + f(Box::new(S { r: &x })) + g().get() + w[0].get() + a[0].get());
+}

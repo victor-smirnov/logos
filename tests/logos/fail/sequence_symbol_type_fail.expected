@@ -1,0 +1,1 @@
+container S: sequence_symbol: the symbol column is `i8`; a symbol is an unsigned integer below σ (`u8`, `u16`, `u32` or `u64`)

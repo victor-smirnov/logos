@@ -633,6 +633,7 @@ struct EClosure {
     bool                            is_move = false;
     bool                            ret_tied = false;   // CL_RET_TIED
     uint8_t                         ret_tied_mask = 0;  // CL_RET_TIED_MASK: which params (bit i); 0 = all
+    bool                            once_bound = false; // CL_ONCE_BOUND
     std::vector<std::string>        captures;
     std::vector<TypeRef>   capture_types;
     // C5-cl-08: per-capture flag — set when the closure body mutates the
@@ -646,22 +647,17 @@ struct EClosure {
     // `||p.x`     → captures=["p"], capture_paths=["p.x"];
     // `||p`       → captures=["p"], capture_paths=["p"];
     // `||p.x.y`   → captures=["p"], capture_paths=["p.x.y"].
-    // Env layout + codegen keep capturing the WHOLE root variable (no behaviour
-    // change at runtime — non-move closures stay correct, sequential). But
-    // borrow-check uses the path to register a borrow on the precise field —
-    // RFC-2229 disjoint-sibling exclusivity (`&mut p.x` while a `||p.x` closure
-    // is live is rejected; disjoint `&mut p.y` is allowed). When multiple paths
-    // off the same root are read, the recorded path is their lowest common
-    // ancestor (still sound; widening allows disjoint where Rust does).
+    // Each captured place is its own entry (ADR 0053 R6b: rustc's min-captures,
+    // no lowest-common-ancestor widening): the closure's field holds that place,
+    // and borrow-check registers the borrow or move on it (RFC-2229 disjoint
+    // siblings: `&mut p.y` beside a live `||p.x` is allowed).
     std::vector<std::string>        capture_paths;
     // RFC-2229 phase-2 (move-precision): for a narrow capture path (e.g. "p.x"),
     // the TYPE of the path itself (the field) — distinct from capture_types[i]
-    // which is the ROOT type. When set, the env-slot for this capture is
-    // field-sized (not root-sized), the env-fill reads from the outer struct's
-    // FIELD slot (move only `p.x`, leave `p.y` intact), and the body's unpack
-    // materialises a fake root struct populated only at this field path so the
-    // body's FieldRead(root, …) chain works. nullptr (default) = whole-root
-    // capture, current behaviour. Parallel to `captures`.
+    // which is the ROOT type. When set, the closure's field for this capture is
+    // the place's type, built from the place itself (move only `p.x`, leave
+    // `p.y` intact), and the body reads it as that place (ADR 0053 R6b).
+    // nullptr (default) = whole-root capture. Parallel to `captures`.
     std::vector<TypeRef>            capture_field_types;
     // ADR 0028: per-capture MODE (0 ImmBorrow, 1 MutBorrow, 2 ByValue) and the
     // bit saying the recorded path is an LCA widening. Parallel to `captures`.
@@ -675,18 +671,10 @@ struct EClosure {
     std::vector<uint32_t>           param_slots;
     // When true: non-capturing closure coerced to fn ptr; emitted without env_ptr.
     bool                            as_fn_ptr = false;
-    // G167-3b: the closure value escapes its creating frame (it is BOXED —
-    // lowered where the expected type is `Box<…Fn…>`). Its captured-env must
-    // be HEAP-allocated rather than stack-`alloca`'d, else the env pointer
-    // dangles once the creating fn returns (boxing gives the closure heap
-    // lifetime). Non-escaping closures (iterator-adapter args, locals) keep
-    // the cheap stack env.
-    bool                            escapes = false;
     // The literal is `FnOnce` (its body moves a capture out) and, per capture,
-    // whether the BODY moves it out. A heap-env FnOnce closure's call is
-    // Rust's `call_once(self)`: the body drops what it did not move and frees
-    // the env (mlir-gen's once-epilogue), so the consuming call frees nothing
-    // but the box that held the callable.
+    // whether the BODY moves it out. An FnOnce closure's call is Rust's
+    // `call_once(self)`: the body drops the fields it did not move out
+    // (mlir-gen's once-epilogue), so the consuming call drops nothing.
     bool                            fn_once = false;
     std::vector<uint8_t>            capture_body_moved;
 };
@@ -1043,6 +1031,10 @@ struct LProgram {
     // mlir_gen skips functions whose mangled name is in this set (they're
     // already compiled and will be found by the linker in the .a).
     SharedStrSet binary_symbols;
+    // rustc `share_generics()`: true below the Speed objective (-O0). False: a generic
+    // instance an archive defines is still cloned with its body and emitted
+    // available_externally, as rustc instantiates it locally (ADR 0050 D9).
+    bool share_generics = true;
 
     // Deferred-emission poison guard (transient, mono → mlir_gen): link names
     // of fns whose bodies reference types that are still UNRESOLVED (typically

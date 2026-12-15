@@ -1,6 +1,6 @@
 // A HOMONYM OF A NAME THE USER NEVER WRITES.
 //
-// `IdentSpan` is declared in stdlib/mem/compiler/metaprog/emitter.logos
+// `IdentSpan` is declared in stdlib/mem/core/compiler/metaprog/emitter.logos
 // (`package logos.std.compiler.metaprog`) and the compiler synthesises one
 // inside `lower_quote_expr` — nothing in the program below mentions it. That is
 // what makes this cell the nastiest shape of task #102: before the fix,

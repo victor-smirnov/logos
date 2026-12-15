@@ -21,14 +21,15 @@
 #     symbol of even 1/4 of the old one would exceed the bound.
 #  2. hw and vp compiled with `-l` for the K archives are byte-identical to the
 #     compile without them: an archive the program does not import supplies nothing.
-#  3. callgrind Ir of hw grows by less than BOUND per archive.
+#  3. callgrind Ir of hw before the backend (lower_and_emit_object, whose input check 2 proves
+#     identical) grows by less than BOUND per archive.
 set -uo pipefail
 
 LOGOSC="${1:?logosc}"
 LIBDIR="${2:?stdlib bin dir}"
 REPO="${3:?repo}"
 WORK="${4:?work dir}"
-K=2 P=4 I=8
+K=2 P=4 I=13   # I=13: 3,283 symbols per archive since library builds root mono at their own items (I=8 gave 2,063)
 BOUND=1000000 MIN_SYMS=3000
 fail() { echo "FAIL: $*"; exit 1; }
 rm -rf "$WORK" && mkdir -p "$WORK/lib" "$WORK/tmp" || fail "cannot make $WORK"
@@ -71,12 +72,20 @@ echo "objects: hw and vp identical with and without the $K archives"
 ir() {
     valgrind --tool=callgrind --callgrind-out-file="$WORK/cg.$1.out" "${@:2}" > "$WORK/cg.$1.log" 2>&1 \
         || fail "callgrind $1"
-    grep -o 'refs: *[0-9,]*' "$WORK/cg.$1.log" | tr -dc 0-9
+    local total be
+    total=$(grep -o 'refs: *[0-9,]*' "$WORK/cg.$1.log" | tr -dc 0-9)
+    # Less the backend: check 2 proved its input identical, so what it adds is allocator and
+    # MLIR-uniquer address noise (~1M between two runs on one binary), not archive work.
+    be=$(callgrind_annotate --inclusive=yes --auto=no --threshold=100 "$WORK/cg.$1.out" 2>/dev/null |
+         grep -m1 -E 'compile_pipeline\.cpp:logos::compiler::lower_and_emit_object\(' | awk '{print $1}' | tr -dc 0-9)
+    [ -n "$total" ] && [ -n "$be" ] || fail "callgrind $1: no total or no lower_and_emit_object"
+    echo "$total $be"
 }
-i0=$(ir 0 "$LOGOSC" -O2 -c "$REPO/tests/scale/hw.logos" -o "$WORK/tmp/c0.o")
-iK=$(ir K "$LOGOSC" -O2 -c "$REPO/tests/scale/hw.logos" "${libs[@]}" -o "$WORK/tmp/cK.o")
-[ -n "$i0" ] && [ -n "$iK" ] || fail "no Ir from callgrind"
+read -r t0 b0 < <(ir 0 "$LOGOSC" -O2 -c "$REPO/tests/scale/hw.logos" -o "$WORK/tmp/c0.o")
+read -r tK bK < <(ir K "$LOGOSC" -O2 -c "$REPO/tests/scale/hw.logos" "${libs[@]}" -o "$WORK/tmp/cK.o")
+[ -n "$t0" ] && [ -n "$tK" ] || fail "no Ir from callgrind"
+i0=$((t0 - b0)) iK=$((tK - bK))
 per=$(( (iK - i0) / K ))
-echo "cost: hw $i0 Ir, with $K archives $iK Ir: $per Ir per archive (bound $BOUND)"
+echo "cost: hw $i0 Ir before the backend (total $t0), with $K archives $iK (total $tK): $per Ir per archive (bound $BOUND)"
 [ "$per" -lt "$BOUND" ] || fail "an unused archive costs $per Ir, over $BOUND"
 echo "OK"

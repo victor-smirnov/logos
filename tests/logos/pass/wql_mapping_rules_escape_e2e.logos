@@ -60,7 +60,7 @@ fn main() -> i32 {
     // hand-derived: only `db` carries `engine == "pg"`, and the owner projected
     // by `select e.parent` is that node's OWN handle, never the reserved
     // non-handle 0 that the virtual root edge uses
-    // (`stdlib/mem/wql/writ_graph.logos`). MEASURED: a `!= 0` here was the first
+    // (`stdlib/mem/core/wql/writ_graph.logos`). MEASURED: a `!= 0` here was the first
     // spelling of this line and it FAILED at exit 12 when written as `== 0`, so
     // the assertion is reading a real projected word and not a default.
     if st.get(0) == 0i64 { return 12i32; }

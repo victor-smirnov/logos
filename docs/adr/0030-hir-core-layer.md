@@ -325,7 +325,7 @@ at S3, S6 and S10.
   is slower than today's direct loop, accepted (Q3).
 - The AST key set changes (span, origin, aliasing): a minor version bump and a
   metaprog ABI note (numeric key readers such as
-  `stdlib/mem/compiler/metaprog/derive_shape.logos` — the file this line
+  `stdlib/mem/core/compiler/metaprog/derive_shape.logos` — the file this line
   first named, `derive_branch_node.logos`, is gone — move with it).
 - Diagnostics gain columns and secondary spans at H0; desugared constructs get
   construct-aware messages.

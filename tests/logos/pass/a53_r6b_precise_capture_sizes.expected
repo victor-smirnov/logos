@@ -1,0 +1,18 @@
+exit: 0
+stdout:
+ref two places 16 24 48 9
+ref three places 24 17
+ancestor covers 8 14
+move two places 16 9
+mut place 16
+mut call 32
+b.u 11
+nested 16 9
+tuple elems 16 5
+move tuple elem 8 3
+through ref 8 12
+ref used whole 8 5
+ref through deref 16 5
+move copy places of a drop field 16 16
+end
+drop D9

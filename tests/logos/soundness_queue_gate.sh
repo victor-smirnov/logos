@@ -102,7 +102,9 @@ observe() {
     local src="$1" d
     d=$(mktemp -d -p "$TMPD")
     O_ERR="$d/cc.err"; O_RUN="-"; O_CC=0; O_DIAG=0
-    "$LOGOSC" "$src" -o "$d/t.o" >"$d/cc.out" 2>"$O_ERR" || O_CC=$?
+    # A compile that never finishes (row raw_slice_deref_index_hang) is a refusal:
+    # `timeout` gives it exit 124 inside the per-row test's own 120 s budget.
+    timeout 60 "$LOGOSC" "$src" -o "$d/t.o" >"$d/cc.out" 2>"$O_ERR" || O_CC=$?
     grep -q -E "error( \[|:)" "$O_ERR" && O_DIAG=1
     if [ "$O_CC" -ne 0 ] || [ "$O_DIAG" -ne 0 ]; then return 0; fi
     if ! cc "$d/t.o" -Wl,--start-group "${LINK_ARCHIVES[@]}" -Wl,--end-group \

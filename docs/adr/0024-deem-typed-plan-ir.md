@@ -928,7 +928,7 @@ absence of the full-scan producer for the narrowed rel, and the retirement of th
 filter an exact access made redundant. Neutrality is asserted rather than
 asserted about: ONE line grammar has to match Canon's generated ordered-map
 family, Canon's generated positional family, and the hand-written `impl
-MapSource` in `stdlib/mem/collections/hashmap/hashmap.logos`.
+MapSource` in `stdlib/mem/core/collections/hashmap/hashmap.logos`.
 
 ## Consequences
 

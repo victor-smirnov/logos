@@ -204,6 +204,9 @@ pub struct JCh<'d> {
     pub sground: Vec<i64>,
     /// The chain has an outer step (its order is the written one).
     pub outer_any: bool,
+    /// Per slot, the size the slot DELIVERS under its own filter when a declared
+    /// count reporter answers it ("" = none; ADR 0048 R11.0).
+    pub fsz: Vec<String>,
 }
 
 /// A chain of `n` steps: `n + 1` slots, each at its default.
@@ -217,7 +220,7 @@ pub fn jch_new<'a>(n: i64) -> JCh<'a> {
                  edge: vec![false; m as usize],
                  strat: vec![0i32; m as usize],
                  sel:   vec![-1i64; m as usize],
-                 sground: vec![0i64; m as usize], outer_any: false };
+                 sground: vec![0i64; m as usize], outer_any: false, fsz: Vec::<String>::new() };
 }
 
 // ── The decision ──────────────────────────────────────────────────────────
@@ -1049,7 +1052,8 @@ pub fn join_plan_none<'a>() -> JoinPlan<'a> {
                       ats: [-1i64; 4], key_tn: String::from_str("i64"), key_kv: String::from_str("i64") };
 }
 
-pub fn plan_join_order<'d>(cl: &CClause<'d>, scan: bool, sort_key: WAny, prm: &MacroParams<'d>, h: &Writ) -> JoinPlan<'d> {
+pub fn plan_join_order<'d>(cl: &CClause<'d>, scan: bool, sort_key: WAny, prm: &MacroParams<'d>, h: &Writ,
+                           fsz: Vec<String>) -> JoinPlan<'d> {
     let mut jp: JoinPlan = join_plan_none();
     if !scan { return jp; }
     let mut ty: ElTypes = type_clause(prm.view, prm, cl, false);
@@ -1062,7 +1066,8 @@ pub fn plan_join_order<'d>(cl: &CClause<'d>, scan: bool, sort_key: WAny, prm: &M
         jp.key_tn = String::from_str(infer_ty_name(key_opt, &ty));
         jp.key_kv = String::from_str(infer_emit_ty(key_opt, &ty));
     }
-    let jc: JCh = jch_from_core(cl);
+    let mut jc: JCh = jch_from_core(cl);
+    jc.fsz = fsz;
     let mut szs: [String; 4] = [String::new(), String::new(), String::new(), String::new()];
     let mut ats: [i64; 4] = [-1i64; 4];
     let jo: JoinOrder = decide_join_orders(&jc, has_sort, string_as_str(&jp.key_tn), string_as_str(&jp.key_kv), &ty, prm, h,
@@ -1129,6 +1134,12 @@ fn decide_over_set<'d>(c: &JCh<'d>, t: &ElTypes<'d>, prm: &MacroParams<'d>, h: &
         szs[i].clear();
         rsn[i] = prep_size_reason(prm, c.src[fl[i]]);
         if !size_expr_of(prm, c.src[fl[i]], &mut szs[i], &mut ats[i]) { okp = false; }
+        else if fl[i] < c.fsz.len() && c.fsz[fl[i]].len() > 0 {
+            // ADR 0048 R11.0: the filtered rows, from the count reporter.
+            szs[i].clear();
+            szs[i].push_str(string_as_str(&c.fsz[fl[i]]));
+            ats[i] = -1i64;
+        }
         i = i + 1;
     }
     let mut deferred: bool = false;

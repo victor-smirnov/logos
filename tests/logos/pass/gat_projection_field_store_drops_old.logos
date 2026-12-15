@@ -1,0 +1,34 @@
+// A field whose type is a generic associated type's projection (`buf: Z::Ptr<T>`) is stored through `&mut` and
+// through `*mut` at two zones: `Ptr<U> = *mut U` (no drop) and `Ptr<U> = Tr<U>` (drops). The projection's own
+// argument (`T`) reaches the impl's item (`Tr<U>` at U = i64): the old value drops at each store, and the field
+// reads back through the projection. rustc 1.98.1 --edition 2024 prints the same.
+package gat_projection_field_store_drops_old;
+use logos.lang.marker; use logos.std.fmt;
+static mut LOG: i64 = 0;
+trait Zone { type Ptr<U>; }
+struct Tr<U> { tag: i64, m: PhantomData<U> }
+impl<U> Drop for Tr<U> { fn drop(&mut self) { unsafe { LOG = LOG * 10 + self.tag; } } }
+struct Heap {}
+impl Zone for Heap { type Ptr<U> = *mut U; }
+struct Tracked {}
+impl Zone for Tracked { type Ptr<U> = Tr<U>; }
+struct ZV<T, Z: Zone> { buf: Z::Ptr<T>, len: i64 }
+fn put<T, Z: Zone>(s: &mut ZV<T, Z>, b: Z::Ptr<T>) { s.buf = b; s.len = s.len + 1; }
+fn put_raw<T, Z: Zone>(s: *mut ZV<T, Z>, b: Z::Ptr<T>) { unsafe { (*s).buf = b; (*s).len = (*s).len + 1; } }
+fn tr(tag: i64) -> Tr<i64> { return Tr::<i64> { tag: tag, m: PhantomData::<i64> {} }; }
+fn main() -> i32 {
+    {
+        let mut w: ZV<i64, Tracked> = ZV::<i64, Tracked> { buf: tr(1), len: 0 };
+        put::<i64, Tracked>(&mut w, tr(2));
+        put_raw::<i64, Tracked>(&mut w as *mut ZV<i64, Tracked>, tr(3));
+        println!("tag {} len {} log {}", w.buf.tag, w.len, unsafe { LOG });
+    }
+    println!("after {}", unsafe { LOG });
+    let mut x: i64 = 7;
+    let mut h: ZV<i64, Heap> = ZV::<i64, Heap> { buf: &mut x as *mut i64, len: 0 };
+    let mut y: i64 = 9;
+    put::<i64, Heap>(&mut h, &mut y as *mut i64);
+    put_raw::<i64, Heap>(&mut h as *mut ZV<i64, Heap>, &mut y as *mut i64);
+    println!("heap {} len {}", unsafe { *h.buf }, h.len);
+    return 0;
+}

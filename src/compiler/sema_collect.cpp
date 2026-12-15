@@ -1281,6 +1281,33 @@ void SemaChecker::check_type_bounds(const std::string& target_name,
         if (!concrete) continue;
         TypeRef cv{concrete};
         if (cv.kind() == LogosType::Kind::Error) continue;
+        // ADR 0053 W6: an `impl Tr` argument in a signature's return type (`-> H<impl Tr>`) is not an
+        // opaque type yet; its written bounds, the sink's entry for its position, answer the bound.
+        if (cv.kind() == LogosType::Kind::ImplTrait && rpit_bounds_sink_) {
+            size_t after = 0;
+            for (size_t j = i; j < args.size(); ++j) after += count_impl_positions_(args[j]);
+            if (after > rpit_bounds_sink_->size()) continue;
+            const auto& own = (*rpit_bounds_sink_)[rpit_bounds_sink_->size() - after].bounds;
+            auto same_sig = [&](const TraitBound& b) {
+                for (auto& o : own)
+                    if (o.is_fn_family && o.fn_params.size() == b.fn_params.size() &&
+                        (!o.fn_ret == !b.fn_ret) && (!o.fn_ret || types_equal(o.fn_ret, subst_type_sema(b.fn_ret, call_subst))) &&
+                        std::equal(o.fn_params.begin(), o.fn_params.end(), b.fn_params.begin(),
+                                   [&](TypeRef x, TypeRef y) { return types_equal(x, subst_type_sema(y, call_subst)); }))
+                        return true;
+                return false;
+            };
+            for (auto& bound : tp.bounds) {
+                if (bound.trait_name == "Sized") continue;
+                if (!assumed_bound_implies_(own, bound_identity_(bound)))
+                    error(std::format("'{}': type '{}' does not implement trait '{}' required by parameter '{}' (E0277)",
+                                      target_name, type_display(concrete), bound.trait_name, tp.name));
+                else if (bound.is_fn_family && !same_sig(bound))
+                    error(std::format("'{}': the signature of '{}' does not match the `{}` bound of parameter '{}' (E0271)",
+                                      target_name, type_display(concrete), bound.trait_name, tp.name));
+            }
+            continue;
+        }
         // ── THE LIFETIME HALF OF A TYPE-PARAMETER BOUND (upstream E0310) ──
         // `T: 'static` instantiated with a type that carries a NAMED
         // non-'static lifetime anywhere inside it is refused, at every one of
@@ -1993,12 +2020,9 @@ const obl::Env& SemaChecker::obl_env_() {
             std::string id = bound_identity_(*b);
             if (!seen.insert(id).second) continue;
             if (id == trait) return true;
-            // Rust's `trait Copy: Clone` and `Fn: FnMut: FnOnce` (stdlib's
-            // declarations name no supertrait).
+            // Rust's `trait Copy: Clone` (stdlib's declaration names no supertrait).
             const auto& L = obl_env_cache_->lang;
             if (id == L.copy && trait == L.clone) return true;
-            if (id == L.fn && (trait == L.fn_mut || trait == L.fn_once)) return true;
-            if (id == L.fn_mut && trait == L.fn_once) return true;
             if (const SemaTraitInfo* ti = b->trait_def ? trait_info(b->trait_def) : nullptr)
                 for (auto& s : ti->supertraits) work.push_back(&s);
         }
@@ -2088,7 +2112,7 @@ const obl::Env& SemaChecker::obl_env_() {
             }
             return o;
         };
-        return shape(type_str(a)) == shape(type_str(b));
+        return shape(type_str_regions_erased(a)) == shape(type_str_regions_erased(b));   // `B<'a>` is `B`'s shape
     };
     e.mentions_tv = [](TypeRef t) {
         struct W {
@@ -3997,6 +4021,17 @@ void SemaChecker::check_impl_members_() {
                     std::format("method `{}` is not a member of trait `{}` (E0407)", mn, pm.trait_name),
                     pm.file, line, 0});
         }
+        // E0437: `type Output` in `impl Fn` (Output is FnOnce's) — the trait's own types only.
+        for (auto& [tn, line] : pm.types) {
+            bool declared = false;
+            for (auto& ta : ti->assoc_types) if (ta.name == tn) { declared = true; break; }
+            // `Deref<Target>` / `Index<Idx, Output>` model the associated type as a parameter.
+            for (auto& tp : ti->type_params) if (tp.name == tn) { declared = true; break; }
+            if (!declared)
+                result_.diags.push_back({Diag::Level::Error, pm.ctx,
+                    std::format("type `{}` is not a member of trait `{}` (E0437)", tn, pm.trait_name),
+                    pm.file, line, 0});
+        }
     }
     pending_impl_members_.clear();
 }
@@ -4852,44 +4887,113 @@ void SemaChecker::collect_impl(TinyMapView node) {
                 // rel binding it names, so a planner reads what the source
                 // SAYS rather than guessing from a materializer's name.
                 std::string lead(str_of(m.get(la::REL_KW.code)));
-                if (lead == "distinct" && !m.has_key(la::OP)) {
-                    // #726 — `distinct <rel>.<col> = <fn>;`.
+                if (lead == "estimate" || m.has_key(la::ARGS)) {
+                    // ADR 0048 R11.3 — `estimate <rel>(c1, …, cD) = <fn>;`: its own
+                    // member, never an agg, so a `count()` is never answered by it.
+                    // The fn's shape is checked where the natspec is built.
                     std::string rn(str_of(m.get(la::TYPE_NAME.code)));
-                    std::string col(str_of(m.get(la::FIELD.code)));
                     std::string fn(str_of(m.get(la::NAME.code)));
+                    std::vector<std::string> cols;
+                    auto carr = arr_of(map_of(m.get(la::ARGS.code)).get(la::ITEMS.code));
+                    for (uint64_t k = 0; k < carr.size(); ++k)
+                        cols.emplace_back(str_of(map_of(carr.get(k)).get(la::NAME.code)));
+                    std::string bad =
+                        lead != "estimate" ? std::format("`{} {}(…)` — a column list follows only `estimate`", lead, rn)
+                        : !m.has_key(la::ARGS) ? std::format("`estimate {}` — write `estimate {}(<c1>, …, <cD>) = <fn>;`", rn, rn)
+                        : cols.empty() || cols.size() > 4 ? std::format("`estimate {}` takes 1 to 4 columns, got {}", rn, cols.size())
+                        : std::string();
+                    for (size_t k = 0; bad.empty() && k < cols.size(); ++k)
+                        if (std::find(cols.begin(), cols.begin() + k, cols[k]) != cols.begin() + k)
+                            bad = std::format("`estimate {}` names column '{}' twice", rn, cols[k]);
+                    auto rel = std::ranges::find(source_impls_[target], rn, &SourceRelBind::rel);
+                    if (bad.empty() && rel == source_impls_[target].end())
+                        bad = std::format("`estimate {}` names no bound rel — declare "
+                                          "`rel {} = <materializer>;` in this impl first", rn, rn);
+                    for (size_t k = 0; bad.empty() && k < cols.size(); ++k)
+                        if (std::ranges::none_of(rel->cols, [&](const auto& c) { return c.name == cols[k]; }))
+                            bad = std::format("`estimate {}` — '{}' is not a column of rel '{}'", rn, cols[k], rn);
+                    if (bad.empty() && !rel->est_fn.empty() && (rel->est_fn != fn || rel->est_cols != cols))
+                        bad = std::format("`estimate {}` declared twice — a rel has at most one estimate", rn);
+                    if (!bad.empty()) {
+                        error(std::format("impl for '{}': {}", target, bad));
+                        continue;
+                    }
+                    rel->est_fn = fn;
+                    rel->est_cols = std::move(cols);
+                    continue;
+                }
+                const bool agg = lead == "agg";
+                if ((lead == "distinct" && !m.has_key(la::OP)) || agg) {
+                    // #726 — `distinct <rel>.<col> = <fn>;`, and ADR 0048 R9.3
+                    // `agg <rel>.<col> count = <fn> [exact];`: a (column, fn)
+                    // fact of one rel. The fn's return type is checked where
+                    // the natspec is built (native_source_spec).
+                    std::string rn(str_of(m.get(la::TYPE_NAME.code)));
+                    // A keyless agg (ADR 0048 R9.3b, `agg <rel> count = <fn>;`)
+                    // counts every row: its column is `*`.
+                    std::string col(m.has_key(la::FIELD) ? str_of(m.get(la::FIELD.code)) : "*");
+                    std::string fn(str_of(m.get(la::NAME.code)));
+                    const std::string subj = col == "*" ? rn : rn + "." + col;
+                    if (agg) {
+                        std::string op(m.has_key(la::OP) ? str_of(m.get(la::OP.code)) : "");
+                        std::string flag(m.has_key(la::RET_TYPE) ? str_of(m.get(la::RET_TYPE.code)) : "");
+                        std::string bad =
+                            m.has_key(la::VALUE) ? "an aggregate keys on ONE column"
+                            : op != "count" ? std::format("unknown aggregate '{}' — the only one is `count`", op)
+                            : !flag.empty() && flag != "exact" ? std::format("unknown flag '{}' — the only one is `exact`", flag)
+                            : std::string();
+                        if (!bad.empty()) {
+                            error(std::format("impl for '{}': `agg {}` — {}", target, subj, bad));
+                            continue;
+                        }
+                    }
                     bool rel_found = false;
                     for (auto& e : source_impls_[target])
                         if (e.rel == rn) {
                             rel_found = true;
+                            if (agg && col != "*" && std::none_of(e.cols.begin(), e.cols.end(),
+                                                    [&](const auto& c) { return c.name == col; })) {
+                                error(std::format("impl for '{}': `agg {}.{}` — '{}' is not a "
+                                                  "column of rel '{}'", target, rn, col, col, rn));
+                                break;
+                            }
+                            auto& facts = agg ? e.aggs : e.ndv;
                             bool dup = false;
-                            for (auto& [c, f] : e.ndv)
+                            for (auto& [c, f] : facts)
                                 if (c == col) {
                                     if (f != fn)
                                         error(std::format(
-                                            "impl for '{}': `distinct {}.{}` declared twice "
+                                            "impl for '{}': `{} {}` declared twice "
                                             "with different reporters ('{}' vs '{}')",
-                                            target, rn, col, f, fn));
+                                            target, lead, subj, f, fn));
                                     dup = true;
                                 }
-                            if (!dup) e.ndv.emplace_back(col, fn);
+                            if (!dup) facts.emplace_back(col, fn);
                             break;
                         }
                     if (!rel_found)
                         error(std::format(
-                            "impl for '{}': `distinct {}.{}` names no bound rel — declare "
+                            "impl for '{}': `{} {}` names no bound rel — declare "
                             "`rel {} = <materializer>;` in this impl first",
-                            target, rn, col, rn));
+                            target, lead, subj, rn));
                     continue;
                 }
                 if (lead != "op") {
                     error(std::format(
                         "impl for '{}': unexpected member '{} …' — an access "
                         "operation is written `op <rel>.<col> <cmp> = <fn> "
-                        "[exact];`", target, lead));
+                        "[exact];`, an aggregate `agg <rel>.<col> count = <fn>;`",
+                        target, lead));
                     continue;
                 }
                 SourceRelOp so;
                 std::string rn(str_of(m.get(la::TYPE_NAME.code)));
+                if (!m.has_key(la::FIELD)) {
+                    error(std::format("impl for '{}': `op {}` — an access operation "
+                                      "names a column: `op {}.<col> <cmp> = <fn>;`",
+                                      target, rn, rn));
+                    continue;
+                }
                 so.col = std::string(str_of(m.get(la::FIELD.code)));
                 so.cmp = std::string(str_of(m.get(la::OP.code)));
                 // NAME in both forms: a `#ident` antiquotation is resolved INTO
@@ -4907,6 +5011,15 @@ void SemaChecker::collect_impl(TinyMapView node) {
                     continue;
                 }
                 so.exact = (flag == "exact");
+                // ADR 0048 R9.3 — `op <rel>.(<c1>, <c2>) eq = <fn>;`: the pair
+                // travels as `c1+c2`; only equality is defined on a pair.
+                std::string col2(m.has_key(la::VALUE) ? str_of(m.get(la::VALUE.code)) : "");
+                if (!col2.empty() && so.cmp != "eq") {
+                    error(std::format(
+                        "impl for '{}': `op {}.({}, {})` answers comparison '{}' — "
+                        "a column pair answers only `eq`", target, rn, so.col, col2, so.cmp));
+                    continue;
+                }
                 if (so.cmp != "eq" && so.cmp != "ge" && so.cmp != "le"
                     && so.cmp != "gt" && so.cmp != "lt") {
                     error(std::format(
@@ -4918,6 +5031,21 @@ void SemaChecker::collect_impl(TinyMapView node) {
                 bool bound_found = false;
                 for (auto& e : source_impls_[target])
                     if (e.rel == rn) {
+                        bound_found = true;
+                        if (!col2.empty()) {
+                            const std::string* miss = nullptr;
+                            for (const std::string* c : {&so.col, &col2})
+                                if (!miss && std::none_of(e.cols.begin(), e.cols.end(),
+                                        [&](const auto& rc) { return rc.name == *c; }))
+                                    miss = c;
+                            if (miss) {
+                                error(std::format("impl for '{}': `op {}.({}, {})` — '{}' is "
+                                                  "not a column of rel '{}'",
+                                                  target, rn, so.col, col2, *miss, rn));
+                                break;
+                            }
+                            so.col += "+" + col2;
+                        }
                         bool dup = false;
                         for (auto& prev : e.ops)
                             if (prev.col == so.col && prev.cmp == so.cmp) {
@@ -4938,7 +5066,6 @@ void SemaChecker::collect_impl(TinyMapView node) {
                                 break;
                             }
                         if (!dup) e.ops.push_back(std::move(so));
-                        bound_found = true;
                         break;
                     }
                 if (!bound_found)
@@ -5500,14 +5627,16 @@ void SemaChecker::collect_impl(TinyMapView node) {
         // E0407 is checked once collection ends (check_impl_members_): an impl
         // may precede its trait's declaration, whose methods are not yet known.
         if (!cur_from_binary_ && node.has_key(la::ITEMS)) {
-            PendingImplMembers pm{tit ? tit->def : DefId{}, trait_name, {}, ctx_, file_};
+            PendingImplMembers pm{tit ? tit->def : DefId{}, trait_name, {}, {}, ctx_, file_};
             auto items = arr_of(node.get(la::ITEMS.code));
             for (uint64_t ii = 0; ii < items.size(); ++ii) {
                 auto im = map_of(items.get(ii));
                 if (code_of(im) == la::FN || code_of(im) == la::STATIC_FN)
                     pm.methods.emplace_back(std::string(str_of(im.get(la::NAME.code))), get_line(im));
+                else if (code_of(im) == la::ASSOC_TYPE_IMPL && im.has_key(la::NAME))
+                    pm.types.emplace_back(std::string(str_of(im.get(la::NAME.code))), get_line(im));
             }
-            if (!pm.methods.empty()) pending_impl_members_.push_back(std::move(pm));
+            if (!pm.methods.empty() || !pm.types.empty()) pending_impl_members_.push_back(std::move(pm));
         }
         if (tit) {
             for (auto& m : tit->methods) {
@@ -8212,7 +8341,9 @@ void SemaChecker::collect_fn(TinyMapView node, std::string_view struct_ctx,
             const std::string key = "impl#" + sema_key(cur_package_, info.signature_key) + "#" + std::to_string(i);
             std::string shown;
             for (auto& b : rpit_bounds[i].bounds) shown += (shown.empty() ? "" : " + ") + b.trait_name;
-            opaque_defs_[key] = OpaqueDef{params, rpit_bounds[i].bounds, shown};
+            bool regions = !info.lifetime_params.empty() || !current_impl_lifetime_params_.empty();
+            for (auto pt : info.param_types) regions = regions || type_has_region_slot_(pt);
+            opaque_defs_[key] = OpaqueDef{params, rpit_bounds[i].bounds, shown, regions};
             ops.push_back(make_opaque_(key, args));
         }
         size_t at = 0;
@@ -8520,6 +8651,9 @@ void SemaChecker::collect_fn(TinyMapView node, std::string_view struct_ctx,
                 decl_symbols_[info.decl_key] = info.symbol_name;   // one extern, declared again
                 return;
             }
+            // ADR 0053 N7: a definition with an extern declaration's bare symbol (`#[no_mangle] fn malloc`)
+            // is what the declaration resolves to at link, as in Rust; each keeps its own entry.
+            if (fit->second.is_extern && is_runtime_abi) continue;
             error(std::format("duplicate function '{}'", base_name));
             return;
         }

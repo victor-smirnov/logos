@@ -18,7 +18,7 @@
       "id": "trait.auto.scalars-and-fnptr",
       "domain": "trait",
       "title": "Scalars and function pointers satisfy all auto traits",
-      "statement": "Every scalar type (bool, unit/void, iN/uN incl. i24/u24/i56/u56/i128/u128, f32/f64, integer/float literal types), function items, and function pointers satisfy every auto trait unconditionally.",
+      "statement": "Every scalar type (bool, unit/void, iN/uN incl. i24/u24/i56/u56/i128/u128, usize/isize, char, f32/f64, integer/float literal types), function items, and function pointers satisfy every auto trait unconditionally.",
       "evidence": [
         "src/compiler/sema_auto_trait.cpp#L89-L99"
       ],
@@ -155,8 +155,8 @@
     {
       "id": "trait.auto.slice-via-sync",
       "domain": "trait",
-      "title": "Slice auto-trait reduces to element Sync",
-      "statement": "A slice type [T] (a shared-reference-shaped view) satisfies Send and Sync iff its element type T satisfies Sync (not the queried trait); an empty-element slice vacuously satisfies.",
+      "title": "A fat pointer's auto trait follows its pointer form over the pointee",
+      "statement": "A fat pointer to a slice or a custom DST answers Send/Sync by its pointer form over the pointee (`fat_ptr_auto`): `&[T]` / `&S<dyn Tr>` ask the pointee's Sync; `&mut` and `Box` the queried trait; `Arc` both; `Rc` and a raw fat pointer (`*const [T]`) neither. A bare `[T]` is `T`'s answer; an empty-element slice vacuously satisfies.",
       "evidence": [
         "src/compiler/sema_auto_trait.cpp#L224-L227"
       ],
@@ -175,7 +175,7 @@
       "id": "trait.auto.closure-via-captures",
       "domain": "trait",
       "title": "Closure auto trait follows its captured types",
-      "statement": "A closure type satisfies auto trait A iff every captured value's type satisfies A (by-ref captures recorded as &/&mut so reference rules apply). A closure type with no recorded capture set (e.g. a bare dyn Fn annotation without + Send) does not satisfy. Auto-trait satisfaction is computed over captures, not parameter types.",
+      "statement": "A closure type satisfies auto trait A iff every captured value's type satisfies A (by-ref captures recorded as &/&mut so reference rules apply). A closure type with no recorded capture set (a signature sema synthesises) does not satisfy. Auto-trait satisfaction is computed over captures, not parameter types. A `dyn Fn*` object is a trait object and answers by `trait.auto.trait-object`.",
       "evidence": [
         "src/compiler/sema_auto_trait.cpp#L246-L252"
       ]
@@ -184,7 +184,7 @@
       "id": "trait.auto.conservative-false",
       "domain": "trait",
       "title": "Other types conservatively fail auto traits",
-      "statement": "Any type kind not otherwise handled (e.g. trait objects) is conservatively treated as not satisfying any auto trait.",
+      "statement": "Any type kind not otherwise handled is conservatively treated as not satisfying any auto trait. Trait objects have their own rule (`trait.auto.trait-object`).",
       "evidence": [
         "src/compiler/sema_auto_trait.cpp#L254-L256"
       ],
@@ -200,6 +200,16 @@
         "src/compiler/sema_auto_trait.cpp#L87-L257",
         "src/compiler/sema_collect.cpp#L912-L933"
       ]
+    },
+    {
+      "id": "trait.auto.trait-object",
+      "domain": "trait",
+      "title": "A trait object's Send/Sync come from its bounds and supertraits, by handle",
+      "statement": "A trait object (`dyn Tr`, `dyn Fn*` included) is `Send` / `Sync` when its `+ Send` / `+ Sync` bit is written or its trait has `Send` / `Sync` as a supertrait (`trait Tr: Sync` makes `dyn Tr` Sync). By handle: a bare `dyn Tr`, `Box<dyn Tr>` and `&mut dyn Tr` answer the object's own bit; `&dyn Tr` is Send and Sync iff the object is Sync; a raw `*const/*mut dyn Tr` is neither; `Rc`/`Arc` of `dyn Tr` answer through their struct fields. A `Box<dyn Fn() -> i64 + Send>` built from a closure capturing an `Rc` is refused at the unsize (E0277), as rustc. `Unpin` holds for every handle, not for a bare `dyn Tr`; `Fst` never.",
+      "evidence": [
+        "src/compiler/sema.cpp (trait_object_auto)"
+      ],
+      "testability": "behavioral"
     }
   ]
 }

@@ -28,8 +28,8 @@ fn call_dyn_fn(f: &dyn Fn(i64) -> i64, a: i64) -> i64 { return f(a); }
 // dyn Trait + Send + Sync (auto-trait marker bits; dispatch unaffected)
 fn via_auto(d: &dyn Animal + Send + Sync) -> i64 { return d.legs(); }
 
-// closure-type literal `|P| -> R` in parameter position
-fn run_closure(f: |i64| -> i64, x: i64) -> i64 { return f(x); }
+// a closure literal at an Fn-bounded impl parameter
+fn run_closure(f: impl Fn(i64) -> i64, x: i64) -> i64 { return f(x); }
 
 // fn-ptr ABI identity: extern "C", default and extern "Rust"
 fn plain(a: i64) -> i64 { return a + 1i64; }

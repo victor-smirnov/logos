@@ -1,0 +1,10 @@
+exit: 0
+stdout:
+rc A1 strong=2 weak=1
+arc W strong=1 weak=2
+rc dyn get=11 strong=2 weak=2 counts=2 1
+rc dyn get=88 strong=2 weak=2 counts=2 1
+rc dyn get=77 strong=2 weak=2 counts=2 1
+arc dyn get=12 strong=2 weak=2 counts=2 1
+arc dyn get=78 strong=2 weak=2 counts=2 1
+weak new 0 true 0 true

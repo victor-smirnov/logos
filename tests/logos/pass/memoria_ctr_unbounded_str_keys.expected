@@ -2,5 +2,6 @@ exit: 0
 stdout:
 str: keys 120 after thinning 90 first key 191 bytes level 3
 pairs: keys 24 first ("", -5)
+pairs deem: keys 24 second ("", -4) ge 15 first ("a", 2)
 tuples: keys 30 first (-3, 0)
 codecs: OrdU64 and OrdRow agree on 50 keys, first -25000075

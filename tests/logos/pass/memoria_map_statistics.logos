@@ -1,0 +1,156 @@
+// memoria_map_statistics — ADR 0048 R12.2: `statistics (c…);` on an ordered
+// map gives its family the R11 count tree over the declared columns of
+// `entry(key, val)`: analyze(), estimate(lo, hi, …) -> (lo, point, hi), and
+// quantile_<col>. Ms: 30000 entries, i64 keys from -100000 by 7, u32 values
+// rising with the key, statistics (key, val). Before analyze() the estimate is
+// (0, size, size). After 1000 removes and 500 inserts it is stale until the
+// next analyze() (OQ43; those lines are printed, not judged). A reopened handle
+// reads the same statistic. Ks: a set of 10000 random u64 keys, statistics (key).
+// Expected text from an independent model (sandbox/r122/mstat_model.py over the
+// nested-dict zhist of sandbox/r11/zhist_model_lib.py), written before the code.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.arith;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+pub container Ms {
+    kind ordered_map;
+    entry { key: i64, val: u32 }
+    measure max(key);
+    statistics (key, val);
+}
+
+pub container Ks {
+    kind ordered_map;
+    entry { key: u64, val: () }
+    measure max(key);
+    statistics (key);
+}
+
+const IMIN: i64 = -9223372036854775807i64 - 1i64;
+const IMAX: i64 = 9223372036854775807i64;
+const UMAX: u32 = 0xFFFFFFFFu32;
+
+struct Lcg { s: u64 }
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 {
+        self.s = wrapping_add::<u64>(wrapping_mul::<u64>(self.s, 6364136223846793005u64), 1442695040888963407u64);
+        return self.s >> 33u64;
+    }
+}
+
+fn opt<T: Display>(o: Option<T>) -> String {
+    return match o { Option::Some(v) => format!("{}", v), Option::None => String::from("none") };
+}
+
+// The model's rows: parallel key / value lists, a removed entry marked dead.
+struct Rows { k: Vec<i64>, v: Vec<u32>, live: Vec<bool> }
+
+fn truth(r: &Rows, kl: i64, kh: i64, vl: u32, vh: u32) -> u64 {
+    let mut t: u64 = 0u64;
+    let mut i: usize = 0usize;
+    while i < r.k.len() {
+        if r.live.get(i) && r.k.get(i) >= kl && r.k.get(i) <= kh && r.v.get(i) >= vl && r.v.get(i) <= vh { t = t + 1u64; }
+        i = i + 1usize;
+    }
+    return t;
+}
+
+fn line(tag: &str, name: &str, e: (u64, u64, u64), t: u64, judge: bool) {
+    let v: &str = if !judge { "(stale: not judged)" } else if e.0 <= t && t <= e.2 { "ok" } else { "BAD" };
+    println!("{}{}: {} {} {} true {} {}", tag, name, e.0, e.1, e.2, t, v);
+}
+
+fn ms(snap: &Rc<dyn Snapshot>) {
+    let mut rows: Rows = Rows { k: Vec::<i64>::new(), v: Vec::<u32>::new(), live: Vec::<bool>::new() };
+    let mut r: Lcg = Lcg { s: 31u64 };
+    let mut i: i64 = 0i64;
+    while i < 30000i64 {
+        rows.k.push(i * 7i64 - 100000i64);
+        rows.v.push(((i as u64) * 3u64 + r.next() % 5000u64) as u32);
+        rows.live.push(true);
+        i = i + 1i64;
+    }
+    {
+        let mut c = create_ctr::<typeof(Ms)>(snap, 1u64).unwrap();
+        let mut j: usize = 0usize;
+        while j < rows.k.len() { c.insert(rows.k.get(j), rows.v.get(j)).unwrap(); j = j + 1usize; }
+        let e0: (u64, u64, u64) = c.estimate(-50000i64, 49999i64, 0u32, UMAX);
+        println!("ms before: {} {} {}, q key {}", e0.0, e0.1, e0.2, opt(c.quantile_key(1u64, 10u64)));
+        c.analyze().unwrap();
+        line("ms ", "key range", c.estimate(-50000i64, 49999i64, 0u32, UMAX), truth(&rows, -50000i64, 49999i64, 0u32, UMAX), true);
+        line("ms ", "val box", c.estimate(IMIN, IMAX, 20000u32, 40000u32), truth(&rows, IMIN, IMAX, 20000u32, 40000u32), true);
+        line("ms ", "off-diagonal", c.estimate(IMIN, 0i64, 60000u32, UMAX), truth(&rows, IMIN, 0i64, 60000u32, UMAX), true);
+        line("ms ", "band", c.estimate(0i64, 70000i64, 30000u32, 45000u32), truth(&rows, 0i64, 70000i64, 30000u32, 45000u32), true);
+        line("ms ", "empty", c.estimate(5i64, 4i64, 0u32, UMAX), 0u64, true);
+        let nums: [u64; 3] = [1u64, 5u64, 9u64];
+        let mut q: usize = 0usize;
+        while q < 3usize { println!("ms q key {}/10: {}", nums[q], opt(c.quantile_key(nums[q], 10u64))); q = q + 1usize; }
+        q = 0usize;
+        while q < 3usize { println!("ms q val {}/10: {}", nums[q], opt(c.quantile_val(nums[q], 10u64))); q = q + 1usize; }
+        // Writes after analyze(): 1000 removed at the low end, 500 inserted at the top.
+        j = 0usize;
+        while j < 1000usize { let _g: bool = c.remove(rows.k.get(j)).unwrap(); rows.live.set(j, false); j = j + 1usize; }
+        let mut t: i64 = 0i64;
+        while t < 500i64 {
+            let v: u32 = (99999i64 + t) as u32;
+            c.insert(300000i64 + t, v).unwrap();
+            rows.k.push(300000i64 + t); rows.v.push(v); rows.live.push(true);
+            t = t + 1i64;
+        }
+        line("ms stale ", "head", c.estimate(IMIN, -93001i64, 0u32, UMAX), truth(&rows, IMIN, -93001i64, 0u32, UMAX), false);
+        line("ms stale ", "top", c.estimate(250000i64, IMAX, 0u32, UMAX), truth(&rows, 250000i64, IMAX, 0u32, UMAX), false);
+        c.analyze().unwrap();
+        line("ms again ", "head", c.estimate(IMIN, -93001i64, 0u32, UMAX), truth(&rows, IMIN, -93001i64, 0u32, UMAX), true);
+        line("ms again ", "top", c.estimate(250000i64, IMAX, 0u32, UMAX), truth(&rows, 250000i64, IMAX, 0u32, UMAX), true);
+    }
+    let c2 = open_ctr::<typeof(Ms)>(snap, 1u64).unwrap();
+    line("ms reopened ", "top", c2.estimate(250000i64, IMAX, 0u32, UMAX), truth(&rows, 250000i64, IMAX, 0u32, UMAX), true);
+}
+
+fn ks(snap: &Rc<dyn Snapshot>) {
+    let mut r: Lcg = Lcg { s: 41u64 };
+    let mut keys: Vec<u64> = Vec::<u64>::new();
+    let mut c = create_ctr::<typeof(Ks)>(snap, 2u64).unwrap();
+    let mut i: u64 = 0u64;
+    while i < 10000u64 {
+        let a: u64 = r.next();
+        let b: u64 = r.next();
+        let k: u64 = (((a << 32u64) | b) << 1u64) | (r.next() & 1u64);
+        keys.push(k); c.insert(k, ()).unwrap();
+        i = i + 1u64;
+    }
+    c.analyze().unwrap();
+    let los: [u64; 3] = [0u64, 1u64 << 60u64, 0u64];
+    let his: [u64; 3] = [0x7FFFFFFFFFFFFFFFu64, 1u64 << 61u64, 0xFFFFFFFFFFFFFFFFu64];
+    let names: [&str; 3] = ["low half", "narrow", "all"];
+    let mut n: usize = 0usize;
+    while n < 3usize {
+        let mut t: u64 = 0u64;
+        let mut j: usize = 0usize;
+        while j < keys.len() { let k: u64 = keys.get(j); if k >= los[n] && k <= his[n] { t = t + 1u64; } j = j + 1usize; }
+        line("ks ", names[n], c.estimate(los[n], his[n]), t, true);
+        n = n + 1usize;
+    }
+    let nums: [u64; 3] = [1u64, 5u64, 9u64];
+    let mut q: usize = 0usize;
+    while q < 3usize { println!("ks q key {}/10: {}", nums[q], opt(c.quantile_key(nums[q], 10u64))); q = q + 1usize; }
+}
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    ms(&snap);
+    ks(&snap);
+    return 0i32;
+}

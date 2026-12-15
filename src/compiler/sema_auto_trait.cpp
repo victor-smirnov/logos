@@ -13,7 +13,9 @@
 //   Array/Slice:    element type must satisfy.
 //   Tuple:          every element must satisfy.
 //   TypeVar:        satisfied iff bounds contain the trait name.
-//   TraitObject / UnsizedDyn: trait_object_auto (the `+ Send` / `+ Sync` bits).
+//   TraitObject / UnsizedDyn: trait_object_auto (the `+ Send` / `+ Sync` bits,
+//                   or the trait's supertraits).
+//   Slice / DstRef: fat_ptr_auto (the pointer form's rule over its pointee).
 //   Other (Closure, ...): conservative false.
 
 #include "sema_impl.hpp"
@@ -108,8 +110,38 @@ bool SemaChecker::is_auto_trait_satisfied(
         return 1;
     };
 
+    // A generic ADT instance's parameter -> argument map (`Option<i64>`: T -> i64).
+    auto instance_subst = [&](const std::vector<TypeParam>& tps) {
+        SemaSubst m;
+        auto args = tv.type_args();
+        for (size_t j = 0; j < std::min(args.size(), tps.size()); ++j) m[tps[j].name] = args[j];
+        return m;
+    };
+    // Send / Sync of a fat pointer over what it points at (`&[T]`, `Box<[T]>`,
+    // `&S<dyn Tr>`): `&` asks Sync, `&mut` and `Box` the trait itself, `Arc`
+    // both; `Rc` and a raw pointer are neither.
+    auto fat_ptr_auto = [&](TypeRef pointee, TypeRef ptr, TypeRef::OwningKind own) -> bool {
+        using O = TypeRef::OwningKind;
+        if (ptr.raw_fat()) return false;
+        switch (own) {
+        case O::Borrow: return is_auto_trait_satisfied(pointee, ptr.mut_ptr() && auto_trait_id == kSend ? "Send" : "Sync", visited);
+        case O::Box:    return is_auto_trait_satisfied(pointee, trait_name, visited);
+        case O::Arc:    return is_auto_trait_satisfied(pointee, "Send", visited) && is_auto_trait_satisfied(pointee, "Sync", visited);
+        default:        return false;
+        }
+    };
+    // `trait Tr: Sync` makes `dyn Tr` Sync: the object's trait reaches the marker
+    // through its supertraits (the obligation env's `dyn Tr: Tr` rule).
+    bool sup_send = false, sup_sync = false;
+    if (tv.kind() == Kind::TraitObject || tv.kind() == Kind::UnsizedDyn) {
+        TypeRef ud = tv.kind() == Kind::UnsizedDyn ? tv : TypeRef(pool_->alloc(unsized_dyn_builder(tv)));
+        const obl::Env& e = obl_env_();
+        sup_send = kSend && e.object_implements(ud, defs_.path(kSend));
+        sup_sync = kSync && e.object_implements(ud, defs_.path(kSync));
+    }
     if (auto o = trait_object_auto(tv, auto_trait_id == kSend ? "Send" : auto_trait_id == kSync ? "Sync"
-                                       : auto_trait_id == kUnpin ? "Unpin" : auto_trait_id == kFst ? "Fst" : ""))
+                                       : auto_trait_id == kUnpin ? "Unpin" : auto_trait_id == kFst ? "Fst" : "",
+                                   sup_send, sup_sync))
         return *o;
     switch (tv.kind()) {
     // ── Scalars and fn-ptr: always Send + Sync ─────────────────────────────
@@ -120,6 +152,7 @@ bool SemaChecker::is_auto_trait_satisfied(
     case Kind::U8:  case Kind::U16:  case Kind::U32:  case Kind::U64:
     case Kind::I24: case Kind::U24:  case Kind::I56:  case Kind::U56:
     case Kind::I128: case Kind::U128:
+    case Kind::Usize: case Kind::Isize: case Kind::Char:
     case Kind::F32: case Kind::F64:
     case Kind::IntLit: case Kind::FloatLit:
         return true;
@@ -218,6 +251,9 @@ bool SemaChecker::is_auto_trait_satisfied(
                 return is_auto_trait_satisfied(tv.type_args()[0], "Send", visited);
             return false;
         }
+        // `PhantomData<T>` is Send / Sync iff T is (Rust): it stands for a T.
+        if ((auto_trait_id == kSend || auto_trait_id == kSync) && type_is_lang_item_exact(tv, "phantom_data"))
+            return tv.type_args().empty() || is_auto_trait_satisfied(tv.type_args()[0], trait_name, visited);
         // Unpin structural opt-outs: PhantomPinned is the canonical !Unpin
         // marker; #[pinned] arena residents have no value form, so pin-ness
         // is moot for them — treat as !Unpin for parity with their intent.
@@ -233,21 +269,11 @@ bool SemaChecker::is_auto_trait_satisfied(
             if (!si) return true; // unknown struct — be lenient
         }
         if (auto_trait_id == kUnpin && si->pinned) return false;   // #[pinned] => !Unpin
-        // Bug 3 fix: build substitution map from generic type args so that
-        // TypeVar fields in generic struct instantiations (e.g. Vec<i32>
-        // has field `data: TypeVar("T")`) are replaced with concrete types.
-        StrMap<TypeRef> subst;
-        if (!tv.type_args().empty() && !si->type_params.empty()) {
-            size_t n = std::min(tv.type_args().size(), si->type_params.size());
-            for (size_t j = 0; j < n; ++j)
-                subst[si->type_params[j].name] = tv.type_args()[j];
-        }
+        // Bug 3 fix: a field's type under the instance's type arguments, at any
+        // depth (`data: T`, `o: Option<T>`, `p: *mut T`).
+        const SemaSubst subst = instance_subst(si->type_params);
         for (auto& f : si->fields) {
-            TypeRef ftype = f.type;
-            if (ftype && TypeRef(ftype).kind() == Kind::TypeVar && !subst.empty()) {
-                auto sit = subst.find(std::string(TypeRef(ftype).type_var_name()));
-                if (sit != subst.end()) ftype = sit->second;
-            }
+            TypeRef ftype = subst.empty() || !f.type ? f.type : subst_type_sema(f.type, subst);
             if (!is_auto_trait_satisfied(ftype, trait_name, visited)) {
                 if (last_offender_.field_name.empty())
                     last_offender_ = {std::string(f.name), ftype};
@@ -260,11 +286,20 @@ bool SemaChecker::is_auto_trait_satisfied(
     // ── Enum: explicit impl OR every variant payload satisfied ──────────────
     case Kind::UnsizedSlice:
         // Bare `[E]` (the VALUE, not the fat &[E] carrier): its bytes are the
-        // elements' bytes — Fst iff E is Fst. Other auto traits keep the
-        // conservative default (fall through to the bottom).
-        if (auto_trait_id == kFst)
-            return tv.elem() ? is_auto_trait_satisfied(tv.elem(), "Fst", visited) : true;
+        // elements' bytes — Fst iff E is Fst; Send / Sync iff E is (Rust).
+        // Unpin keeps the conservative default.
+        if (auto_trait_id == kFst || auto_trait_id == kSend || auto_trait_id == kSync)
+            return tv.elem() ? is_auto_trait_satisfied(tv.elem(), trait_name, visited) : true;
         return false;
+
+    // `&S<dyn Tr>` / `Box<S<[T]>>` (a fat pointer to a custom-DST struct): the
+    // rule of its pointer form over the struct it points at. A raw one is
+    // neither Send nor Sync; Unpin / Fst keep the conservative default.
+    case Kind::DstRef: {
+        if (auto_trait_id != kSend && auto_trait_id != kSync) return false;
+        return fat_ptr_auto(make_generic_struct(tv.struct_name(), tv.type_args(), {}, tv.pkg_name()),
+                            tv, tv.dst_owning_kind());
+    }
 
     case Kind::Enum: {
         if (auto_trait_id == kFst && !drop_fn_for(tv).empty()) return false;
@@ -273,8 +308,10 @@ bool SemaChecker::is_auto_trait_satisfied(
         if (verdict == -1) return false;
         auto* ei = get_enum_si(tv);
         if (!ei) return true; // unknown enum — be lenient
+        const SemaSubst subst = instance_subst(ei->type_params);
         for (auto& v : ei->variants) {
-            for (auto pt : v.payload_types) {
+            for (auto pt0 : v.payload_types) {
+                TypeRef pt = subst.empty() || !pt0 ? pt0 : subst_type_sema(pt0, subst);
                 if (!is_auto_trait_satisfied(pt, trait_name, visited)) {
                     if (last_offender_.field_name.empty())
                         last_offender_ = {std::string(v.name), pt};
@@ -293,6 +330,8 @@ bool SemaChecker::is_auto_trait_satisfied(
     // Bug 2 fix: &[T] is a shared reference; must check T: Sync, not T: trait_name.
     case Kind::Slice:
         if (auto_trait_id == kFst) return false;    // a fat reference — never
+        if (tv.elem() && (auto_trait_id == kSend || auto_trait_id == kSync))
+            return fat_ptr_auto(tv.elem(), tv, tv.slice_owning_kind());   // `[T]` is T's answer
         return tv.elem() ? is_auto_trait_satisfied(tv.elem(), "Sync", visited) : true;
 
     // ── Tuple: every element must satisfy ───────────────────────────────────

@@ -1,0 +1,21 @@
+// ADR 0052 R3 (W2): a null `Weak<dyn Tr>` (from `Weak::<A>::new()`) cloned and asked; `==` on two raw
+// `*const dyn Tr` compares address and vtable. Expected output: rustc 1.98.1 --edition 2024 on the twin.
+package a52_r3_wide_ptr_eq;
+use logos.lang.rc; use logos.lang.rc.Weak as Weak; use logos.mem.sync; use logos.std.fmt;
+trait Tr { fn get(&self) -> i64; }
+struct A { n: i64 }
+impl Tr for A { fn get(&self) -> i64 { return self.n; } }
+fn main() {
+    let w: Weak<dyn Tr> = Weak::<A>::new();
+    let w2 = w.clone();
+    println!("strong_count {} up {}", w2.strong_count(), w2.upgrade().is_none());
+    let r: Rc<dyn Tr> = Rc::new(A { n: 4 });
+    let r2: Rc<dyn Tr> = Rc::new(A { n: 4 });
+    let r3 = r.clone();
+    println!("eq {} {}", Rc::ptr_eq(&r, &r3), Rc::ptr_eq(&r, &r2));
+    let p: *const dyn Tr = &*r;
+    let q: *const dyn Tr = &*r3;
+    let s: *const dyn Tr = &*r2;
+    println!("raw {} {}", p == q, p == s);
+    drop(w);
+}

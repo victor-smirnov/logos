@@ -36,10 +36,11 @@ AXES = {
     "mark":   ["none", "send", "sync", "sendsync"],
     "trait":  ["plain", "default", "super", "sizedwhere", "generic", "assoc",
                "display", "debug", "fn", "fnmut", "fnonce", "iter"],
-    "impl":   ["drop", "string", "zst", "generic"],
+    "impl":   ["drop", "string", "zst", "generic", "align16", "fnitem", "fnptr", "cl0", "clref", "clstr"],
     "origin": ["let", "lit", "arg", "ret", "as", "genfn"],
     "op":     ["call", "gcall", "fwd", "move", "dropexp", "replace", "take",
-               "reassign", "matchopt", "closure", "iter", "clone", "upcast", "temp"],
+               "reassign", "matchopt", "closure", "iter", "clone", "upcast", "temp",
+               "weak", "raw", "size"],
 }
 AXIS_ORDER = list(AXES)
 # The value a minimiser reduces each axis toward: the simplest program.
@@ -48,6 +49,11 @@ BASELINE = {"handle": "box", "pos": "local", "mark": "none", "trait": "plain",
 
 USER_TRAITS = {"plain", "default", "super", "sizedwhere", "generic", "assoc", "display", "debug"}
 CLOSURES = {"fn", "fnmut", "fnonce"}
+FN_VALUES = {"fnitem", "fnptr"}  # implementors of the Fn traits that are not closures
+# ADR 0053 R1: closure implementors of their own kind: capture-free, one `i64`
+# by reference, a printing-drop `S { s: String, n }` by `move`. Kept out of the
+# pre-R1 corpus (tier_configs), which stays byte-identical.
+NEW_IMPLS = {"cl0", "clref", "clstr"}
 
 
 def infeasible(c):
@@ -70,6 +76,14 @@ def infeasible(c):
         return "Box<dyn>/&mut dyn are not Clone"
     if op == "upcast" and t != "super":
         return "upcast needs a supertrait"
+    if c["impl"] in FN_VALUES | NEW_IMPLS and t not in CLOSURES:
+        return "a fn value implements no user trait (none is written for it)"
+    if c["impl"] == "clref" and h in ("box", "rc", "arc"):
+        return "Box/Rc/Arc<dyn Fn*> is + 'static: a closure borrowing a local is not (E0597)"
+    if op == "weak" and h not in ("rc", "arc"):
+        return "Weak exists for Rc and Arc only"
+    if op == "raw" and t == "fnonce":
+        return "FnOnce cannot be called through a raw pointer (moves out of *r)"
     return None
 
 
@@ -130,10 +144,12 @@ class R:
         i = self.i
         if i == "drop":
             return f"S {{ n: {k} }}"
-        if i == "string":
+        if i in ("string", "clstr"):
             return f"S {{ s: String::from(\"ab\"), n: {k} }}"
         if i == "zst":
             return "S"
+        if i == "align16":
+            return f"S {{ n: {k}, w: 0u128 }}"
         return f"S {{ v: 0u8, n: {k} }}"
 
     def clo(self, cap):
@@ -146,6 +162,14 @@ class R:
 
     def obj(self, k):
         """(pre-statements, expression) of the concrete implementor value k."""
+        if self.i == "fnitem":
+            return [], f"f{k}"
+        if self.i == "fnptr":
+            return [], f"(f{k} as fn(i64) -> i64)"
+        if self.i == "cl0":
+            return [], f"|x: i64| -> i64 {{ return x + {k}; }}"
+        if self.i == "clref":
+            return [f"let cap{k}: i64 = {k} * 10 + 3;"], f"|x: i64| -> i64 {{ return x + cap{k}; }}"
         if self.t in CLOSURES:
             return [f"let mut cap{k} = {self.conc(k)};"], self.clo(f"cap{k}")
         return [], self.conc(k)
@@ -405,6 +429,20 @@ class R:
             if self.h == "ref":
                 return po + [f"let u: {B} = {P};", 'println!("up {}", u.base());'] + pc
             return po + [f"let u: {B} = {P}.clone();", 'println!("up {}", u.base());'] + pc
+        if op == "weak":  # downgrade, upgrade while alive, upgrade after the last strong drop
+            K = "Rc" if self.h == "rc" else "Arc"
+            up = "match w.upgrade() { Some(u) => { " + self.call("u", "up") + ' } None => { println!("gone"); } }'
+            return self.takeout() + [f"let w = {K}::downgrade(&x);",
+                                     f'println!("counts {{}} {{}}", {K}::strong_count(&x), {K}::weak_count(&x));',
+                                     up, "drop(x);", up]
+        if op == "raw":  # a raw pointer to the object, called in `unsafe`
+            ptr, amp = ("*mut", "&mut *") if t in ("fnmut", "iter") else ("*const", "&*")
+            return po + [f"let r: {ptr} ({self.dyn()}) = {amp}{P};",
+                         "unsafe { " + self.call(f"({amp}r)", "raw") + " }"] + pc
+        if op == "size":  # the handle's size and its Option's (the null niche)
+            HT = self.ht()
+            L = [f'println!("size {{}} {{}}", std::mem::size_of::<{HT}>(), std::mem::size_of::<Option<{HT}>>());']
+            return po + L + ([] if once else [self.call(P, "sz")]) + pc
         raise ValueError(op)
 
     # items
@@ -435,9 +473,15 @@ class R:
         G = "impl<T>" if i == "generic" else "impl"
         S = "S<T>" if i == "generic" else "S"
         I = []
+        if i in FN_VALUES:  # the implementors are fn items, one per object
+            return [f'fn f{k}(x: i64) -> i64 {{ println!("f{k}"); return x + {k}; }}' for k in (1, 2, 5, 70)]
+        if i in ("cl0", "clref"):  # the implementors are closure literals: nothing to declare
+            return []
         if i == "drop":
             I.append("struct S { n: i64 }")
-        elif i == "string":
+        elif i == "align16":
+            I.append("struct S { n: i64, w: u128 }")
+        elif i in ("string", "clstr"):
             I.append("struct S { s: String, n: i64 }")
         elif i == "zst":
             I.append("struct S;")
@@ -446,9 +490,9 @@ class R:
         if i == "zst":
             I.append('impl S {\n    fn k(&self) -> i64 { return 7; }\n    fn inc(&mut self) { println!("inc zst"); }\n}')
         else:
-            kv = "self.n + self.s.len() as i64" if i == "string" else "self.n"
+            kv = {"string": "self.n + self.s.len() as i64", "clstr": "self.n + self.s.len() as i64", "align16": "self.n + self.w as i64"}.get(i, "self.n")
             I.append(f"{G} {S} {{\n    fn k(&self) -> i64 {{ return {kv}; }}\n    fn inc(&mut self) {{ self.n = self.n + 1; }}\n}}")
-        if i in ("drop", "generic"):
+        if i in ("drop", "generic", "align16", "clstr"):
             I.append(f'{G} Drop for {S} {{ fn drop(&mut self) {{ println!("drop S{{}}", self.n); }} }}')
         if t in USER_TRAITS:
             body = "fn get(&self) -> i64 { return self.k(); }\n    fn bump(&mut self) { self.inc(); }"
@@ -477,7 +521,10 @@ class R:
             else:
                 ctor = {"box": "Box::new", "rc": "Rc::new", "arc": "Arc::new"}[h]
                 conc = self.conc("n")
-                if t in CLOSURES:
+                if self.i in FN_VALUES or self.i == "cl0":
+                    _, fv = self.obj(70)
+                    I.append(f"fn make(n: i64) -> {HT} {{ return {ctor}({fv}); }}")
+                elif t in CLOSURES:
                     I.append(f"fn make(n: i64) -> {HT} {{ let mut cap = {conc}; return {ctor}({self.clo('cap')}); }}")
                 else:
                     I.append(f"fn make(n: i64) -> {HT} {{ return {ctor}({conc}); }}")
@@ -557,7 +604,7 @@ def to_logos(body):
     # method 'Box::new'", any type, not dyn-specific: see README "found on the
     # way"). The bare name, imported by `use logos.lang.mem`, has no such
     # defect, so it keeps the dyn census about dyn.
-    return LOGOS_HEADER + body.replace("std::mem::replace(", "replace(")
+    return LOGOS_HEADER + body.replace("std::mem::replace(", "replace(").replace("std::mem::size_of::<", "size_of::<")
 
 
 def program(c):
@@ -607,14 +654,19 @@ def pairwise(feasible, seed=1, order=None):
 
 
 def tier_configs(tier):
-    feas = all_feasible()
+    every = all_feasible()
+    feas = [c for c in every if c["impl"] not in NEW_IMPLS]  # the pre-R1 corpus, unchanged
+    new = [c for c in every if c["impl"] in NEW_IMPLS]
     pw, _ = pairwise(feas)
+    pwn, _ = pairwise(new)
     if tier == "smoke":
-        return pw
+        return pw + pwn
     rnd = random.Random(20261107)
     seen = {cid(c) for c in pw}
     extra = [c for c in rnd.sample(feas, 2500) if cid(c) not in seen][:1600]
-    return pw + extra
+    seen |= {cid(c) for c in pwn}
+    extra_n = [c for c in random.Random(20261113).sample(new, 800) if cid(c) not in seen][:400]
+    return pw + extra + pwn + extra_n
 
 
 # ── REFUSAL FAMILY ──────────────────────────────────────────────────────────
@@ -838,6 +890,12 @@ def _ax(n, i):
 
 
 CLUSTER_RULES = [
+    # ADR 0052 (the W-rows of its Problem section; the step that closes each).
+    ("F5", lambda r, s, n: _ax(n, 4) in FN_VALUES or
+                           (_ax(n, 6) == "size" and _ax(n, 3) in CLOSURES and _ax(n, 0) in ("box", "rc", "arc"))),
+    ("N7", lambda r, s, n: _ax(n, 6) == "size" and s.startswith("want 'size")),
+    ("W13", lambda r, s, n: "type mismatch — expected *const" in s or "type mismatch — expected *mut" in s),
+    ("W1", lambda r, s, n: _ax(n, 4) == "align16" and _ax(n, 0) in ("rc", "arc")),
     ("R01", lambda r, s, n: "requires `T:" in s),
     ("R02", lambda r, s, n: "expression-as-callee" in s or "call to undefined function" in s),
     ("R03", lambda r, s, n: "llvm.intr.memcpy" in s),

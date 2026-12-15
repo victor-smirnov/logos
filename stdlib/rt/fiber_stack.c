@@ -1,6 +1,6 @@
 // Logos runtime — fiber stack provisioning (conventional-OS native impl).
 //
-// The lcm fiber core (stdlib/lcm/fiber/fiber.logos) allocates fiber stacks
+// The lcm fiber core (stdlib/lcm/rt/fiber/fiber.logos) allocates fiber stacks
 // through logos_fiber_stack_alloc / logos_fiber_stack_free instead of naming
 // mmap directly, so the lcm tier stays free of syscalls. This file is that
 // hook's conventional-OS implementation: an anonymous mmap with a PROT_NONE

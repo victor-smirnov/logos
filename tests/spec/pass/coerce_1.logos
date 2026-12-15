@@ -116,13 +116,15 @@ fn main() -> i64 {
         if apply(|a: i64| -> i64 { return a * 2i64; }, 5i64) != 10i64 { return 36; }  // coerced as arg
     }
 
-    // @rule coerce.cast.int-null-to-trait-object
-    // `0 as *mut dyn` yields a 16-byte {data,vtable} fat pair with both halves
-    // null; reading the data half back as a thin pointer gives null (0).
+    // A `*mut dyn` cast to a thin pointer keeps the data half. The integer
+    // cast to a raw trait object is refused (spec/fail
+    // coerce_diag_1__int-null-to-trait-object).
     {
-        let nullp: *mut dyn Animal = 0 as *mut dyn Animal;
-        let data: *mut u8 = nullp as *mut u8;                  // extract data half
-        if (data as i64) != 0i64 { return 12; }
+        let mut c: Concrete = Concrete { x: 3i64, y: 4i64 };
+        let thin: *mut Concrete = &mut c as *mut Concrete;
+        let fatp: *mut dyn Animal = &mut c as *mut dyn Animal;
+        let data: *mut u8 = fatp as *mut u8;                   // extract data half
+        if (data as i64) != (thin as i64) { return 12; }
     }
 
     // @rule coerce.cast.supertrait-upcast

@@ -60,11 +60,11 @@ pub unsafe fn compare_bytes(a: *const u8, b: *const u8, n: usize) -> i32 {
 /// The size of `T` in bytes (Rust's `mem::size_of`).
 pub fn size_of<_T>() -> usize { return sizeof::<_T>(); }
 
-/// The size in bytes of the value `v` points to (Rust's `mem::size_of_val` for sized `T`).
-pub fn size_of_val<T>(v: &T) -> usize { return sizeof::<T>(); }
+/// The size in bytes of the value `v` points to (Rust's `mem::size_of_val`; an unsized `T` by its metadata).
+pub fn size_of_val<T: ?Sized>(v: &T) -> usize { return sizeof_val(v); }
 
-/// The ABI alignment of the value `v` points to (Rust's `mem::align_of_val` for sized `T`).
-pub fn align_of_val<T>(v: &T) -> usize { return align_of::<T>(); }
+/// The ABI alignment of the value `v` points to (Rust's `mem::align_of_val`; an unsized `T` by its metadata).
+pub fn align_of_val<T: ?Sized>(v: &T) -> usize { return alignof_val(v); }
 
 // Drop-glue-free holder behind `forget` (the `ManuallyDrop` shape, lang tier).
 #[no_auto_drop]

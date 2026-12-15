@@ -14,6 +14,8 @@ meets any Fn-family bound). Scope: the closure model, from sema's type
 minting to the L-IR's function list; the borrow checker and codegen are
 consumers, not subjects. Slices S0-S6 below.
 
+Superseded in part by ADR 0053: the `{fn_ptr, env_ptr}` pair and the env cell this ADR kept as the representation are gone (a closure is the struct of its captures), and D6 is reversed (one instance per closure type).
+
 ## Problem
 
 **A closure's type in Logos is its REPRESENTATION, not its identity.**
@@ -296,6 +298,8 @@ instance shared by two same-signature literals is still correct — the call goe
 through the pointer. Rust monomorphises per closure type because its closure IS
 the env struct, by value. Keeping the mangler unchanged removes O1 entirely and
 takes symbol churn out of S1.
+
+**D6 is reversed by ADR 0053 D3 (R4):** its premise, a layout independent of the captures, no longer holds; a closure type mangles with its literal's def-path, one generic instance per closure type, as in Rust.
 
 O2. **How much precision S5 actually buys.** Two attempts to construct a
 program where the one-origin stand-in over-refuses both FAILED — the closure

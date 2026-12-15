@@ -1,0 +1,7 @@
+P@5000 size=3336 first=(-200, 4) last=(200, 47) range=475,188850
+P@10000 size=5939 first=(-200, 2) last=(200, 49) range=825,326684
+P@15000 size=7979 first=(-200, 2) last=(200, 49) range=1086,411016
+P@20000 size=9483 first=(-200, 2) last=(200, 49) range=1300,482943
+fork size=4709 parent=9483
+N size=262 first=/-32 last=z/30 range=88
+M size=298 first=(-100, false) find(-3,true)=1990 sum=480310

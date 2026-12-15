@@ -24,7 +24,7 @@
 #       decoder is duplicated in el_parser.logos and trama_parser.logos.
 #   stdlib/mem/wql/codegen.logos:985         reads the poison back and reports
 #       "integer literal out of range — exceeds i64::MAX".
-#   stdlib/mem/deem/check.logos:207          the same report on the deem path.
+#   stdlib/mem/wql/deem/check.logos:207          the same report on the deem path.
 #
 # The refusal is LOUD — the program does not compile and the message names the
 # limit — which is why it is ledgerable at all. 108 of the entries need a 64-bit

@@ -1,0 +1,9 @@
+// Closed squeue row box_array_unsize_let_refused (tier 3): `let q: Box<[i64]> = Box::new([11, 22, 33]);` was refused.
+// coerce_arg_to_param lacked the owning slice unsize (ADR 0053 R8 N9), and the generic static call built the
+// literal at `{integer}`, not the slot's element; the expected `Box<[T]>` now types the array literal at `T`.
+// rustc 1.98.1 --edition 2024: compiles, exit 25.
+package box_array_unsize_let_refused;
+fn main() -> i32 {
+    let q: Box<[i64]> = Box::new([11, 22, 33]);
+    return (q[1] + q.len() as i64) as i32;
+}

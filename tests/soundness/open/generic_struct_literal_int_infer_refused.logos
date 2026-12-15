@@ -1,0 +1,16 @@
+// SOUNDNESS QUEUE row generic_struct_literal_int_infer_refused (tier 3, `refuses`). In a generic struct literal,
+// `N { f: 3, g: 4 }` with `struct N<T> { f: T, g: i64 }`, the unsuffixed `3` is typed `i32` at the literal,
+// whatever a later use asks: `x + a.f` with `x: i64` is refused "cannot apply `+` to `i64` and `i32` (E0277)".
+// `3i64` compiles. In rustc `T` is an inference variable the later use fixes, so `T = i64`.
+// rustc 1.98.1 --edition 2024: compiles, exit 17.
+// Found by ADR 0053 R1's closure generator (tests/closure_exhaustive/README.md "Found on the way");
+// kin of squeue generic_struct_update_literal_infer_refused (there the base fixes T, here a later use);
+// rowed with reason 3: it is sema's inference of a generic struct literal, not a closure's layout.
+package generic_struct_literal_int_infer_refused;
+struct N<T> { f: T, g: i64 }
+fn main() -> i32 {
+    let a = N { f: 3, g: 4 };
+    let x: i64 = 10;
+    let y = x + a.f + a.g;
+    return y as i32;
+}

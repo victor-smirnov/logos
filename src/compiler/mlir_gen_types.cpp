@@ -3,6 +3,7 @@
 // mlir_gen_types.cpp — Type conversion, struct/enum/class registration.
 
 #include "mlir_gen_impl.hpp"
+#include <format>
 #include <set>
 #include <map>
 #include <cstring>
@@ -137,22 +138,24 @@ mlir::Type MLIRGenImpl::logos_to_mlir(TypeRef tv) {
                 return cache_ret(mlir::LLVM::LLVMArrayType::get(
                     te->llvm_type, tv.arr_size()));
         }
-        // Slice (incl. str) / Closure element — inline 16-byte fat pair, matching
-        // layout_of (a collapsed 8-byte ptr would mismatch sizeof → memcpy of a
-        // `[str; N]` would overflow). Mirrors the struct/enum element inlining.
-        if (elem_tv && elem_tv.kind() == LogosType::Kind::Tuple)
+        // Tuple / closure / slice (incl. str) element — inline, matching layout_of
+        // (a collapsed 8-byte ptr would mismatch sizeof → memcpy of a `[str; N]`
+        // would overflow). Mirrors the struct/enum element inlining.
+        if (tuple_like_(elem_tv))
             if (auto tt = tuple_llvm_type(elem_tv))
                 return cache_ret(mlir::LLVM::LLVMArrayType::get(tt, tv.arr_size()));
         if (elem_tv && elem_tv.kind() == LogosType::Kind::Slice)
             return cache_ret(mlir::LLVM::LLVMArrayType::get(slice_llvm_type(), tv.arr_size()));
-        if (elem_tv && elem_tv.kind() == LogosType::Kind::Closure)
-            return cache_ret(mlir::LLVM::LLVMArrayType::get(closure_llvm_type(), tv.arr_size()));
         // Bare `&dyn`/`*dyn`/`dyn` (TraitObject) ARRAY elements: inline 16-byte
         // {data,vtable} fat pairs (uniform fat model — matches layout_of=16 and
         // the slice/closure element inlining above). A collapsed 8-byte ptr would
         // mismatch sizeof, so vec_from_arr's memcpy would overflow / alias.
         if (elem_tv && elem_tv.kind() == LogosType::Kind::TraitObject)
             return cache_ret(mlir::LLVM::LLVMArrayType::get(dyn_llvm_type(), tv.arr_size()));
+        // A custom-DST reference element (`&S<dyn Tr>`, `*const S<[T]>`) that is not
+        // #[self_describing]: its 16-byte {data, meta} pair inline, as layout_of answers.
+        if (elem_tv && ref_repr_of(elem_tv) == RefReprKind::FatCustomDst)
+            return cache_ret(mlir::LLVM::LLVMArrayType::get(slice_llvm_type(), tv.arr_size()));
         // `[(); N]`: a zero-size element, laid out as the `()` struct field /
         // tuple element is (`[0 x i8]`), so the array exists with size 0.
         if (elem_tv && elem_tv.kind() == LogosType::Kind::Void)
@@ -170,7 +173,7 @@ mlir::Type MLIRGenImpl::logos_to_mlir(TypeRef tv) {
         return cache_ret(ptr_type());
     }
     case LogosType::Kind::Closure:      return cache_ret(ptr_type());
-    case LogosType::Kind::FnItem:
+    case LogosType::Kind::FnItem:       return cache_ret(fn_item_llvm_type_());
     case LogosType::Kind::FnPtr:        return cache_ret(ptr_type());
     case LogosType::Kind::Slice:        return cache_ret(ptr_type());
     case LogosType::Kind::UnsizedSlice: return cache_ret(ptr_type());
@@ -363,8 +366,8 @@ bool MLIRGenImpl::register_struct(lir_view::StructView sd) {
                                    std::string(fv.pointee().pkg_name())});
             field_types.push_back(ft);
             continue;
-        } else if (fv.kind() == LogosType::Kind::Tuple) {
-            // Tuple field — embed the anonymous tuple aggregate INLINE by value
+        } else if (tuple_like_(fv)) {
+            // Tuple / closure field — embed the anonymous aggregate INLINE by value
             // (Rust layout), mirroring the nested-struct inline-embed above. A
             // tuple value elsewhere is a pointer to this storage, so a field read
             // returns the embedded slot address (like a nested struct).
@@ -401,14 +404,6 @@ bool MLIRGenImpl::register_struct(lir_view::StructView sd) {
             // Inline is REQUIRED for an owning `Rc<dyn>` = {inner: fat} — an
             // 8-byte ptr-to-fat would dangle when the Rc moves.
             ft = repr_storage_type(ref_repr_of(fv));  // = slice_llvm_type() (RefRepr Phase 1)
-            info.fields.push_back({f.name, ft, uint32_t(info.fields.size()), {}, {}, false});
-            field_types.push_back(ft);
-            continue;
-        } else if (fv.kind() == LogosType::Kind::Closure) {
-            // Closure field — fixed-size 16-byte {fn,env} fat pair. Stored
-            // INLINE by value (like a slice); a closure value elsewhere is a
-            // pointer to this storage.
-            ft = repr_storage_type(ref_repr_of(fv));  // = closure_llvm_type() (RefRepr Phase 1)
             info.fields.push_back({f.name, ft, uint32_t(info.fields.size()), {}, {}, false});
             field_types.push_back(ft);
             continue;
@@ -724,9 +719,9 @@ MLIRGenImpl::Layout MLIRGenImpl::layout_of(TypeRef t,
         auto e = aggregate_member_layout(tv.elem(), seen);  // element repr in the array
         return { tv.arr_size() * e.size, e.align };
     }
-    case K::Tuple: {
+    case K::Tuple: case K::Closure: {   // ADR 0053 D1: a closure is the struct of its captures
         LayoutAgg agg;
-        for (auto e : tv.tuple_elems()) agg.push(aggregate_member_layout(e, seen));
+        for (auto e : tuple_like_elems_(tv)) agg.push(aggregate_member_layout(e, seen));
         return agg.finish();
     }
     case K::Struct: case K::ZonedStruct: {
@@ -844,14 +839,14 @@ bool MLIRGenImpl::type_is_freeze(TypeRef t,
     // Pointers/references STOP the recursion: interior mutability behind an
     // indirection does NOT infect the container (Arc/Rc/&Cell stay Freeze).
     case K::Ptr: case K::Ref: case K::MutRef: case K::FnPtr:
-    case K::Slice: case K::Closure: case K::TraitObject: case K::DstRef:
+    case K::Slice: case K::TraitObject: case K::DstRef:
     case K::TaggedPtr:
     case K::UnsizedSlice: case K::UnsizedDyn:
         return true;
     case K::Array:
         return !tv.elem() ? true : type_is_freeze(tv.elem(), seen);
-    case K::Tuple: {
-        for (auto e : tv.tuple_elems())
+    case K::Tuple: case K::Closure: {   // a closure holds its by-value captures inline
+        for (auto e : tuple_like_elems_(tv))
             if (!type_is_freeze(e, seen)) return false;
         return true;
     }
@@ -931,10 +926,9 @@ MLIRGenImpl::RefReprKind MLIRGenImpl::ref_repr_of(TypeRef t) {
             return RefReprKind::ThinPtr;
         }
         case K::Ptr: case K::Ref:
-        case K::FnPtr: case K::FnItem:           return RefReprKind::ThinPtr;
+        case K::FnPtr:                           return RefReprKind::ThinPtr;
         case K::Slice:                           return RefReprKind::FatSlice;
         case K::TraitObject:                     return RefReprKind::FatDyn;
-        case K::Closure:                         return RefReprKind::FatClosure;
         // A #[self_describing] DstRef is physically THIN (8B ptr straight to the
         // header; tail length in-band via dst_len) — not a 16B {data,len} pair.
         // This is what lets a `&Foo` to it be RETURNED safely (no stack-local
@@ -981,7 +975,6 @@ mlir::Type MLIRGenImpl::repr_storage_type(RefReprKind k) {
         case RefReprKind::ThinPtr:      return ptr_type();
         case RefReprKind::FatSlice:     return slice_llvm_type();
         case RefReprKind::FatDyn:       return dyn_llvm_type();
-        case RefReprKind::FatClosure:   return closure_llvm_type();
         case RefReprKind::FatCustomDst: return slice_llvm_type();
         case RefReprKind::FatZoneMut:   return slice_llvm_type();  // {data, zone} 16B
         case RefReprKind::RelOffset:    return builder_.getI64Type();  // 8B offset
@@ -996,7 +989,6 @@ MLIRGenImpl::Layout MLIRGenImpl::repr_storage_layout(RefReprKind k) {
         case RefReprKind::ThinPtr:      return {8, 8};
         case RefReprKind::FatSlice:
         case RefReprKind::FatDyn:
-        case RefReprKind::FatClosure:
         case RefReprKind::FatCustomDst:
         case RefReprKind::FatZoneMut:   return {16, 8};
         case RefReprKind::RelOffset:    return {8, 8};   // i64 offset
@@ -1012,7 +1004,6 @@ mlir::Type MLIRGenImpl::repr_return_type(RefReprKind k) {
         case RefReprKind::FatDyn:
         case RefReprKind::FatSlice:
         case RefReprKind::FatZoneMut:
-        case RefReprKind::FatClosure:
         case RefReprKind::FatCustomDst: return repr_storage_type(k);  // 16B by value
         case RefReprKind::ThinPtr:
         case RefReprKind::RelOffset:    return repr_value_type(k);    // 8B ptr value
@@ -1042,7 +1033,7 @@ mlir::LLVM::LLVMStructType MLIRGenImpl::variant_payload_struct(
                     sit = struct_types_.find(std::string(TypeRef(lt).struct_name()));
                 if (sit != struct_types_.end() && sit->second.llvm_type)
                     t = sit->second.llvm_type;
-            } else if (k == LogosType::Kind::Tuple) {
+            } else if (tuple_like_(lt)) {
                 if (auto tt = tuple_llvm_type(lt)) t = tt;
             } else if (auto rk = ref_repr_of(lt); rk != RefReprKind::NotARef &&
                                                   rk != RefReprKind::ThinPtr) {
@@ -1121,10 +1112,29 @@ lay::ArmDesc MLIRGenImpl::niche_arm_desc(TypeRef t) {
         auto it = find_struct_def_it(t);   // pkg-qualified-first
         if (it != all_struct_defs_.end() && it->second.valid() && it->second.non_null()) {
             std::unordered_set<std::string> seen;
-            nonnull_wrapper = logos_abi_byte_size(t, seen) == 8;
+            nonnull_wrapper = lay::nonnull_wrapper_size(logos_abi_byte_size(t, seen));
         }
     }
-    return lay::arm_desc_of_kind(k, pointee_align, nonnull_wrapper);
+    const bool raw_dst = k == K::DstRef && TypeRef(t).raw_fat();
+    return lay::arm_desc_of_kind(t, pointee_align, nonnull_wrapper, raw_dst && dst_tail_is_dyn_(t));
+}
+bool MLIRGenImpl::dst_tail_is_dyn_(TypeRef t, int depth) {
+    using K = LogosType::Kind;
+    if (!t || depth > 16) return false;
+    auto it = all_struct_defs_.end();   // the instance, keyed by its concrete name: its fields are substituted
+    if (!t.type_args().empty()) {
+        auto ta = t.type_args();
+        const std::string pkg(t.pkg_name());
+        const std::string c = concrete_struct_name_raw(t.struct_name(), std::vector<TypeRef>(ta.begin(), ta.end()), pkg);
+        it = all_struct_defs_.find(qualify_pkg(pkg, c));
+        if (it == all_struct_defs_.end()) it = all_struct_defs_.find(c);
+    }
+    if (it == all_struct_defs_.end()) it = find_struct_def_it(t);
+    if (it == all_struct_defs_.end() || !it->second.valid() || it->second.fields().empty()) return false;
+    TypeRef last(it->second.fields().back().type(pool_impl()));
+    if (!last) return false;
+    if (last.kind() == K::UnsizedDyn) return true;
+    return (last.kind() == K::Struct || last.kind() == K::ZonedStruct) && dst_tail_is_dyn_(last, depth + 1);
 }
 
 void MLIRGenImpl::register_tagged_enum(lir_view::EnumView ed) {
@@ -1204,6 +1214,7 @@ void MLIRGenImpl::register_tagged_enum(lir_view::EnumView ed) {
             info.niche.kind      = TaggedEnumInfo::Niche::NullPtr;
             info.niche.none_disc = n.none_disc;
             info.niche.some_disc = n.some_disc;
+            info.niche.null_off  = n.null_off;
             break;
         case lay::NicheKind::LowBit:
             info.niche.kind       = TaggedEnumInfo::Niche::LowBit;
@@ -1235,7 +1246,7 @@ void MLIRGenImpl::register_tagged_enum(lir_view::EnumView ed) {
 
 
 // ---------------------------------------------------------------------------
-// resolve_tagged_enum, tuple_llvm_type, slice_llvm_type, closure_llvm_type
+// resolve_tagged_enum, tuple_llvm_type, slice_llvm_type
 // ---------------------------------------------------------------------------
 
 std::string MLIRGenImpl::enum_drop_key_(TypeRef ty) {
@@ -1332,9 +1343,9 @@ mlir::Type MLIRGenImpl::tuple_llvm_type(TypeRef t) {
         TypeRef(t).pointee() &&
         TypeRef(TypeRef(t).pointee()).kind() == LogosType::Kind::Tuple)
         t = TypeRef(t).pointee();
-    if (!t || TypeRef(t).kind() != LogosType::Kind::Tuple) return nullptr;
+    if (!tuple_like_(t)) return nullptr;
     llvm::SmallVector<mlir::Type> fields;
-    for (auto e : TypeRef(t).tuple_elems()) {
+    for (auto e : tuple_like_elems_(t)) {
         // A struct-typed element is stored INLINE (the tuple literal stores the
         // whole struct value into the element slot — see gen codegen), exactly
         // like a struct-typed FIELD of a struct. `logos_to_mlir` lowers a Struct
@@ -1382,15 +1393,15 @@ mlir::Type MLIRGenImpl::tuple_llvm_type(TypeRef t) {
             // convention, not an 8-byte ptr (which mismatched layout_of=16 and
             // corrupted the trailing elements).
             ft = slice_llvm_type();
-        } else if (e && TypeRef(e).kind() == LogosType::Kind::Closure) {
-            ft = closure_llvm_type();  // inline 16-byte {fn,env}
         } else if (e && TypeRef(e).kind() == LogosType::Kind::TraitObject) {
             // Bare `&dyn` element — inline 16-byte {data,vtable} value fat-pair
             // (matches the struct-field convention + layout_of=16). `*mut dyn`
             // = Ptr<TraitObject> stays a thin 8-byte handle (logos_to_mlir).
             ft = dyn_llvm_type();
-        } else if (e && TypeRef(e).kind() == LogosType::Kind::Tuple) {
-            // Nested tuple element — embed its aggregate INLINE (Rust by-value
+        } else if (e && ref_repr_of(e) == RefReprKind::FatCustomDst) {
+            ft = slice_llvm_type();  // a custom-DST reference: its {data, meta} pair, as the array element
+        } else if (tuple_like_(e)) {
+            // Nested tuple / closure element — embed its aggregate INLINE (Rust by-value
             // layout), like a nested struct element; logos_to_mlir would collapse
             // it to an 8-byte ptr and under-size the slot.
             ft = tuple_llvm_type(e);
@@ -1418,11 +1429,6 @@ mlir::Type MLIRGenImpl::dyn_llvm_type() {
     // A trait object fat pair: { data_ptr, vtable_ptr }, 16 bytes, value-repr
     // (mirrors slice_llvm_type's {ptr,len}). Stored inline in fields/elements;
     // a `&dyn` value is a pointer to this 16-byte storage (like a slice value).
-    return mlir::LLVM::LLVMStructType::getLiteral(
-        builder_.getContext(), {ptr_type(), ptr_type()});
-}
-
-mlir::Type MLIRGenImpl::closure_llvm_type() {
     return mlir::LLVM::LLVMStructType::getLiteral(
         builder_.getContext(), {ptr_type(), ptr_type()});
 }
@@ -1516,6 +1522,11 @@ void MLIRGenImpl::verify_layout_engines() {
     // shows a few of EACH, which is what makes "named by engine and by shape"
     // true of the output and not only of the census.
     std::vector<std::pair<std::string, std::string>> bad;
+    // A codegen unit's report waits in its buffer (layout::UnitRecords).
+    auto say = [](const std::string& line) {
+        if (auto* u = layout::unit_records()) u->out += line + "\n";
+        else std::fprintf(stderr, "%s\n", line.c_str());
+    };
     std::string bucket = "emitted";   // A/B vs C, over the emitted MLIR type
     // What `llvm::DataLayout` says, keyed the way every engine names a type —
     // the oracle the early engines' recorded answers are checked against.
@@ -1734,10 +1745,14 @@ void MLIRGenImpl::verify_layout_engines() {
         // `LedgerEntry::round`: an answer from a superseded metaprog snapshot is
         // not an answer about the program this module is being emitted from.
         std::map<std::string, std::map<std::string, layout::LedgerEntry>> by_key;
-        for (auto& e : layout::ledger()) {
-            auto [it, fresh] = by_key[e.key].emplace(e.engine, e);
-            if (!fresh && e.round > it->second.round) it->second = e;
-        }
+        auto take = [&](const std::vector<layout::LedgerEntry>& v) {
+            for (auto& e : v) {
+                auto [it, fresh] = by_key[e.key].emplace(e.engine, e);
+                if (!fresh && e.round > it->second.round) it->second = e;
+            }
+        };
+        take(layout::ledger());
+        if (auto* u = layout::unit_records()) take(u->ledger);
         for (auto& [key, ans] : by_key) {
             auto tit = truth.find(key);
             const bool has_truth = tit != truth.end();
@@ -1807,7 +1822,11 @@ void MLIRGenImpl::verify_layout_engines() {
     {
         std::string db = bucket;
         bucket = "declined";
-        for (auto& d : layout::declines()) {
+        std::vector<const layout::Decline*> ds;
+        for (auto& d : layout::declines()) ds.push_back(&d);
+        if (auto* u = layout::unit_records()) for (auto& d : u->declines) ds.push_back(&d);
+        for (const layout::Decline* dp : ds) {
+            const layout::Decline& d = *dp;
             if (d.round != layout::gen_round()) continue;
             ++n_declined;
             // #61: A DECLINE IN A METAPROG ROUND IS "NOT YET", NOT "NEVER".
@@ -1835,16 +1854,10 @@ void MLIRGenImpl::verify_layout_engines() {
         std::string per;
         for (auto& [eng, n] : per_engine)
             per += ", " + eng + " " + std::to_string(n);
-        std::fprintf(stderr,
-                     "layout-verify: %llu struct types, %llu fields, %llu defs, "
-                     "%llu enum types%s, %llu unmatched, %llu declined, "
-                     "%llu disagreements\n",
-                     (unsigned long long)n_types, (unsigned long long)n_fields,
-                     (unsigned long long)n_defs,
-                     (unsigned long long)n_enum_types, per.c_str(),
-                     (unsigned long long)n_unmatched,
-                     (unsigned long long)n_declined,
-                     (unsigned long long)bad.size());
+        say(std::format("layout-verify: {} struct types, {} fields, {} defs, {} enum types{}, "
+                        "{} unmatched, {} declined, {} disagreements",
+                        n_types, n_fields, n_defs, n_enum_types, per, n_unmatched, n_declined,
+                        bad.size()));
         // THE MATRIX, one row per engine. Every cell is a COUNT OF CHECKED
         // ANSWERS of that shape — not a claim that the shape exists. The gate
         // floors each cell, so a branch that stops being reached goes red where
@@ -1857,7 +1870,7 @@ void MLIRGenImpl::verify_layout_engines() {
                 line += layout::shape_name(static_cast<layout::Shape>(i));
                 line += "=" + std::to_string(row[i]);
             }
-            std::fprintf(stderr, "%s\n", line.c_str());
+            say(line);
         }
         // ── THE SAME CENSUS AS A STRUCTURED VERDICT ─────────────────────────
         // The two blocks above are for a human reading a failing build. THE
@@ -1911,7 +1924,7 @@ void MLIRGenImpl::verify_layout_engines() {
             j += "}";
         }
         j += "}}";
-        std::fprintf(stderr, "layout-verify-json: %s\n", j.c_str());
+        say("layout-verify-json: " + j);
     }
 
     if (!bad.empty()) {
@@ -1934,7 +1947,8 @@ void MLIRGenImpl::verify_layout_engines() {
             msg += "  … and " + std::to_string(bad.size() - total_shown) +
                    " more (at most " + std::to_string(kMaxPerShape) +
                    " shown per shape)\n";
-        llvm::report_fatal_error(llvm::StringRef(msg));
+        if (auto* u = layout::unit_records()) u->fatal = std::move(msg);
+        else llvm::report_fatal_error(llvm::StringRef(msg));
     }
 }
 

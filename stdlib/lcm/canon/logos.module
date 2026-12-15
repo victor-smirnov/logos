@@ -1,0 +1,8 @@
+module logos-lcm-canon
+id logos-lcm-canon
+version 0.1
+root stdlib/lcm/canon/
+group lcm
+prelude logos.mem.prelude
+depends logos-mem
+depends logos-lang

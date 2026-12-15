@@ -1,0 +1,7 @@
+// ADR 0052 R3 (W12): a shared `&S<A>` never unsizes to `&mut S<dyn Tr>` (rustc 1.98.1: E0308, types differ in mutability).
+package a52_r3_dyn_tail_struct_mut_fail;
+trait Tr { fn get(&self) -> i64; }
+struct A { n: i64 }
+impl Tr for A { fn get(&self) -> i64 { return self.n; } }
+struct S<T: ?Sized> { k: i64, t: T }
+fn main() { let s = S { k: 1, t: A { n: 2 } }; let m: &mut S<dyn Tr> = &s; m.k = 3; }

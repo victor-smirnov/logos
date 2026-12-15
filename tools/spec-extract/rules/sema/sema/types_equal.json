@@ -149,8 +149,8 @@
     {
       "id": "coerce.closure.ref-to-closure",
       "domain": "coerce",
-      "title": "&Closure / &mut Closure coerce to Closure",
-      "statement": "A Ref/MutRef over a Closure coerces to a bare Closure value (since dyn Fn* is already fat-pointer-like and the reference carries no extra meaning).",
+      "title": "&Closure / &mut Closure at a `dyn Fn*` slot",
+      "statement": "A `&closure` / `&mut closure` (or a reference to a fn value) at a `&dyn Fn*` / `&mut dyn FnMut` slot unsizes to the trait object (`coerce.unsize.ref-concrete-to-dyn-trait`): data = the reference, vtable = the implementor's Fn-family vtable. The `Ref/MutRef<Closure>` → `Closure` arm of `types_compatible` remains only for the `Closure` types sema synthesises (an Fn-family bound's signature); no written type reaches it.",
       "evidence": [
         "src/compiler/sema.cpp#L1976-L1987"
       ]

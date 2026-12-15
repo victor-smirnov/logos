@@ -285,11 +285,11 @@ Under a `&`/`&mut` struct scrutinee, a shorthand field binding of a move-only fi
 
 *Source: src/compiler/sema_stmt.cpp#L5792-L5816*
 
-### `pat.bind.fat-pointer-binds-pointer` — Slice/closure/trait-object binding binds the fat-pointer place
+### `pat.bind.fat-pointer-binds-pointer` — Slice/trait-object binding binds the fat-pointer place
 
-Binding a name to a slice, closure, or trait-object value (a 16-byte inline fat pair) binds the storage pointer (stored into a pointer-typed local), so the value convention is uniform with a pointer-valued scalar.
+Binding a name to a slice or trait-object value (a 16-byte inline fat pair) binds the storage pointer (stored into a pointer-typed local), so the value convention is uniform with a pointer-valued scalar. A closure binds as the aggregate it is (its capture struct, by its storage).
 
-*Source: src/compiler/mlir_gen_stmt.cpp#L3541-L3561*
+*Source: `MLIRGenImpl::bind_name_at_slot` (`src/compiler/mlir_gen_stmt.cpp`)*
 
 ### `pat.bind.mut-binding-mode` — `mut` binding pattern marks variable mutable
 

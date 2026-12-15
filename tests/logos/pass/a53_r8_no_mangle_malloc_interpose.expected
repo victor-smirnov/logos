@@ -1,0 +1,8 @@
+exit: 0
+stdout:
+box i64 1
+box zst 0
+box dyn capturing 1
+box dyn capture-free 0
+vec with capacity 1
+5 4 2 true

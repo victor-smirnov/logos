@@ -1,0 +1,14 @@
+exit: 0
+stdout:
+1 a1 11
+2 w 22
+strong 1 weak 1
+up 22
+drop W 22
+up2 none
+3 arc 33
+o 7 44
+4 o 44
+drop A1 11
+drop A1 44
+drop W 33

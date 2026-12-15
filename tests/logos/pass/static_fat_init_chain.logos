@@ -1,0 +1,31 @@
+// squeue static_dyn_ref_init_crash, neighbours: a fat-pair static initialised from another static (`GB = GD`,
+// `GT = GS`) and from a const (`GC = CD`), a `static mut` fat pair reassigned and copied out, and a struct static
+// whose fields are a `&dyn Tr` and a `&[i64]`. Expected = the stdout of rustc 1.98.1 --edition 2024.
+package static_fat_init_chain;
+use logos.std.fmt;
+trait Tr: Sync { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct E { k: i64 }
+impl Tr for E { fn get(&self) -> i64 { return self.k * 3; } }
+struct H { a: i64, r: &'static dyn Tr, s: &'static [i64] }
+static GD: &dyn Tr = &D { k: 5 };
+static GB: &dyn Tr = GD;
+static mut GM: &dyn Tr = &D { k: 7 };
+static GA: [i64; 4] = [1, 2, 3, 4];
+static GS: &[i64] = &GA;
+static GT: &[i64] = GS;
+const CD: &dyn Tr = &E { k: 4 };
+static GC: &dyn Tr = CD;
+static GH: H = H { a: 6, r: &E { k: 8 }, s: &[40, 50] };
+fn main() {
+    println!("{}", GB.get());
+    let m0 = unsafe { GM };
+    println!("{}", m0.get());
+    unsafe { GM = &E { k: 9 }; }
+    let m1 = unsafe { GM };
+    println!("{}", m1.get());
+    println!("{} {}", GT.len(), GT[3]);
+    println!("{}", GC.get());
+    println!("{} {} {} {}", GH.a, GH.r.get(), GH.s.len(), GH.s[1]);
+}

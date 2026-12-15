@@ -1,0 +1,39 @@
+// Admit twins of closure_dst_unsize_return_region_admitted: a closure result holding a custom-DST borrow
+// whose region is 'static, owned, a capture's, or tied by an `Fn` bound. stdout = rustc 1.98.1.
+package closure_dst_return_region_admit;
+use logos.std.fmt; use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct S<T: ?Sized> { a: i64, t: T }
+static SD: S<D> = S { a: 3, t: D { k: 4 } };
+fn ap<F: Fn(&S<D>) -> &S<dyn Tr>>(x: &S<D>, f: F) -> i64 { let r = f(x); return r.a + r.t.get(); }
+fn apb(x: &S<D>, f: Box<dyn Fn(&S<D>) -> &S<dyn Tr>>) -> i64 { let r = f(x); return r.a; }
+fn fds(s: &S<D>) -> &S<dyn Tr> { return s; }
+fn main() -> i32 {
+    let sd = S { a: 40, t: D { k: 30 } };
+    let c1 = |s: &'static S<D>| -> &S<dyn Tr> { return s; };
+    let r1 = c1(&SD);
+    println!("static {} {}", r1.a, r1.t.get());
+    let c2 = |s: Box<S<D>>| -> Box<S<dyn Tr>> { return s; };
+    let r2 = c2(Box::new(S { a: 5, t: D { k: 6 } }));
+    println!("box {} {}", r2.a, r2.t.get());
+    let c3 = || -> &S<dyn Tr> { return &sd; };
+    let r3 = c3();
+    println!("capture {} {}", r3.a, r3.t.get());
+    let c4 = |s: &S<D>| -> i64 { let q: &S<dyn Tr> = s; return q.a + q.t.get(); };
+    println!("local {}", c4(&sd));
+    let p: &S<D> = &sd;
+    let c5 = move || -> &S<dyn Tr> { return p; };
+    let r5 = c5();
+    println!("movecap {}", r5.a);
+    println!("bound {}", ap(&sd, |s| s));
+    println!("boundann {}", ap(&sd, |s: &S<D>| -> &S<dyn Tr> { s }));
+    println!("dynfn {}", apb(&sd, Box::new(|s: &S<D>| -> &S<dyn Tr> { s })));
+    let r6 = fds(&sd);
+    println!("fn {}", r6.t.get());
+    let q: &S<dyn Tr> = &sd;
+    let c7 = |s: &S<dyn Tr>| -> i64 { return s.a + s.t.get(); };
+    println!("dstparam {}", c7(q));
+    return 0;
+}

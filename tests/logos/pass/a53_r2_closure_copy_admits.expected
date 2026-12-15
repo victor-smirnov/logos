@@ -1,0 +1,15 @@
+exit: 0
+stdout:
+shr 6 6 6 6
+move 7 7 7
+mixed 7 7
+none 7 7
+nest 4 4 3
+field 5 5 9
+generic 3 4
+mut 6 7
+byref 9 11
+loop 12
+loop 13
+moved 14 15
+own 4 4 4

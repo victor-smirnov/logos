@@ -148,7 +148,7 @@ fn main() -> i64 {
     // A closure capturing a live local can be formed and invoked.
     {
         let base: i64 = 40i64;
-        let add: |i64| -> i64 = |d: i64| -> i64 { return base + d; };
+        let add = |d: i64| -> i64 { return base + d; };
         if add(2i64) != 42i64 { return 13; }
     }
 

@@ -1750,7 +1750,7 @@
    "repro_from": "btreeset_missing_refused",
    "logos_repro": "package btreeset_refused;\nuse logos.mem.collections.btreeset;\n\nfn main() -> i32 { return 0; }",
    "rust_twin": "use std::collections::BTreeSet;\nfn main() {\n    let mut s: BTreeSet<i32> = BTreeSet::new();\n    s.insert(3); s.insert(1);\n    for x in &s { print!(\"{} \", x); }\n}",
-   "logos_observed": "stdlib/mem/collections/ contains only btree, deque, hashmap, set, vec \u2014 no btreeset module or BTreeSet struct anywhere",
+   "logos_observed": "stdlib/mem/core/collections/ contains only btree, deque, hashmap, set, vec \u2014 no btreeset module or BTreeSet struct anywhere",
    "rust_observed": "compiles and runs, prints '1 3 '",
    "run_exit": -1,
    "multi_file": false,

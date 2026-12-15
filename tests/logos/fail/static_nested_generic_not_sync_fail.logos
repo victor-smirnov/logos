@@ -1,0 +1,12 @@
+// squeue static_non_sync_type_admitted, neighbour: a `static` of `GO<&dyn Tr>` with a field `o: Option<T>` (substituted below the field's top) is refused: its type is
+// not `Sync`. rustc 1.98.1 --edition 2024: E0277, cannot be shared between threads safely.
+package static_nested_generic_not_sync_fail;
+use logos.std.fmt;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct GO<T> { o: Option<T> }
+static GN: GO<&dyn Tr> = GO { o: Option::None };
+fn main() {
+    println!("{}", GN.o.is_none() as i64);
+}

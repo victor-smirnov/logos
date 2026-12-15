@@ -24,12 +24,12 @@ fn main() -> i32 {
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     let mut led = create_ctr::<typeof(Map::<u64, u64>)>(&snap, 1u64).unwrap();
     let mut k: u64 = 0u64;
-    while k < 10000u64 { led.insert(k * 2u64, k); k = k + 1u64; }
+    while k < 10000u64 { let _ = led.insert(k * 2u64, k); k = k + 1u64; }
     let mut s: u64 = 0u64;
     let mut q: u64 = 0u64;
     while q < 20000u64 {
         if MODE == 1 {
-            match pt(&led, q) { Result::Ok(v) => { if v.len() == 1i64 { s = s + v.get(0i64); } } Result::Err(_e) => { return 1i32; } }
+            match pt(&led, q) { Result::Ok(v) => { if v.len() == 1usize { s = s + v.get(0usize); } } Result::Err(_e) => { return 1i32; } }
         }
         if MODE == 2 {
             match led.find(q) { Option::Some(v) => { s = s + v; } Option::None => {} }

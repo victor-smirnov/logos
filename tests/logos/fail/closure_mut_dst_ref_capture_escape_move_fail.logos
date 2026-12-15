@@ -1,0 +1,18 @@
+// A `move` FnMut closure returning its captured `&mut S<dyn Tr>`. rustc 1.98.1: captured variable cannot escape `FnMut` closure body.
+package closure_mut_dst_ref_capture_escape_move_fail;
+use logos.std.fmt; use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; fn set(&mut self, v: i64); }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } fn set(&mut self, v: i64) { self.k = v; } }
+struct S<T: ?Sized> { a: i64, t: T }
+fn main() -> i32 {
+    let mut x1 = S { a: 40, t: D { k: 30 } };
+    let mut x2 = S { a: 50, t: D { k: 20 } };
+    let q: &mut S<dyn Tr> = &mut x1;
+    let mut c = move || -> &mut S<dyn Tr> { return q; };
+    let r1 = c();
+    let r2 = c();
+    r1.a = 7;
+    println!("{}", (r2.a + r2.t.get()));
+    return 0;
+}

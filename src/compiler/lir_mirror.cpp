@@ -660,6 +660,14 @@ public:
     // `ref_ty`) for one that holds a reference. Its name and slot go: the body
     // names no capture any more. The node keeps its type and address, so every
     // parent's pointer to it stays valid.
+    // ADR 0053 R6b: a narrow capture's place (a field / tuple-index chain) is
+    // its env projection: every key but the type goes, then as a VarRef.
+    void morph_place_to_env_field(const uint8_t* addr, uint32_t index, TypeRef ref_ty) {
+        auto* m = reinterpret_cast<writ::TinyObjectMap*>(const_cast<uint8_t*>(addr));
+        for (uint8_t k = 0; k < writ::TinyObjectMap::MAX_KEYS; ++k)
+            if (k != ec::TYPE.code && (m->bitmap() & (1ull << k))) m->remove(k);
+        morph_var_ref_to_env_field(addr, index, ref_ty);
+    }
     void morph_var_ref_to_env_field(const uint8_t* addr, uint32_t index, TypeRef ref_ty) {
         auto* m = reinterpret_cast<writ::TinyObjectMap*>(const_cast<uint8_t*>(addr));
         m->remove(ek::NAME.code);
@@ -1725,8 +1733,8 @@ const uint8_t* LirMirrorEmitter::emit_closure(const EClosure& c) {
     put(map_off, ck::IS_MOVE,   put_bool(c.is_move));
     if (c.ret_tied) put(map_off, ck::RET_TIED, put_bool(true));
     if (c.ret_tied && c.ret_tied_mask) put(map_off, ck::RET_TIED_MASK, put_u8(c.ret_tied_mask));
+    if (c.once_bound) put(map_off, ck::ONCE_BOUND, put_bool(true));
     put(map_off, ck::AS_FN_PTR, put_bool(c.as_fn_ptr));
-    if (c.escapes) put(map_off, ck::ESCAPES, put_bool(c.escapes));
     if (c.fn_once) put(map_off, ck::FN_ONCE, put_bool(true));
     if (c.capture_body_moved.size() == c.captures.size() && !c.captures.empty()) {
         auto bm_off = make_array(c.capture_body_moved.size());
@@ -2659,7 +2667,11 @@ lir_view::FunctionView lir_emit_closure_body_fn(lir::LProgram& prog, lir_view::E
         auto ca = f.array(dk::CLOSURE_CAPTURES);
         uint64_t ci = 0;
         v.each_capture(pool, [&](std::string_view n, TypeRef t) {
-            lir::LParam p{std::string(n), t};
+            // A narrow capture is its place (ADR 0053 R6b): the body sees its type.
+            TypeRef ft = v.capture_field_type(pool, ci);
+            std::string pn(ft ? v.capture_path(ci) : n);   // a deref step is not named (rustc's upvar)
+            for (size_t k; (k = pn.find(".*")) != std::string::npos;) pn.erase(k, 2);
+            lir::LParam p{pn, ft ? ft : t};
             p.capture_mode = int(v.capture_mode(ci));
             p.capture_repr = int(v.capture_field_repr(ci));
             ++ci;
@@ -2700,6 +2712,39 @@ void lir_mirror_rewrite_capture_refs(lir::LProgram& prog, lir_view::BlockRef bod
     const uint64_t box_code = writ::schema::lir_expr(lir_schema::expr::Code::ClosureBox);
     const uint64_t assign_code = writ::schema::lir_stmt(lir_schema::stmt::Code::Assign);
     const uint64_t addr_of_code = writ::schema::lir_expr(lir_schema::expr::Code::AddrOf);
+    const uint64_t field_code = writ::schema::lir_expr(lir_schema::expr::Code::FieldRead);
+    const uint64_t tuple_index_code = writ::schema::lir_expr(lir_schema::expr::Code::TupleIndex);
+    bool any_narrow = false;
+    for (auto& c : caps) any_narrow = any_narrow || !c.path.empty();
+    // The place a field / tuple-index chain over a variable spells (`a.v.n`),
+    // with that variable's slot; nullopt for any other expression.
+    std::function<std::optional<std::pair<std::string, uint32_t>>(lir_view::ExprRef)> chain;
+    chain = [&](lir_view::ExprRef e) -> std::optional<std::pair<std::string, uint32_t>> {
+        using EC = lir_schema::expr::Code;
+        if (!e) return std::nullopt;
+        if (e.kind() == EC::VarRef) {
+            lir_view::EVarRefView vr{e};
+            return std::make_pair(std::string(vr.name()), vr.var_slot());
+        }
+        std::optional<std::pair<std::string, uint32_t>> r;
+        std::string step;
+        lir_view::ExprRef base;
+        if (e.kind() == EC::FieldRead) {
+            r = chain(base = lir_view::EFieldReadView{e}.receiver());
+            step = std::string(lir_view::EFieldReadView{e}.field());
+        } else if (e.kind() == EC::TupleIndex) {
+            r = chain(base = lir_view::ETupleIndexView{e}.receiver());
+            step = std::to_string(lir_view::ETupleIndexView{e}.index());
+        } else if (e.kind() == EC::Deref) {   // ADR 0053 R8b: a deref step is `*`
+            r = chain(base = lir_view::EDerefView{e}.operand());
+            if (!lir_view::capture_place_step_deref(base.type(prog.type_pool.impl()), true)) return std::nullopt;
+            step = "*";
+        }
+        if (r && step != "*" && lir_view::capture_place_step_deref(base.type(prog.type_pool.impl()), false))
+            r->first += ".*";
+        if (r) { r->first += '.'; r->first += step; }
+        return r;
+    };
     std::unordered_set<const uint8_t*> seen;
     std::function<void(writ::AnyVal, int)> walk = [&](writ::AnyVal v, int depth) {
         if (depth > 4096 || v.is_null() || !v.is_pointer()) return;
@@ -2718,10 +2763,17 @@ void lir_mirror_rewrite_capture_refs(lir::LProgram& prog, lir_view::BlockRef bod
         if (cat != writ::schema::CAT_LIR_EXPR && cat != writ::schema::CAT_LIR_STMT &&
             cat != writ::schema::CAT_LIR_PAT) return;
         if (!seen.insert(p).second) return;
+        if (any_narrow && (sc == field_code || sc == tuple_index_code))
+            if (auto pl = chain(lir_view::ExprRef(prog.type_pool.arena(), p)))
+                for (auto& c : caps)
+                    if (!c.path.empty() && pl->first == c.path && pl->second == c.slot) {
+                        em.morph_place_to_env_field(p, c.index, c.ref_type);
+                        return;
+                    }
         if (sc == var_ref_code) {
             lir_view::EVarRefView vr{lir_view::ExprRef(prog.type_pool.arena(), p)};
             for (auto& c : caps)
-                if (vr.name() == c.name && vr.var_slot() == c.slot) {
+                if (c.path.empty() && vr.name() == c.name && vr.var_slot() == c.slot) {
                     em.morph_var_ref_to_env_field(p, c.index, c.ref_type);
                     return;
                 }
@@ -2732,7 +2784,7 @@ void lir_mirror_rewrite_capture_refs(lir::LProgram& prog, lir_view::BlockRef bod
             auto sl = lir_view::detail::read_i64_opt(er, lir_schema::expr_keys::VAR_SLOT.code);
             if (sl)
                 for (auto& c : caps)
-                    if (uint32_t(*sl) == c.slot && lir_view::EAddrOfView{er}.var_name() == c.name) {
+                    if (c.path.empty() && uint32_t(*sl) == c.slot && lir_view::EAddrOfView{er}.var_name() == c.name) {
                         em.morph_addr_of_to_env_borrow(p, c.index, c.ref_type, c.type);
                         return;
                     }
@@ -2744,7 +2796,7 @@ void lir_mirror_rewrite_capture_refs(lir::LProgram& prog, lir_view::BlockRef bod
                 const uint32_t slot = uint32_t(*rs.as_ptr<const int64_t>());
                 lir_view::SAssignView av{lir_view::StmtRef(prog.type_pool.arena(), p)};
                 for (auto& c : caps)
-                    if (c.slot == slot && av.name() == c.name) {
+                    if (c.path.empty() && c.slot == slot && av.name() == c.name) {
                         em.morph_assign_to_env_write(p, c.index, c.ref_type, c.type, c.mut_ref_type);
                         break;
                     }

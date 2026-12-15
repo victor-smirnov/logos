@@ -1,0 +1,10 @@
+// A `Box<impl Tr>` of a `#[must_use]` trait dropped at statement position (DIVERGENCES A19): the boxed opaque type
+// stays opaque. rustc 1.98.1 --edition 2024 under `#![deny(unused_must_use)]`: error: unused boxed implementer of
+// `Tr` that must be used, note: a critter.
+package must_use_trait_box_impl_dropped;
+#[must_use = "a critter"]
+trait Tr { fn v(&self) -> i32; }
+struct S { a: i32 }
+impl Tr for S { fn v(&self) -> i32 { return self.a; } }
+fn mk() -> Box<impl Tr> { return Box::new(S { a: 1 }); }
+fn main() -> i32 { mk(); return 0; }

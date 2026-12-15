@@ -20,6 +20,10 @@
 
 namespace logos::compiler::layout {
 
+static UnitRecords*& unit_records_slot() noexcept { thread_local UnitRecords* u = nullptr; return u; }
+void set_unit_records(UnitRecords* u) noexcept { unit_records_slot() = u; }
+UnitRecords* unit_records() noexcept { return unit_records_slot(); }
+
 std::vector<LedgerEntry>& ledger() noexcept {
     static std::vector<LedgerEntry> v;
     return v;
@@ -59,7 +63,7 @@ void record(const char* engine, std::string key, Answer answer) noexcept {
     // the canary is caught.
     if (const char* ce = canary_engine())
         if (std::strcmp(engine, ce) == 0) answer.layout.size += 1;
-    ledger().push_back(
+    (unit_records_slot() ? unit_records_slot()->ledger : ledger()).push_back(
         LedgerEntry{ engine, std::move(key), answer.layout, answer.shape,
                      gen_round() });
 }
@@ -79,8 +83,8 @@ void record_declined(const char* engine, std::string key, std::string why) noexc
     if (const char* t = std::getenv("LOGOS_TRACE_DECLINE"); t && *t && *t != '0')
         std::fprintf(stderr, "[decline round=%u] %s: %s (%s)\n",
                      gen_round(), engine, key.c_str(), why.c_str());
-    declines().push_back(Decline{ engine, std::move(key), std::move(why),
-                                  gen_round() });
+    (unit_records_slot() ? unit_records_slot()->declines : declines()).push_back(
+        Decline{ engine, std::move(key), std::move(why), gen_round() });
 }
 
 // #61: the gen ROUND counter. A metaprog compile runs the front end once per

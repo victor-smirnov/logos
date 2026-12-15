@@ -29,7 +29,19 @@ function(logos_snapshot_disc src_dir out_disc out_full_disc)
     set(_disc "snapshot")
     set(_full "")
     find_package(Git QUIET)
-    if(Git_FOUND AND IS_DIRECTORY ${src_dir}/.git)
+    # A worktree's `.git` is a file, not a directory: ask git, and accept only
+    # a repository whose top level is src_dir itself (not an enclosing one).
+    set(_top "")
+    if(Git_FOUND)
+        execute_process(COMMAND ${GIT_EXECUTABLE} rev-parse --show-toplevel
+            WORKING_DIRECTORY ${src_dir} OUTPUT_VARIABLE _top
+            OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    endif()
+    file(REAL_PATH "${src_dir}" _src_real)
+    if(_top)
+        file(REAL_PATH "${_top}" _top)
+    endif()
+    if(Git_FOUND AND _top STREQUAL _src_real)
         execute_process(COMMAND ${GIT_EXECUTABLE} log -1 --format=%h --abbrev=8 HEAD
                 -- . ${LOGOS_VERSION_NON_INPUTS}
             WORKING_DIRECTORY ${src_dir} OUTPUT_VARIABLE _sha

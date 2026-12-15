@@ -1,0 +1,124 @@
+// memoria_multimap_merge_dup — ADR 0048 R14: a multimap declares `order
+// entry = key`, the first order fact on a non-unique column, so a multimap
+// can be a merge-join side. Both sides repeat keys: A's key 3·i (i < 400)
+// holds i % 5 values 10·i + j, B's key 2·i (i < 600) holds i % 4 values
+// 7·i + j; the matches are the multiples of 6, each the cross product of the
+// two runs. Every result row is checked against the rule, no (x, y) pair may
+// repeat, and the row count must equal Σ |A(k)|·|B(k)| computed here by
+// point lookups, so the result is exactly the comprehension. Expected text
+// from an independent model (sandbox/r14/mm_model.py), written before the
+// code; the merge plan is asserted by seq_access_path_gate.sh. `sorted`:
+// `order by key` over A is elided by the order fact, and a key's values must
+// still come in their stored (ascending) order.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.panic;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+pub container MM {
+    kind multimap;
+    stream keys {
+        entry { key: u64 }
+        measure max(key);
+        ops { seek(max(key)); insert; remove; }
+    }
+    stream values {
+        entry { val: u64 }
+        measure count;
+        ops { select(count); scan(val); bulk_append; }
+    }
+}
+
+pub deem mj(a: &<typeof(MM) as CtrFamily>::Handle, b: &<typeof(MM) as CtrFamily>::Handle) {
+    from a x join b y on x.key == y.key select (x.key, x.val, y.val)
+}
+
+pub deem sorted(a: &<typeof(MM) as CtrFamily>::Handle) {
+    from a x select (x.key, x.val) order by x.key
+}
+
+fn fill(m: &<typeof(MM) as CtrFamily>::Handle, step: u64, n: u64, per: u64, mul: u64) {
+    let mut i: u64 = 0u64;
+    while i < n {
+        let mut vals: Vec<u64> = Vec::<u64>::new();
+        let mut j: u64 = 0u64;
+        while j < i % per { vals.push(i * mul + j); j = j + 1u64; }
+        if !m.insert(i * step, &vals).unwrap() { panic("insert refused"); }
+        i = i + 1u64;
+    }
+}
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let a = create_ctr::<typeof(MM)>(&snap, 1u64).unwrap();
+    let b = create_ctr::<typeof(MM)>(&snap, 2u64).unwrap();
+    fill(&a, 3u64, 400u64, 5u64, 10u64);
+    fill(&b, 2u64, 600u64, 4u64, 7u64);
+    let rs: Vec<(u64, u64, u64)> = match mj(&a, &b) { Result::Ok(v) => v, Result::Err(_e) => { panic("deem query failed"); } };
+    // the comprehension's size, by point lookups
+    let mut want: usize = 0usize;
+    let mut keys: usize = 0usize;
+    let mut k: u64 = 0u64;
+    while k < 1200u64 {
+        let mut va: Vec<u64> = Vec::<u64>::new();
+        let mut vb: Vec<u64> = Vec::<u64>::new();
+        let _fa: bool = a.find(k, &mut va);
+        let _fb: bool = b.find(k, &mut vb);
+        want = want + va.len() * vb.len();
+        if va.len() * vb.len() > 0usize { keys = keys + 1usize; }
+        k = k + 1u64;
+    }
+    // each row by the rule; (x, y) marks: x = 10·(k/3) + ja, y = 7·(k/2) + jb
+    let mut seen: Vec<bool> = Vec::<bool>::new();
+    let mut s: usize = 0usize;
+    while s < 400usize * 5usize * 4usize { seen.push(false); s = s + 1usize; }
+    let mut sum: u64 = 0u64;
+    let mut first: (u64, u64, u64) = (UMAXT, 0u64, 0u64);
+    let mut last: (u64, u64, u64) = (0u64, 0u64, 0u64);
+    let mut bad: usize = 0usize;
+    let mut r: usize = 0usize;
+    while r < rs.len() {
+        let (rk, x, y) = rs[r];
+        let ia: u64 = rk / 3u64;
+        let ib: u64 = rk / 2u64;
+        let ok: bool = rk % 6u64 == 0u64 && x >= ia * 10u64 && x < ia * 10u64 + ia % 5u64
+            && y >= ib * 7u64 && y < ib * 7u64 + ib % 4u64;
+        if !ok { bad = bad + 1usize; }
+        else {
+            let slot: usize = ((ia * 20u64) + (x - ia * 10u64) * 4u64 + (y - ib * 7u64)) as usize;
+            if seen[slot] { bad = bad + 1usize; }
+            seen[slot] = true;
+        }
+        sum = sum + rk * 31u64 + x * 7u64 + y;
+        if rk < first.0 || (rk == first.0 && (x < first.1 || (x == first.1 && y < first.2))) { first = (rk, x, y); }
+        if rk > last.0 || (rk == last.0 && (x > last.1 || (x == last.1 && y > last.2))) { last = (rk, x, y); }
+        r = r + 1usize;
+    }
+    println!("rows: {}", rs.len());
+    println!("keys: {}", keys);
+    println!("sum: {}", sum);
+    println!("first: {} {} {}", first.0, first.1, first.2);
+    println!("last: {} {} {}", last.0, last.1, last.2);
+    if bad != 0usize { println!("BAD rows: {}", bad); }
+    let ss: Vec<(u64, u64)> = match sorted(&a) { Result::Ok(v) => v, Result::Err(_e) => { panic("deem query failed"); } };
+    let mut inord: bool = true;
+    let mut q: usize = 1usize;
+    while q < ss.len() { if ss[q - 1usize] >= ss[q] { inord = false; } q = q + 1usize; }
+    println!("sorted: {} {}", ss.len(), if inord { "ok" } else { "BAD" });
+    if rs.len() != want { println!("BAD count: want {}", want); }
+    return 0i32;
+}
+
+const UMAXT: u64 = 18446744073709551615u64;

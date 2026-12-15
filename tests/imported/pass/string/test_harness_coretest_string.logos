@@ -1,7 +1,7 @@
 // Imported from rust-lang/rust@4b0c9d76ae7d387229caea55cfa73c280b08b8a7:
 //   library/alloctests/tests/string.rs (subset).
 //
-// Ported (the String surface Logos provides — stdlib/mem/string):
+// Ported (the String surface Logos provides — stdlib/mem/core/string):
 //   - new + push_str + as_str + len (the canonical build-a-string flow),
 //   - String::from(str),
 //   - equality (eq_str / eq_string),

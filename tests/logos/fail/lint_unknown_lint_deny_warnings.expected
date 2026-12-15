@@ -1,0 +1,1 @@
+lint_unknown_lint_deny_warnings.logos:4:10: error [#![allow]]: unknown lint: `bogus` (unknown_lints)

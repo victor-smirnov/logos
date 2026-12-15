@@ -23,6 +23,9 @@
 //   float_key        ← seek measure(C, max|sum, col) ∧ float_bearing(col)
 //                      (ADR 0048 OQ16: as Rust's Ord, a float has no total
 //                      order; a DView key orders floats as data)
+//   key_order        ← seek measure(C, max|sum, col) ∧ unordered(col)
+//                      (ADR 0048 R7: a tuple key with a component Canon sees
+//                      no order for; user types are OQ27)
 //
 // Fact doc shape (flat rows, scalar leaves — the deem-over-&Writ convenience
 // shape):
@@ -53,6 +56,7 @@ use logos.mem.collections.vec;
 use logos.std.wql.wql;
 use logos.std.wql.mapping_item;
 use logos.lcm.canon.vocab;   // the shared Canon vocabulary (no bare strings)
+use logos.lcm.canon.spec;    // alphabet_of
 
 // ── CanonCol — the by_value → i64 column projection used by generated scan
 // materializers (design §f). Unsigned wide types project by BIT
@@ -126,6 +130,14 @@ mapping CanonFacts(g: &Writ) {
         from att c join att p on p.row == c.row
             join att a on a.row == c.row
         where c.sec == SEC_PROPS && c.k == K_CTR && p.k == K_PROP && p.vs == P_FLOAT_BEARING
+              && a.k == K_ARG
+        select (c.vs, a.vs);
+    }
+    // unordered: a tuple column with a component Canon sees no order for (R7).
+    pub rel unordered_col(ctr: str, col: str) {
+        from att c join att p on p.row == c.row
+            join att a on a.row == c.row
+        where c.sec == SEC_PROPS && c.k == K_CTR && p.k == K_PROP && p.vs == P_UNORDERED
               && a.k == K_ARG
         select (c.vs, a.vs);
     }
@@ -328,6 +340,12 @@ deem canon_float_key(w: CanonFacts) {
          join float_col f on f.ctr == c.ctr && f.col == c.col
     select (c.ctr, c.col, c.ty)
 }
+// A tuple seek column needs an order for every component (ADR 0048 R7).
+deem canon_key_order(w: CanonFacts) {
+    from col_fact c join seek_meas m on m.ctr == c.ctr && m.col == c.col
+         join unordered_col u on u.ctr == c.ctr && u.col == c.col
+    select (c.ctr, c.col, c.ty)
+}
 // Wave-0 scan-projection verdicts, per VECTOR column (the handler consumes
 // these rows verbatim — it holds NO type vocabulary of its own; ADR 0020 §5).
 // direct: rel-native column types (str is by_view but rel-native; bool is
@@ -433,6 +451,185 @@ fn cv_push_shape_aspect(doc: &Writ, arr: &mut WArray<WAny>, ctr: &str, aspect: &
 // branch, a tree assembly, CoW versioning, and the subtree_size rank measure.
 // FIXED shape today; the point is the DECISION lives in Canon — richer rules
 // (Index/AM2, non-versioned maps, extra measures) extend HERE, not the handler.
+fn cv_err(doc: &Writ, errs: &mut WArray<WAny>, ctr: &str, code: &str, detail: &str, reason: &str) {
+    let m: &mut WMap<WString, WAny> = doc.map(4i64);
+    m.set(K_CTR, ctr);
+    m.set(K_CODE, code);
+    m.set(K_DETAIL, detail);
+    m.set(K_REASON, reason);
+    errs.push(WAny::from(&*m));
+}
+
+fn cv_s<'a>(r: &'a WMap<WString, WAny>, k: &str) -> &'a str {
+    let v: WAny = r.get(k);
+    return if v.is_string() { v.as_wstr() } else { "" };
+}
+
+fn cv_has(facts: &Writ, sec: &str) -> bool {
+    let r: WAny = facts.root();
+    return r.is_map() && r.as_map().get(sec).is_array();
+}
+
+fn cv_rows<'a>(facts: &'a Writ, sec: &str) -> &'a WArray<WAny> {
+    return facts.root().as_map().get(sec).as_array();
+}
+
+// ADR 0048 R6: the vocabulary verdicts sema used to give (which kinds and
+// measures exist, each measure's arity), and the symbol sequence's shape:
+// σ declared and in 2..=256, one unsigned-integer symbol column. Returns
+// the number of error rows pushed.
+fn cv_vocab(doc: &Writ, errs: &mut WArray<WAny>, facts: &Writ) -> i64 {
+    let n0: i64 = errs.len();
+    // Facts built by hand (fixtures) may omit sections; judge what is there.
+    if !cv_has(facts, SEC_CONTAINERS) || !cv_has(facts, SEC_MEASURES) || !cv_has(facts, SEC_COLS) {
+        return 0i64;
+    }
+    let ctrs: &WArray<WAny> = cv_rows(facts, SEC_CONTAINERS);
+    if ctrs.len() != 1i64 { return 0i64; }
+    let c: &WMap<WString, WAny> = ctrs.get(0i64).as_map();
+    let name: &str = cv_s(c, K_NAME);
+    let kind: &str = cv_s(c, K_KIND);
+    let alpha: &str = cv_s(c, K_ALPHABET);
+    let seq: bool = str_eq(kind, KIND_SEQUENCE);
+    let tree: bool = str_eq(kind, KIND_TREE);
+    // A tree the encoding rule took is a σ = 2 sequence from here on (spec.logos:tree_encoding).
+    let louds: bool = str_eq(cv_s(c, K_ENCODING), ENCODING_LOUDS);
+    if !(str_eq(kind, KIND_VECTOR) || str_eq(kind, KIND_ORDERED_MAP) || str_eq(kind, KIND_NODE)
+         || str_eq(kind, KIND_BRANCH) || str_eq(kind, KIND_MULTIMAP) || seq || tree) {
+        let mut r: String = String::from("unknown kind '");
+        r.push_str(kind);
+        r.push_str("' — known kinds are `vector`, `ordered_map`, `node`, `branch`, `multimap`, `sequence` and `tree`");
+        cv_err(doc, errs, name, ERR_UNKNOWN_KIND, kind, r.as_str());
+    }
+    let ms: &WArray<WAny> = cv_rows(facts, SEC_MEASURES);
+    let ncols: i64 = cv_rows(facts, SEC_COLS).len();
+    if tree && !louds && ms.len() > 0i64 {
+        cv_err(doc, errs, name, ERR_TREE_MEASURE, "",
+               "a tree declares no `measure`: its measures are the counts of its LOUDS bit sequence");
+    } else if tree && !louds && ncols > 1i64 {
+        let mut r: String = String::from("a tree's `entry` declares one label column, and this one declares ");
+        r.push_i64(ncols);
+        cv_err(doc, errs, name, ERR_TREE_LABEL_ARITY, "", r.as_str());
+    }
+    let lty: &str = cv_s(c, K_LABEL_TY);
+    if louds && lty.len() > 0 && !ty_fixed_width(lty) {
+        let mut r: String = String::from("the label `");
+        r.push_str(cv_s(c, K_LABEL));
+        r.push_str(": ");
+        r.push_str(lty);
+        r.push_str("` is not a fixed-width scalar (an integer, a float, `bool` or `char`)");
+        cv_err(doc, errs, name, ERR_TREE_LABEL_WIDTH, lty, r.as_str());
+    }
+    if !tree && ncols == 0i64 {
+        let mut r: String = String::from("kind=");
+        r.push_str(kind);
+        r.push_str(" needs `entry { col: ty, … }`");
+        cv_err(doc, errs, name, ERR_MISSING_ENTRY, "", r.as_str());
+        return errs.len() - n0;
+    }
+    let mut i: i64 = 0i64;
+    while i < ms.len() {
+        let m: &WMap<WString, WAny> = ms.get(i).as_map();
+        let mfn: &str = cv_s(m, K_MFN);
+        let has_arg: bool = cv_s(m, K_ARG).len() > 0;
+        if str_eq(mfn, MFN_COUNT) {
+            if has_arg {
+                cv_err(doc, errs, name, ERR_MEASURE_ARITY, mfn, "`measure count` takes no argument");
+            }
+        } else if str_eq(mfn, MFN_MAX) || str_eq(mfn, MFN_SUM) {
+            if !has_arg {
+                let mut r: String = String::from("`measure ");
+                r.push_str(mfn);
+                r.push_str("` requires a column argument (`measure ");
+                r.push_str(mfn);
+                r.push_str("(key);`)");
+                cv_err(doc, errs, name, ERR_MEASURE_ARITY, mfn, r.as_str());
+            }
+        } else {
+            let mut r: String = String::from("unknown measure '");
+            r.push_str(mfn);
+            r.push_str("' — known measures are `count`, `max(col)` and `sum(col)`");
+            cv_err(doc, errs, name, ERR_UNKNOWN_MEASURE, mfn, r.as_str());
+        }
+        i = i + 1i64;
+    }
+    // ADR 0048 R11.2/R12: a statistic is over columns of the family's rel,
+    // each an integer (its key is order-preserving): the vector's
+    // `row(pos, val)`, the ordered map's `entry(key, val)`. A `str`, tuple,
+    // DView or unit column fails the integer test, with its type named.
+    let stats: &str = cv_s(c, K_STATISTICS);
+    // R16: the multimap's rel is `entry(key, val)` too, its columns the two
+    // streams' first columns.
+    let smm: bool = str_eq(kind, KIND_MULTIMAP);
+    let smap: bool = str_eq(kind, KIND_ORDERED_MAP) || smm;
+    if stats.len() > 0 && !str_eq(kind, KIND_VECTOR) && !smap {
+        cv_err(doc, errs, name, ERR_STATISTICS_KIND, stats,
+               "`statistics` applies to `kind vector`, `kind ordered_map` and `kind multimap` (ADR 0048 R11.2, R12, R16: the other families have no statistic yet)");
+    } else if stats.len() > 0 {
+        let scols: &WArray<WAny> = cv_rows(facts, SEC_COLS);
+        let c0: &str = if smap { "key" } else { "pos" };
+        let rel: &str = if smm { "the multimap's rel `entry(key, val)`" } else if smap { "the ordered map's rel `entry(key, val)`" } else { "the vector's rel `row(pos, val)`" };
+        let kty: &str = cv_s(scols.get(0i64).as_map(), K_TY);
+        let vty: &str = if smap { if scols.len() > 1i64 { cv_s(scols.get(1i64).as_map(), K_TY) } else { "" } } else { kty };
+        let n: i64 = stats.len() as i64;
+        let mut a: i64 = 0i64;
+        while a < n {
+            let mut b: i64 = cf_find(stats, a, 44u8);   // ','
+            if b < 0i64 { b = n; }
+            let col: &str = unsafe { cf_sub(stats, a, b) };
+            let cty: &str = if str_eq(col, "val") { vty } else if smap { kty } else { "i64" };
+            if !str_eq(col, c0) && !str_eq(col, "val") {
+                let mut r: String = String::from("`statistics`: '");
+                r.push_str(col);
+                r.push_str("' is not a column of ");
+                r.push_str(rel);
+                cv_err(doc, errs, name, ERR_STATISTICS_COL, col, r.as_str());
+            } else if !ty_integer(cty) {
+                let mut r: String = String::from("`statistics`: the column `");
+                r.push_str(col);
+                r.push_str("` is `");
+                r.push_str(cty);
+                r.push_str("`; a statistic column is an integer (`u8`..`u64`, `i8`..`i64`)");
+                cv_err(doc, errs, name, ERR_STATISTICS_TYPE, cty, r.as_str());
+            }
+            a = b + 1i64;
+        }
+    }
+    if alpha.len() > 0 && !seq && !louds {
+        cv_err(doc, errs, name, ERR_ALPHABET_KIND, alpha, "`alphabet` applies to `kind sequence` only");
+    }
+    if seq {
+        let sigma: i64 = alphabet_of(alpha);
+        if alpha.len() == 0 {
+            cv_err(doc, errs, name, ERR_SEQ_NO_ALPHABET, "",
+                   "kind=sequence needs `alphabet N;`, the number of distinct symbols (2 ≤ N ≤ 256)");
+        } else if sigma < 2i64 || sigma > 256i64 {
+            let mut r: String = String::from("`alphabet ");
+            r.push_str(alpha);
+            r.push_str("` is outside 2 ≤ N ≤ 256 (a plain decimal count of distinct symbols)");
+            cv_err(doc, errs, name, ERR_ALPHABET_RANGE, alpha, r.as_str());
+        }
+        let cols: &WArray<WAny> = cv_rows(facts, SEC_COLS);
+        if cols.len() > 1i64 {
+            let v: &str = cv_s(cols.get(1i64).as_map(), K_NAME);
+            let mut r: String = String::from("a sequence stores its one symbol column; `");
+            r.push_str(v);
+            r.push_str("` is a second column (a sequence has no values)");
+            cv_err(doc, errs, name, ERR_SEQ_VALUE_COL, v, r.as_str());
+        }
+        if cols.len() > 0i64 {
+            let ty: &str = cv_s(cols.get(0i64).as_map(), K_TY);
+            if !(str_eq(ty, "u8") || str_eq(ty, "u16") || str_eq(ty, "u32") || str_eq(ty, "u64")) {
+                let mut r: String = String::from("the symbol column is `");
+                r.push_str(ty);
+                r.push_str("`; a symbol is an unsigned integer below σ (`u8`, `u16`, `u32` or `u64`)");
+                cv_err(doc, errs, name, ERR_SEQ_SYMBOL, ty, r.as_str());
+            }
+        }
+    }
+    return errs.len() - n0;
+}
+
 fn cv_push_map_shape(doc: &Writ, arr: &mut WArray<WAny>, ctr: &str, leaf_policy: &str) {
     cv_push_shape_node(doc, arr, ctr, ROLE_LEAF, leaf_policy);
     cv_push_shape_node(doc, arr, ctr, ROLE_BRANCH, "");
@@ -489,6 +686,8 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
     let mmseek: Vec<(&str, &str)> = match canon_mm_seek(facts)
     { Result::Ok(v) => { v } Result::Err(_e) => { return doc; } };
     let fkey: Vec<(&str, &str, &str)> = match canon_float_key(facts)
+    { Result::Ok(v) => { v } Result::Err(_e) => { return doc; } };
+    let kord: Vec<(&str, &str, &str)> = match canon_key_order(facts)
     { Result::Ok(v) => { v } Result::Err(_e) => { return doc; } };
     let sdom: Vec<(&str, &str)> = match canon_streams(facts)
     { Result::Ok(v) => { v } Result::Err(_e) => { return doc; } };
@@ -603,7 +802,7 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
 
     let errs: &mut WArray<WAny> = doc.array((missing.len() + unpr.len() + multi.len()
         + opunk.len() + opbad.len() + opmref.len() + opcref.len()
-        + mmstr.len() + mmseek.len() + fkey.len()) as i64);
+        + mmstr.len() + mmseek.len() + fkey.len() + kord.len()) as i64);
     i = 0;
     while i < missing.len() {
         let r: (&str, &str) = missing.get(i);
@@ -782,10 +981,29 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
         errs.push(WAny::from(&*m));
         i = i + 1;
     }
+    i = 0;
+    while i < kord.len() {
+        let r: (&str, &str, &str) = kord.get(i);
+        let mut reason: String = String::new();
+        reason.push_str("the key `");
+        reason.push_str(r.1);
+        reason.push_str(": ");
+        reason.push_str(r.2);
+        reason.push_str("` orders the tree, and a component has no order Canon can see (an integer, bool, char, str, or a tuple of these); a user type as a key is a later row (ADR 0048 OQ27)");
+        let m: &mut WMap<WString, WAny> = doc.map(4i64);
+        m.set(K_CTR, r.0);
+        m.set(K_CODE, ERR_KEY_ORDER);
+        m.set(K_DETAIL, r.1);
+        m.set(K_REASON, reason.as_str());
+        errs.push(WAny::from(&*m));
+        i = i + 1;
+    }
+    let nvocab: i64 = cv_vocab(&doc, errs, facts);
     root.set(V_ERRORS, &*errs);
-    root.set("ok", missing.len() == 0 && unpr.len() == 0 && multi.len() == 0
+    root.set("ok", nvocab == 0i64 && missing.len() == 0 && unpr.len() == 0 && multi.len() == 0
         && opunk.len() == 0 && opbad.len() == 0 && opmref.len() == 0
-        && opcref.len() == 0 && mmstr.len() == 0 && mmseek.len() == 0 && fkey.len() == 0);
+        && opcref.len() == 0 && mmstr.len() == 0 && mmseek.len() == 0 && fkey.len() == 0
+        && kord.len() == 0);
 
     doc.set_root(WAny::from(&*root));
     return doc;

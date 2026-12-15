@@ -354,7 +354,7 @@
     WRIT_BLOB                   = 261   // pre-serialised Writ static blob (driver splice from a metacall WritStatic return); VALUE = raw blob bytes (Varchar)
     MAPPING_DEF_DONE            = 265   // a CONSUMED mapping item (its thunk ran; per-rel fns emitted). Distinct from FN_MACRO_CALL_ITEM_DONE so a consumer compiling against the ARCHIVE can still recognize the node and register the mapping (name/params/rels/bodies all survive the flip — only CODE changes) for cross-module fusion.
     REL_SIG                     = 262   // ADR 0016 §6: a `rel` member of a TRAIT — `rel edge(parent: i64, …);`. REL_KW = contextual lead ident (must be "rel"); NAME = rel name; PARAMS = typed column list (PARAM array). Declares the relational vocabulary a source-trait carries.
-    REL_OP                      = 270   // ADR 0024 S6: an `op` member of an IMPL — `op entry.key eq = __ctr_at_Hs…, exact;`. REL_KW = lead ident (must be "op"); TYPE_NAME = the rel; FIELD = the column; OP = the comparison class this op answers (eq/ge/le/gt/lt, a captured IDENT); NAME = the implementing fn — NAME because the antiquote substituter writes a resolved `#ident` there by convention, so anything else in that slot is clobbered; RET_TYPE = the optional exactness flag (reuses the RET_TYPE slot — a rel op has no return type). Declares ONE access operation of a source, so a planner matches a demand against what the source SAYS instead of against names it knows by convention.
+    REL_OP                      = 270   // ADR 0024 S6: an `op` member of an IMPL — `op entry.key eq = __ctr_at_Hs…, exact;`. REL_KW = lead ident (must be "op"); TYPE_NAME = the rel; FIELD = the column; OP = the comparison class this op answers (eq/ge/le/gt/lt, a captured IDENT); NAME = the implementing fn — NAME because the antiquote substituter writes a resolved `#ident` there by convention, so anything else in that slot is clobbered; RET_TYPE = the optional exactness flag (reuses the RET_TYPE slot — a rel op has no return type). VALUE = the second column of a pair op `op r.(c1, c2) eq = f;` (ADR 0048 R9.3). Lead `agg` with OP `count`: a per-key row count over an order-column range. Declares ONE access operation of a source, so a planner matches a demand against what the source SAYS instead of against names it knows by convention.
     QUAL_TYPE                   = 272   // ADR 0030 Q1: a package-qualified generic type `pkg.path.Type<A>`. NAME = the first package segment; QUAL_PARTS = the other package segments (absent for a one-segment package); TYPE = the GENERIC_INST (NAME = the type, ITEMS = its arguments).
     TRAIT_QUAL_SEG              = 273   // ADR 0030 Q1: one `.Seg` of a package-qualified trait path in a trait slot (impl header, bound, `dyn`, `impl Trait`) — `logos.lang.clone.Clone`. The slot's NAME = the first segment, QUAL_PARTS = these (empty for a bare trait); the LAST segment is the trait. A REP inside a `$...` alt also lands in ITEMS: readers of ITEMS skip this code.
     RAW_BORROW                  = 274   // `&raw const place` / `&raw mut place` (Rust): REL_KW = the contextual lead ident (must be "raw", HIR-validated — a keyword would break the identifier `raw`); VALUE = the place; MUTPTR = the `mut` form. The HIR pass lowers it to `&place as *const _` / `&mut place as *mut _`.
@@ -1505,12 +1505,38 @@
            => { CODE: REL_OP, REL_KW: $1, TYPE_NAME: $2, FIELD: $4, OP: $5, NAME_VAR: $8, RET_TYPE: $9 }
             / IDENT IDENT_ANY DOT IDENT_ANY IDENT ASSIGN IDENT_ANY IDENT_ANY? SEMI
            => { CODE: REL_OP, REL_KW: $1, TYPE_NAME: $2, FIELD: $4, OP: $5, NAME: $7, RET_TYPE: $8 }
+            // `op <rel>.(<c1>, <c2>) eq = <fn> [exact];` (ADR 0048 R9.3): an
+            // operation keyed on a column PAIR; the second column rides VALUE.
+            / IDENT IDENT_ANY DOT LPAREN IDENT_ANY COMMA IDENT_ANY RPAREN IDENT ASSIGN HASH IDENT IDENT_ANY? SEMI
+           => { CODE: REL_OP, REL_KW: $1, TYPE_NAME: $2, FIELD: $5, VALUE: $7, OP: $9, NAME_VAR: $12, RET_TYPE: $13 }
+            / IDENT IDENT_ANY DOT LPAREN IDENT_ANY COMMA IDENT_ANY RPAREN IDENT ASSIGN IDENT_ANY IDENT_ANY? SEMI
+           => { CODE: REL_OP, REL_KW: $1, TYPE_NAME: $2, FIELD: $5, VALUE: $7, OP: $9, NAME: $11, RET_TYPE: $12 }
+            // `agg <rel> count = <fn> [exact];` (ADR 0048 R9.3b): KEYLESS — no
+            // column, so no FIELD; sema stores the column as `*`.
+            / IDENT IDENT_ANY IDENT ASSIGN HASH IDENT IDENT_ANY? SEMI
+           => { CODE: REL_OP, REL_KW: $1, TYPE_NAME: $2, OP: $3, NAME_VAR: $6, RET_TYPE: $7 }
+            / IDENT IDENT_ANY IDENT ASSIGN IDENT_ANY IDENT_ANY? SEMI
+           => { CODE: REL_OP, REL_KW: $1, TYPE_NAME: $2, OP: $3, NAME: $5, RET_TYPE: $6 }
             // `distinct <rel>.<col> = <fn>;` (#726): the column's distinct-value
             // count, reported by a fn of the source — no comparison class, so no OP.
             / IDENT IDENT_ANY DOT IDENT_ANY ASSIGN HASH IDENT SEMI
            => { CODE: REL_OP, REL_KW: $1, TYPE_NAME: $2, FIELD: $4, NAME_VAR: $7 }
             / IDENT IDENT_ANY DOT IDENT_ANY ASSIGN IDENT_ANY SEMI
            => { CODE: REL_OP, REL_KW: $1, TYPE_NAME: $2, FIELD: $4, NAME: $6 }
+            // `estimate <rel>(<c1>, …, <cD>) = <fn>;` (ADR 0048 R11.3): a fn of the
+            // source estimating the rows in a box over D columns; the columns ride
+            // ARGS (empty is parsed, so sema can refuse it by name).
+            / IDENT IDENT_ANY LPAREN rel_col_list? RPAREN ASSIGN HASH IDENT SEMI
+           => { CODE: REL_OP, REL_KW: $1, TYPE_NAME: $2, ARGS: $4, NAME_VAR: $8 }
+            / IDENT IDENT_ANY LPAREN rel_col_list? RPAREN ASSIGN IDENT_ANY SEMI
+           => { CODE: REL_OP, REL_KW: $1, TYPE_NAME: $2, ARGS: $4, NAME: $7 }
+    rel_col_list <- rel_col (COMMA rel_col)* COMMA?
+                 => { ITEMS: $... }
+    // `#c` is an antiquote: the substituter writes the resolved ident into NAME.
+    rel_col <- HASH IDENT
+            => { NAME_VAR: $2 }
+             / IDENT_ANY
+            => { NAME: $1 }
 
     // `<lead> <name> = <fn>;` — an impl member whose lead ident is DATA:
     //   rel  entry = btree_rows;   (ADR 0016 §6) the relation's materializer
@@ -1546,7 +1572,8 @@
     // is verbs/semicolons — a `name: ty` column list fails it), then
     // container_entry (LBRACE after first IDENT), container_measure_arg
     // (parenthesized arg), and container_word (`kind vector;` and
-    // `measure count;` share this rule — sema dispatches on REL_KW text).
+    // `measure count;` share this rule — sema dispatches on REL_KW text;
+    // `alphabet 4;` is its INTEGER form, the number under INDEX).
     //
     // BTFL 8b: `stream N { entry {…} measure m; ops { v; v(m); v(m(c)); } }`
     // blocks — the multistream surface. A stream block nests the same clause
@@ -1555,10 +1582,10 @@
     // validated by Canon at decl time, never by the grammar).
     container_clause <- doc_line_decl / doc_block_decl
                       / container_stream / container_ops
-                      / container_entry / container_measure_arg / container_word
+                      / container_entry / container_measure_arg / container_cols / container_word
     container_stream_clause <- doc_line_decl / doc_block_decl
                       / container_ops
-                      / container_entry / container_measure_arg / container_word
+                      / container_entry / container_measure_arg / container_cols / container_word
     container_stream <- IDENT IDENT LBRACE container_stream_clause* RBRACE
                      => { CODE: CONTAINER_CLAUSE, REL_KW: $1, NAME: $2, FIELDS: $4 }
     container_ops    <- IDENT LBRACE container_op* RBRACE
@@ -1573,8 +1600,13 @@
                      => { CODE: CONTAINER_CLAUSE, REL_KW: $1, PARAMS: $3 }
     container_measure_arg <- IDENT IDENT LPAREN IDENT RPAREN SEMI
                      => { CODE: CONTAINER_CLAUSE, REL_KW: $1, NAME: $2, VALUE: $4 }
+    // `statistics (c1, …, cD);` (ADR 0048 R11.2): a column list under ARGS.
+    container_cols   <- IDENT LPAREN rel_col_list? RPAREN SEMI
+                     => { CODE: CONTAINER_CLAUSE, REL_KW: $1, ARGS: $3 }
     container_word   <- IDENT IDENT SEMI
                      => { CODE: CONTAINER_CLAUSE, REL_KW: $1, NAME: $2 }
+                      / IDENT INTEGER SEMI
+                     => { CODE: CONTAINER_CLAUSE, REL_KW: $1, INDEX: $2 }
 
     // A container declaration names NO storage type. `for <type>` was the
     // porting-era shortcut — draping a relational interface over a
@@ -3465,6 +3497,10 @@
                    => { CODE: METHOD_CALL, RECEIVER: $0, NAME: $2, ARGS: $... }
                / DOT INTEGER
                    => { CODE: TUPLE_INDEX, RECEIVER: $0, FIELD: $2 }
+               // `recv.#m(args)`: an antiquoted METHOD name (Rust quote!'s `#recv.#method(..)`);
+               // the substituter writes the ident into NAME, which METHOD_CALL reads.
+               / DOT HASH IDENT LPAREN (expr (COMMA expr)* COMMA?)? RPAREN
+                   => { CODE: METHOD_CALL, RECEIVER: $0, NAME_VAR: $3, ARGS: $... }
                / DOT HASH LPAREN expr RPAREN
                    => { CODE: FIELD_READ, RECEIVER: $0, NAME_VAR: $4 }
                / DOT HASH IDENT
@@ -3665,6 +3701,10 @@
                 => { CODE: METHOD_CALL, RECEIVER: $0, NAME: $2, ARGS: $... }
             / DOT INTEGER
                 => { CODE: TUPLE_INDEX, RECEIVER: $0, FIELD: $2 }
+            // `recv.#m(args)`: an antiquoted METHOD name (Rust quote!'s `#recv.#method(..)`);
+            // the substituter writes the ident into NAME, which METHOD_CALL reads.
+            / DOT HASH IDENT LPAREN (expr (COMMA expr)* COMMA?)? RPAREN
+                => { CODE: METHOD_CALL, RECEIVER: $0, NAME_VAR: $3, ARGS: $... }
             / DOT HASH LPAREN expr RPAREN
                 => { CODE: FIELD_READ, RECEIVER: $0, NAME_VAR: $4 }
             / DOT HASH IDENT

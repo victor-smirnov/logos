@@ -1,0 +1,87 @@
+// memoria_join_filtered_size — ADR 0048 R11.0: a join position's own filter,
+// answered by a declared count reporter, prices the position by the rows it
+// delivers, not by the whole rel. Big, a vector of 100000 elements, joins
+// Small, a hand-written source of 1000 (a deem binds one container class), on
+// the value; Big's `pos` range is answered by the vector's keyless reporter.
+// Unfiltered, Big is the larger side and stays the base ("index the smaller
+// side, walk the larger"); filtered to 100 or 10 rows it is the smaller and the
+// order flips. Costs, orders and rows from an independent model
+// (sandbox/r11/join_model.py: the pair cost 2·n0 + 4·n1 + n0 written out, rows
+// by a list comprehension). Both orders answer the same rows.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.std.wql.source;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.panic;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+pub container Vals {
+    kind vector;
+    entry { val: u64 }
+}
+
+pub struct SmallT { pub v: Vec<u64> }
+pub fn small_rows(t: &SmallT) -> Vec<(i64, u64)> {
+    let mut out: Vec<(i64, u64)> = Vec::<(i64, u64)>::new();
+    let mut i: usize = 0usize;
+    while i < t.v.len() { out.push((i as i64, t.v.get(i))); i = i + 1usize; }
+    return out;
+}
+pub fn small_len(t: &SmallT) -> u64 { return t.v.len() as u64; }
+impl PositionalSource<u64> for SmallT {
+    rel row = small_rows;
+    size row = small_len;
+}
+
+pub deem filtered(b: Vals, s: &SmallT, lo: i64, hi: i64) {
+    from b x join s y on y.val == x.val where x.pos >= lo && x.pos <= hi
+    select (x.pos, y.pos) order by x.pos
+}
+pub deem unfiltered(b: Vals, s: &SmallT) {
+    from b x join s y on y.val == x.val
+    select (x.pos, y.pos) order by x.pos
+}
+
+fn cs(v: &Vec<(i64, i64)>) -> String {
+    let mut acc: i64 = 0i64;
+    let mut i: usize = 0usize;
+    while i < v.len() { let r: (i64, i64) = v.get(i); acc = acc + r.0 * 1000i64 + r.1; i = i + 1usize; }
+    return format!("{} {}", v.len(), acc);
+}
+
+fn rows<T, E>(r: Result<Vec<T>, E>) -> Vec<T> {
+    return match r { Result::Ok(v) => v, Result::Err(_e) => { panic("deem query failed"); } };
+}
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut b = create_ctr::<typeof(Vals)>(&snap, 1u64).unwrap();
+    let mut s: SmallT = SmallT { v: Vec::<u64>::new() };
+    let mut i: u64 = 0u64;
+    while i < 100000u64 { b.append((i * 7919u64) % 5000u64).unwrap(); i = i + 1u64; }
+    let mut j: u64 = 0u64;
+    while j < 1000u64 { s.v.push(j * 5u64); j = j + 1u64; }
+    let los: [i64; 3] = [5000i64, 0i64, 99990i64];
+    let his: [i64; 3] = [5099i64, 99999i64, 200000i64];
+    let mut k: usize = 0usize;
+    while k < 3usize {
+        let p: FilteredPlan = filtered_prepare(&b, &s, los[k], his[k]);
+        println!("filtered {}..{}: n {}, cost {} {}, order {}, rows {}", los[k], his[k], p.base_n,
+                 p.cost_of(0i64), p.cost_of(1i64), p.order_ix, cs(&rows(filtered(&b, &s, los[k], his[k]))));
+        k = k + 1usize;
+    }
+    let u: UnfilteredPlan = unfiltered_prepare(&b, &s);
+    println!("unfiltered: cost {} {}, order {}, rows {}", u.cost_of(0i64), u.cost_of(1i64), u.order_ix, cs(&rows(unfiltered(&b, &s))));
+    return 0i32;
+}

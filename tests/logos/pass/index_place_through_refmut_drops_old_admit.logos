@@ -22,10 +22,9 @@
 //
 // ROOT, by symbol, read this round: SemaChecker::lower_place_assign
 // (src/compiler/sema_stmt.cpp). The liveness walk that decides `drop_old`
-// bottoms out at a ROOT and its root predicate excludes Ref and Ptr — correct
-// for a raw pointer (pinned by pass/placedrop_rawptr_deref_field_no_drop_old,
-// which must NOT drop) and WRONG for an owning `&mut`, through which Rust drops
-// the overwritten place.
+// bottoms out at a ROOT and its root predicate excludes Ref and Ptr — WRONG for
+// an owning `&mut`, through which Rust drops the overwritten place (a raw `*mut`
+// drops too since the raw-store flip: pass/placedrop_rawptr_deref_field_drops_old).
 //
 // THE CLASS IS THE INDEX LINK, NOT THE REFERENCE ROOT — measured, two controls
 // that are CORRECT on this binary and separate it:

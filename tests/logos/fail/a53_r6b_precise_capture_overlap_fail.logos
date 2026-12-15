@@ -1,0 +1,12 @@
+// ADR 0053 R6b: a closure holding `&mut a.u` and a shared borrow of the same place `a.u`: rustc 1.98.1 E0502.
+package a53_r6b_precise_capture_overlap_fail;
+use logos.std.fmt; use logos.lang.mem; use logos.mem.collections.vec;
+struct Q { n: i64, m: i64 }
+struct P { u: i64, v: Q }
+fn main() {
+    let mut a = P { u: 1, v: Q { n: 2, m: 3 } };
+    let mut c = || { a.u += 1; a.u };
+    let r = &a.u;
+    println!("{}", c());
+    println!("{} {}", r, a.v.m);
+}

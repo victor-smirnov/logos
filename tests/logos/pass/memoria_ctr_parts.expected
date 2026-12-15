@@ -1,0 +1,12 @@
+attached: part7=true part8=0 parts=1 top=1 all=2 nested_top=false
+grown: level>0=true cols=3
+grown: part7=true part8=0 parts=1 top=1 all=2 nested_top=false
+emptied: part7=true part8=0 parts=1 top=1 all=2 nested_top=false
+cleared: size=0 cols=3 part7=true all=4
+fork part size=4
+revert owner (only the part changed): true
+fork part after revert: size=2 last=101
+revert owner (both changed): true
+fork after revert: owner size=1 part size=2 part7=true
+removed: top=0 all=0
+parent: all=2 part size=2

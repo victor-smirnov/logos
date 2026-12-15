@@ -52,11 +52,11 @@ let p:(i64,i64) = (7, 2);
 
 Source: `src/compiler/sema_stmt.cpp#L1723-L1771`
 
-### `stmt.let.closure-capture-drop-ownership` — A closure-RHS let owns its captures' drop slots
+### `stmt.let.closure-capture-drop-ownership` — A closure-RHS let owns the closure, and the closure its captures
 
-A let whose RHS is a closure literal owns the drop slots of that closure's (un-skipped) captures; they are dropped together with the binding, in capture order.
+A let whose RHS is a closure literal owns the closure value, as any other value; the closure owns its by-value captures and drops them when it is dropped (`type.drop.move-closure-captures`). The let owns no drop slot of a capture, and a capture's source scope does not drop a place the closure moved in.
 
-Source: `src/compiler/sema_stmt.cpp#L2210-L2222`
+Source: `SemaChecker::lower_closure_expr` (`src/compiler/sema_expr.cpp`)
 
 ### `stmt.let.declare-uninit` — let without initializer declares an uninitialised binding
 
@@ -100,11 +100,11 @@ let b: [i32; 4] = a;
 
 Source: `src/compiler/mlir_gen_stmt.cpp#L1890-L1908`
 
-### `stmt.let.closure-binds-pointer` — Closure-typed let binds the closure pointer directly
+### `stmt.let.closure-binds-pointer` — Closure-typed let binds the closure's storage
 
-`let name: <closure type> = expr;` binds `name` directly to the pointer value produced by closure codegen, tracked as a tuple-like place binding.
+`let name = <closure>;` binds `name` to the closure's capture-struct storage, tracked as a tuple-like place binding (as a tuple local): a later copy or move copies the struct by its size.
 
-Source: `src/compiler/mlir_gen_stmt.cpp#L1540-L1547`
+Source: `MLIRGenImpl::gen_let_inner` (`src/compiler/mlir_gen_stmt.cpp`)
 
 ### `stmt.let.copy-rebind-independent` — let binding from a place is an independent copy
 
@@ -140,9 +140,9 @@ Source: `src/compiler/mlir_gen_stmt.cpp#L1597-L1635`
 
 ### `stmt.let.fnptr-scalar-slot` — Function-pointer-typed let stores into a dedicated scalar slot
 
-`let name: fn(T) -> R = expr;` stores the function-pointer value into a dedicated pointer-sized scalar alloca; `name` is a plain scalar (pointer-typed) binding. A bare function-item reference (the per-instantiation zero-sized value produced by referencing a plain fn) lowers identically to a function pointer at this site — same representation, same binding path.
+`let name: fn(T) -> R = expr;` stores the function-pointer value into a dedicated pointer-sized scalar alloca; `name` is a plain scalar (pointer-typed) binding. A bare function-item reference at this site coerces to the pointer (`coerce.fn.fnitem-to-fnptr`): the item's address is materialised here. Without the annotation the binding is the zero-sized fn item itself.
 
-Source: `src/compiler/mlir_gen_stmt.cpp#L1549-L1561`
+Source: `MLIRGenImpl::gen_let_inner` (`src/compiler/mlir_gen_stmt.cpp`)
 
 ### `stmt.let.fresh-decl-resets-drop-state` — Re-declaration resets init/drop state
 

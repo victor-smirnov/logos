@@ -115,13 +115,16 @@ fn main() -> i64 {
 
     // @rule layout.struct.field-fat-ref-inline-storage
     // a slice fat ref as an enum variant payload is stored inline as 16 bytes,
-    // never collapsed to an 8-byte handle: SliceCarry = disc + 16 = 24.
-    if sizeof::<SliceCarry>() != 24 { return 31i64; }
+    // never collapsed to an 8-byte handle; its never-null data half is the
+    // niche (ADR 0052 D8, as rustc): SliceCarry = 16, no disc word.
+    if sizeof::<SliceCarry>() != 16 { return 31i64; }
 
     // @rule layout.enum.payload-by-value
     // enum payload members are by value: Option<&[u8]> payload is the 16-byte
-    // slice fat pair, so the tagged enum is disc(→8) + 16 = 24.
-    if sizeof::<Option<&[u8]>>() != 24 { return 32i64; }
+    // slice fat pair; None is its null data half, so the enum is 16 (rustc).
+    // A raw `*const [u8]` may be null: Option of it is disc(→8) + 16 = 24.
+    if sizeof::<Option<&[u8]>>() != 16 { return 32i64; }
+    if sizeof::<Option<*const [u8]>>() != 24 { return 39i64; }
 
     // @rule layout.enum.variant-payload-struct-layout
     // a variant's payload is laid out like a struct, with inter-field padding:

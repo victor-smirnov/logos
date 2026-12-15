@@ -44,8 +44,10 @@
       "id": "layout.field.fat-ref-stored-inline",
       "domain": "layout",
       "title": "Fat-reference struct fields are stored inline; read yields the slot address",
-      "statement": "A struct field of slice, closure, custom-DST-reference, fat-zone-mut, or relative-offset representation is stored inline within the struct (a 16-byte fat pair for the always-fat subset), and a field read yields the address of that inline storage (materializing a relative offset to an absolute pointer where applicable), not a by-value load. A tuple-typed field likewise yields its inline slot address. A trait-object field is excluded and read by value.",
-      "evidence": ["src/compiler/mlir_gen_expr.cpp#L2815-L2823", "src/compiler/mlir_gen_expr.cpp#L2805-L2814"],
+      "statement": "A struct field of slice, custom-DST-reference, fat-zone-mut, or relative-offset representation is stored inline within the struct (a 16-byte fat pair for the always-fat subset), and a field read yields the address of that inline storage (materializing a relative offset to an absolute pointer where applicable), not a by-value load. A tuple- or closure-typed field likewise yields its inline slot address. A trait-object field is excluded and read by value.",
+      "evidence": [
+        "src/compiler/mlir_gen_expr.cpp (gen_expr_kind EFieldReadView)"
+      ],
       "related": ["layout.index.inline-aggregate-element"]
     },
     {

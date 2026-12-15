@@ -77,7 +77,7 @@ Tests: `writ2_{wmap,typetags,stringify,hbs,parser,compactify,wide_scalars,equal}
 - `check` (validate an HBS byte buffer / doc before trusting it — hbs_read
   currently assumes well-formed input).
 - `decimal` (arbitrary-precision decimal — a substantial separate piece).
-- **Cutover**: retire `stdlib/lang/writ/*` + `stdlib/mem/writ/*` wholesale —
+- **Cutover**: retire `stdlib/lang/writ/*` + `stdlib/mem/core/writ/*` wholesale —
   explicitly a SEPARATE session (and gated on a new C++ Writ implementation
   first). Writ lives alongside the old Writ until then (design §9 part 7).
 

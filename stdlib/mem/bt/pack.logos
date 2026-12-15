@@ -678,7 +678,7 @@ fn pk_slot(nv: &NodeView, s: u32) -> ColRef {
 
 // A set's leaf (a map at V = ()) has the key slot only: no value column.
 fn pk_has_vals(nv: &NodeView) -> bool {
-    return unsafe { (*nv.raw()).elements() - META_SLOTS > 1u32 };   // node_ncols
+    return unsafe { node_ncols_of_pkd(nv.raw()) > 1u32 };
 }
 
 // The leaf's value-column descriptor; a dimensionless one when it has none.

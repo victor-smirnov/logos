@@ -1,0 +1,21 @@
+// Neighbour of the closed squeue row ctr_handle_last_resolves_iterator: a factory family handle implements no
+// Iterator and has no inherent `count`, so `t.count()` is E0599 (rustc 1.98.1 --edition 2024 on the plain-projection
+// shape: "`Hd` is not an iterator"). The round before the metaclass drain picked Iterator::count through `impl<I:
+// Iterator> Iterator for &mut I` on the open projection; it now picks nothing there and the post-drain re-sema refuses.
+package ctr_handle_count_not_iterator_fail;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.result;
+use logos.lang.option;
+container P { kind ordered_map; entry { key: (i64, u64), val: () } measure max(key); }
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut t = create_ctr::<typeof(P)>(&s1, 2u64).unwrap();
+    t.insert((3i64, 4u64)).unwrap();
+    let n: usize = t.count();
+    return n as i32;
+}

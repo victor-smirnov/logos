@@ -1,0 +1,34 @@
+// `recv.#m(args)` inside quote_item! is a METHOD CALL whose name is the antiquote, as in Rust's
+// quote! (`#recv.#method(args)`). It used to parse as a field read of `#m` followed by a call of
+// the field ("struct 'Leaf' has no field 'key_at'"). Two receivers: `self` and a local.
+package quote_item_method_antiquote;
+
+use logos.std.compiler.metaprog;
+
+pub struct Leaf { pub base: i64 }
+impl Leaf {
+    pub fn key_at(&self, i: i64) -> i64 { return self.base + i * 10i64; }
+    pub fn val_at(&self, i: i64) -> i64 { return self.base - i; }
+}
+
+fn gen() -> ItemList {
+    let k: Ident = Ident::new("key_at");
+    let v: Ident = Ident::new("val_at");
+    let item: QuoteItemBlob = quote_item! {
+        pub fn probe(bt: &Leaf) -> i64 {
+            let a: i64 = bt.#k(2i64);
+            return a * 1000i64 + bt.#v(3i64);
+        }
+    };
+    unsafe { logos_emit_item_blob_subst(&item); }
+    return item_list_new();
+}
+
+metacall gen();
+
+fn main() -> i32 {
+    let l: Leaf = Leaf { base: 5i64 };
+    // key_at(2) = 25, val_at(3) = 2; a swapped pair would give 2000 + 25.
+    if probe(&l) != 25002i64 { return 1i32; }
+    return 0i32;
+}

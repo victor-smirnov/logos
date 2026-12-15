@@ -1,0 +1,37 @@
+// ADR 0053 R3 (D4): a fn item is a zero-sized type unique to the item; a fn
+// pointer is 8 bytes and `Option<fn ptr>` 8 (the null niche). Only the sizes
+// Rust specifies are printed (Q3): no `Option<fn item>`.
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text with `use std::mem::{size_of, size_of_val};`).
+package a53_r3_fnitem_sizes;
+use logos.std.fmt; use logos.lang.mem; use logos.lang.option; use logos.mem.boxed; use logos.mem.collections.vec;
+fn fi1(x: i64) -> i64 { x + 9 }
+fn fi2(x: i64) -> i64 { x * 3 }
+struct S { k: i64 }
+impl S { fn m(x: i64) -> i64 { x + 100 } fn get(&self) -> i64 { self.k + 7 } }
+struct H<F> { f: F, tag: i64 }
+struct W<F> { f: F, a: u8 }
+fn sz<T>(t: &T) -> usize { size_of::<T>() }
+fn szh<F>(f: &F) -> usize { size_of::<H<F>>() }
+fn sza<F>(f: &F) -> usize { size_of::<[F; 3]>() }
+fn ap<F: Fn(i64) -> i64>(f: F, x: i64) -> i64 { (size_of::<F>() as i64) * 1000 + f(x) }
+fn main() {
+    let f = fi1;
+    println!("item {} {} {} {}", size_of_val(&f), sz(&f), szh(&f), sza(&f));
+    let h = H { f: fi1, tag: 77 };
+    let w = W { f: fi2, a: 5 };
+    println!("carrier {} {} {} {} {} {}", size_of_val(&h), size_of_val(&w), (h.f)(3), (w.f)(4), h.tag, w.a);
+    let a = [fi1, fi1, fi1];
+    let t = (fi2, 6i64, fi1);
+    println!("agg {} {} {} {} {}", size_of_val(&a), a[2](5), size_of_val(&t), (t.0)(7), t.1);
+    let m = S::m;
+    let g = S::get;
+    let s = S { k: 5 };
+    println!("method {} {} {} {}", size_of_val(&m), size_of_val(&g), m(1), g(&s));
+    let p: fn(i64) -> i64 = fi1;
+    let o: Option<fn(i64) -> i64> = Some(fi2);
+    let n: Option<fn(i64) -> i64> = None;
+    println!("ptr {} {} {} {}", size_of_val(&p), size_of_val(&o), szh(&p), sza(&p));
+    if let Some(q) = o { println!("some {}", q(11)); }
+    if n.is_none() { println!("none"); }
+    println!("generic {} {} {}", ap(fi1, 2), ap(S::m, 3), ap(p, 4));
+}

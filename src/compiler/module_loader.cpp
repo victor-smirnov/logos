@@ -504,7 +504,7 @@ topo_sort_modules(std::vector<ParsedModule> in,
 // cap falls out of the package index entirely, and every consumer then fails
 // with "cannot find package" against a build that compiled it happily.
 //
-// That is not hypothetical. It cost a session: stdlib/mem/pkd/pdtbuf.logos
+// That is not hypothetical. It cost a session: stdlib/mem/bt/pkd/pdtbuf.logos
 // grew a header of ~200 comment lines, three more lines pushed `package` past
 // the old raw cap, and the module vanished from liblogos-mem.a — which was
 // then mis-diagnosed as an archive SIZE threshold, and "the documentation does
@@ -862,25 +862,14 @@ ar_walk(std::span<const uint8_t> a, const std::string& member_suffix, const char
     return r;
 }
 
-// The metadata members a consumer reads and the ELF section each is wrapped in.
+// ADR 0046 D4 as amended by ADR 0049 R3 (P2): the metadata a dependent compiles
+// against, as rustc's SVH. Each `.wr0` without its placement pads (they move with
+// the member's offset in the file), then `.pkgi`, `.imp` and `.symx` (the exported
+// symbols). Not the objects: a dependent reads none of their bytes.
 struct MetadataMember { const char* suffix; const char* section; };
-constexpr MetadataMember kMetadataMembers[] = {{".wr0", ".lwrit"}, {".pkgi", ".lpkgindex"}, {".imp", ".lwrit"}};
+constexpr MetadataMember kMetadataMembers[] = {
+    {".wr0", ".lwrit"}, {".pkgi", ".lpkgindex"}, {".imp", ".limports"}, {".symx", ".lsymx"}};
 
-std::string archive_metadata_digest(std::span<const uint8_t> a) {
-    std::string cat;
-    auto add = [&](std::span<const uint8_t> m) {
-        auto h = sha256({reinterpret_cast<const char*>(m.data()), m.size()});
-        cat.append(reinterpret_cast<const char*>(h.data()), h.size());
-    };
-    for (auto m : ar_walk_raw(a, ".o", nullptr)) add(m);
-    for (auto& em : kMetadataMembers) {
-        auto ms = ar_walk_raw(a, em.suffix, em.section);
-        if (ms.size() != 1) return {};
-        add(ms[0]);
-    }
-    auto d = sha256(cat);
-    return {reinterpret_cast<const char*>(d.data()), d.size()};
-}
 std::string archive_digest_record(std::span<const uint8_t> a) {
     const std::string d = archive_metadata_digest(a);
     if (d.size() != 32) return {};
@@ -899,6 +888,12 @@ std::string archive_digest_record(std::span<const uint8_t> a) {
     }
     put(chunk_sum({reinterpret_cast<const uint8_t*>(r.data()), r.size()}));
     return r;
+}
+
+bool same_checked_members(std::span<const uint8_t> a, std::span<const uint8_t> b) {
+    for (const char* k : kCheckedKinds)
+        if (!std::ranges::equal(ar_walk_raw(a, k, nullptr), ar_walk_raw(b, k, nullptr), std::ranges::equal)) return false;
+    return true;
 }
 
 // ADR 0046 D4: a module name binds to the archive this compile loaded and its digest;
@@ -977,10 +972,12 @@ template <class F> void each_armap_name(const Armap& m, F&& f) {
     }
 }
 
-// ADR 0046 R2. The `.symx` member (section `.lsymx`): u64 magic, nslots (a power
-// of two), n and the armap size it was made for; then nslots slots {u32 hash
-// high half, u32 name offset into the armap's names, ~0 = empty}, probed linearly.
-constexpr uint64_t kSymxMagic = 0x31584d59534cull;   // "LSYMX1"
+// ADR 0046 R2, ADR 0049 R3 (P1). The `.symx` member (section `.lsymx`): u64 magic,
+// nslots (a power of two), n and the size of the names; then nslots slots {u32 hash
+// high half, u32 name offset, ~0 = empty}, probed linearly; then the n names, sorted,
+// each NUL-terminated. The names are the module's exported symbols, fixed before
+// codegen, so a dependent needs no object or armap of this archive.
+constexpr uint64_t kSymxMagic = 0x32584d59534cull;   // "LSYMX2"
 constexpr uint32_t kSymxEmpty = ~0u;
 struct InPlaceSymbols final : SymbolIndex {
     const uint8_t* slots = nullptr;
@@ -1005,25 +1002,25 @@ struct HeapSymbols final : SymbolIndex {
     bool has(std::string_view k, uint64_t) const override { return keys.count(k); }
     size_t size() const override { return keys.size(); }
 };
-// nullptr when `a` has no `.symx`; ICE when it has one that is not its armap's.
+// nullptr when `a` has no `.symx`; ICE when it is malformed.
 std::unique_ptr<InPlaceSymbols> symx_of(std::span<const uint8_t> a, const std::string& path) {
     auto m = ar_walk(a, ".symx", ".lsymx");
     if (m.empty()) return nullptr;
-    const Armap am = armap_of(a, path);
     uint64_t hd[4] = {};
     if (m.size() == 1 && m[0].size() >= sizeof hd) std::memcpy(hd, m[0].data(), sizeof hd);
-    const bool ok = m.size() == 1 && hd[0] == kSymxMagic && hd[1] && !(hd[1] & (hd[1] - 1)) &&
-                    hd[1] > hd[2] && m[0].size() == sizeof hd + 8 * hd[1] && hd[2] == am.n && hd[3] == am.size;
+    const bool ok = m.size() == 1 && hd[0] == kSymxMagic && hd[1] && !(hd[1] & (hd[1] - 1)) && hd[1] > hd[2] &&
+                    hd[1] < (uint64_t(1) << 40) && hd[3] < (uint64_t(1) << 40) &&
+                    m[0].size() == sizeof hd + 8 * hd[1] + hd[3] && (hd[3] == 0 || m[0][m[0].size() - 1] == 0);
     if (!ok) {
-        std::fprintf(stderr, "logosc: internal compiler error: the .symx member of %s does not describe its "
-                     "symbol index; rebuild the archive\n", path.c_str());
+        std::fprintf(stderr, "logosc: internal compiler error: the .symx member of %s is malformed; "
+                     "rebuild the archive\n", path.c_str());
         std::abort();
     }
     auto x = std::make_unique<InPlaceSymbols>();
     x->slots = m[0].data() + sizeof hd;
     x->mask = hd[1] - 1;
     x->n = hd[2];
-    x->strs = am.strs;
+    x->strs = {reinterpret_cast<const char*>(x->slots + 8 * hd[1]), size_t(hd[3])};
     return x;
 }
 }  // namespace
@@ -1040,32 +1037,45 @@ const SymbolIndex* archive_symbol_index(const std::string& archive_path) {
     return (it->second = std::move(heap)).get();
 }
 
-std::string build_symbol_index(std::span<const uint8_t> archive, const std::string& path) {
-    const Armap am = armap_of(archive, path);
+std::string build_symbol_index(std::vector<std::string> names) {
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
     uint64_t nslots = 1;
-    while (nslots < 2 * am.n + 1) nslots <<= 1;
+    while (nslots < 2 * names.size() + 1) nslots <<= 1;
+    std::string strs;
+    for (const auto& k : names) (strs += k) += '\0';
     std::string out(32 + 8 * nslots, '\0');
-    const uint64_t hd[4] = {kSymxMagic, nslots, am.n, am.size};
+    const uint64_t hd[4] = {kSymxMagic, nslots, names.size(), strs.size()};
     std::memcpy(out.data(), hd, sizeof hd);
     char* slots = out.data() + 32;
     for (uint64_t i = 0; i < nslots; ++i) std::memcpy(slots + 8 * i + 4, &kSymxEmpty, 4);
-    each_armap_name(am, [&](std::string_view k, size_t off) {
+    size_t off = 0;
+    for (const auto& k : names) {
         const uint64_t h = symbol_hash(k);
         uint64_t i = h & (nslots - 1);
         for (uint32_t o; std::memcpy(&o, slots + 8 * i + 4, 4), o != kSymxEmpty;) i = (i + 1) & (nslots - 1);
         const uint32_t tag = uint32_t(h >> 32), o = uint32_t(off);
         std::memcpy(slots + 8 * i, &tag, 4);
         std::memcpy(slots + 8 * i + 4, &o, 4);
-    });
+        off += k.size() + 1;
+    }
+    return out + strs;
+}
+
+std::vector<std::string> armap_names(std::span<const uint8_t> archive, const std::string& path) {
+    std::vector<std::string> out;
+    each_armap_name(armap_of(archive, path), [&](std::string_view k, size_t) { out.emplace_back(k); });
     return out;
 }
 
-bool symbol_index_answers_armap(std::span<const uint8_t> archive, const std::string& path) {
+bool symbol_index_answers(std::span<const uint8_t> archive, const std::string& path,
+                          const std::vector<std::string>& names) {
     auto x = symx_of(archive, path);
     if (!x) return false;
-    bool all = true;
-    each_armap_name(armap_of(archive, path), [&](std::string_view k, size_t) { all = all && x->has(k, symbol_hash(k)); });
-    return all;
+    std::set<std::string_view> want(names.begin(), names.end());
+    if (x->n != want.size()) return false;
+    for (auto k : want) if (!x->has(k, symbol_hash(k))) return false;
+    return true;
 }
 
 bool archive_in_dependency_graph(const std::string& archive_path, const std::string& stdlib_dir) {
@@ -1090,8 +1100,10 @@ ar_members(const std::string& archive_path, const std::string& member_suffix, co
 
 int64_t archive_member_payload_offset(const std::string& archive_path, const std::string& member_suffix,
                                       const char* section) {
-    std::ifstream f(archive_path, std::ios::binary);
-    std::vector<uint8_t> a((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::error_code ec;
+    std::vector<uint8_t> a(std::filesystem::file_size(archive_path, ec));
+    if (ec || !std::ifstream(archive_path, std::ios::binary).read(reinterpret_cast<char*>(a.data()), std::streamsize(a.size())))
+        return -1;
     auto m = ar_walk(a, member_suffix, section);
     return m.size() == 1 ? int64_t(m[0].data() - a.data()) : -1;
 }
@@ -1131,6 +1143,7 @@ struct Writ0Layout {
     uint32_t version = 0;
     std::vector<File> files;
     std::span<const uint8_t> exports, lir, sema, sema_lir;
+    std::vector<std::span<const uint8_t>> pads;   // each placement pad: its u32 count and zero bytes
     bool has_exports = false, has_lir = false, has_flags = false;
     uint64_t flags = 0;
     const char* error = nullptr;   // malformed (null with version 0: not a .writ0)
@@ -1155,8 +1168,10 @@ static Writ0Layout writ0_layout_raw(std::span<const uint8_t> data) {
     auto pad = [&] {
         uint32_t k = 0;
         if (l.version < 5) return true;
+        const uint8_t* at = p;
         if (!u32(k) || k > uint32_t(end - p)) return false;
         p += k;
+        l.pads.push_back({at, size_t(p - at)});
         return true;
     };
     for (uint32_t i = 0; i < n; ++i) {
@@ -1187,6 +1202,33 @@ static Writ0Layout writ0_layout_raw(std::span<const uint8_t> data) {
     return l;
 }
 
+std::string archive_metadata_digest(std::span<const uint8_t> a) {
+    std::string cat;
+    auto add = [&](std::string_view m) {
+        auto h = sha256(m);
+        cat.append(reinterpret_cast<const char*>(h.data()), h.size());
+    };
+    auto view = [](std::span<const uint8_t> m) { return std::string_view(reinterpret_cast<const char*>(m.data()), m.size()); };
+    size_t wr0 = 0;
+    for (auto& em : kMetadataMembers) {
+        auto ms = ar_walk_raw(a, em.suffix, em.section);
+        if (&em == kMetadataMembers) wr0 = ms.size();
+        else if (ms.size() > 1) return {};
+        for (auto m : ms) {
+            if (&em != kMetadataMembers) { add(view(m)); continue; }
+            const Writ0Layout l = writ0_layout_raw(m);
+            if (l.error) return {};
+            std::string unpadded;
+            const uint8_t* at = m.data();
+            for (auto pad : l.pads) unpadded.append(reinterpret_cast<const char*>(at), size_t(pad.data() - at)), at = pad.data() + pad.size();
+            unpadded.append(reinterpret_cast<const char*>(at), size_t(m.data() + m.size() - at));
+            add(unpadded);
+        }
+    }
+    if (!wr0) return {};
+    auto d = sha256(cat);
+    return {reinterpret_cast<const char*>(d.data()), d.size()};
+}
 // R0c: the bytes the layout parses (all but the images it slices), checked once per image.
 static Writ0Layout writ0_layout(std::span<const uint8_t> data) {
     static std::set<const uint8_t*> checked;
@@ -1483,7 +1525,8 @@ parse_pkgi_member(std::span<const uint8_t> data,
                   std::string* out_module_name = nullptr,
                   std::string* out_module_id   = nullptr,
                   std::string* out_abi_version = nullptr,
-                  std::string* out_prelude     = nullptr) {
+                  std::string* out_prelude     = nullptr,
+                  std::string* out_group       = nullptr) {
     std::vector<std::string> out;
     std::string line;
     auto handle = [&](std::string& ln) {
@@ -1498,6 +1541,10 @@ parse_pkgi_member(std::span<const uint8_t> data,
         }
         if (ln.rfind("@prelude ", 0) == 0) {   // the prelude its files were resolved in
             if (out_prelude) *out_prelude = ln.substr(9);
+            return;
+        }
+        if (ln.rfind("@group ", 0) == 0) {   // ADR 0050 D4
+            if (out_group) *out_group = ln.substr(7);
             return;
         }
         if (ln.rfind("@abi ", 0) == 0) {   // builder's version stamp
@@ -1596,9 +1643,38 @@ void set_extern_libraries(std::vector<std::pair<std::string, std::string>> exter
 std::string find_library(const std::string& name, const std::vector<std::string>& dirs) {
     for (const auto& [n, path] : extern_libraries()) {
         std::error_code ec;
-        if (n == name) return fs::weakly_canonical(path, ec).string();
+        if (n == name && !path.ends_with(".group")) return fs::weakly_canonical(path, ec).string();
     }
     return find_library_file("lib" + name + ".a", dirs);
+}
+
+// ADR 0050 D3: a group file (`--extern NAME=<f>.group`, else `<dirs>/NAME.group`)
+// enumerates its members; each is found as a module, else in the group file's dir.
+std::vector<std::pair<std::string, std::string>>
+resolve_library(const std::string& name, const std::vector<std::string>& dirs) {
+    std::string gf;
+    for (const auto& [n, path] : extern_libraries())
+        if (n == name && path.ends_with(".group")) gf = path;
+    if (gf.empty()) gf = find_library_file(name + ".group", dirs);
+    if (gf.empty()) return {{name, find_library(name, dirs)}};
+    std::vector<std::string> in = dirs;
+    in.push_back(fs::path(gf).parent_path().string());
+    std::vector<std::pair<std::string, std::string>> out;
+    std::ifstream f(gf);
+    for (std::string ln; std::getline(f, ln);)
+        if (ln.starts_with("member ")) {
+            std::string m = ln.substr(7);
+            while (!m.empty() && std::isspace(static_cast<unsigned char>(m.back()))) m.pop_back();
+            out.emplace_back(m, find_library(m, in));
+        }
+    return out;
+}
+
+std::string archive_group(const std::string& archive_path) {
+    std::string group;
+    for (auto& m : ar_members(archive_path, ".pkgi", ".lpkgindex"))
+        parse_pkgi_member(unwrap_elf_section(m, ".lpkgindex"), nullptr, nullptr, nullptr, nullptr, &group);
+    return group;
 }
 
 // An import table names an archive by its file name: an --extern path of that
@@ -1775,8 +1851,29 @@ static PackageIndex build_package_index(
 // Public API
 // ---------------------------------------------------------------------------
 
+// Every parser run, and the distinct files they parsed.
+static size_t g_parses = 0;
+static std::unordered_set<std::string>& parsed_files() {
+    static std::unordered_set<std::string> s;
+    return s;
+}
+SourceParseCount source_parse_count() { return {parsed_files().size(), g_parses}; }
+
 std::vector<ParsedModule> load_modules(
     const std::string& root_path,
+    const std::vector<std::string>& source_dirs,
+    const std::vector<std::string>& lib_dirs,
+    bool* out_had_error,
+    const std::vector<std::string>& archive_files,
+    std::string_view implicit_prelude,
+    const std::vector<std::string>& abs_excludes) noexcept
+{
+    return load_modules(std::vector<std::string>{root_path}, source_dirs, lib_dirs, out_had_error,
+                        archive_files, implicit_prelude, abs_excludes);
+}
+
+std::vector<ParsedModule> load_modules(
+    const std::vector<std::string>& roots,
     const std::vector<std::string>& source_dirs,
     const std::vector<std::string>& lib_dirs,
     bool* out_had_error,
@@ -1806,9 +1903,12 @@ std::vector<ParsedModule> load_modules(
                      index.size(), total_files, binary_index.size());
     }
 
+    // Per root: the traversal's output and visited sets. Shared: the indexes,
+    // the parsed files and the decoded archives.
     std::vector<ParsedModule> modules;
     std::unordered_set<std::string> visited_packages;
     std::unordered_set<std::string> visited_files;
+    std::unordered_map<std::string, std::pair<writ::Writ, std::vector<UseRef>>> parsed;
 
     // Cache: binary module name → decoded ParsedModules (loaded lazily once per archive).
     std::unordered_map<std::string, std::vector<ParsedModule>> binary_cache;
@@ -1818,7 +1918,7 @@ std::vector<ParsedModule> load_modules(
 
     // Parse one .logos file. On success returns the AST and its use-list;
     // on failure logs to stderr and returns empty.
-    auto parse_one = [&](const std::string& canonical)
+    auto parse_file = [&](const std::string& canonical)
         -> std::pair<writ::Writ, std::vector<UseRef>>
     {
         auto source = read_file(canonical);
@@ -1831,6 +1931,8 @@ std::vector<ParsedModule> load_modules(
         LogosParser parser(source);
         auto pt0 = std::chrono::steady_clock::now();
         auto ast = parser.parse_module();
+        ++g_parses;
+        parsed_files().insert(canonical);
         if (trace) {
             auto pt1 = std::chrono::steady_clock::now();
             auto us = std::chrono::duration_cast<std::chrono::microseconds>(pt1 - pt0).count();
@@ -1890,9 +1992,18 @@ std::vector<ParsedModule> load_modules(
         auto uses = extract_uses(ast, implicit_prelude);
         return {std::move(ast), std::move(uses)};
     };
+    // A file's AST (a shared handle) and uses, parsed once for every root.
+    auto parse_one = [&](const std::string& canonical) {
+        auto it = parsed.find(canonical);
+        if (it == parsed.end()) it = parsed.emplace(canonical, parse_file(canonical)).first;
+        return it->second;
+    };
 
     std::function<void(const std::string&, const std::string&)> visit_package;
     std::function<void(const std::string&, const std::string&)> visit_file;
+    // The root file is the one source module of its traversal; a package's dotted name is its identity.
+    std::string root_canonical, root_pkg;
+    bool root_pkg_refused = false;
 
     // Load and emit files belonging to `requested_pkg` plus the implicit
     // prelude. The prelude covers stdlib packages that define cross-cutting
@@ -2135,6 +2246,18 @@ std::vector<ParsedModule> load_modules(
             return true;
         };
 
+        // rustc E0519: the root's package loaded from an archive as well is two definitions of one
+        // identity (the archive's other packages were compiled against the archive's copy).
+        for (auto& pm : cit->second) {
+            if (root_pkg.empty() || pm.package != root_pkg || !wanted(pm.package)) continue;
+            if (!root_pkg_refused)
+                std::fprintf(stderr, "%s: error: package `%s` of the root file is indistinguishable from package "
+                             "`%s` of module `%s` (%s), a dependency of this compile: one package cannot have "
+                             "two definitions (E0519)\n", root_canonical.c_str(), root_pkg.c_str(),
+                             root_pkg.c_str(), pm.module_name.c_str(), archive_path.c_str());
+            root_pkg_refused = had_error = true;
+            return;
+        }
         std::vector<UseRef> pkg_uses;
         auto& sema_recs = binary_sema[cache_key];
         // A file's AST is decoded when it is first selected (ar_read_members keeps the image).
@@ -2259,21 +2382,30 @@ std::vector<ParsedModule> load_modules(
         modules.push_back({canonical, declared_pkg, std::move(ast), false, {}, {}});
     };
 
-    // Kick off traversal at the root file.
-    auto root_canonical = fs::weakly_canonical(root_path).string();
-    auto root_pkg = scan_package_decl(root_canonical);
-    visit_file(root_canonical, root_pkg);
+    std::vector<ParsedModule> out;
+    std::unordered_set<std::string> seen;
+    for (const auto& root_path : roots) {
+        modules.clear();
+        visited_packages.clear();
+        visited_files.clear();
+        root_canonical = fs::weakly_canonical(root_path).string();
+        root_pkg = scan_package_decl(root_canonical);
+        root_pkg_refused = false;
+        visit_file(root_canonical, root_pkg);
 
-    // Restore the dep-order invariant: text-only loads naturally produce
-    // dep-first order via post-order DFS, but binary-archive loads bypass
-    // that — packages from a .a land in `modules` at indices that don't
-    // reflect actual deps. The topo-sort makes the invariant uniform
-    // across both code paths. See topo_sort_modules() for the post-mortem
-    // of bug (D) that motivated this.
-    modules = topo_sort_modules(std::move(modules), implicit_prelude);
+        // Restore the dep-order invariant: text-only loads naturally produce
+        // dep-first order via post-order DFS, but binary-archive loads bypass
+        // that — packages from a .a land in `modules` at indices that don't
+        // reflect actual deps. The topo-sort makes the invariant uniform
+        // across both code paths. See topo_sort_modules() for the post-mortem
+        // of bug (D) that motivated this.
+        modules = topo_sort_modules(std::move(modules), implicit_prelude);
+        for (auto& m : modules)
+            if (seen.insert(m.path).second) out.push_back(std::move(m));
+    }
 
     if (out_had_error) *out_had_error = had_error;
-    return modules;
+    return out;
 }
 
 } // namespace logos::compiler

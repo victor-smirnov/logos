@@ -1,0 +1,16 @@
+// `let b: &mut S<dyn Tr> = a;` reborrows `*a`; writing through `a` while `b` is live. rustc 1.98.1: E0506.
+package mut_dst_ref_reborrow_conflict_fail;
+use logos.std.fmt;
+trait Tr { fn get(&self) -> i64; fn set(&mut self, v: i64); }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } fn set(&mut self, v: i64) { self.k = v; } }
+struct S<T: ?Sized> { a: i64, t: T }
+fn main() -> i32 {
+    let mut x = S { a: 1, t: D { k: 2 } };
+    let a: &mut S<dyn Tr> = &mut x;
+    let b: &mut S<dyn Tr> = a;
+    b.a = 5;
+    a.a = 6;
+    println!("{}", b.a);
+    return 0;
+}

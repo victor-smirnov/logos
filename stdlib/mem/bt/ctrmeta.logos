@@ -31,9 +31,6 @@ use logos.lang.mem;               // copy_bytes — the words of the document
 use logos.lang.rc;                // Rc — the cached document
 use logos.lang.any;               // dyn Any — the instance slot
 
-/// Nested container ids are minted from here up. A convention that keeps them
-/// clear of client ids; the role itself is the directory flag.
-pub const CTR_NESTED_BASE: u64 = 9223372036854775808u64;
 
 // The nested vector's branch size, and its first leaf size (leaves double up
 // to `META_MAX_BLOCK`, the largest block a device store places).
@@ -66,21 +63,12 @@ pub fn ctr_meta_set(ms: &MemorySnapshot, ctr_id: u64, doc: *const u8) -> Result<
     }
     let mut t: Btvec<CowProfile> = btvec_create::<CowProfile>(ms, leaf as u32, SPILL_BRANCH);
     btvec_insert_buf::<CowProfile>(ms, &mut t, 0u64, &buf);
-    let nid: u64 = mint_nested_id(ms);
+    let nid: u64 = ms.mint_nested_id();
     ms.set_root(nid, t.root, t.level);
     ms.set_ctr_top_level(nid, false)?;
     return ms.set_ctr_user_spill(ctr_id, nid, len);
 }
 
-// One past the largest nested id, or the base.
-fn mint_nested_id(ms: &MemorySnapshot) -> u64 {
-    let ids: Vec<u64> = ms.all_container_ids();
-    if ids.len() > 0 {
-        let top: u64 = ids.get(ids.len() - 1);
-        if top >= CTR_NESTED_BASE { return top + 1u64; }
-    }
-    return CTR_NESTED_BASE;
-}
 
 /// A client document as read: in place (modes 1 and 2) or assembled (mode 3).
 pub struct CtrMetaDoc {

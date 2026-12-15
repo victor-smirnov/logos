@@ -155,7 +155,7 @@ dropped twice), and the corpus instance `drop-trait-enum-b154`, whose drop body
 is `match self { Foo::Nested(s, c) => … }` — the destructure binds the payload
 by value and consumes it.
 
-The stdlib has a live instance: `stdlib/mem/manually_drop/manually_drop.logos`
+The stdlib has a live instance: `stdlib/mem/core/manually_drop/manually_drop.logos`
 
     impl<F: FnOnce() -> ()> Drop for DropGuard<F> {
         fn drop(self: DropGuard<F>) { if self.armed { let f = self.f; f(); } }

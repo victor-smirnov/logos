@@ -1,0 +1,47 @@
+// Closed squeue const_array_index_fmt_arg_ice: an element of a `const` array as a PLACE — `&XX[1]` (the borrow a
+// format macro takes of `XX[1]`), `&mut XX[0]`, `f(&XX[0])`, `&PS[1]`, `&XX[2] == &3`, `match &XX[2]` — and a nested
+// index `YY[1][0]` of a const 2-D array. A const names no slot: mlir-gen's `&arr[i]` peephole asked for one (ICE
+// "get_subscript_ptr found no slot"), and the nested index asked gen_lvalue_addr for the receiver's address (none:
+// "lowered to no value"). Both now index the const's value, spilled. stdout = rustc 1.98.1 --edition 2024.
+package const_array_place_index_admit;
+use logos.std.fmt;
+struct P { a: i64, b: i64 }
+const XX: [i64; 3] = [1, 2, 3];
+const YY: [[i64; 2]; 2] = [[4, 5], [6, 7]];
+const PS: [P; 2] = [P { a: 8, b: 9 }, P { a: 10, b: 11 }];
+const ZS: &[i64] = &[12, 13, 14];
+static SA: [i64; 3] = [15, 16, 17];
+fn f(x: &i64) -> i64 { return *x + 100; }
+fn fp(p: &P) -> i64 { return p.a + p.b; }
+fn main() -> i32 {
+    println!("{}", XX[1]);
+    println!("{} {}", XX[0], XX[2]);
+    let r = &XX[2];
+    println!("{}", *r + 1);
+    println!("{}", f(&XX[0]));
+    let m = &mut XX[0];
+    *m = 50;
+    println!("{}", *m + XX[0]);
+    println!("{}", YY[1][0]);
+    let r2 = &YY[1][1];
+    println!("{}", *r2);
+    let a = YY[0][1];
+    println!("{}", a);
+    println!("{}", PS[1].a);
+    println!("{}", fp(&PS[1]));
+    println!("{}", ZS[1]);
+    println!("{}", XX.len());
+    let mut i: usize = 0;
+    let mut t: i64 = 0;
+    while i < 3 { println!("{}", XX[i]); t = t + XX[i]; i = i + 1; }
+    println!("{}", t);
+    println!("{}", SA[1]);
+    println!("{}", XX[1] + XX[2]);
+    const LX: [i64; 2] = [20, 21];
+    println!("{}", LX[1]);
+    let r3 = &LX[0];
+    println!("{}", *r3);
+    if &XX[1] == &2 { println!("eq"); }
+    match &XX[2] { 3 => { println!("three"); } _ => {} }
+    return XX[1] as i32;
+}

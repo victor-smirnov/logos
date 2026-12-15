@@ -1,0 +1,1188 @@
+// Admit twins of squeue generic_arg_return_hint_reborrow_admitted: a `&mut` (thin, `&mut [i64]`, `&mut dyn Tr`)
+// passed at a generic parameter that is FIXED before the argument is checked is reborrowed, not moved, so the
+// original stays usable — fixed by the expected result (let annotation, assignment to a typed place, return
+// position, argument of a non-generic fn; rustc expected_inputs_for_expected_output), by a turbofish, by an earlier
+// argument or the receiver, through `id`, `wrap`, `pair`, an inherent and a trait method generic over `T`,
+// `Wr::<T>::mk`, `Box::new`; inside a closure the reborrow keeps it FnMut (called twice). A shared expected `&T`
+// reborrows shared; a `&mut dyn Tr` expectation reborrows then unsizes. One function per battery cell rustc runs.
+// stdout = rustc 1.98.1 --edition 2024.
+package generic_arg_known_formal_reborrow_admit;
+use logos.std.fmt; use logos.mem.boxed;
+fn id<T>(t: T) -> T { return t; }
+fn wrap<T>(t: T) -> Option<T> { return Some(t); }
+fn pair<T>(t: T) -> (T, i64) { return (t, 7); }
+fn same<T>(a: T, b: T) -> T { return b; }
+fn rep<T>(d: &mut T, v: T) -> T { return v; }
+struct K { z: i64 }
+impl K { fn pass<T>(&self, t: T) -> T { return t; } fn same<T>(&self, a: T, b: T) -> T { return b; } }
+trait P { fn tpass<T>(&self, t: T) -> T; }
+impl P for K { fn tpass<T>(&self, t: T) -> T { return t; } }
+struct Wr<T> { t: T }
+impl<T> Wr<T> { fn mk(t: T) -> Wr<T> { return Wr { t: t }; } }
+struct Hd<T> { t: T }
+impl<T> Hd<T> { fn put(&mut self, v: T) -> T { return v; } }
+struct H<'a> { f: &'a mut i64 }
+trait Tr { fn get(&self) -> i64; fn set(&mut self, v: i64); }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } fn set(&mut self, v: i64) { self.k = v; } }
+fn sink_b_assoc_arg_dyn_in(r: Wr<&mut dyn Tr>) { r.t.set(r.t.get() + 1); }
+fn b_assoc_arg_dyn_in() {
+    println!("b_assoc_arg_dyn_in");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let mut c = || { sink_b_assoc_arg_dyn_in(Wr::mk(q)); };
+    c();
+    c();
+    println!("{}", q.get());
+}
+fn sink_b_assoc_arg_dyn_out(r: Wr<&mut dyn Tr>) { r.t.set(r.t.get() + 1); }
+fn b_assoc_arg_dyn_out() {
+    println!("b_assoc_arg_dyn_out");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    sink_b_assoc_arg_dyn_out(Wr::mk(q));
+    q.set(q.get() + 1);
+    println!("{}", q.get());
+}
+fn sink_b_assoc_arg_slice_in(r: Wr<&mut [i64]>) { r.t[0] += 1; }
+fn b_assoc_arg_slice_in() {
+    println!("b_assoc_arg_slice_in");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let mut c = || { sink_b_assoc_arg_slice_in(Wr::mk(q)); };
+    c();
+    c();
+    println!("{}", q[0]);
+}
+fn sink_b_assoc_arg_slice_out(r: Wr<&mut [i64]>) { r.t[0] += 1; }
+fn b_assoc_arg_slice_out() {
+    println!("b_assoc_arg_slice_out");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    sink_b_assoc_arg_slice_out(Wr::mk(q));
+    q[0] += 1;
+    println!("{}", q[0]);
+}
+fn sink_b_assoc_arg_thin_in(r: Wr<&mut i64>) { *r.t += 1; }
+fn b_assoc_arg_thin_in() {
+    println!("b_assoc_arg_thin_in");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let mut c = || { sink_b_assoc_arg_thin_in(Wr::mk(q)); };
+    c();
+    c();
+    println!("{}", *q);
+}
+fn sink_b_assoc_arg_thin_out(r: Wr<&mut i64>) { *r.t += 1; }
+fn b_assoc_arg_thin_out() {
+    println!("b_assoc_arg_thin_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    sink_b_assoc_arg_thin_out(Wr::mk(q));
+    *q += 1;
+    println!("{}", *q);
+}
+fn b_assoc_assign_dyn_out() {
+    println!("b_assoc_assign_dyn_out");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let mut r: Wr<&mut dyn Tr> = Wr { t: &mut e };
+    r.t.set(r.t.get() + 1);
+    r = Wr::mk(q);
+    r.t.set(r.t.get() + 1);
+    q.set(q.get() + 1);
+    println!("{}", q.get());
+}
+fn b_assoc_assign_slice_out() {
+    println!("b_assoc_assign_slice_out");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let mut r: Wr<&mut [i64]> = Wr { t: &mut ys };
+    r.t[0] += 1;
+    r = Wr::mk(q);
+    r.t[0] += 1;
+    q[0] += 1;
+    println!("{}", q[0]);
+}
+fn b_assoc_assign_thin_out() {
+    println!("b_assoc_assign_thin_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let mut r: Wr<&mut i64> = Wr { t: &mut y };
+    *r.t += 1;
+    r = Wr::mk(q);
+    *r.t += 1;
+    *q += 1;
+    println!("{}", *q);
+}
+fn b_assoc_let_dyn_in() {
+    println!("b_assoc_let_dyn_in");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let mut c = || { let r: Wr<&mut dyn Tr> = Wr::mk(q); r.t.set(r.t.get() + 1); };
+    c();
+    c();
+    println!("{}", q.get());
+}
+fn b_assoc_let_dyn_out() {
+    println!("b_assoc_let_dyn_out");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let r: Wr<&mut dyn Tr> = Wr::mk(q);
+    r.t.set(r.t.get() + 1);
+    q.set(q.get() + 1);
+    println!("{}", q.get());
+}
+fn b_assoc_let_slice_in() {
+    println!("b_assoc_let_slice_in");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let mut c = || { let r: Wr<&mut [i64]> = Wr::mk(q); r.t[0] += 1; };
+    c();
+    c();
+    println!("{}", q[0]);
+}
+fn b_assoc_let_slice_out() {
+    println!("b_assoc_let_slice_out");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let r: Wr<&mut [i64]> = Wr::mk(q);
+    r.t[0] += 1;
+    q[0] += 1;
+    println!("{}", q[0]);
+}
+fn b_assoc_let_thin_in() {
+    println!("b_assoc_let_thin_in");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let mut c = || { let r: Wr<&mut i64> = Wr::mk(q); *r.t += 1; };
+    c();
+    c();
+    println!("{}", *q);
+}
+fn b_assoc_let_thin_out() {
+    println!("b_assoc_let_thin_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let r: Wr<&mut i64> = Wr::mk(q);
+    *r.t += 1;
+    *q += 1;
+    println!("{}", *q);
+}
+fn h_b_assoc_ret_dyn_out<'a>(q: &'a mut dyn Tr) -> Wr<&'a mut dyn Tr> {  return Wr::mk(q); }
+fn b_assoc_ret_dyn_out() {
+    println!("b_assoc_ret_dyn_out");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    { let r = h_b_assoc_ret_dyn_out(q); r.t.set(r.t.get() + 1); }
+    q.set(q.get() + 1);
+    println!("{}", q.get());
+}
+fn h_b_assoc_ret_slice_out<'a>(q: &'a mut [i64]) -> Wr<&'a mut [i64]> {  return Wr::mk(q); }
+fn b_assoc_ret_slice_out() {
+    println!("b_assoc_ret_slice_out");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    { let r = h_b_assoc_ret_slice_out(q); r.t[0] += 1; }
+    q[0] += 1;
+    println!("{}", q[0]);
+}
+fn h_b_assoc_ret_thin_out<'a>(q: &'a mut i64) -> Wr<&'a mut i64> {  return Wr::mk(q); }
+fn b_assoc_ret_thin_out() {
+    println!("b_assoc_ret_thin_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    { let r = h_b_assoc_ret_thin_out(q); *r.t += 1; }
+    *q += 1;
+    println!("{}", *q);
+}
+fn sink_b_id_arg_dyn_in(r: &mut dyn Tr) { r.set(r.get() + 1); }
+fn b_id_arg_dyn_in() {
+    println!("b_id_arg_dyn_in");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let mut c = || { sink_b_id_arg_dyn_in(id(q)); };
+    c();
+    c();
+    println!("{}", q.get());
+}
+fn sink_b_id_arg_dyn_out(r: &mut dyn Tr) { r.set(r.get() + 1); }
+fn b_id_arg_dyn_out() {
+    println!("b_id_arg_dyn_out");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    sink_b_id_arg_dyn_out(id(q));
+    q.set(q.get() + 1);
+    println!("{}", q.get());
+}
+fn sink_b_id_arg_slice_in(r: &mut [i64]) { r[0] += 1; }
+fn b_id_arg_slice_in() {
+    println!("b_id_arg_slice_in");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let mut c = || { sink_b_id_arg_slice_in(id(q)); };
+    c();
+    c();
+    println!("{}", q[0]);
+}
+fn sink_b_id_arg_slice_out(r: &mut [i64]) { r[0] += 1; }
+fn b_id_arg_slice_out() {
+    println!("b_id_arg_slice_out");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    sink_b_id_arg_slice_out(id(q));
+    q[0] += 1;
+    println!("{}", q[0]);
+}
+fn sink_b_id_arg_thin_in(r: &mut i64) { *r += 1; }
+fn b_id_arg_thin_in() {
+    println!("b_id_arg_thin_in");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let mut c = || { sink_b_id_arg_thin_in(id(q)); };
+    c();
+    c();
+    println!("{}", *q);
+}
+fn sink_b_id_arg_thin_out(r: &mut i64) { *r += 1; }
+fn b_id_arg_thin_out() {
+    println!("b_id_arg_thin_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    sink_b_id_arg_thin_out(id(q));
+    *q += 1;
+    println!("{}", *q);
+}
+fn b_id_assign_dyn_out() {
+    println!("b_id_assign_dyn_out");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let mut r: &mut dyn Tr = &mut e;
+    r.set(r.get() + 1);
+    r = id(q);
+    r.set(r.get() + 1);
+    q.set(q.get() + 1);
+    println!("{}", q.get());
+}
+fn b_id_assign_slice_out() {
+    println!("b_id_assign_slice_out");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let mut r: &mut [i64] = &mut ys;
+    r[0] += 1;
+    r = id(q);
+    r[0] += 1;
+    q[0] += 1;
+    println!("{}", q[0]);
+}
+fn b_id_assign_thin_out() {
+    println!("b_id_assign_thin_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let mut r: &mut i64 = &mut y;
+    *r += 1;
+    r = id(q);
+    *r += 1;
+    *q += 1;
+    println!("{}", *q);
+}
+fn b_id_let_dyn_in() {
+    println!("b_id_let_dyn_in");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let mut c = || { let r: &mut dyn Tr = id(q); r.set(r.get() + 1); };
+    c();
+    c();
+    println!("{}", q.get());
+}
+fn b_id_let_dyn_out() {
+    println!("b_id_let_dyn_out");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let r: &mut dyn Tr = id(q);
+    r.set(r.get() + 1);
+    q.set(q.get() + 1);
+    println!("{}", q.get());
+}
+fn b_id_let_slice_in() {
+    println!("b_id_let_slice_in");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let mut c = || { let r: &mut [i64] = id(q); r[0] += 1; };
+    c();
+    c();
+    println!("{}", q[0]);
+}
+fn b_id_let_slice_out() {
+    println!("b_id_let_slice_out");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let r: &mut [i64] = id(q);
+    r[0] += 1;
+    q[0] += 1;
+    println!("{}", q[0]);
+}
+fn b_id_let_thin_in() {
+    println!("b_id_let_thin_in");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let mut c = || { let r: &mut i64 = id(q); *r += 1; };
+    c();
+    c();
+    println!("{}", *q);
+}
+fn b_id_let_thin_out() {
+    println!("b_id_let_thin_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let r: &mut i64 = id(q);
+    *r += 1;
+    *q += 1;
+    println!("{}", *q);
+}
+fn h_b_id_ret_dyn_out<'a>(q: &'a mut dyn Tr) -> &'a mut dyn Tr {  return id(q); }
+fn b_id_ret_dyn_out() {
+    println!("b_id_ret_dyn_out");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    { let r = h_b_id_ret_dyn_out(q); r.set(r.get() + 1); }
+    q.set(q.get() + 1);
+    println!("{}", q.get());
+}
+fn h_b_id_ret_slice_out<'a>(q: &'a mut [i64]) -> &'a mut [i64] {  return id(q); }
+fn b_id_ret_slice_out() {
+    println!("b_id_ret_slice_out");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    { let r = h_b_id_ret_slice_out(q); r[0] += 1; }
+    q[0] += 1;
+    println!("{}", q[0]);
+}
+fn h_b_id_ret_thin_out<'a>(q: &'a mut i64) -> &'a mut i64 {  return id(q); }
+fn b_id_ret_thin_out() {
+    println!("b_id_ret_thin_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    { let r = h_b_id_ret_thin_out(q); *r += 1; }
+    *q += 1;
+    println!("{}", *q);
+}
+fn sink_b_meth_arg_dyn_in(r: &mut dyn Tr) { r.set(r.get() + 1); }
+fn b_meth_arg_dyn_in() {
+    println!("b_meth_arg_dyn_in");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let kk = K { z: 0 };
+    let mut c = || { sink_b_meth_arg_dyn_in(kk.pass(q)); };
+    c();
+    c();
+    println!("{}", q.get());
+}
+fn sink_b_meth_arg_dyn_out(r: &mut dyn Tr) { r.set(r.get() + 1); }
+fn b_meth_arg_dyn_out() {
+    println!("b_meth_arg_dyn_out");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let kk = K { z: 0 };
+    sink_b_meth_arg_dyn_out(kk.pass(q));
+    q.set(q.get() + 1);
+    println!("{}", q.get());
+}
+fn sink_b_meth_arg_slice_in(r: &mut [i64]) { r[0] += 1; }
+fn b_meth_arg_slice_in() {
+    println!("b_meth_arg_slice_in");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let kk = K { z: 0 };
+    let mut c = || { sink_b_meth_arg_slice_in(kk.pass(q)); };
+    c();
+    c();
+    println!("{}", q[0]);
+}
+fn sink_b_meth_arg_slice_out(r: &mut [i64]) { r[0] += 1; }
+fn b_meth_arg_slice_out() {
+    println!("b_meth_arg_slice_out");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let kk = K { z: 0 };
+    sink_b_meth_arg_slice_out(kk.pass(q));
+    q[0] += 1;
+    println!("{}", q[0]);
+}
+fn sink_b_meth_arg_thin_in(r: &mut i64) { *r += 1; }
+fn b_meth_arg_thin_in() {
+    println!("b_meth_arg_thin_in");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let kk = K { z: 0 };
+    let mut c = || { sink_b_meth_arg_thin_in(kk.pass(q)); };
+    c();
+    c();
+    println!("{}", *q);
+}
+fn sink_b_meth_arg_thin_out(r: &mut i64) { *r += 1; }
+fn b_meth_arg_thin_out() {
+    println!("b_meth_arg_thin_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let kk = K { z: 0 };
+    sink_b_meth_arg_thin_out(kk.pass(q));
+    *q += 1;
+    println!("{}", *q);
+}
+fn b_meth_assign_dyn_out() {
+    println!("b_meth_assign_dyn_out");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let kk = K { z: 0 };
+    let mut r: &mut dyn Tr = &mut e;
+    r.set(r.get() + 1);
+    r = kk.pass(q);
+    r.set(r.get() + 1);
+    q.set(q.get() + 1);
+    println!("{}", q.get());
+}
+fn b_meth_assign_slice_out() {
+    println!("b_meth_assign_slice_out");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let kk = K { z: 0 };
+    let mut r: &mut [i64] = &mut ys;
+    r[0] += 1;
+    r = kk.pass(q);
+    r[0] += 1;
+    q[0] += 1;
+    println!("{}", q[0]);
+}
+fn b_meth_assign_thin_out() {
+    println!("b_meth_assign_thin_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let kk = K { z: 0 };
+    let mut r: &mut i64 = &mut y;
+    *r += 1;
+    r = kk.pass(q);
+    *r += 1;
+    *q += 1;
+    println!("{}", *q);
+}
+fn b_meth_let_dyn_in() {
+    println!("b_meth_let_dyn_in");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let kk = K { z: 0 };
+    let mut c = || { let r: &mut dyn Tr = kk.pass(q); r.set(r.get() + 1); };
+    c();
+    c();
+    println!("{}", q.get());
+}
+fn b_meth_let_dyn_out() {
+    println!("b_meth_let_dyn_out");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let kk = K { z: 0 };
+    let r: &mut dyn Tr = kk.pass(q);
+    r.set(r.get() + 1);
+    q.set(q.get() + 1);
+    println!("{}", q.get());
+}
+fn b_meth_let_slice_in() {
+    println!("b_meth_let_slice_in");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let kk = K { z: 0 };
+    let mut c = || { let r: &mut [i64] = kk.pass(q); r[0] += 1; };
+    c();
+    c();
+    println!("{}", q[0]);
+}
+fn b_meth_let_slice_out() {
+    println!("b_meth_let_slice_out");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let kk = K { z: 0 };
+    let r: &mut [i64] = kk.pass(q);
+    r[0] += 1;
+    q[0] += 1;
+    println!("{}", q[0]);
+}
+fn b_meth_let_thin_in() {
+    println!("b_meth_let_thin_in");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let kk = K { z: 0 };
+    let mut c = || { let r: &mut i64 = kk.pass(q); *r += 1; };
+    c();
+    c();
+    println!("{}", *q);
+}
+fn b_meth_let_thin_out() {
+    println!("b_meth_let_thin_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let kk = K { z: 0 };
+    let r: &mut i64 = kk.pass(q);
+    *r += 1;
+    *q += 1;
+    println!("{}", *q);
+}
+fn h_b_meth_ret_dyn_out<'a>(q: &'a mut dyn Tr) -> &'a mut dyn Tr { let kk = K { z: 0 }; return kk.pass(q); }
+fn b_meth_ret_dyn_out() {
+    println!("b_meth_ret_dyn_out");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let kk = K { z: 0 };
+    { let r = h_b_meth_ret_dyn_out(q); r.set(r.get() + 1); }
+    q.set(q.get() + 1);
+    println!("{}", q.get());
+}
+fn h_b_meth_ret_slice_out<'a>(q: &'a mut [i64]) -> &'a mut [i64] { let kk = K { z: 0 }; return kk.pass(q); }
+fn b_meth_ret_slice_out() {
+    println!("b_meth_ret_slice_out");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let kk = K { z: 0 };
+    { let r = h_b_meth_ret_slice_out(q); r[0] += 1; }
+    q[0] += 1;
+    println!("{}", q[0]);
+}
+fn h_b_meth_ret_thin_out<'a>(q: &'a mut i64) -> &'a mut i64 { let kk = K { z: 0 }; return kk.pass(q); }
+fn b_meth_ret_thin_out() {
+    println!("b_meth_ret_thin_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let kk = K { z: 0 };
+    { let r = h_b_meth_ret_thin_out(q); *r += 1; }
+    *q += 1;
+    println!("{}", *q);
+}
+fn sink_b_pair_arg_dyn_in(r: (&mut dyn Tr, i64)) { r.0.set(r.0.get() + 1); }
+fn b_pair_arg_dyn_in() {
+    println!("b_pair_arg_dyn_in");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let mut c = || { sink_b_pair_arg_dyn_in(pair(q)); };
+    c();
+    c();
+    println!("{}", q.get());
+}
+fn sink_b_pair_arg_dyn_out(r: (&mut dyn Tr, i64)) { r.0.set(r.0.get() + 1); }
+fn b_pair_arg_dyn_out() {
+    println!("b_pair_arg_dyn_out");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    sink_b_pair_arg_dyn_out(pair(q));
+    q.set(q.get() + 1);
+    println!("{}", q.get());
+}
+fn sink_b_pair_arg_slice_in(r: (&mut [i64], i64)) { r.0[0] += 1; }
+fn b_pair_arg_slice_in() {
+    println!("b_pair_arg_slice_in");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let mut c = || { sink_b_pair_arg_slice_in(pair(q)); };
+    c();
+    c();
+    println!("{}", q[0]);
+}
+fn sink_b_pair_arg_slice_out(r: (&mut [i64], i64)) { r.0[0] += 1; }
+fn b_pair_arg_slice_out() {
+    println!("b_pair_arg_slice_out");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    sink_b_pair_arg_slice_out(pair(q));
+    q[0] += 1;
+    println!("{}", q[0]);
+}
+fn sink_b_pair_arg_thin_in(r: (&mut i64, i64)) { *r.0 += 1; }
+fn b_pair_arg_thin_in() {
+    println!("b_pair_arg_thin_in");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let mut c = || { sink_b_pair_arg_thin_in(pair(q)); };
+    c();
+    c();
+    println!("{}", *q);
+}
+fn sink_b_pair_arg_thin_out(r: (&mut i64, i64)) { *r.0 += 1; }
+fn b_pair_arg_thin_out() {
+    println!("b_pair_arg_thin_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    sink_b_pair_arg_thin_out(pair(q));
+    *q += 1;
+    println!("{}", *q);
+}
+fn b_pair_assign_dyn_out() {
+    println!("b_pair_assign_dyn_out");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let mut r: (&mut dyn Tr, i64) = (&mut e, 0);
+    r.0.set(r.0.get() + 1);
+    r = pair(q);
+    r.0.set(r.0.get() + 1);
+    q.set(q.get() + 1);
+    println!("{}", q.get());
+}
+fn b_pair_assign_slice_out() {
+    println!("b_pair_assign_slice_out");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let mut r: (&mut [i64], i64) = (&mut ys, 0);
+    r.0[0] += 1;
+    r = pair(q);
+    r.0[0] += 1;
+    q[0] += 1;
+    println!("{}", q[0]);
+}
+fn b_pair_assign_thin_out() {
+    println!("b_pair_assign_thin_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let mut r: (&mut i64, i64) = (&mut y, 0);
+    *r.0 += 1;
+    r = pair(q);
+    *r.0 += 1;
+    *q += 1;
+    println!("{}", *q);
+}
+fn b_pair_let_dyn_in() {
+    println!("b_pair_let_dyn_in");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let mut c = || { let r: (&mut dyn Tr, i64) = pair(q); r.0.set(r.0.get() + 1); };
+    c();
+    c();
+    println!("{}", q.get());
+}
+fn b_pair_let_dyn_out() {
+    println!("b_pair_let_dyn_out");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let r: (&mut dyn Tr, i64) = pair(q);
+    r.0.set(r.0.get() + 1);
+    q.set(q.get() + 1);
+    println!("{}", q.get());
+}
+fn b_pair_let_slice_in() {
+    println!("b_pair_let_slice_in");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let mut c = || { let r: (&mut [i64], i64) = pair(q); r.0[0] += 1; };
+    c();
+    c();
+    println!("{}", q[0]);
+}
+fn b_pair_let_slice_out() {
+    println!("b_pair_let_slice_out");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let r: (&mut [i64], i64) = pair(q);
+    r.0[0] += 1;
+    q[0] += 1;
+    println!("{}", q[0]);
+}
+fn b_pair_let_thin_in() {
+    println!("b_pair_let_thin_in");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let mut c = || { let r: (&mut i64, i64) = pair(q); *r.0 += 1; };
+    c();
+    c();
+    println!("{}", *q);
+}
+fn b_pair_let_thin_out() {
+    println!("b_pair_let_thin_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let r: (&mut i64, i64) = pair(q);
+    *r.0 += 1;
+    *q += 1;
+    println!("{}", *q);
+}
+fn h_b_pair_ret_dyn_out<'a>(q: &'a mut dyn Tr) -> (&'a mut dyn Tr, i64) {  return pair(q); }
+fn b_pair_ret_dyn_out() {
+    println!("b_pair_ret_dyn_out");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    { let r = h_b_pair_ret_dyn_out(q); r.0.set(r.0.get() + 1); }
+    q.set(q.get() + 1);
+    println!("{}", q.get());
+}
+fn h_b_pair_ret_slice_out<'a>(q: &'a mut [i64]) -> (&'a mut [i64], i64) {  return pair(q); }
+fn b_pair_ret_slice_out() {
+    println!("b_pair_ret_slice_out");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    { let r = h_b_pair_ret_slice_out(q); r.0[0] += 1; }
+    q[0] += 1;
+    println!("{}", q[0]);
+}
+fn h_b_pair_ret_thin_out<'a>(q: &'a mut i64) -> (&'a mut i64, i64) {  return pair(q); }
+fn b_pair_ret_thin_out() {
+    println!("b_pair_ret_thin_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    { let r = h_b_pair_ret_thin_out(q); *r.0 += 1; }
+    *q += 1;
+    println!("{}", *q);
+}
+fn sink_b_tmeth_arg_dyn_in(r: &mut dyn Tr) { r.set(r.get() + 1); }
+fn b_tmeth_arg_dyn_in() {
+    println!("b_tmeth_arg_dyn_in");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let kk = K { z: 0 };
+    let mut c = || { sink_b_tmeth_arg_dyn_in(kk.tpass(q)); };
+    c();
+    c();
+    println!("{}", q.get());
+}
+fn sink_b_tmeth_arg_dyn_out(r: &mut dyn Tr) { r.set(r.get() + 1); }
+fn b_tmeth_arg_dyn_out() {
+    println!("b_tmeth_arg_dyn_out");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let kk = K { z: 0 };
+    sink_b_tmeth_arg_dyn_out(kk.tpass(q));
+    q.set(q.get() + 1);
+    println!("{}", q.get());
+}
+fn sink_b_tmeth_arg_slice_in(r: &mut [i64]) { r[0] += 1; }
+fn b_tmeth_arg_slice_in() {
+    println!("b_tmeth_arg_slice_in");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let kk = K { z: 0 };
+    let mut c = || { sink_b_tmeth_arg_slice_in(kk.tpass(q)); };
+    c();
+    c();
+    println!("{}", q[0]);
+}
+fn sink_b_tmeth_arg_slice_out(r: &mut [i64]) { r[0] += 1; }
+fn b_tmeth_arg_slice_out() {
+    println!("b_tmeth_arg_slice_out");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let kk = K { z: 0 };
+    sink_b_tmeth_arg_slice_out(kk.tpass(q));
+    q[0] += 1;
+    println!("{}", q[0]);
+}
+fn sink_b_tmeth_arg_thin_in(r: &mut i64) { *r += 1; }
+fn b_tmeth_arg_thin_in() {
+    println!("b_tmeth_arg_thin_in");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let kk = K { z: 0 };
+    let mut c = || { sink_b_tmeth_arg_thin_in(kk.tpass(q)); };
+    c();
+    c();
+    println!("{}", *q);
+}
+fn sink_b_tmeth_arg_thin_out(r: &mut i64) { *r += 1; }
+fn b_tmeth_arg_thin_out() {
+    println!("b_tmeth_arg_thin_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let kk = K { z: 0 };
+    sink_b_tmeth_arg_thin_out(kk.tpass(q));
+    *q += 1;
+    println!("{}", *q);
+}
+fn b_tmeth_assign_dyn_out() {
+    println!("b_tmeth_assign_dyn_out");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let kk = K { z: 0 };
+    let mut r: &mut dyn Tr = &mut e;
+    r.set(r.get() + 1);
+    r = kk.tpass(q);
+    r.set(r.get() + 1);
+    q.set(q.get() + 1);
+    println!("{}", q.get());
+}
+fn b_tmeth_assign_slice_out() {
+    println!("b_tmeth_assign_slice_out");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let kk = K { z: 0 };
+    let mut r: &mut [i64] = &mut ys;
+    r[0] += 1;
+    r = kk.tpass(q);
+    r[0] += 1;
+    q[0] += 1;
+    println!("{}", q[0]);
+}
+fn b_tmeth_assign_thin_out() {
+    println!("b_tmeth_assign_thin_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let kk = K { z: 0 };
+    let mut r: &mut i64 = &mut y;
+    *r += 1;
+    r = kk.tpass(q);
+    *r += 1;
+    *q += 1;
+    println!("{}", *q);
+}
+fn b_tmeth_let_dyn_in() {
+    println!("b_tmeth_let_dyn_in");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let kk = K { z: 0 };
+    let mut c = || { let r: &mut dyn Tr = kk.tpass(q); r.set(r.get() + 1); };
+    c();
+    c();
+    println!("{}", q.get());
+}
+fn b_tmeth_let_dyn_out() {
+    println!("b_tmeth_let_dyn_out");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let kk = K { z: 0 };
+    let r: &mut dyn Tr = kk.tpass(q);
+    r.set(r.get() + 1);
+    q.set(q.get() + 1);
+    println!("{}", q.get());
+}
+fn b_tmeth_let_slice_in() {
+    println!("b_tmeth_let_slice_in");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let kk = K { z: 0 };
+    let mut c = || { let r: &mut [i64] = kk.tpass(q); r[0] += 1; };
+    c();
+    c();
+    println!("{}", q[0]);
+}
+fn b_tmeth_let_slice_out() {
+    println!("b_tmeth_let_slice_out");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let kk = K { z: 0 };
+    let r: &mut [i64] = kk.tpass(q);
+    r[0] += 1;
+    q[0] += 1;
+    println!("{}", q[0]);
+}
+fn b_tmeth_let_thin_in() {
+    println!("b_tmeth_let_thin_in");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let kk = K { z: 0 };
+    let mut c = || { let r: &mut i64 = kk.tpass(q); *r += 1; };
+    c();
+    c();
+    println!("{}", *q);
+}
+fn b_tmeth_let_thin_out() {
+    println!("b_tmeth_let_thin_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let kk = K { z: 0 };
+    let r: &mut i64 = kk.tpass(q);
+    *r += 1;
+    *q += 1;
+    println!("{}", *q);
+}
+fn h_b_tmeth_ret_dyn_out<'a>(q: &'a mut dyn Tr) -> &'a mut dyn Tr { let kk = K { z: 0 }; return kk.tpass(q); }
+fn b_tmeth_ret_dyn_out() {
+    println!("b_tmeth_ret_dyn_out");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let kk = K { z: 0 };
+    { let r = h_b_tmeth_ret_dyn_out(q); r.set(r.get() + 1); }
+    q.set(q.get() + 1);
+    println!("{}", q.get());
+}
+fn h_b_tmeth_ret_slice_out<'a>(q: &'a mut [i64]) -> &'a mut [i64] { let kk = K { z: 0 }; return kk.tpass(q); }
+fn b_tmeth_ret_slice_out() {
+    println!("b_tmeth_ret_slice_out");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let kk = K { z: 0 };
+    { let r = h_b_tmeth_ret_slice_out(q); r[0] += 1; }
+    q[0] += 1;
+    println!("{}", q[0]);
+}
+fn h_b_tmeth_ret_thin_out<'a>(q: &'a mut i64) -> &'a mut i64 { let kk = K { z: 0 }; return kk.tpass(q); }
+fn b_tmeth_ret_thin_out() {
+    println!("b_tmeth_ret_thin_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let kk = K { z: 0 };
+    { let r = h_b_tmeth_ret_thin_out(q); *r += 1; }
+    *q += 1;
+    println!("{}", *q);
+}
+fn sink_b_wrap_arg_dyn_in(r: Option<&mut dyn Tr>) { match r { Some(z) => { z.set(z.get() + 1); } None => {} } }
+fn b_wrap_arg_dyn_in() {
+    println!("b_wrap_arg_dyn_in");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let mut c = || { sink_b_wrap_arg_dyn_in(wrap(q)); };
+    c();
+    c();
+    println!("{}", q.get());
+}
+fn sink_b_wrap_arg_dyn_out(r: Option<&mut dyn Tr>) { match r { Some(z) => { z.set(z.get() + 1); } None => {} } }
+fn b_wrap_arg_dyn_out() {
+    println!("b_wrap_arg_dyn_out");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    sink_b_wrap_arg_dyn_out(wrap(q));
+    q.set(q.get() + 1);
+    println!("{}", q.get());
+}
+fn sink_b_wrap_arg_slice_in(r: Option<&mut [i64]>) { match r { Some(z) => { z[0] += 1; } None => {} } }
+fn b_wrap_arg_slice_in() {
+    println!("b_wrap_arg_slice_in");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let mut c = || { sink_b_wrap_arg_slice_in(wrap(q)); };
+    c();
+    c();
+    println!("{}", q[0]);
+}
+fn sink_b_wrap_arg_slice_out(r: Option<&mut [i64]>) { match r { Some(z) => { z[0] += 1; } None => {} } }
+fn b_wrap_arg_slice_out() {
+    println!("b_wrap_arg_slice_out");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    sink_b_wrap_arg_slice_out(wrap(q));
+    q[0] += 1;
+    println!("{}", q[0]);
+}
+fn sink_b_wrap_arg_thin_in(r: Option<&mut i64>) { match r { Some(z) => { *z += 1; } None => {} } }
+fn b_wrap_arg_thin_in() {
+    println!("b_wrap_arg_thin_in");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let mut c = || { sink_b_wrap_arg_thin_in(wrap(q)); };
+    c();
+    c();
+    println!("{}", *q);
+}
+fn sink_b_wrap_arg_thin_out(r: Option<&mut i64>) { match r { Some(z) => { *z += 1; } None => {} } }
+fn b_wrap_arg_thin_out() {
+    println!("b_wrap_arg_thin_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    sink_b_wrap_arg_thin_out(wrap(q));
+    *q += 1;
+    println!("{}", *q);
+}
+fn b_wrap_assign_dyn_out() {
+    println!("b_wrap_assign_dyn_out");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let mut r: Option<&mut dyn Tr> = None;
+    match r { Some(z) => { z.set(z.get() + 1); } None => {} }
+    r = wrap(q);
+    match r { Some(z) => { z.set(z.get() + 1); } None => {} }
+    q.set(q.get() + 1);
+    println!("{}", q.get());
+}
+fn b_wrap_assign_slice_out() {
+    println!("b_wrap_assign_slice_out");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let mut r: Option<&mut [i64]> = None;
+    match r { Some(z) => { z[0] += 1; } None => {} }
+    r = wrap(q);
+    match r { Some(z) => { z[0] += 1; } None => {} }
+    q[0] += 1;
+    println!("{}", q[0]);
+}
+fn b_wrap_assign_thin_out() {
+    println!("b_wrap_assign_thin_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let mut r: Option<&mut i64> = None;
+    match r { Some(z) => { *z += 1; } None => {} }
+    r = wrap(q);
+    match r { Some(z) => { *z += 1; } None => {} }
+    *q += 1;
+    println!("{}", *q);
+}
+fn b_wrap_let_dyn_in() {
+    println!("b_wrap_let_dyn_in");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let mut c = || { let r: Option<&mut dyn Tr> = wrap(q); match r { Some(z) => { z.set(z.get() + 1); } None => {} } };
+    c();
+    c();
+    println!("{}", q.get());
+}
+fn b_wrap_let_dyn_out() {
+    println!("b_wrap_let_dyn_out");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    let r: Option<&mut dyn Tr> = wrap(q);
+    match r { Some(z) => { z.set(z.get() + 1); } None => {} }
+    q.set(q.get() + 1);
+    println!("{}", q.get());
+}
+fn b_wrap_let_slice_in() {
+    println!("b_wrap_let_slice_in");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let mut c = || { let r: Option<&mut [i64]> = wrap(q); match r { Some(z) => { z[0] += 1; } None => {} } };
+    c();
+    c();
+    println!("{}", q[0]);
+}
+fn b_wrap_let_slice_out() {
+    println!("b_wrap_let_slice_out");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    let r: Option<&mut [i64]> = wrap(q);
+    match r { Some(z) => { z[0] += 1; } None => {} }
+    q[0] += 1;
+    println!("{}", q[0]);
+}
+fn b_wrap_let_thin_in() {
+    println!("b_wrap_let_thin_in");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let mut c = || { let r: Option<&mut i64> = wrap(q); match r { Some(z) => { *z += 1; } None => {} } };
+    c();
+    c();
+    println!("{}", *q);
+}
+fn b_wrap_let_thin_out() {
+    println!("b_wrap_let_thin_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let r: Option<&mut i64> = wrap(q);
+    match r { Some(z) => { *z += 1; } None => {} }
+    *q += 1;
+    println!("{}", *q);
+}
+fn h_b_wrap_ret_dyn_out<'a>(q: &'a mut dyn Tr) -> Option<&'a mut dyn Tr> {  return wrap(q); }
+fn b_wrap_ret_dyn_out() {
+    println!("b_wrap_ret_dyn_out");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d; let mut e = D { k: 500 };
+    { let r = h_b_wrap_ret_dyn_out(q); match r { Some(z) => { z.set(z.get() + 1); } None => {} } }
+    q.set(q.get() + 1);
+    println!("{}", q.get());
+}
+fn h_b_wrap_ret_slice_out<'a>(q: &'a mut [i64]) -> Option<&'a mut [i64]> {  return wrap(q); }
+fn b_wrap_ret_slice_out() {
+    println!("b_wrap_ret_slice_out");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs; let mut ys: [i64; 2] = [60, 70];
+    { let r = h_b_wrap_ret_slice_out(q); match r { Some(z) => { z[0] += 1; } None => {} } }
+    q[0] += 1;
+    println!("{}", q[0]);
+}
+fn h_b_wrap_ret_thin_out<'a>(q: &'a mut i64) -> Option<&'a mut i64> {  return wrap(q); }
+fn b_wrap_ret_thin_out() {
+    println!("b_wrap_ret_thin_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    { let r = h_b_wrap_ret_thin_out(q); match r { Some(z) => { *z += 1; } None => {} } }
+    *q += 1;
+    println!("{}", *q);
+}
+fn nb_box_out() {
+    println!("nb_box_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x;
+    let b: Box<&mut i64> = Box::new(q); **b += 1; *q += 1; println!("{}", *q);
+}
+fn nb_deref_out() {
+    println!("nb_deref_out");
+    let mut x: i64 = 1; let mut q0: &mut i64 = &mut x; let q: &mut &mut i64 = &mut q0;
+    let r: &mut i64 = id(*q); *r += 1; **q += 1; println!("{}", **q);
+}
+fn nb_earlier_out() {
+    println!("nb_earlier_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 5; let p: &mut i64 = &mut y;
+    let r = same(p, q); *r += 1; *q += 1; println!("{}", *q);
+}
+fn nb_field_out() {
+    println!("nb_field_out");
+    let mut x: i64 = 1; let mut h = H { f: &mut x };
+    let r: &mut i64 = id(h.f); *r += 1; *h.f += 1; println!("{}", *h.f);
+}
+fn nb_if_out() {
+    println!("nb_if_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let b = true; let mut y: i64 = 0;
+    let r: &mut i64 = if b { id(q) } else { &mut y }; *r += 1; *q += 1; println!("{}", *q);
+}
+fn nb_mearlier_out() {
+    println!("nb_mearlier_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 5; let p: &mut i64 = &mut y; let kk = K { z: 0 };
+    let r = kk.same(p, q); *r += 1; *q += 1; println!("{}", *q);
+}
+fn nb_mturbofish_out() {
+    println!("nb_mturbofish_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let kk = K { z: 0 };
+    let r = kk.pass::<&mut i64>(q); *r += 1; *q += 1; println!("{}", *q);
+}
+fn nb_nested_out() {
+    println!("nb_nested_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x;
+    let r: &mut i64 = id(id(q)); *r += 1; *q += 1; println!("{}", *q);
+}
+fn nb_recvfixed_out() {
+    println!("nb_recvfixed_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 5; let mut h: Hd<&mut i64> = Hd { t: &mut y };
+    let r = h.put(q); *r += 1; *q += 1; println!("{}", *q);
+}
+fn nb_replace_out() {
+    println!("nb_replace_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 5; let mut o: &mut i64 = &mut y;
+    let old = rep(&mut o, q); *old += 1; *o += 1; *q += 1; println!("{}", *q);
+}
+fn nb_shared_dyn_out() {
+    println!("nb_shared_dyn_out");
+    let mut d = D { k: 100 }; let q: &mut dyn Tr = &mut d;
+    let r: &dyn Tr = id(q); println!("{}", r.get()); q.set(q.get() + 1); println!("{}", q.get());
+}
+fn nb_shared_in() {
+    println!("nb_shared_in");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x;
+    let mut c = || { let r: &i64 = id(q); println!("{}", *r); }; c(); c(); *q += 1; println!("{}", *q);
+}
+fn nb_shared_out() {
+    println!("nb_shared_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x;
+    let r: &i64 = id(q); println!("{}", *r); *q += 1; println!("{}", *q);
+}
+fn nb_shared_slice_out() {
+    println!("nb_shared_slice_out");
+    let mut xs: [i64; 2] = [10, 20]; let q: &mut [i64] = &mut xs;
+    let r: &[i64] = id(q); println!("{}", r[0]); q[0] += 1; println!("{}", q[0]);
+}
+fn nb_turbofish_out() {
+    println!("nb_turbofish_out");
+    let mut x: i64 = 1; let q: &mut i64 = &mut x;
+    let r = id::<&mut i64>(q); *r += 1; *q += 1; println!("{}", *q);
+}
+fn nb_unsize_out() {
+    println!("nb_unsize_out");
+    let mut d = D { k: 100 }; let q: &mut D = &mut d;
+    let r: &mut dyn Tr = id(q); r.set(r.get() + 1); q.k += 1; println!("{}", q.k);
+}
+fn main() -> i32 {
+    b_assoc_arg_dyn_in();
+    b_assoc_arg_dyn_out();
+    b_assoc_arg_slice_in();
+    b_assoc_arg_slice_out();
+    b_assoc_arg_thin_in();
+    b_assoc_arg_thin_out();
+    b_assoc_assign_dyn_out();
+    b_assoc_assign_slice_out();
+    b_assoc_assign_thin_out();
+    b_assoc_let_dyn_in();
+    b_assoc_let_dyn_out();
+    b_assoc_let_slice_in();
+    b_assoc_let_slice_out();
+    b_assoc_let_thin_in();
+    b_assoc_let_thin_out();
+    b_assoc_ret_dyn_out();
+    b_assoc_ret_slice_out();
+    b_assoc_ret_thin_out();
+    b_id_arg_dyn_in();
+    b_id_arg_dyn_out();
+    b_id_arg_slice_in();
+    b_id_arg_slice_out();
+    b_id_arg_thin_in();
+    b_id_arg_thin_out();
+    b_id_assign_dyn_out();
+    b_id_assign_slice_out();
+    b_id_assign_thin_out();
+    b_id_let_dyn_in();
+    b_id_let_dyn_out();
+    b_id_let_slice_in();
+    b_id_let_slice_out();
+    b_id_let_thin_in();
+    b_id_let_thin_out();
+    b_id_ret_dyn_out();
+    b_id_ret_slice_out();
+    b_id_ret_thin_out();
+    b_meth_arg_dyn_in();
+    b_meth_arg_dyn_out();
+    b_meth_arg_slice_in();
+    b_meth_arg_slice_out();
+    b_meth_arg_thin_in();
+    b_meth_arg_thin_out();
+    b_meth_assign_dyn_out();
+    b_meth_assign_slice_out();
+    b_meth_assign_thin_out();
+    b_meth_let_dyn_in();
+    b_meth_let_dyn_out();
+    b_meth_let_slice_in();
+    b_meth_let_slice_out();
+    b_meth_let_thin_in();
+    b_meth_let_thin_out();
+    b_meth_ret_dyn_out();
+    b_meth_ret_slice_out();
+    b_meth_ret_thin_out();
+    b_pair_arg_dyn_in();
+    b_pair_arg_dyn_out();
+    b_pair_arg_slice_in();
+    b_pair_arg_slice_out();
+    b_pair_arg_thin_in();
+    b_pair_arg_thin_out();
+    b_pair_assign_dyn_out();
+    b_pair_assign_slice_out();
+    b_pair_assign_thin_out();
+    b_pair_let_dyn_in();
+    b_pair_let_dyn_out();
+    b_pair_let_slice_in();
+    b_pair_let_slice_out();
+    b_pair_let_thin_in();
+    b_pair_let_thin_out();
+    b_pair_ret_dyn_out();
+    b_pair_ret_slice_out();
+    b_pair_ret_thin_out();
+    b_tmeth_arg_dyn_in();
+    b_tmeth_arg_dyn_out();
+    b_tmeth_arg_slice_in();
+    b_tmeth_arg_slice_out();
+    b_tmeth_arg_thin_in();
+    b_tmeth_arg_thin_out();
+    b_tmeth_assign_dyn_out();
+    b_tmeth_assign_slice_out();
+    b_tmeth_assign_thin_out();
+    b_tmeth_let_dyn_in();
+    b_tmeth_let_dyn_out();
+    b_tmeth_let_slice_in();
+    b_tmeth_let_slice_out();
+    b_tmeth_let_thin_in();
+    b_tmeth_let_thin_out();
+    b_tmeth_ret_dyn_out();
+    b_tmeth_ret_slice_out();
+    b_tmeth_ret_thin_out();
+    b_wrap_arg_dyn_in();
+    b_wrap_arg_dyn_out();
+    b_wrap_arg_slice_in();
+    b_wrap_arg_slice_out();
+    b_wrap_arg_thin_in();
+    b_wrap_arg_thin_out();
+    b_wrap_assign_dyn_out();
+    b_wrap_assign_slice_out();
+    b_wrap_assign_thin_out();
+    b_wrap_let_dyn_in();
+    b_wrap_let_dyn_out();
+    b_wrap_let_slice_in();
+    b_wrap_let_slice_out();
+    b_wrap_let_thin_in();
+    b_wrap_let_thin_out();
+    b_wrap_ret_dyn_out();
+    b_wrap_ret_slice_out();
+    b_wrap_ret_thin_out();
+    nb_box_out();
+    nb_deref_out();
+    nb_earlier_out();
+    nb_field_out();
+    nb_if_out();
+    nb_mearlier_out();
+    nb_mturbofish_out();
+    nb_nested_out();
+    nb_recvfixed_out();
+    nb_replace_out();
+    nb_shared_dyn_out();
+    nb_shared_in();
+    nb_shared_out();
+    nb_shared_slice_out();
+    nb_turbofish_out();
+    nb_unsize_out();
+    return 0;
+}

@@ -1,0 +1,4 @@
+module shardiso
+id shardiso_fixture
+version 0.1
+root tests/logos/shardgate_iso/

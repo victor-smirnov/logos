@@ -14,6 +14,7 @@
 // single DISubprogram never attaches to two LLVM functions (which the LLVM
 // verifier rejects and which produces nonsensical DWARF).
 
+#include "mangled_name.hpp"
 #include "mlir_gen_impl.hpp"
 
 #include <mlir/IR/Location.h>
@@ -310,9 +311,40 @@ mlir::LLVM::DITypeAttr MLIRGenImpl::di_type(TypeRef t) {
             result = ptr_to(t.pointee() ? di_type(t.pointee()) : mlir::LLVM::DITypeAttr{});
             break;
         }
-        case K::FnPtr: case K::Closure:
+        case K::FnPtr:
             result = ptr_to(mlir::LLVM::DITypeAttr{});
             break;
+        case K::Closure: {
+            // ADR 0053 D9: rustc's `{closure_env#N}`, a member per capture field named as rustc
+            // names an upvar (`_ref__a__u` by a borrow, `a__u` by value), from the literal's body.
+            di_closure_body_of_(t);
+            std::vector<std::string> names;
+            if (auto it = di_closure_body_.find(type_symbol_code(t)); it != di_closure_body_.end())
+                for (auto p : it->second.closure_captures()) {
+                    std::string n = p.capture_mode() == 2 ? "" : "_ref__";
+                    for (char ch : p.name()) n += ch == '.' ? std::string("__") : std::string(1, ch);
+                    names.push_back(std::move(n));
+                }
+            auto st = mlir::cast<mlir::LLVM::LLVMStructType>(tuple_llvm_type(t));
+            auto caps = t.closure_captures();
+            llvm::SmallVector<mlir::LLVM::DINodeAttr> m;
+            logos::compiler::layout::Agg agg;
+            for (size_t i = 0; i < caps.size(); ++i) {
+                auto ft = st.getBody()[i];
+                uint64_t fal = mlir_abi_align(ft), off = agg.place({ mlir_abi_size(ft), fal }) * 8;
+                m.push_back(mlir::LLVM::DIDerivedTypeAttr::get(
+                    ctx, DW_TAG_member, mlir::StringAttr::get(ctx, i < names.size() ? names[i] : "__" + std::to_string(i)),
+                    di_type(caps[i]), mlir_abi_size(ft) * 8, (uint32_t)(fal * 8), off, std::nullopt, mlir::LLVM::DINodeAttr{}));
+            }
+            std::string nm;
+            auto scope = di_closure_scope_(t, "closure_env", nm);   // N16: `pkg::parent::{closure_env#N}<args>`
+            result = mlir::LLVM::DICompositeTypeAttr::get(
+                ctx, DW_TAG_structure_type, mlir::StringAttr::get(ctx, nm), di_file_,
+                0, scope, mlir::LLVM::DITypeAttr{}, mlir::LLVM::DIFlags::Zero,
+                mlir_abi_size(st) * 8, 0, m, mlir::LLVM::DIExpressionAttr{},
+                mlir::LLVM::DIExpressionAttr{}, mlir::LLVM::DIExpressionAttr{}, mlir::LLVM::DIExpressionAttr{});
+            break;
+        }
         case K::Struct: case K::ZonedStruct:
             result = di_struct_type(t);
             break;
@@ -374,7 +406,9 @@ void MLIRGenImpl::emit_local_dbg_declare(std::string_view name, TypeRef ty,
     std::unordered_set<std::string> seen;
     uint64_t ty_bytes = logos_abi_byte_size(ty, seen);
     uint64_t slot_bytes = mlir_abi_size(alloca.getElemType());
-    if (ty_bytes == 0 || ty_bytes != slot_bytes) return;
+    // A zero-sized closure or fn item is a value of its own (rustc declares it).
+    const bool zst_value = ty.kind() == LogosType::Kind::Closure || ty.kind() == LogosType::Kind::FnItem;
+    if ((ty_bytes == 0 && !zst_value) || ty_bytes != slot_bytes) return;
 
     auto dty = di_type(ty);
     if (!dty) return;
@@ -404,7 +438,7 @@ void MLIRGenImpl::emit_param_dbg_declare(std::string_view name, TypeRef ty,
     bool aggregate = false;
     switch (ty.kind()) {
         case K::Struct: case K::ZonedStruct: case K::Enum:
-        case K::Array: case K::Tuple: aggregate = true; break;
+        case K::Array: case K::Tuple: case K::Closure: aggregate = true; break;
         default: break;
     }
     if (aggregate && mlir::isa<mlir::LLVM::LLVMPointerType>(arg.getType()))
@@ -560,6 +594,61 @@ void MLIRGenImpl::emit_debug_metadata(mlir::ModuleOp mod) {
         builder_.getUnknownLoc(), arr, /*isConstant=*/true,
         mlir::LLVM::Linkage::WeakODR, "__logos_debug_meta", attr);
     g.setSection(".logos_debug_meta");
+}
+
+// The literal bodies by their env type (`LProgram::closure_bodies`), indexed once.
+void MLIRGenImpl::di_closure_body_of_(TypeRef) {
+    if (di_closure_body_.empty() && prog_)
+        for (auto& cf : prog_->closure_bodies)
+            for (auto p : cf.params())
+                if (p.is_env()) di_closure_body_.emplace(type_symbol_code(p.type(pool_impl())), cf);
+}
+
+// A closure's scope as rustc spells it: its package's modules, then its parent item's name (a method's
+// type first), read from the literal's def-path `<parent symbol>$<index>`; `name` gets `{<what>#<index>}`
+// and the parent's generic arguments.
+mlir::LLVM::DIScopeAttr MLIRGenImpl::di_closure_scope_(TypeRef t, std::string_view what, std::string& name) {
+    auto* ctx = builder_.getContext();
+    std::string_view dp = t.struct_name();
+    const auto d = dp.rfind('$');
+    name = "{" + std::string(what) + "#" + std::string(d == dp.npos ? "0" : dp.substr(d + 1)) + "}";
+    if (auto ta = t.type_args(); !ta.empty()) {
+        name += '<';
+        for (size_t i = 0; i < ta.size(); ++i) name += (i ? ", " : "") + type_str(ta[i]);
+        name += '>';
+    }
+    std::string item;   // undo closure_def_path_'s escapes
+    for (size_t i = 0; d != dp.npos && i < d; ++i) {
+        if (dp[i] != '_' || i + 1 >= d) { item += dp[i]; continue; }
+        const char e = dp[++i];
+        item += e == 'u' ? '_' : e == 'd' ? '$' : e == 'p' ? '.' : e;
+    }
+    // The package: the literal's body function's (the def-path of `main` names none).
+    std::string pkg;
+    di_closure_body_of_(t);
+    if (auto it = di_closure_body_.find(type_symbol_code(t)); it != di_closure_body_.end())
+        pkg = it->second.package();
+    std::vector<std::string> path;
+    for (size_t b = 0, e; b < pkg.size(); b = e + 1) {
+        e = std::min(pkg.find('.', b), pkg.size());
+        path.emplace_back(pkg.substr(b, e - b));
+    }
+    // The parent: a free fn's declared name, or a method's owner and name by the type registry.
+    const std::string_view sym = mname::pkg_fn_base(item, pkg);
+    std::string_view base = mname::split_pkg(sym).second;
+    if (auto om = mname::split_by_registry(sym, [&](std::string_view c) {
+            return all_struct_defs_.count(std::string(c)) != 0 || enum_types_.count(std::string(c)) != 0;
+        })) {
+        std::string_view owner = om->owner;   // less its ambiguous-name tag `$M<hash>`
+        path.emplace_back(owner.substr(0, owner.find("$M")));
+        base = om->method;
+    }
+    item = std::string(base);
+    path.push_back(item);
+    mlir::LLVM::DIScopeAttr scope;
+    for (auto& seg : path)
+        if (!seg.empty()) scope = mlir::LLVM::DINamespaceAttr::get(ctx, mlir::StringAttr::get(ctx, seg), scope, false);
+    return scope;
 }
 
 mlir::LLVM::DISubroutineTypeAttr

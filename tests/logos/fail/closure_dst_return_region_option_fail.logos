@@ -1,0 +1,12 @@
+// The custom-DST borrow inside the closure's result (`Option<&S<dyn Tr>>`). rustc 1.98.1: lifetime may not live long enough.
+package closure_dst_return_region_option_fail;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct S<T: ?Sized> { a: i64, t: T }
+fn main() -> i32 {
+    let sd = S { a: 40, t: D { k: 30 } };
+    let c = |s: &S<D>| -> Option<&S<dyn Tr>> { return Some(s); };
+    let r = c(&sd).unwrap();
+    return r.a as i32;
+}

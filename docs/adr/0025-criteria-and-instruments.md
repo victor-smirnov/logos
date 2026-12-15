@@ -305,7 +305,7 @@ swap still does not land this round.** The sentence this paragraph used to carry
 (*"`Buffer` publishes no `len()` and no `get(i)`, so 477 landings could swap
 today, 16 need `len()`, 5 need `len()` + `get(i)` — two Memoria-side methods"*)
 was a READ of the published surface that skipped one of the methods it listed:
-`Buffer::as_slice(&self) -> &[R]` (`stdlib/mem/stream/buffer.logos:99`) returns a
+`Buffer::as_slice(&self) -> &[R]` (`stdlib/mem/core/stream/buffer.logos:99`) returns a
 slice, and `&[R]` carries both `len()` and indexing. **Zero Memoria-side methods
 are required**; `len()`/`get(i)` on `Buffer` would be sugar over `as_slice()`,
 not a precondition. Probes at `/home/logos/sandbox/bprime/`: `p1.logos` runs both
@@ -751,7 +751,7 @@ RMW reachable from any emitted query entry), but the instrument does not earn it
   non-vacuous; nothing makes the lock zero falsifiable. Derivation:
   `for a in build/lib/logos/*.a; do objdump -d "$a" | grep -c $'\tlock'; done`.
 * **THE RC CLASSIFIER IS PERMISSIVE.** `(Arc|Rc)$G<n>$…__(clone_ref|drop|inc|dec)`
-  is called "the count entry points", and `stdlib/mem/sync/arc.logos` exports
+  is called "the count entry points", and `stdlib/mem/core/sync/arc.logos` exports
   more of them: `clone_arc` and `drop_arc` (the actual `fetch_add`/`fetch_sub`
   sites, `:166`/`:188`), `downgrade`/`downgrade_arc`, `upgrade`, `drop_weak`,
   `arc_from_raw_inner` — none match. A copy of the evidence fixture whose
@@ -776,7 +776,7 @@ and who owns it; "unowned" is written as unowned rather than left implied.
 |---|---|---|---|
 | F1 | CONFIRMED | `deem` was not a HOT token — 84%-style sampling risk | **CLOSED** at `af17c2fa` (L2 2120 → 2146) |
 | F2 | CONFIRMED | the RC instrument is blind by construction | **CLOSED HERE** — §3, `rc_seam_gate.sh` + `deem_pipeline_handle_seam` |
-| F3 | CONFIRMED | ADR §12's requirement line still says the pipeline return is `#[borrow_carrying]` and tied to the source args; what landed is an OWNED `Buffer<E>` carrying no borrow | **OPEN** — ⚠ ~~one ADR sentence~~ **TWO SITES** (closing audit §6, C3): `0025-deem-batch-cursor-plane.md:1163` (§12's requirement line) **and `:805-811`** (§7 rung 3's warning block, `-> Result<QStream, ElError>` … "composes into pipelines under rung 1–2 with ZERO counting") — which is precisely the rung criterion 3's verdict leans on. Measured: `QStream` exists in no `.logos`/`.rs` file; `stdlib/mem/stream/buffer.logos:32` says outright "`Buffer<R>` OWNS its `Vec<R>` — it is not `#[borrow_carrying]`"; `pass/deem_pipeline_handle_seam` binds `q1_stream`'s result as an owned `Buffer<(u64,u64)>`. S5's owner, both sites |
+| F3 | CONFIRMED | ADR §12's requirement line still says the pipeline return is `#[borrow_carrying]` and tied to the source args; what landed is an OWNED `Buffer<E>` carrying no borrow | **OPEN** — ⚠ ~~one ADR sentence~~ **TWO SITES** (closing audit §6, C3): `0025-deem-batch-cursor-plane.md:1163` (§12's requirement line) **and `:805-811`** (§7 rung 3's warning block, `-> Result<QStream, ElError>` … "composes into pipelines under rung 1–2 with ZERO counting") — which is precisely the rung criterion 3's verdict leans on. Measured: `QStream` exists in no `.logos`/`.rs` file; `stdlib/mem/core/stream/buffer.logos:32` says outright "`Buffer<R>` OWNS its `Vec<R>` — it is not `#[borrow_carrying]`"; `pass/deem_pipeline_handle_seam` binds `q1_stream`'s result as an owned `Buffer<(u64,u64)>`. S5's owner, both sites |
 | F4 | CONFIRMED | §7 rungs 1–2 "ZERO counting" rests on probes `s5r/p1..p5`: hand-written non-Deem programs over `&[i64]`. They measure that the LANGUAGE admits a borrow-carrying return, nothing about counting in an emitted pipeline | **CLOSED IN SUBSTANCE by §3** (the emitted-artifact reading now exists); the §7 prose still cites the probes — supersede in place |
 | F5 | CONFIRMED | the 617-strong query-output class was assigned to S5 and not taken; `let mut __out` 637 before, 637 after; **646 at the audit, 650 at R-A (the control tree answers 650 too — no emitter moved it)** | ⚠ **HALF CLOSED AT R-B, 2026-08-15 — and the halves are two different criteria.** The criterion-1 half (UNOWNED) is **CLOSED**: 650 landings are now 605 `query output` + 45 `rel result` under five named heads with falsifiable grounds, `G4`-witnessed and FACT-J-pinned per fixture and per head; the control tree (pre-R-B, same instrument) still reads them as 650 unowned, so the move is the emitter's. The criterion-2 half is **OPEN, UNOWNED**: the landings are still `Vec`s filled to completion, R-B's control measured this plane's pull shape at a zero delta, and the remaining step is `(b′)` — the `Buffer` inversion, blocked on two missing `Buffer` methods (`len()`, `get(i)`), priced in §6.1 |
 | F6 | CONFIRMED | criteria not stated, instruments not in tree | **CLOSED HERE** (this file + two instruments) |

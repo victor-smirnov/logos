@@ -1,0 +1,1 @@
+container V: missing_entry: kind=vector needs `entry { col: ty, … }`

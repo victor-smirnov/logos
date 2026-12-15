@@ -58,7 +58,7 @@ On a series branch `run --all` and `run --level 2` refuse: that is `series close
 Options for run: -j N (default $CTEST_PARALLEL_LEVEL, else 12), --build DIR,
 --env K=V (extra environment for every test, repeatable).
 """
-import argparse, datetime, json, os, re, signal, sqlite3, subprocess, sys, threading, time, zlib
+import argparse, atexit, datetime, json, os, re, signal, sqlite3, subprocess, sys, threading, time, zlib
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -67,9 +67,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ACTIVE = set()
 ACTIVE_LOCK = threading.Lock()
 STOPPING = threading.Event()
+POOLS = set()   # the runs' token fifos (ADR 0051 R6), removed on any exit
 
 def _on_signal(signum, frame):
     STOPPING.set()
+    for p in list(POOLS):
+        try: os.unlink(p)
+        except OSError: pass
     with ACTIVE_LOCK:
         for pgid in list(ACTIVE):
             try:
@@ -391,6 +395,16 @@ def run_set(con, build, names, args, task, label):
     print(f"lt: run {run_id} — {label}: {len(sel)} tests, -j{jobs}")
     r = Runner(con, build, jobs, run_id, args.verbose)
     r.extra_env = list(args.env or [])
+    # The run's token pool (ADR 0051 R6): N - 1 tokens; every test's logosc/lforge draws
+    # its extra threads from it instead of each starting its own. lt's slots stay as
+    # they are, so the bound is the tests running plus N - 1.
+    pool = os.path.join(build, f"lt-pool.{os.getpid()}.{run_id}")   # unique per tree, process and run
+    os.mkfifo(pool, 0o600)
+    POOLS.add(pool)
+    atexit.register(lambda: os.path.exists(pool) and os.unlink(pool))
+    pool_fd = os.open(pool, os.O_RDWR | os.O_NONBLOCK)
+    os.write(pool_fd, b"+" * (jobs - 1))
+    r.extra_env.append(f"LFORGE_MAKEFLAGS=-j{jobs} --jobserver-auth=fifo:{pool}")
     # history-informed order: longest first, so the tail does not wait on one slow test
     dur = dict(con.execute("SELECT test, AVG(seconds) FROM results WHERE status IN ('passed','failed') GROUP BY test"))
     ready = [n for n in sel if not req.get(n, ([], []))[0] and not req.get(n, ([], []))[1]]
@@ -431,6 +445,13 @@ def run_set(con, build, names, args, task, label):
             list(ex.map(run_later, wave))
         pending = [n for n in pending if n not in set(wave)]
     secs = time.monotonic() - t0
+    back = 0
+    try:
+        while os.read(pool_fd, 1): back += 1
+    except BlockingIOError: pass
+    os.close(pool_fd); os.unlink(pool); POOLS.discard(pool)
+    print(f"lt: pool {back} of {jobs - 1} tokens back" + ("" if back == jobs - 1 else
+          f" ({jobs - 1 - back} lost: a test killed while holding them)" if back < jobs - 1 else " (more than served)"))
     con.execute("UPDATE runs SET finished=?, failed=?, seconds=? WHERE id=?",
                 (datetime.datetime.now().isoformat(timespec="seconds"), len(r.failed), secs, run_id))
     con.commit()

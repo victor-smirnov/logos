@@ -19,6 +19,7 @@ use lforge.build_paths;
 use lforge.topo;            // external_lookup — sibling-vs-external dep split
 use lforge.cwd;            // make_absolute — dep -L paths survive logosc cwd
 use lforge.spawn_helpers;
+use lforge.jobserver;
 
 // Append profile-driven compilation flags to a logosc argv. debug = -g (DWARF
 // debug info; -O0 is logosc's default), release = -O3 (optimized, no debug
@@ -60,13 +61,71 @@ fn largv_push_abs(argv: &mut Vec<String>, p: &String) {
     argv.push(a);
 }
 
-pub fn build_lib(t: &Target, profile: &str, logosc: &String,
+// A target is built in phases, each a set of jobs for the scheduler (ADR 0051 D6). A lib:
+// 0 its stale files, 1 `ar`, 2 `--seal-archive`; a bin: 0 its compile, 1 its link.
+// Ok(None): the target is done (up to date); Ok(Some(jobs)): run them, then the next phase.
+pub fn target_jobs(t: &Target, targets: &Vec<Target>, phase: i32, rebuilt: bool, profile: &str,
+                   logosc: &String, lib_dir: &String, externals: &Vec<ExternalLib>,
+                   dump_dir: &String, dump_filter: &String, force: bool) -> Result<Option<Vec<Vec<String>>>, i32> {
+    match t.kind {
+        TargetKind::Lib => { return lib_jobs(t, targets, phase, rebuilt, profile, logosc, lib_dir, externals, dump_dir, dump_filter, force); }
+        TargetKind::Bin => { return bin_jobs(t, targets, phase, profile, logosc, lib_dir, externals, dump_dir, dump_filter, force); }
+    }
+}
+
+/// The message for a failed job of `t`'s `phase`.
+pub fn phase_failed(t: &Target, phase: i32) -> &'static str {
+    match t.kind {
+        TargetKind::Lib => {
+            if phase == 0 { return "lforge: one or more per-file compilations failed"; }
+            if phase == 1 { return "lforge: ar failed"; }
+            return "lforge: logosc --seal-archive failed";
+        }
+        TargetKind::Bin => { if phase == 0 { return "lforge: logosc failed"; } return "lforge: link failed"; }
+    }
+}
+
+/// Builds `t` alone, phase after phase, on `sched`.
+pub fn build_target(t: &Target, targets: &Vec<Target>, profile: &str, logosc: &String, lib_dir: &String,
+                    externals: &Vec<ExternalLib>, dump_dir: &String, dump_filter: &String, force: bool,
+                    sched: &mut Sched) -> i32 {
+    let mut phase: i32 = 0;
+    let mut rebuilt: bool = false;
+    loop {
+        let jobs: Vec<Vec<String>> = match target_jobs(t, targets, phase, rebuilt, profile, logosc, lib_dir,
+                                                       externals, dump_dir, dump_filter, force) {
+            Result::Err(rc)          => { return rc; }
+            Result::Ok(Option::None) => { return 0; }
+            Result::Ok(Option::Some(j)) => { j }
+        };
+        if phase == 0 { rebuilt = jobs.length() > 0; }
+        let codes: Vec<i32> = sched.run_all(&jobs);
+        let mut k: usize = 0;
+        while k < codes.length() {
+            if *codes.borrow(k) != 0 { println_str(2, phase_failed(t, phase)); return 1; }
+            k = k + 1;
+        }
+        phase = phase + 1;
+    }
+}
+
+/// Builds the lib `t` of `targets` alone on a pool of its own (the inherited one, if any).
+pub fn build_lib(t: &Target, targets: &Vec<Target>, profile: &str, logosc: &String, lib_dir: &String,
+                 externals: &Vec<ExternalLib>, dump_dir: &String, dump_filter: &String, force: bool) -> i32 {
+    let mut sched: Sched = sched_for(profile);
+    let rc: i32 = build_target(t, targets, profile, logosc, lib_dir, externals, dump_dir, dump_filter, force, &mut sched);
+    sched.finish();
+    return rc;
+}
+
+fn lib_jobs(t: &Target, targets: &Vec<Target>, phase: i32, rebuilt: bool, profile: &str, logosc: &String,
                         lib_dir: &String,
                         externals: &Vec<ExternalLib>,
                         dump_dir: &String,
                         dump_filter: &String,
-                        force: bool) -> i32 {
+                        force: bool) -> Result<Option<Vec<Vec<String>>>, i32> {
     let lib_name_view: &str = t.name.as_str();
+    let mut jobs: Vec<Vec<String>> = Vec::<Vec<String>>::new();
 
     // ── Walk Logos source dir, if any ────────────────────────────────────
     let mut sources: Vec<String> = Vec::<String>::new();
@@ -83,31 +142,31 @@ pub fn build_lib(t: &Target, profile: &str, logosc: &String,
         msg.push_str(t.name.as_str());
         msg.push_str(": no Logos / C / asm sources");
         println_string(2, &msg);
-        return 1;
+        return Result::Err(1);
     }
 
     let pf_dir: String = per_file_dir(profile, lib_name_view);
     let pf_dir_view: &str = pf_dir.as_str();
     match mkdir_p(pf_dir_view) {
-        Result::Err(_) => { println_str(2, "lforge: cannot create _files dir"); return 1; }
+        Result::Err(_) => { println_str(2, "lforge: cannot create _files dir"); return Result::Err(1); }
         Result::Ok(_)  => { }
     }
 
     let od: String = out_dir_for(profile);
     let od_view: &str = od.as_str();
     match mkdir_p(od_view) {
-        Result::Err(_) => { println_str(2, "lforge: cannot create out dir"); return 1; }
+        Result::Err(_) => { println_str(2, "lforge: cannot create out dir"); return Result::Err(1); }
         Result::Ok(_)  => { }
     }
     let arch: String = lib_archive_path(profile, lib_name_view);
 
     // ── Generate .module manifest text only when there are Logos files ──
     let mut man_path: String = String::new();
-    if n_src > 0 {
+    if n_src > 0 && phase == 0 {
         let gd: String = gen_dir_for(profile);
         let gd_view: &str = gd.as_str();
         match mkdir_p(gd_view) {
-            Result::Err(_) => { println_str(2, "lforge: cannot create _gen dir"); return 1; }
+            Result::Err(_) => { println_str(2, "lforge: cannot create _gen dir"); return Result::Err(1); }
             Result::Ok(_)  => { }
         }
         let mut man: String = String::new();
@@ -125,10 +184,11 @@ pub fn build_lib(t: &Target, profile: &str, logosc: &String,
         // project's own out/cache dir and already reach logosc via the
         // `-l <archive>` loop below — a `depends` line would send the
         // loader hunting for lib<name>.a in OUR -L paths and fail.
-        let ndeps: usize = t.deps.length();
+        let closure: Vec<String> = dep_closure(targets, &t.deps);
+        let ndeps: usize = closure.length();
         let mut di: usize = 0;
         while di < ndeps {
-            let d: &String = t.deps.borrow(di);
+            let d: &String = closure.borrow(di);
             if external_lookup(externals, d.as_str()) < 0 as i64 {
                 man.push_str("depends ");
                 man.push_str(d.as_str());
@@ -141,120 +201,135 @@ pub fn build_lib(t: &Target, profile: &str, logosc: &String,
         man_path.push_str(t.name.as_str());
         man_path.push_str(".module");
         match write_string(man_path.as_str(), &man) {
-            Result::Err(_) => { println_str(2, "lforge: cannot write generated .module"); return 1; }
+            Result::Err(_) => { println_str(2, "lforge: cannot write generated .module"); return Result::Err(1); }
             Result::Ok(_)  => { }
         }
     }
 
-    // ── For each source: determine whether per-file .o is up-to-date.   ──
-    // Spawn the rebuilds in parallel; collect Child handles to wait on.
-    let mut children: Vec<Child> = Vec::<Child>::new();
+    let native_lists: [&Vec<String>; 2] = [&t.c_sources, &t.asm_sources];
+    let mut native_counts: [usize; 2] = [n_c, n_asm];
+    // ── Phase 0: a job per stale source (a per-file .o older than its source). ──
     let mut rebuilt_count: i32 = 0;
-
-    // Logos files via logosc --only-file
     let mut i: usize = 0;
+    if phase != 0 { i = n_src; }
+
+    let mut common: Vec<String> = Vec::<String>::new();
+    push_string_arg(&mut common, logosc);
+    push_arg(&mut common, "--emit-module");
+    push_string_arg(&mut common, &man_path);
+    profile_compile_flags(profile, &mut common);
+    // Generated sources: readable dumps + debugger-visible line info
+    // (the dump path IS the DWARF file for quote-emitted code).
+    {
+        let gd: String = gensrc_dir_for(profile);
+        push_arg(&mut common, "--gen-dir");
+        largv_push_abs(&mut common, &gd);
+    }
+    if dump_dir.len() > 0 {
+        push_arg(&mut common, "--dump-metaprog");
+        push_string_arg(&mut common, dump_dir);
+        if dump_filter.len() > 0 {
+            push_arg(&mut common, "--dump-metaprog-filter");
+            push_string_arg(&mut common, dump_filter);
+        }
+    }
+    // Sibling dep archives resolve through the project out dir: the
+    // generated manifest's `depends` lines + this -L let the module
+    // loader link lib<dep>.a (topo order guarantees they exist).
+    if t.deps.length() > 0 {
+        let odl: String = out_dir_for(profile);
+        let mut mdl: String = String::new();     // the deps' metadata archives first (D5 a)
+        mdl.push_str(odl.as_str());
+        mdl.push_str("/_meta");
+        push_arg(&mut common, "-L");
+        largv_push_abs(&mut common, &mdl);
+        push_arg(&mut common, "-L");
+        largv_push_abs(&mut common, &odl);
+    }
+    // External archives so logosc can load their .writ0 modules and
+    // resolve `use <pkg>` statements that reference symbols outside
+    // this project.
+    let en_lib: usize = externals.length();
+    let mut ei_lib: usize = 0;
+    while ei_lib < en_lib {
+        let lb: &ExternalLib = externals.borrow(ei_lib);
+        push_extern(&mut common, lb.name.as_str(), lb.archive_path.as_str());
+        ei_lib = ei_lib + 1;
+    }
+    // ALL FOUR stdlib layers (lang→mem→lcm→std) as named `--extern`
+    // archives so emit_module nm-scans them into the skeleton-skip
+    // gate. Without this, a source that pulls a stdlib METAPROG cone
+    // (a `container`/`deem` item drags in wql_surface_parser)
+    // RE-LOWERS those bodies from the archived AST instead of
+    // skipping them — and the comptime `parse_expr` intercept does
+    // not survive re-lowering ("initializer produced no value").
+    // The baked -L already RESOLVES stdlib for plain `use`; this makes it
+    // SKELETON-SKIPPED, which the metaprog cone needs.
+    // INVARIANT (mirrors run_test.sh): the symbol-discovery set must
+    // equal the link set — every archive scanned here (or via logosc's
+    // baked lib-dir glob) must appear on the link line below, else a
+    // mono instance that only a HIGHER layer's archive happens to carry
+    // (layer dedup, e.g. Vec$G1$u64__clear in liblogos-lcm.a) gets
+    // body-skipped at compile and comes out an undefined reference.
+    if lib_dir.len() > 0 {
+        // ADR 0050: every stdlib module, each member of a group by name.
+        let layers: [&str; 7] = ["logos-std", "logos-lcm-canon", "logos-lcm-rt", "logos-mem-wql",
+                                 "logos-mem-bt", "logos-mem-core", "logos-lang"];
+        let mut li: usize = 0;
+        while li < 7 {
+            let mut lp: String = String::new();
+            lp.push_str(lib_dir.as_str());
+            lp.push_str("/lib");
+            lp.push_str(layers[li]);
+            lp.push_str(".a");
+            push_extern(&mut common, layers[li], lp.as_str());
+            li = li + 1;
+        }
+    }
+
+
+    // ADR 0051 R4: by default one whole-module job, pipelined on its metadata archive
+    // (`--pipeline <out>/_meta/lib<name>.a --notify`), as cargo builds a crate; --per-file
+    // (or LFORGE_PER_FILE=1) keeps a job per stale file.
+    let per_file: bool = per_file_mode();
+    let mut newest: i64 = 0 as i64;
     while i < n_src {
         let src_p: &String = sources.borrow(i);
         i = i + 1;
-        let src_view2: &str = src_p.as_str();
-
+        let src_mt: i64 = match mtime_ns(src_p.as_str()) { Result::Ok(v) => { v } Result::Err(_) => { 0 as i64 } };
+        if src_mt > newest { newest = src_mt; }
+        if !per_file { continue; }
         let prefix: String = per_file_prefix(&pf_dir, src_p);
         let mut obj_path: String = String::new();
         obj_path.push_str(prefix.as_str());
         obj_path.push_str(".o");
-
-        let src_mt: i64 = match mtime_ns(src_view2) {
-            Result::Ok(v)  => { v }
-            Result::Err(_) => { 0 as i64 }
-        };
         if !force && output_is_fresh(obj_path.as_str(), src_mt) { continue; }
-
-        let mut argv: Vec<String> = Vec::<String>::new();
-        push_string_arg(&mut argv, logosc);
-        push_arg(&mut argv, "--emit-module");
-        push_string_arg(&mut argv, &man_path);
+        let mut argv: Vec<String> = clone_args(&common);
         push_arg(&mut argv, "--only-file");
         push_string_arg(&mut argv, src_p);
         push_arg(&mut argv, "-o");
         push_string_arg(&mut argv, &prefix);
-        profile_compile_flags(profile, &mut argv);
-        // Generated sources: readable dumps + debugger-visible line info
-        // (the dump path IS the DWARF file for quote-emitted code).
-        {
-            let gd: String = gensrc_dir_for(profile);
-            push_arg(&mut argv, "--gen-dir");
-            largv_push_abs(&mut argv, &gd);
-        }
-        if dump_dir.len() > 0 {
-            push_arg(&mut argv, "--dump-metaprog");
-            push_string_arg(&mut argv, dump_dir);
-            if dump_filter.len() > 0 {
-                push_arg(&mut argv, "--dump-metaprog-filter");
-                push_string_arg(&mut argv, dump_filter);
-            }
-        }
-        // Sibling dep archives resolve through the project out dir: the
-        // generated manifest's `depends` lines + this -L let the module
-        // loader link lib<dep>.a (topo order guarantees they exist).
-        if t.deps.length() > 0 {
-            push_arg(&mut argv, "-L");
-            let odl: String = out_dir_for(profile);
-            largv_push_abs(&mut argv, &odl);
-        }
-        // External archives so logosc can load their .writ0 modules and
-        // resolve `use <pkg>` statements that reference symbols outside
-        // this project.
-        let en_lib: usize = externals.length();
-        let mut ei_lib: usize = 0;
-        while ei_lib < en_lib {
-            let lb: &ExternalLib = externals.borrow(ei_lib);
-            push_arg(&mut argv, "-l");
-            push_string_arg(&mut argv, &lb.archive_path);
-            ei_lib = ei_lib + 1;
-        }
-        // ALL FOUR stdlib layers (lang→mem→lcm→std) as explicit `-l`
-        // archives so emit_module nm-scans them into the skeleton-skip
-        // gate. Without this, a source that pulls a stdlib METAPROG cone
-        // (a `container`/`deem` item drags in wql_surface_parser)
-        // RE-LOWERS those bodies from the archived AST instead of
-        // skipping them — and the comptime `parse_expr` intercept does
-        // not survive re-lowering ("initializer produced no value").
-        // The baked -L already RESOLVES stdlib for plain `use`; this makes it
-        // SKELETON-SKIPPED, which the metaprog cone needs.
-        // INVARIANT (mirrors run_test.sh): the symbol-discovery set must
-        // equal the link set — every archive scanned here (or via logosc's
-        // baked lib-dir glob) must appear on the link line below, else a
-        // mono instance that only a HIGHER layer's archive happens to carry
-        // (layer dedup, e.g. Vec$G1$u64__clear in liblogos-lcm.a) gets
-        // body-skipped at compile and comes out an undefined reference.
-        if lib_dir.len() > 0 {
-            let mut sp: String = String::new();
-            sp.push_str(lib_dir.as_str()); append_path(&mut sp, "liblogos-std.a");
-            push_arg(&mut argv, "-l"); push_string_arg(&mut argv, &sp);
-            let mut cp: String = String::new();
-            cp.push_str(lib_dir.as_str()); append_path(&mut cp, "liblogos-lcm.a");
-            push_arg(&mut argv, "-l"); push_string_arg(&mut argv, &cp);
-            let mut mp: String = String::new();
-            mp.push_str(lib_dir.as_str()); append_path(&mut mp, "liblogos-mem.a");
-            push_arg(&mut argv, "-l"); push_string_arg(&mut argv, &mp);
-            let mut lp: String = String::new();
-            lp.push_str(lib_dir.as_str()); append_path(&mut lp, "liblogos-lang.a");
-            push_arg(&mut argv, "-l"); push_string_arg(&mut argv, &lp);
-        }
-
-        let child: Child = spawn_inherit(&argv);
-        if child.pid() < 0 {
-            println_str(2, "lforge: spawn failed");
-            return 1;
-        }
-        children.push(child);
+        jobs.push(argv);
         rebuilt_count = rebuilt_count + 1;
+    }
+    if phase == 0 && n_src > 0 && !per_file && (force || !output_is_fresh(arch.as_str(), newest)) {
+        let mut argv: Vec<String> = clone_args(&common);
+        push_arg(&mut argv, "--pipeline");
+        let mut md: String = od.clone();
+        md.push_str("/_meta");
+        match mkdir_p(md.as_str()) { Result::Err(_) => { return Result::Err(1); } Result::Ok(_) => { } }
+        let mp: String = meta_archive_path(profile, lib_name_view);
+        push_string_arg(&mut argv, &mp);
+        push_arg(&mut argv, "--notify");
+        push_arg(&mut argv, "-o");
+        push_string_arg(&mut argv, &arch);
+        jobs.push(argv);
+        rebuilt_count = n_src as i32;
     }
 
     // C and asm files via cc -c
-    let native_lists: [&Vec<String>; 2] = [&t.c_sources, &t.asm_sources];
-    let mut native_counts: [usize; 2] = [n_c, n_asm];
     let mut nl: usize = 0;
+    if phase != 0 { nl = 2; }
     while nl < 2 {
         let lst: &Vec<String> = native_lists[nl];
         let cnt: usize = native_counts[nl];
@@ -272,12 +347,7 @@ pub fn build_lib(t: &Target, profile: &str, logosc: &String,
             };
             if !force && output_is_fresh(obj_path.as_str(), src_mt) { continue; }
 
-            let child: Child = spawn_native_compile(src_p, &obj_path, profile);
-            if child.pid() < 0 {
-                println_str(2, "lforge: cc spawn failed");
-                return 1;
-            }
-            children.push(child);
+            jobs.push(native_compile_argv(src_p, &obj_path, profile));
             rebuilt_count = rebuilt_count + 1;
         }
     }
@@ -293,31 +363,37 @@ pub fn build_lib(t: &Target, profile: &str, logosc: &String,
         println_string(1, &msg);
     }
 
-    // ── Wait for all spawned children ────────────────────────────────────
-    let mut all_ok: bool = true;
-    let mut waited: usize = 0;
-    let nch: usize = children.length();
-    while waited < nch {
-        // Pop yields children in reverse spawn order; we just need every
-        // one to be reaped.
-        match children.pop() {
-            Option::None       => { waited = nch; }
-            Option::Some(c)    => {
-                let mut child_local: Child = c;
-                let st: ExitStatus = child_local.wait();
-                if !st.success() { all_ok = false; }
-                waited = waited + 1;
-            }
-        }
-    }
-    if !all_ok {
-        println_str(2, "lforge: one or more per-file compilations failed");
-        return 1;
-    }
+    if phase == 0 { return Result::Ok(Option::Some(jobs)); }
 
     // ── Re-archive if anything was rebuilt or the .a is missing/stale ───
     let arch_view: &str = arch.as_str();
-    let mut need_ar: bool = rebuilt_count > 0;
+    if phase == 2 {   // the `.symx` index and `.dig` record (ADR 0046 R0c): a consumer checks every byte
+        if n_src == 0 { return Result::Ok(Option::None); }
+        let mut seal: Vec<String> = Vec::<String>::new();
+        push_string_arg(&mut seal, logosc);
+        push_arg(&mut seal, "--seal-archive");
+        push_string_arg(&mut seal, &arch);
+        jobs.push(seal);
+        return Result::Ok(Option::Some(jobs));
+    }
+    if phase != 1 { return Result::Ok(Option::None); }
+    if !per_file {   // the whole-module job wrote the archive; native objects join it, then a reseal
+        if !rebuilt { up_to_date(t); return Result::Ok(Option::None); }
+        if n_c + n_asm == 0 { return Result::Ok(Option::None); }
+        let mut ar_r: Vec<String> = Vec::<String>::new();
+        push_arg(&mut ar_r, "ar");
+        push_arg(&mut ar_r, "r");
+        push_string_arg(&mut ar_r, &arch);
+        let mut nl4: usize = 0;
+        while nl4 < 2 {
+            let mut k4: usize = 0;
+            while k4 < native_counts[nl4] { ar_r.push(native_obj_path(&pf_dir, native_lists[nl4].borrow(k4))); k4 = k4 + 1; }
+            nl4 = nl4 + 1;
+        }
+        jobs.push(ar_r);
+        return Result::Ok(Option::Some(jobs));
+    }
+    let mut need_ar: bool = rebuilt;
     if !need_ar {
         // Check archive freshness against every per-file artifact —
         // Logos .o, plus C/asm .o files.
@@ -354,14 +430,9 @@ pub fn build_lib(t: &Target, profile: &str, logosc: &String,
         if force || !output_is_fresh(arch_view, max_pf) { need_ar = true; }
     }
 
-    if !need_ar {
-        let mut msg: String = String::new();
-        msg.push_str("lforge: lib ");
-        msg.push_str(t.name.as_str());
-        msg.push_str(" up-to-date");
-        println_string(1, &msg);
-        return 0;
-    }
+    if !need_ar { up_to_date(t); return Result::Ok(Option::None); }
+    let mp_old: String = meta_archive_path(profile, lib_name_view);   // never shadows this archive
+    match unlink(mp_old.as_str()) { Result::Ok(_) => { } Result::Err(_) => { } }
 
     // Build `ar rcs <arch> <logos_obj> <logos_writ0> ... <native_obj> ...`
     let mut ar_argv: Vec<String> = Vec::<String>::new();
@@ -404,38 +475,64 @@ pub fn build_lib(t: &Target, profile: &str, logosc: &String,
         Result::Err(_) => { }
     }
 
-    let ar_child: Child = spawn_inherit(&ar_argv);
-    if ar_child.pid() < 0 {
-        println_str(2, "lforge: ar spawn failed");
-        return 1;
-    }
-    let mut ar_local: Child = ar_child;
-    let ar_st: ExitStatus = ar_local.wait();
-    if !ar_st.success() {
-        println_str(2, "lforge: ar failed");
-        return 1;
-    }
-    return 0;
+    jobs.push(ar_argv);
+    return Result::Ok(Option::Some(jobs));
 }
 
-pub fn build_bin(t: &Target, 
+fn up_to_date(t: &Target) {
+    let mut msg: String = String::new();
+    msg.push_str("lforge: lib ");
+    msg.push_str(t.name.as_str());
+    msg.push_str(" up-to-date");
+    println_string(1, &msg);
+}
+
+fn clone_args(a: &Vec<String>) -> Vec<String> {
+    let mut c: Vec<String> = Vec::<String>::new();
+    let mut i: usize = 0;
+    while i < a.length() { push_string_arg(&mut c, a.borrow(i)); i = i + 1; }
+    return c;
+}
+
+/// A job of a whole-module lib is announced on its stdout (`--notify`).
+pub fn is_notify_job(argv: &Vec<String>) -> bool {
+    let mut i: usize = 0;
+    while i < argv.length() { if str_eq_local(argv.borrow(i).as_str(), "--notify") { return true; } i = i + 1; }
+    return false;
+}
+
+// `--per-file` (before any `--`) or LFORGE_PER_FILE=1: a job per stale file (ADR 0051 R4).
+fn per_file_mode() -> bool {
+    match var("LFORGE_PER_FILE") { Option::Some(v) => { if str_eq_local(v.as_str(), "1") { return true; } } Option::None => { } }
+    let mut i: i32 = 1;
+    while i < args_count() && !str_eq_local(arg(i), "--") {
+        if str_eq_local(arg(i), "--per-file") { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn bin_jobs(t: &Target,
                         targets: &Vec<Target>,
+                        phase: i32,
                         profile: &str,
                         logosc: &String,
                         lib_dir: &String,
                         externals: &Vec<ExternalLib>,
                         dump_dir: &String,
                         dump_filter: &String,
-                        force: bool) -> i32 {
+                        force: bool) -> Result<Option<Vec<Vec<String>>>, i32> {
+    if phase > 1 { return Result::Ok(Option::None); }
+    let mut jobs: Vec<Vec<String>> = Vec::<Vec<String>>::new();
     if t.entry.len() == 0 {
         println_str(2, "lforge: bin target missing 'entry'");
-        return 1;
+        return Result::Err(1);
     }
     
     let od: String = out_dir_for(profile);
     let od_view: &str = od.as_str();
     match mkdir_p(od_view) {
-        Result::Err(_) => { println_str(2, "lforge: cannot create out dir"); return 1; }
+        Result::Err(_) => { println_str(2, "lforge: cannot create out dir"); return Result::Err(1); }
         Result::Ok(_)  => { }
     }
 
@@ -443,7 +540,8 @@ pub fn build_bin(t: &Target,
     // (the bin's own .logos files + every dep .a archive), skip the action.
     let src_view: &str = t.src.as_str();
     let mut all_inputs: Vec<String> = collect_logos_files(src_view);
-    let dep_archs_for_check: Vec<String> = dep_archive_paths(targets, &t.deps, profile, externals);
+    let closure: Vec<String> = dep_closure(targets, &t.deps);
+    let dep_archs_for_check: Vec<String> = dep_archive_paths(targets, &closure, profile, externals);
     let dnc: usize = dep_archs_for_check.length();
     let mut di: usize = 0;
     while di < dnc {
@@ -456,13 +554,13 @@ pub fn build_bin(t: &Target,
     let max_mt: i64 = newest_mtime(&all_inputs);
     let bp_check: String = bin_path(profile, t.name.as_str());
     let bp_check_view: &str = bp_check.as_str();
-    if !force && output_is_fresh(bp_check_view, max_mt) {
+    if phase == 0 && !force && output_is_fresh(bp_check_view, max_mt) {
         let mut msg: String = String::new();
         msg.push_str("lforge: bin ");
         msg.push_str(t.name.as_str());
         msg.push_str(" up-to-date");
         println_string(1, &msg);
-        return 0;
+        return Result::Ok(Option::None);
     }
 
     // Compose entry path: <src>/<entry>.logos
@@ -480,18 +578,22 @@ pub fn build_bin(t: &Target,
     let bp: String = bin_path(profile, t.name.as_str());
 
     // Resolve dep archives.
-    let dep_archs: Vec<String> = dep_archive_paths(targets, &t.deps, profile, externals);
+    let dep_archs: Vec<String> = dep_archive_paths(targets, &closure, profile, externals);
 
     // Transitive closure: every external archive (direct + indirect) must
     // be visible to logosc and cc, so the consumer's source can resolve
     // symbols across the whole closure. Dedupe against dep_archs.
     let mut all_archs: Vec<String> = Vec::<String>::new();
+    let mut all_names: Vec<String> = Vec::<String>::new();   // each one's `--extern` name
     let mut di: usize = 0;
     while di < dep_archs.length() {
         let s: &String = dep_archs.borrow(di);
         let mut c: String = String::new();
         c.push_str(s.as_str());
         all_archs.push(c);
+        let mut n: String = String::new();
+        n.push_str(closure.borrow(di).as_str());
+        all_names.push(n);
         di = di + 1;
     }
     let en: usize = externals.length();
@@ -511,11 +613,14 @@ pub fn build_bin(t: &Target,
             let mut c: String = String::new();
             c.push_str(lbv);
             all_archs.push(c);
+            let mut n: String = String::new();
+            n.push_str(lb.name.as_str());
+            all_names.push(n);
         }
         ei = ei + 1;
     }
 
-    // logosc <entry> -o <obj> [-l <dep_arch>]...
+    // logosc <entry> -o <obj> [--extern <dep>=<dep_arch>]...
     let mut argv: Vec<String> = Vec::<String>::new();
     push_string_arg(&mut argv, logosc);
     push_string_arg(&mut argv, &entry_path);
@@ -539,24 +644,22 @@ pub fn build_bin(t: &Target,
     let mut i: usize = 0;
     while i < dn {
         let s: &String = all_archs.borrow(i);
-        push_arg(&mut argv, "-l");
-        push_string_arg(&mut argv, s);
+        push_extern(&mut argv, all_names.borrow(i).as_str(), s.as_str());
         i = i + 1;
     }
 
     let mut prefix: String = String::new();
     prefix.push_str("lforge: build bin ");
     prefix.push_str(t.name.as_str());
-    println_string(1, &prefix);
-    let rc: i32 = run_child(&argv);
-    if rc != 0 {
-        println_str(2, "lforge: logosc failed");
-        return rc;
+    if phase == 0 {
+        println_string(1, &prefix);
+        jobs.push(argv);
+        return Result::Ok(Option::Some(jobs));
     }
 
     if lib_dir.len() == 0 {
         println_str(2, "lforge: cannot locate Logos lib dir (set LOGOS_LIB_DIR)");
-        return 1;
+        return Result::Err(1);
     }
 
     // cc <obj> [<dep_arch>...] <stdlib_archives> -lpthread -lm -o <bin>
@@ -586,9 +689,15 @@ pub fn build_bin(t: &Target,
     let mut p1: String = String::new();
     p1.push_str(lib_view); append_path(&mut p1, "liblogos-std.a"); largv.push(p1);
     let mut p1d: String = String::new();
-    p1d.push_str(lib_view); append_path(&mut p1d, "liblogos-lcm.a"); largv.push(p1d);
+    p1d.push_str(lib_view); append_path(&mut p1d, "liblogos-lcm-canon.a"); largv.push(p1d);
+    let mut p1g: String = String::new();
+    p1g.push_str(lib_view); append_path(&mut p1g, "liblogos-lcm-rt.a"); largv.push(p1g);
     let mut p1b: String = String::new();
-    p1b.push_str(lib_view); append_path(&mut p1b, "liblogos-mem.a"); largv.push(p1b);
+    p1b.push_str(lib_view); append_path(&mut p1b, "liblogos-mem-wql.a"); largv.push(p1b);
+    let mut p1e: String = String::new();
+    p1e.push_str(lib_view); append_path(&mut p1e, "liblogos-mem-bt.a"); largv.push(p1e);
+    let mut p1f: String = String::new();
+    p1f.push_str(lib_view); append_path(&mut p1f, "liblogos-mem-core.a"); largv.push(p1f);
     let mut p1c: String = String::new();
     p1c.push_str(lib_view); append_path(&mut p1c, "liblogos-lang.a"); largv.push(p1c);
     push_arg(&mut largv, "-Wl,--end-group");
@@ -609,5 +718,6 @@ pub fn build_bin(t: &Target,
     prefix2.push_str("lforge: link bin ");
     prefix2.push_str(t.name.as_str());
     println_string(1, &prefix2);
-    return run_child(&largv);
+    jobs.push(largv);
+    return Result::Ok(Option::Some(jobs));
 }

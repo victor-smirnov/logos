@@ -784,14 +784,14 @@ fn rel_select_comp_ok(comp: SExpr, rel_name: &str, col_name: &str, col_ty: &str,
     return true;
 }
 
-// The in-place insertion sort over the parallel (key, index) vecs `__ks` +
+// The sort over the parallel (key, index) vecs `__ks` +
 // `__ix0`..`__ix{nidx-1}` (one index vec per BOUND source — 1 for a simple/
-// aggregate sort, 1 + non-anti steps for a join chain) — O(n²) MVP codegen;
+// aggregate sort, 1 + non-anti steps for a join chain) — a merge sort, O(n log n);
 // `desc` flips the KEY comparison. str keys compare with the native `<`/`>`
 // (sema lowers str relationals to byte-lexicographic `str_cmp`).
 //
 // Equal keys are ordered by the row-index tuple in query source order
-// (`ix_lex_gt_frag`), so WHEN THE KEY'S COMPARISON IS TOTAL the result does not
+// (`ix_lex_lt_ij_frag`), so WHEN THE KEY'S COMPARISON IS TOTAL the result does not
 // depend on the order the tuples were collected in — see that function for why the
 // plan needs that and why it changes no existing permutation.
 //

@@ -82,6 +82,11 @@ extern fn getenv(name: *const u8) -> *const u8;   // LOGOS_MEM_STORE_DEVICE (mem
 // the bookkeeping-thread alternative stays open in project_storecfg_plane.
 
 /// Snapshot lifecycle states (Memoria SnapshotStatus, the v1 subset).
+/// Nested container ids are minted from here up (`mint_nested_id`). A
+/// convention that keeps them clear of client ids; the role itself is the
+/// directory flag.
+pub const CTR_NESTED_BASE: u64 = 9223372036854775808u64;
+
 pub const SNAP_ACTIVE:    u32 = 0u32;
 pub const SNAP_COMMITTED: u32 = 1u32;
 pub const SNAP_DROPPED:   u32 = 2u32;
@@ -966,6 +971,58 @@ impl MemorySnapshot {
         return Result::Ok(());
     }
 
+    /// A fresh nested container id: one past the largest one, or
+    /// `CTR_NESTED_BASE` (ADR 0027 D5; R8.2 parts mint here too).
+    pub fn mint_nested_id(self: &MemorySnapshot) -> u64 {
+        let ids: Vec<u64> = self.all_container_ids();
+        if ids.len() > 0 {
+            let top: u64 = ids.get(ids.len() - 1);
+            if top >= CTR_NESTED_BASE { return top + 1u64; }
+        }
+        return CTR_NESTED_BASE;
+    }
+
+    /// The part of `owner` with role `role`, or 0 (ADR 0048 R8.2).
+    pub fn ctr_part(self: &MemorySnapshot, owner: u64, role: u64) -> u64 {
+        let r: *mut u8 = self.root_of(owner).root;
+        let mut i: u64 = 0u64;
+        while i < parts_count(r) {
+            let p: (u64, u64) = part_at(r, i);
+            if p.1 == role { return p.0; }
+            i = i + 1u64;
+        }
+        return 0u64;
+    }
+
+    /// Every part of `owner`, in attachment order.
+    pub fn ctr_parts(self: &MemorySnapshot, owner: u64) -> Vec<u64> {
+        let r: *mut u8 = self.root_of(owner).root;
+        let mut out: Vec<u64> = Vec::new();
+        let mut i: u64 = 0u64;
+        while i < parts_count(r) { out.push(part_at(r, i).0); i = i + 1u64; }
+        return out;
+    }
+
+    /// Record container `part` as `owner`'s part with role `role`, and flag it
+    /// nested. From here on removing or reverting `owner` does the same to it.
+    pub fn ctr_part_attach(self: &MemorySnapshot, owner: u64, part: u64, role: u64) -> Result<(), StoreError> {
+        self.write_entry(owner)?;
+        let mut rec: Vec<u64> = Vec::new();
+        let r0: *mut u8 = self.root_of(owner).root;
+        let mut i: u64 = 0u64;
+        while i < parts_count(r0) { let p: (u64, u64) = part_at(r0, i); rec.push(p.0); rec.push(p.1); i = i + 1u64; }
+        rec.push(part);
+        rec.push(role);
+        unsafe {
+            let cur: u64 = (*self.d()).id;
+            let e: DirEntry = self.root_of_mut(owner);
+            let p: *mut u8 = block_privatize(self, e.root, e.level, cur);
+            let w: *mut u8 = parts_write(self, p, rec.as_ptr() as *const u8, (rec.len() as u64) * 8u64);
+            self.set_root(owner, w, e.level);
+        }
+        return self.set_ctr_top_level(part, false);
+    }
+
     // Remove the nested container holding `ctr_id`'s client document, if any.
     fn drop_user_spill(self: &MemorySnapshot, ctr_id: u64) {
         let nid: u64 = user_meta_spill(self.root_of(ctr_id).root);
@@ -1086,6 +1143,19 @@ impl MemorySnapshot {
             let proot: u64 = dir_get::<MemBlocks>(&self.blocks(), (*pd).dir_root, (*pd).dir_level, ctr_id);
             if proot == 0u64 { return Result::Ok(false); }
             let pp: *mut u8 = self.blocks().resolve_at(proot).ptr();
+            // The parts go back with their owner (R8.2), also when only a part
+            // changed: a part the parent's root lists is reverted, one it does
+            // not list was attached here and goes.
+            let cr: *mut u8 = self.root_of(ctr_id).root;
+            let mut k: u64 = 0u64;
+            while k < parts_count(cr) {
+                let q: u64 = part_at(cr, k).0;
+                let mut inp: bool = false;
+                let mut j: u64 = 0u64;
+                while j < parts_count(pp) { if part_at(pp, j).0 == q { inp = true; } j = j + 1u64; }
+                if inp { let _ = self.revert_ctr(q)?; } else { self.remove_ctr_rec(q); }
+                k = k + 1u64;
+            }
             if self.root_of(ctr_id).root == pp { return Result::Ok(true); }
             let cs: u64 = user_meta_spill(self.root_of(ctr_id).root);
             if cs != 0u64 && cs != user_meta_spill(pp) { self.remove_ctr_rec(cs); }
@@ -1155,6 +1225,7 @@ impl MemorySnapshot {
     fn remove_ctr_rec(self: &MemorySnapshot, ctr_id: u64) {
         self.assert_writable();
         let nid: u64 = user_meta_spill(self.root_of(ctr_id).root);
+        let parts: Vec<u64> = self.ctr_parts(ctr_id);
         unsafe {
             let cur: u64 = (*self.d()).id;
             let nr: DirRoot = dir_remove::<MemBlocks>(&self.blocks(), (*self.d()).dir_root,
@@ -1165,6 +1236,8 @@ impl MemorySnapshot {
         }
         let _ = self.pool.borrow_mut().remove(&ctr_id);
         if nid != 0u64 { self.remove_ctr_rec(nid); }   // its client document's container
+        let mut i: usize = 0usize;
+        while i < parts.len() { self.remove_ctr_rec(parts.get(i)); i = i + 1usize; }   // its parts (R8.2)
     }
 
     // — debugging: dump node data to structured text (Memoria dump_*) —

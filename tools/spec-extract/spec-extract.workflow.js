@@ -121,7 +121,7 @@ OUTPUT: ${SPEC_DIR}/divergences.md
 
 STEPS:
 1. Find every rule artifact:  find ${RULES_DIR} -name '*.json'.
-2. Collect every rule (across ALL domains) whose "divergence" field is non-empty. The divergence text usually starts with a tag (e.g. A1, A10, G156-1) or says "Logos-specific".
+2. Collect every rule (across ALL domains) whose "divergence" field is non-empty. The divergence text usually starts with a tag (e.g. A1, A11, G156-1) or says "Logos-specific".
 3. Write ${SPEC_DIR}/divergences.md grouped by divergence tag/kind (one "##" per tag family: blessed §A tags like A1/A2…, baghunt ids like G156-1, and a "Logos-specific additions" group). Within each group, list each rule as  "### \`${'${id}'}\` — Title"  with its divergence note, one-line statement, and source evidence (file#line).
 4. MARKDOWN SAFETY: wrap all type/generic notation in inline-code backticks (\`Slice<U>\`, \`Box<[T]>\`) — a bare \`<U>\` is eaten as an HTML tag.
 5. Cross-reference docs/DIVERGENCES.md: where a tag matches a §A blessed divergence there, say so; flag any divergence tag that does NOT appear in docs/DIVERGENCES.md as "unregistered — needs triage".

@@ -1,7 +1,7 @@
 // Imported from rust-lang/rust@4b0c9d76ae7d387229caea55cfa73c280b08b8a7:
 //   library/alloctests/tests/vec.rs (subset).
 //
-// Ported (the Vec surface Logos provides — stdlib/mem/collections/vec):
+// Ported (the Vec surface Logos provides — stdlib/mem/core/collections/vec):
 //   - test_push      — push grows the vec; elements read back in order.
 //   - test_index     — element access (`v.get(i)`; Logos has no `v[i]` on Vec).
 //   - pop / is_empty / length — drain order + emptiness.

@@ -1,0 +1,13 @@
+// `|| { o = Box::new(q); }` with `o: Box<&mut i64>`: `Box::<T>::new`'s `T` is fixed by the expectation.
+// rustc 1.98.1 --edition 2024: E0521 borrowed data escapes outside of closure. Battery of squeue generic_arg_return_hint_reborrow_admitted.
+package generic_arg_known_formal_box_store_fail;
+use logos.std.fmt; use logos.mem.boxed;
+
+
+fn main() -> i32 {
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 0;
+    let mut o: Box<&mut i64> = Box::new(&mut y);
+    { let mut c = || { o = Box::new(q); }; c(); }
+    println!("{}", **o);
+    return 0;
+}

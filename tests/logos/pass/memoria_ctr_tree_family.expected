@@ -1,0 +1,9 @@
+dom: empty, nodes 0, root none
+dom: nodes 7, children(0) [1, 2, 3], children(3) [5, 6], parent(4) 1, parent(6) 3, next_sibling(2) 3, next_sibling(3) none, prev_sibling(5) none, child(3, 1) 6, first_child(1) 4, last_child(0) 3, is_leaf(2) true, check true
+dom: insert_leaf(2, 0) = 5, nodes 8, children(2) [5], children(3) [6, 7], parent(7) 3
+dom: remove_leaf(4): nodes 7, children(1) [], children(2) [4], children(3) [5, 6], check true
+dom: reopened read-only, nodes 7, children(3) [5, 6]
+big: nodes 20000, branched true, 0 mismatches, check true
+revert: written in the fork, nodes 4, children(0) [1, 2], children(1) [3]
+revert: back to the parent, nodes 4, children(0) [1, 2, 3], children(1) [], check true
+revert: created in the fork, reverted: nodes 0, then 1

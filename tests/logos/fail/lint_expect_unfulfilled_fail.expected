@@ -1,0 +1,1 @@
+lint_expect_unfulfilled_fail.logos:10:26: error [#[expect]]: this lint expectation is unfulfilled (unfulfilled_lint_expectations)

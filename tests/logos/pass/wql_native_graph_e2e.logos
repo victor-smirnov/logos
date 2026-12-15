@@ -73,7 +73,7 @@ fn main() -> i32 {
     // P5 deleted the dynamic executor, so `__gs_edges_Cfg`'s rows can no longer
     // be re-asked as a query. They are still the thing under test and they are
     // still read HERE, against the eight-column vocabulary by INDEX (key = col 1,
-    // vi = col 6, `stdlib/mem/wql/writ_graph.logos`'s `WritEdgeRow`): the same
+    // vi = col 6, `stdlib/mem/core/wql/writ_graph.logos`'s `WritEdgeRow`): the same
     // fact the dynamic arm asserted, one binding time short of it. What is lost
     // is that the derive's rows were legible to a SECOND consumer; the columns
     // themselves are still pinned, and by position, which the query text was not.
@@ -121,7 +121,7 @@ fn main() -> i32 {
     //
     // MEASURED BITE, on a defect NOTHING ELSE IN THE TREE SEES. Control:
     // in `derive_graph_source_hook`'s `str` branch
-    // (stdlib/mem/compiler/metaprog/derive_graph_source.logos) the `vs` column
+    // (stdlib/mem/core/compiler/metaprog/derive_graph_source.logos) the `vs` column
     // `v.#f` -> `""`. PREDICTED exit 22 (expected row 1, `name`, vs "prod",
     // finds no partner) with codes 1..12 silent, since no query here selects a
     // `str` leaf and the `rows` loop above reads only columns 1 and 6.
@@ -154,7 +154,7 @@ fn main() -> i32 {
 }
 
 // All eight columns, by position, of the row vocabulary `WritEdgeRow` names
-// (`stdlib/mem/wql/writ_graph.logos`): (parent, key, idx, child, kind, tag,
+// (`stdlib/mem/core/wql/writ_graph.logos`): (parent, key, idx, child, kind, tag,
 // vi, vs). Three of them are `str` and compare through `str_eq` — a wrong byte
 // in `kind` or `vs` is a miss, not a rounding.
 fn row_eq(a: WritEdgeRow, b: WritEdgeRow) -> bool {

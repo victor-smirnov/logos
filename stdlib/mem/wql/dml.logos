@@ -94,6 +94,10 @@ impl DmlOwn for bool { type Owned = bool; fn dml_own(self: &bool) -> bool { retu
 impl DmlOwn for f64 { type Owned = f64; fn dml_own(self: &f64) -> f64 { return *self; }  fn dml_owned() -> bool { return true; } }
 impl DmlOwn for f32 { type Owned = f32; fn dml_own(self: &f32) -> f32 { return *self; }  fn dml_owned() -> bool { return true; } }
 impl DmlOwn for () { type Owned = (); fn dml_own(self: &()) -> () { return (); }  fn dml_owned() -> bool { return true; } }   // a set's value
+impl<A: DmlOwn, B: DmlOwn> DmlOwn for (A, B) {   // a tuple key (ADR 0048 R7.2)
+    type Owned = (A::Owned, B::Owned);
+    fn dml_own(self: &(A, B)) -> (A::Owned, B::Owned) { return (self.0.dml_own(), self.1.dml_own()); }
+}
 impl DmlOwn for String { type Owned = String; fn dml_own(self: &String) -> String { return self.clone(); }  fn dml_owned() -> bool { return true; } }
 impl<'s> DmlOwn for &'s str { type Owned = String; fn dml_own(self: &&'s str) -> String { return String::from_str(*self); } }
 

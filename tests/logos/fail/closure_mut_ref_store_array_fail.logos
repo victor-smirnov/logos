@@ -1,0 +1,13 @@
+// `|| { o = [q]; }` with `o: [&mut i64; 1]`: an array element under a `&mut` element type reborrows. rustc 1.98.1: E0521 borrowed data escapes outside of closure.
+package closure_mut_ref_store_array_fail;
+use logos.std.fmt; use logos.mem.collections.vec;
+fn main() -> i32 {
+    let mut x: i64 = 1;
+    let mut y: i64 = 2;
+    let q: &mut i64 = &mut x;
+    let mut o: [&mut i64; 1] = [&mut y];
+    let mut c = || { o = [q]; };
+    c();
+    println!("{}", *o[0]);
+    return 0;
+}

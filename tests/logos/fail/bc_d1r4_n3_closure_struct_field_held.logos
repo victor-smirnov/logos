@@ -13,10 +13,10 @@ impl C {
     fn mk(&self) -> B { return B { p: &self.v }; }
     fn bump(&mut self) { self.v = self.v + 1i64; }
 }
-struct H { f: || -> i64 }
-fn leak() -> H {
+struct H<'a> { f: Box<dyn Fn() -> i64 + 'a> }
+fn leak<'a>() -> H<'a> {
     let c: C = C { v: 1i64 };
     let b: B = c.mk();
-    return H { f: move || -> i64 { return *b.p; } };
+    return H { f: Box::new(move || -> i64 { return *b.p; }) };
 }
-fn main() -> i64 { let h: H = leak(); let g = h.f; return g(); }
+fn main() -> i64 { let h = leak(); let g = h.f; return g(); }

@@ -5,6 +5,7 @@
 package test;
 
 use logos.lang.mem;
+use logos.lang.ptr;
 
 struct Inner<T> {
     val:   T,
@@ -18,7 +19,7 @@ struct Holder<T> {
 fn make_holder<T>(v: T) -> Holder<T> {
     unsafe {
         let ip: *mut Inner<T> = alloc(sizeof::<Inner<T>>()) as *mut Inner<T>;
-        ip.val   = v;
+        logos.lang.ptr::write(&mut ip.val as *mut T, v);
         ip.count = 1;
         return Holder { inner: ip };
     }

@@ -221,6 +221,7 @@ struct TaggedEnumInfo {
         bool    packed    = false;       // kind != NoNiche (enum is just its payload word)
         int64_t none_disc = 0;           // NullPtr: the null variant
         int64_t some_disc = 0;           // NullPtr: the pointer variant
+        uint32_t null_off = 0;           // NullPtr: the null word's offset (8: a raw `dyn`'s vtable)
         int64_t ptr_disc  = 0;           // LowBit: the low-bit-0 pointer arm
         int64_t val_disc  = 0;           // LowBit: the low-bit-1 value arm
         uint32_t val_bits = 0;           // LowBit: value arm's bit width (for read sign/zero-extend)
@@ -287,6 +288,7 @@ public:
     // unknown-struct path, and the FINAL gen (flag false) refuses exactly as
     // before. See mlir_gen.cpp pass0.
     void set_metaprog_round(bool v) { metaprog_round_ = v; }
+    void set_body_roots(const std::vector<std::string>* r) { body_roots_ = r; }
 
     // #120 — A TRAP STUB IN THE FINAL ROUND IS A MALFUNCTION, NOT A NOTE.
     // `poisoned_fns` demotes a function to `ud2` when mono could not
@@ -368,6 +370,7 @@ private:
     int                               shard_index_ = -1;  // <0 = emit every body
     int                               shard_count_ = 1;
     bool                              metaprog_round_ = false;  // #61
+    const std::vector<std::string>*   body_roots_ = nullptr;    // null = emit every body
     mlir::LLVM::DICompileUnitAttr     di_cu_;            // one per module (lazy)
     mlir::LLVM::DISubprogramAttr      di_subprogram_;    // current fn (null outside a body)
     mlir::LLVM::DIFileAttr            di_file_;          // current fn's file
@@ -395,11 +398,14 @@ private:
     // di_struct_inprogress_ guards self-referential structs (via pointer fields).
     std::unordered_map<const uint8_t*, mlir::LLVM::DITypeAttr> di_type_cache_;   // by type identity (address)
     std::unordered_set<std::string> di_struct_inprogress_;
+    std::unordered_map<std::string, lir_view::FunctionView> di_closure_body_;   // ADR 0053 D9: by type_symbol_code
     mlir::LLVM::DITypeAttr di_type(TypeRef t);
     mlir::LLVM::DITypeAttr di_struct_type(TypeRef t);
     mlir::LLVM::DITypeAttr di_leaf_from_mlir(mlir::Type t);
     // Build the DISubroutineType (ret + param DI types) for a function.
     mlir::LLVM::DISubroutineTypeAttr di_subroutine_type(lir_view::FunctionView fn);
+    mlir::LLVM::DIScopeAttr di_closure_scope_(TypeRef closure_t, std::string_view what, std::string& name);
+    void di_closure_body_of_(TypeRef closure_t);
 
     // Enum pretty-print metadata: MLIR 20 can't express DWARF variant parts, so
     // per-enum-instance layout (disc / variant names / payload types / niche) is
@@ -424,6 +430,43 @@ private:
         ~DebugScopeSuspend() {
             self->di_subprogram_ = saved_sp;
             self->loc_ = saved_loc;
+        }
+    };
+
+    // ADR 0053 N17: a closure body is its own subprogram, `{closure#N}` in its parent's scope, with its
+    // parameters and a line table; the suspended (caller-less) state is restored at the end.
+    struct ClosureDebugScope {
+        MLIRGenImpl& g;
+        uint32_t saved_line;
+        ClosureDebugScope(MLIRGenImpl& s, mlir::LLVM::LLVMFuncOp fn, TypeRef closure_t, lir_view::FunctionView cfn,
+                          mlir::Block* entry, const std::vector<int>& arg_of_param,
+                          const std::vector<std::pair<std::string, TypeRef>>& params)
+            : g(s), saved_line(s.di_scope_line_) {
+            if (!g.debug_info_ || !g.di_file_) return;
+            auto* ctx = g.builder_.getContext();
+            std::string nm;
+            auto scope = g.di_closure_scope_(closure_t, "closure", nm);
+            uint32_t line = 0;
+            if (cfn.body()) cfn.body().each_stmt([&](lir_view::StmtRef st) { if (!line) line = st.line(); });
+            if (!line) line = saved_line ? saved_line : 1;
+            auto sp = mlir::LLVM::DISubprogramAttr::get(ctx, mlir::DistinctAttr{}, false,
+                mlir::DistinctAttr::create(mlir::UnitAttr::get(ctx)), g.ensure_di_cu(g.di_file_), scope,
+                mlir::StringAttr::get(ctx, nm), mlir::StringAttr{}, g.di_file_, line, line,
+                mlir::LLVM::DISubprogramFlags::Definition, g.di_subroutine_type(cfn),
+                llvm::ArrayRef<mlir::LLVM::DINodeAttr>{}, llvm::ArrayRef<mlir::LLVM::DINodeAttr>{});
+            fn->setLoc(mlir::FusedLoc::get(ctx, {mlir::Location(mlir::FileLineColLoc::get(ctx, g.di_file_.getName(), line, 0))}, sp));
+            g.di_subprogram_ = sp;
+            g.di_scope_line_ = line;
+            g.loc_ = g.dbg_loc(line);
+            for (size_t i = 0; i < params.size() && i < arg_of_param.size(); ++i)
+                if (int ai = arg_of_param[i]; ai >= 0 && unsigned(ai) < entry->getNumArguments())
+                    g.emit_param_dbg_declare(params[i].first, params[i].second, entry->getArgument(unsigned(ai)),
+                                             unsigned(i) + 1, line);
+        }
+        ~ClosureDebugScope() {
+            g.di_subprogram_ = {};
+            g.di_scope_line_ = saved_line;
+            g.loc_ = g.builder_.getUnknownLoc();
         }
     };
 
@@ -544,6 +587,9 @@ private:
     // lookupSymbol walks the module afresh — O(n) per call, O(n²) total
     // across 3500+ symbols.
     std::unordered_set<std::string>                        declared_fn_names_;
+    // The FuncOp forward_declare created per link name: pass 2 finds a body's
+    // op here, not by a module scan.
+    std::unordered_map<std::string, mlir::func::FuncOp>    declared_funcs_;
     std::unordered_set<std::string>                    vararg_fns_;  // names of vararg extern fns
 
     // Per-function: variables holding &dyn Trait values (name → trait name).
@@ -836,24 +882,20 @@ private:
     // starting with `$` is no method's name.
     std::string type_item_symbol_(TypeRef ty, std::string_view key, std::string_view item) const;
 
-    // Closure env drop glue: per closure-id, a `__closure_drop__<id>(env_ptr)`
-    // fn that drops each owned droppable capture (env field i+1) then, if the
-    // env is heap-allocated (escaping closure), frees the env. Stored at env
-    // field 0 and invoked when an OWNED closure value is dropped. Deduped per
-    // closure-id.
+    // An FnOnce closure body's once-epilogue: per closure-id, a
+    // `__closure_once__<id>(self)` fn that drops each by-value capture field the
+    // body did not move out. Deduped per closure-id.
     std::unordered_map<std::string, std::string> closure_drop_glue_;
     std::string emit_closure_drop_glue(
         const std::string& closure_id,
         mlir::Type cap_struct,
-        const std::vector<std::string>& captures,
         const std::vector<TypeRef>& capture_types,
         // RFC-2229 phase-2: per-capture narrow FIELD type (null = whole-root).
         // Drop-glue drops the FIELD value when set (only the narrow piece the
         // env actually owns), not the root.
         const std::vector<TypeRef>& capture_field_types,
         const std::vector<bool>& capture_drops,
-        bool heap_env,
-                                       const char* prefix = "__closure_drop__");
+        const char* prefix);
 
     // ── MLIR helpers ─────────────────────────────────────────────
 
@@ -1531,10 +1573,10 @@ private:
     bool type_is_freeze(TypeRef t, std::unordered_set<std::string>& seen);
     bool type_is_freeze(TypeRef t) { std::unordered_set<std::string> s; return type_is_freeze(t, s); }
     // {size,align} of a type as an AGGREGATE MEMBER (struct field / tuple
-    // element / enum payload field). Mirrors register_struct / tuple_llvm_type /
-    // variant_payload_struct: Slice/Closure/Tuple members are stored as an
-    // 8-byte POINTER (logos_to_mlir → ptr), NOT their by-value footprint;
-    // struct/enum/array/bare-dyn members are inline (layout_of); AnyVal is i32.
+    // element / enum payload field): every member is inline at its by-value
+    // layout (layout_of) — a fat pointer (slice, str, closure, dyn, custom-DST
+    // reference) as its 16-byte pair, a struct/enum/array/tuple at its full
+    // footprint.
     Layout aggregate_member_layout(TypeRef m, std::unordered_set<std::string>& seen);
     // {size, align} of one variant's payload (struct/tuple of its fields) —
     // both the enum's payload_bytes and payload_align derive from this.
@@ -1547,6 +1589,8 @@ private:
     // `#[non_null]` 8-byte wrapper? what does its pointee align to?); the
     // eligibility DECISION is the shared law's.
     logos::compiler::layout::ArmDesc niche_arm_desc(TypeRef t);
+    // ADR 0052 D8: a custom-DST pointer whose tail (at any depth) is `dyn`: its meta is a vtable.
+    bool dst_tail_is_dyn_(TypeRef t, int depth = 0);
 
     // ── RefRepr — reference-representation registry (Phase 0 scaffold) ────────
     // Consolidates the ~50 per-kind switches that hardcode how a reference-like
@@ -1559,7 +1603,6 @@ private:
         ThinPtr,        // *T / &T / &mut T / fn-ptr — 8B thin pointer
         FatSlice,       // &[T] (Slice) — {data,len} 16B
         FatDyn,         // &dyn / TraitObject — {data,vtable} 16B
-        FatClosure,     // closure — {fn,env} 16B
         FatCustomDst,   // &CustomDst (DstRef) — {data,meta} 16B
         FatZoneMut,     // &mut T for a #[zone_mut] type — {data, zone=*mut Allocator}
                         // 16B, returned by value (like FatSlice). The zone (allocator)
@@ -1571,6 +1614,16 @@ private:
     };
     // Classify a reference-like TypeRef into its repr kind (NotARef otherwise).
     RefReprKind ref_repr_of(TypeRef t);
+    // A value stored as an inline 16-byte pair in a field, element or slot, whose
+    // value is the slot's address: `&[T]`/`&str`, `&dyn`/Box<dyn>, a closure, a
+    // custom-DST reference that is not #[self_describing] (ADR 0052 D1).
+    bool fat_pair_value_(TypeRef t) {
+        switch (ref_repr_of(t)) {
+        case RefReprKind::FatSlice: case RefReprKind::FatDyn:
+        case RefReprKind::FatCustomDst: return true;
+        default: return false;
+        }
+    }
     // An indexed FIELD whose slot holds a POINTER to the elements: a raw
     // `*T`, or a thin `&[T; N]` / `&mut [T; N]` (`h.p[i]` with `p: &mut [i64;
     // 3]` indexed the field's own 8 bytes: garbage read, lost write).
@@ -1658,15 +1711,6 @@ private:
     // (or nullptr) so callers can reuse it.
     const TaggedEnumInfo* zoned_niche_enum_info(TypeRef t);
 
-    // True iff `t` is a DstRef whose pointee struct has a literal `[T]` slice
-    // tail — i.e. a GENUINELY 16-byte {data,len} fat ref (the len is carried
-    // inline). A `dyn`-tail DstRef (`&RcInner<dyn>`) is physically thin (8-byte;
-    // the vtable lives in the heap object) and returns false. Discriminates the
-    // 16B-fat custom-DST ref from the thin dyn-tail/escape handle at the
-    // store/copy sites. Looks the pointee struct up in all_struct_defs_ and
-    // checks the last field's kind (Slice / UnsizedSlice).
-    bool dstref_has_slice_tail(TypeRef t);
-
     // True iff `t` is a DstRef to a #[self_describing] DST — PHYSICALLY THIN (8B,
     // pointer straight to the header; tail length recovered in-band via dst_len).
     // The discriminator routing data/len-extraction + repr/store/access onto the
@@ -1692,6 +1736,8 @@ private:
     void        enum_store_disc_value(mlir::Value enum_addr, const TaggedEnumInfo& info,
                                       mlir::Value disc_val);
     mlir::Value enum_load_disc(mlir::Value enum_addr, const TaggedEnumInfo& info);
+    // The address of a null-pointer niche's word: `enum_addr` + `niche.null_off`.
+    mlir::Value niche_word_addr_(mlir::Value enum_addr, const TaggedEnumInfo& info);
 
     // Byte size (= layout_of(t).size). Thin wrapper kept for existing callers.
     uint64_t logos_abi_byte_size(TypeRef t,
@@ -1769,12 +1815,18 @@ private:
 
     // Build the anonymous LLVM struct type for a tuple.
     mlir::Type tuple_llvm_type(TypeRef t);
+    // ADR 0053 D1: a closure is the anonymous struct of its captures, an
+    // aggregate on the tuple path (its LLVM type is tuple_llvm_type's, its
+    // value the address of its storage); its elements are the capture fields.
+    static bool tuple_like_(TypeRef t) {
+        return t && (t.kind() == LogosType::Kind::Tuple || t.kind() == LogosType::Kind::Closure);
+    }
+    static std::vector<TypeRef> tuple_like_elems_(TypeRef t) {
+        return t.kind() == LogosType::Kind::Closure ? t.closure_captures() : t.tuple_elems();
+    }
 
     // Slice LLVM type: { ptr, i64 }
     mlir::Type slice_llvm_type();
-
-    // Closure LLVM type: { fn_ptr, env_ptr }
-    mlir::Type closure_llvm_type();
 
     // Trait-object fat pair: { data_ptr, vtable_ptr }, 16-byte value-repr.
     mlir::Type dyn_llvm_type();
@@ -1841,6 +1893,8 @@ private:
     void ensure_malloc_free(mlir::ModuleOp mod);
     mlir::Value call_malloc(mlir::Value size);
     void call_free(mlir::Value ptr);
+    // A Box's block: none for a zero-sized value (`t`'s layout, `vtable`'s size slot, or `len` elements `t`).
+    void free_box_block_(mlir::Value ptr, TypeRef t, mlir::Value vtable = {}, mlir::Value len = {});
     mlir::Value sizeof_struct(mlir::LLVM::LLVMStructType struct_type);
 
     // Cheap allocation-free replacement for `type_str(t) == "AnyVal"`.
@@ -1975,7 +2029,7 @@ private:
     // Drop an owning `Box<Foo>` custom-DST: drop droppable prefix fields + tail
     // elements (runtime loop over the fat-pointer length) then free the block.
     // `dst_ptr` points at the {data,len} fat pair (DstRef value = slice repr).
-    void gen_drop_owning_dst(mlir::Value dst_ptr, TypeRef ty);
+    void gen_drop_owning_dst(mlir::Value dst_ptr, TypeRef ty, bool at_pair = false, bool free_block = true);
     // Drop the concrete payload behind a `&dyn` fat pair IN PLACE — run
     // vtable[0](data) (the concrete Drop) only, with NO free and NO refcount
     // change. This is the move-out-drop of an unsized `dyn` tail (`let _v: T =
@@ -2096,34 +2150,33 @@ private:
     // #92 const promotion — read-only static storage for `&<const expr>`.
     // Null iff the shape is outside const_promote::is_const_value.
     mlir::Value gen_promoted_const(lir_view::ExprRef e, TypeRef t);
-    // An FnOnce closure body (EClosure::fn_once): before each return it makes
-    // its once-epilogue the env's drop glue (env field 0) — the glue that drops
-    // the captures the body did not move out and frees a heap env. The
-    // consuming call then drops the closure through that glue, as it drops an
-    // Fn / FnMut closure called through `F: FnOnce` (one protocol: a generic
-    // instance serves literals of every family). Empty outside one.
+    // An FnOnce closure body: before each return it calls its once-epilogue on
+    // `self` — the glue that drops the by-value captures the body did not move
+    // out (the consuming caller does not drop it). Empty outside one.
     std::string closure_once_sym_;
     mlir::Value closure_once_env_;
-    // Capture-free closure literals emitted so far, and the fn-pointer thunk
-    // (`fn(params) -> ret` calling the literal with a null env) built for a
-    // value of that type cast to a fn pointer (closure_fnptr_thunk_).
-    struct CaptureFreeClosure {
-        TypeRef ty;
-        std::string sym;
-        std::vector<TypeRef> params;
-        TypeRef ret;
-        std::string thunk;
-    };
-    std::vector<CaptureFreeClosure> capture_free_closures_;
     mlir::Value closure_fnptr_thunk_(TypeRef closure_t);
-    // ADR 0047 R7: a fn item / fn pointer unsized into a `dyn Fn*` object.
-    mlir::Value fn_value_as_dyn_callable_(mlir::Value src, TypeRef fn_t, TypeRef box_t);
-    std::map<std::string, std::string> fnval_thunks_;
+    // ADR 0053 D3: the body function of a closure type, declared on first
+    // use, and a direct call of it.
+    mlir::LLVM::LLVMFuncOp closure_body_decl_(TypeRef closure_t, const FnSig& sig);
+    mlir::Value call_closure_body_(TypeRef closure_t, const FnSig& sig, llvm::ArrayRef<mlir::Value> args);
+    // ADR 0053 D4: a fn item's value is zero-sized (`fn_item_zst_`); its address,
+    // where a fn pointer or a call needs it, comes from the item its TYPE names.
+    mlir::Value fn_item_addr_(std::string name);
+    mlir::Value fn_item_zst_() { return builder_.create<mlir::LLVM::ZeroOp>(loc_, fn_item_llvm_type_()); }
+    mlir::Type fn_item_llvm_type_() { return mlir::LLVM::LLVMArrayType::get(builder_.getI8Type(), 0); }
+    // ADR 0052 C3a: the Fn-family vtable slot `method` of a closure, fn item or
+    // fn pointer (mono names it `$fnshim$<method>`), and the call of an object.
+    std::string fn_trait_shim_(TypeRef self_t, std::string_view method);
+    std::map<std::string, std::string> fn_shims_;
+    mlir::Value gen_fn_object_call_(lir_view::EClosureCallView v, TypeRef type);
+    mlir::Value call_fn_object_(mlir::Value pair, TypeRef obj_t, lir_schema::expr::CallMode mode,
+                                const FnSig& sig, llvm::SmallVector<mlir::Value>& args);
     void emit_llvm_return_(mlir::ValueRange vals) {
-        if (!closure_once_sym_.empty() && closure_once_env_) {
-            auto g = builder_.create<mlir::LLVM::AddressOfOp>(loc_, ptr_type(), closure_once_sym_);
-            builder_.create<mlir::LLVM::StoreOp>(loc_, g, closure_once_env_);
-        }
+        if (!closure_once_sym_.empty() && closure_once_env_)
+            builder_.create<mlir::LLVM::CallOp>(loc_, mlir::TypeRange{},
+                mlir::SymbolRefAttr::get(builder_.getContext(), closure_once_sym_),
+                mlir::ValueRange{closure_once_env_});
         builder_.create<mlir::LLVM::ReturnOp>(loc_, vals);
     }
     // The static-storage type of a promotable aggregate and its constant value,

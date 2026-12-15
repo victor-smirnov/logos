@@ -1,0 +1,25 @@
+mm before: 0 8994 8994, q key none
+mm key range: 2905 2994 3230 true 3001 ok
+mm val box: 1497 1776 2178 true 1803 ok
+mm both: 815 1121 1374 true 1154 ok
+mm off-diagonal: 77 159 355 true 147 ok
+mm empty: 0 0 0 true 0 ok
+mm q key 1/10: 2998
+mm q key 5/10: 15006
+mm q key 9/10: 26986
+mm q val 1/10: 2501
+mm q val 5/10: 8517
+mm q val 9/10: 14533
+mm stale head: 430 593 610 true 227 (stale: not judged)
+mm stale top: 0 0 0 true 400 (stale: not judged)
+mm again head: 103 229 243 true 227 ok
+mm again top: 280 366 400 true 400 ok
+mm reopened top: 280 366 400 true 400 ok
+mm rows: 9027
+mm keys: 3100
+mk low half: 1978 1978 1978 true 1978 ok
+mk narrow: 243 243 304 true 243 ok
+mk all: 3999 3999 3999 true 3999 ok
+mk q key 1/10: 1822027734973415423
+mk q key 5/10: 9297105388920897535
+mk q key 9/10: 16884404421172133887

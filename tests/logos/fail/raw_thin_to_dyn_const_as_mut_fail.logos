@@ -1,0 +1,6 @@
+// A thin raw pointer unsizes to a raw trait object of at most its own mutability (rustc 1.98.1: E0607).
+package raw_thin_to_dyn_const_as_mut_fail;
+trait Tr { fn get(&self) -> i64; }
+struct A { n: i64 }
+impl Tr for A { fn get(&self) -> i64 { return self.n; } }
+fn main() { let x = A { n: 3 }; let p = &x as *const A; let q = p as *mut dyn Tr; }

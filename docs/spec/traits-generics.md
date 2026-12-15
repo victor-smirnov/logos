@@ -1567,11 +1567,11 @@ When two distinct traits define a same-named method with the same signature on o
 
 ## `trait.closure`
 
-### `trait.closure.fn-family-auto-impl` — Closure types automatically satisfy Fn/FnMut/FnOnce
+### `trait.closure.fn-family-auto-impl` — Closures, fn items and fn pointers implement the Fn family
 
-Every closure type (canonical type name beginning with `|`, i.e. `|T1,...| -> R`) is treated by the trait engine as satisfying Fn, FnMut, and FnOnce via a shape-auto rule, without requiring any explicit `impl Fn for <closure>` to be registered.
+The Fn traits are declared as `core::ops`: `Fn<A...>: FnMut<A...>`, `FnMut<A...>: FnOnce<A...>`, `type Output` on `FnOnce` only; a hand-written `impl Fn` needs `impl FnMut` and `impl FnOnce`, and an impl naming an associated type its trait does not declare (`type Output` in `impl Fn`) is E0437. Closure literals (by their family and call shape), fn items and fn pointers implement the family through built-in rules, without a registered impl, projecting `Output` to their return type; `&F` / `&mut F` / `Box<F>` forward. A `dyn Fn*` object implements its trait and the supertraits (`type.dyn.fn-family-is-closure`).
 
-*Source:* `src/compiler/mono_clone.cpp#L5016-L5027`
+*Source:* `stdlib/lang/ops/ops.logos`, `src/compiler/obligation.cpp`, `src/compiler/sema_collect.cpp` (`check_impl_members_`)
 
 ## `trait.genos`
 
@@ -1597,21 +1597,27 @@ An array type [T; N] satisfies auto trait A iff its element type T satisfies A; 
 
 ### `trait.auto.closure-over-captures` — Closure auto-trait membership is computed over capture types
 
-A closure type's auto-trait (Send/Sync) membership is determined by its captured values' types, not its parameter types. By-reference captures enter as `&T`/`&mut T` (so the reference auto-trait rules apply: `&T: Send` iff `T: Sync`); owned (move) captures enter as `T`; narrow captures use the captured field's type. Since closure types intern by signature, the recorded capture set is the union across all same-signature literals, so the type is `!Send`/`!Sync` if any such literal captures a `!Send`/`!Sync` value.
+A closure type's auto-trait (Send/Sync) membership is determined by its capture fields' types, not its parameter types. By-reference captures enter as `&T`/`&mut T` (so the reference auto-trait rules apply: `&T: Send` iff `T: Sync`); owned (move) captures enter as `T`; precise captures use the captured place's type. Each literal is its own type with its own captures, so one literal's `!Send` capture does not affect another's.
 
-*Source:* `src/compiler/sema_expr.cpp#L14900-L14925`
+*Source:* `SemaChecker::is_auto_trait_satisfied` (`src/compiler/sema_auto_trait.cpp`)
 
 ### `trait.auto.closure-via-captures` — Closure auto trait follows its captured types
 
-A closure type satisfies auto trait A iff every captured value's type satisfies A (by-ref captures recorded as &/&mut so reference rules apply). A closure type with no recorded capture set (e.g. a bare dyn Fn annotation without + Send) does not satisfy. Auto-trait satisfaction is computed over captures, not parameter types.
+A closure type satisfies auto trait A iff every captured value's type satisfies A (by-ref captures recorded as &/&mut so reference rules apply). A closure type with no recorded capture set (a signature sema synthesises) does not satisfy. Auto-trait satisfaction is computed over captures, not parameter types. A `dyn Fn*` object is a trait object and answers by `trait.auto.trait-object`.
 
 *Source:* `src/compiler/sema_auto_trait.cpp#L246-L252`
 
 ### `trait.auto.conservative-false` — Other types conservatively fail auto traits
 
-Any type kind not otherwise handled (e.g. trait objects) is conservatively treated as not satisfying any auto trait.
+Any type kind not otherwise handled is conservatively treated as not satisfying any auto trait. Trait objects have their own rule (`trait.auto.trait-object`).
 
 *Source:* `src/compiler/sema_auto_trait.cpp#L254-L256`
+
+### `trait.auto.trait-object` — A trait object's Send/Sync come from its bounds and supertraits, by handle
+
+A trait object (`dyn Tr`, `dyn Fn*` included) is `Send` / `Sync` when its `+ Send` / `+ Sync` bit is written or its trait has `Send` / `Sync` as a supertrait (`trait Tr: Sync` makes `dyn Tr` Sync). By handle: a bare `dyn Tr`, `Box<dyn Tr>` and `&mut dyn Tr` answer the object's own bit; `&dyn Tr` is Send and Sync iff the object is Sync; a raw `*const/*mut dyn Tr` is neither; `Rc`/`Arc` of `dyn Tr` answer through their struct fields. A `Box<dyn Fn() -> i64 + Send>` built from a closure capturing an `Rc` is refused at the unsize (E0277), as rustc. `Unpin` holds for every handle, not for a bare `dyn Tr`; `Fst` never.
+
+*Source:* `trait_object_auto` (`src/compiler/sema.cpp`)
 
 ### `trait.auto.cycle-guard` — Recursive types terminate as satisfied
 
@@ -1699,7 +1705,7 @@ A type satisfies an auto trait (e.g. `Send`/`Sync`) iff, recursively and structu
 
 ### `trait.auto.scalars-and-fnptr` — Scalars and function pointers satisfy all auto traits
 
-Every scalar type (bool, unit/void, iN/uN incl. i24/u24/i56/u56/i128/u128, f32/f64, integer/float literal types), function items, and function pointers satisfy every auto trait unconditionally.
+Every scalar type (bool, unit/void, iN/uN incl. i24/u24/i56/u56/i128/u128, usize/isize, char, f32/f64, integer/float literal types), function items, and function pointers satisfy every auto trait unconditionally.
 
 *Source:* `src/compiler/sema_auto_trait.cpp#L89-L99`
 
@@ -1715,17 +1721,17 @@ For a shared reference &T, both Send and Sync are satisfied iff T: Sync. (Send(&
 
 *Source:* `src/compiler/sema_auto_trait.cpp#L120-L122`
 
-### `trait.auto.slice-send-iff-elem-sync` — Slice auto-trait delegates to element Sync; array preserves the trait
+### `trait.auto.slice-send-iff-elem-sync` — A fat pointer's auto trait follows its pointer form; array preserves the trait
 
-[T] (slice) auto-satisfies the queried trait iff T: Sync (slice behaves like &-borrowed element storage). [T; N] (array) auto-satisfies the queried trait iff T satisfies that same trait.
+A fat pointer to a slice or a custom DST (`&[T]`, `&mut [T]`, `Box<[T]>`, `&S<dyn Tr>`, `Box<S<[T]>>`) answers Send/Sync by its pointer form over the pointee: `&` asks the pointee's Sync, `&mut` and `Box` the queried trait, `Arc` both, `Rc` and a raw fat pointer neither. [T; N] (array) auto-satisfies the queried trait iff T satisfies that same trait. Mono's mirror of `trait.auto.slice-via-sync`.
 
 *Source:* `src/compiler/mono_clone.cpp#L232-L235`
 
-### `trait.auto.slice-via-sync` — Slice auto-trait reduces to element Sync
+### `trait.auto.slice-via-sync` — A fat pointer's auto trait follows its pointer form over the pointee
 
-A slice type [T] (a shared-reference-shaped view) satisfies Send and Sync iff its element type T satisfies Sync (not the queried trait); an empty-element slice vacuously satisfies.
+A fat pointer to a slice or a custom DST answers Send/Sync by its pointer form over the pointee (`fat_ptr_auto`): `&[T]` / `&S<dyn Tr>` ask the pointee's Sync; `&mut` and `Box` the queried trait; `Arc` both; `Rc` and a raw fat pointer (`*const [T]`) neither. A bare `[T]` is `T`'s answer; an empty-element slice vacuously satisfies.
 
-*Source:* `src/compiler/sema_auto_trait.cpp#L224-L227`
+*Source:* `src/compiler/sema_auto_trait.cpp` (`fat_ptr_auto`, the `Slice` and `DstRef` arms)
 
 ### `trait.auto.struct-all-fields` — Struct satisfies auto trait iff all fields do
 

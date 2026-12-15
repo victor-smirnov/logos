@@ -1,0 +1,34 @@
+// ADR 0053 R5 (W1, D1): a Copy closure's copies hold their own captured state: a copy (`let d = c`, a by-value
+// `F: FnMut` argument, an array or tuple element) mutates its own fields, never the original's; a `&mut F` borrow
+// mutates the one it borrows. A narrow `move` capture `p.a` is the closure's own copy of the field.
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text with `use std::mem::size_of_val;`).
+package a53_r5_closure_copy_state;
+use logos.std.fmt; use logos.lang.mem;
+struct P { a: i64, b: i64 }
+fn call3<F: FnMut() -> i64>(mut f: F) -> i64 { f(); f(); return f(); }
+fn by_ref<F: FnMut() -> i64>(f: &mut F) -> i64 { return f(); }
+fn main() {
+    let mut n = 10i64;
+    let mut c = move || -> i64 { n += 1; return n; };
+    let mut d = c;
+    let x1 = c(); let x2 = c(); let x3 = d();
+    println!("copy {} {} {} {}", x1, x2, x3, n);
+    let mut k = 0i64;
+    let e = move || -> i64 { k += 1; return k; };
+    println!("call3 {} {}", call3(e), call3(e));
+    let mut f = e;
+    println!("byref {} {} {}", by_ref(&mut f), by_ref(&mut f), call3(f));
+    let mut p = P { a: 1, b: 100 };
+    let mut q = move || -> i64 { p.a += 5; return p.a; };
+    let mut q2 = q;
+    println!("field {} {} {} {} {}", q(), q(), q2(), p.a, p.b);
+    let mut w = 3i64;
+    let mut g = move || -> i64 { w *= 2; return w; };
+    let arr = [g, g, g];
+    let mut i = 0;
+    while i < 3 { let mut h = arr[i]; println!("arr {} {}", h(), h()); i += 1; }
+    println!("g {} {} {}", g(), g(), size_of_val(&arr));
+    let t = (g, 7i64);
+    let mut t0 = t.0;
+    println!("tuple {} {}", t0(), t.1);
+}

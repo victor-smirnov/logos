@@ -1,0 +1,28 @@
+// ADR 0053 R8 N11: `let _ = <place>` in a closure body reads nothing, so a place of the enclosing fn named
+// only there is not captured (RFC 2229), `move` or not: the closures are zero-sized, `s` and `d` stay usable
+// after them, and a body local bound to `_` still drops where rustc drops it.
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text without the package and use lines).
+package a53_r8_let_wildcard_captures_nothing;
+use logos.std.fmt; use logos.lang.mem;
+struct Q { n: i64 }
+struct P { u: i64, v: Q }
+struct D { k: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop D{}", self.k); } }
+fn main() {
+    let b: &str = "abc";
+    let p = P { u: 1, v: Q { n: 2 } };
+    let s = String::from("hello");
+    let d = D { k: 1 };
+    let r = &p;
+    let c1 = || -> i64 { let _ = b; 1 };
+    let c2 = || -> i64 { let _ = p.v.n; 2 };
+    let c3 = move || -> i64 { let _ = s; 3 };
+    let c4 = move || -> i64 { let _ = d; 4 };
+    let c5 = || -> i64 { let _ = *r; let _ = r.u; 5 };
+    let c6 = || -> i64 { let x = D { k: 9 }; let _ = x; 6 };
+    let c7 = || -> i64 { let _ = p.u; p.v.n };
+    println!("{} {} {} {} {} {} {}", size_of_val(&c1), size_of_val(&c2), size_of_val(&c3), size_of_val(&c4),
+             size_of_val(&c5), size_of_val(&c6), size_of_val(&c7));
+    println!("{} {} {} {} {} {} {}", c1(), c2(), c3(), c4(), c5(), c6(), c7());
+    println!("{} {} {}", s, d.k, p.u);
+}

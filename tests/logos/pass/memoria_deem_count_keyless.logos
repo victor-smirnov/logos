@@ -1,0 +1,96 @@
+// memoria_deem_count_keyless — ADR 0048 R9.3b: a keyless count reporter
+// (`agg row count = f`). `count()` bounded on the order column alone, or not
+// bounded at all, is one call to f(src, lo, hi): over a vector and over a
+// sequence it is the clamped width of [lo, hi], read from the size. A strict
+// bound at an i64 end admits no row. A filter on a value column is no reporter's
+// and is folded. A keyed count over the same sequence still takes the keyed
+// reporter. Expected text from an independent model (sandbox/r9/keyless_model.py).
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.arith;
+use logos.lang.panic;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+pub container Vals {
+    kind vector;
+    entry { val: u64 }
+}
+
+pub container Seq5 {
+    kind sequence;
+    entry { sym: u8 }
+    alphabet 5;
+}
+
+pub deem v_all(s: Vals)                   { from s r group by 0i64 aggregate c = count() select c }
+pub deem v_range(s: Vals, a: i64, b: i64) { from s r where r.pos >= a && r.pos <= b group by 0i64 aggregate c = count() select c }
+pub deem v_gt(s: Vals, p: i64)            { from s r where r.pos > p group by 0i64 aggregate c = count() select c }
+pub deem v_lt(s: Vals, p: i64)            { from s r where r.pos < p group by 0i64 aggregate c = count() select c }
+pub deem v_val(s: Vals)                   { from s r where r.val > 100u64 group by 0i64 aggregate c = count() select c }
+pub deem q_all(s: Seq5)                   { from s r group by 0i64 aggregate c = count() select c }
+pub deem q_range(s: Seq5, a: i64, b: i64) { from s r where r.pos >= a && r.pos <= b group by 0i64 aggregate c = count() select c }
+pub deem q_symrange(s: Seq5, k: u8, a: i64, b: i64) { from s r where r.sym == k && r.pos >= a && r.pos <= b group by 0i64 aggregate c = count() select c }
+
+struct Lcg { s: u64 }
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 {
+        self.s = wrapping_add::<u64>(wrapping_mul::<u64>(self.s, 6364136223846793005u64), 1442695040888963407u64);
+        return self.s >> 33u64;
+    }
+}
+
+fn gen_sym(x: u64, sigma: u64) -> u64 {
+    if (x >> 10u64) % 500u64 == 0u64 { return sigma - 2u64; }
+    return x % (sigma - 2u64);
+}
+
+fn rows<T, E>(r: Result<Vec<T>, E>) -> Vec<T> {
+    return match r { Result::Ok(v) => v, Result::Err(_e) => { panic("deem query failed"); } };
+}
+
+fn one(v: &Vec<i64>) -> String {
+    if v.len() == 0 { return String::from("none"); }
+    if v.len() != 1 { panic("a constant-key count gave more than one row"); }
+    return format!("{}", v.get(0usize));
+}
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut v = create_ctr::<typeof(Vals)>(&snap, 1u64).unwrap();
+    let mut i: u64 = 0u64;
+    while i < 5000u64 { v.append(i * 3u64).unwrap(); i = i + 1u64; }
+    println!("vec all: {}", one(&rows(v_all(&v))));
+    println!("vec range 100..199: {}", one(&rows(v_range(&v, 100i64, 199i64))));
+    println!("vec range 4990..9000: {}", one(&rows(v_range(&v, 4990i64, 9000i64))));
+    println!("vec range -5..3: {}", one(&rows(v_range(&v, -5i64, 3i64))));
+    println!("vec gt 10: {}", one(&rows(v_gt(&v, 10i64))));
+    println!("vec gt last: {}", one(&rows(v_gt(&v, 4999i64))));
+    println!("vec gt max: {}", one(&rows(v_gt(&v, 9223372036854775807i64))));
+    println!("vec lt 7: {}", one(&rows(v_lt(&v, 7i64))));
+    println!("vec lt min: {}", one(&rows(v_lt(&v, -9223372036854775807i64 - 1i64))));
+    println!("vec val > 100: {}", one(&rows(v_val(&v))));
+    let e = create_ctr::<typeof(Vals)>(&snap, 2u64).unwrap();
+    println!("vec empty all: {}", one(&rows(v_all(&e))));
+    let mut r: Lcg = Lcg { s: 11u64 };
+    let mut sv: Vec<u8> = Vec::<u8>::new();
+    i = 0u64;
+    while i < 30000u64 { sv.push(gen_sym(r.next(), 5u64) as u8); i = i + 1u64; }
+    let mut q = create_ctr::<typeof(Seq5)>(&snap, 3u64).unwrap();
+    q.insert(0u64, &sv).unwrap();
+    println!("seq all: {}", one(&rows(q_all(&q))));
+    println!("seq range 1000..1999: {}", one(&rows(q_range(&q, 1000i64, 1999i64))));
+    println!("seq sym 0 range 1000..1999: {}", one(&rows(q_symrange(&q, 0u8, 1000i64, 1999i64))));
+    return 0i32;
+}

@@ -1,0 +1,9 @@
+// Closed squeue static_slice_unsize_init_refused (tier 3): `static GS: &[i64] = &GA;` was refused, "initializer type
+// mismatch": a const/static initializer took only integer widening. It is now a coercion site with the `let` set,
+// and the declared type hints the initializer as a `let` annotation does. rustc 1.98.1 --edition 2024: exit 23.
+package static_slice_unsize_init_refused;
+static GA: [i64; 3] = [1, 2, 3];
+static GS: &[i64] = &GA;
+fn main() -> i32 {
+    return (GS[1] * 10 + GS.len() as i64) as i32;
+}

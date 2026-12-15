@@ -125,7 +125,7 @@
       "id": "coerce.let.reborrow-mut-at-ascription",
       "domain": "coerce",
       "title": "Type-ascription let reborrows &mut RHS",
-      "statement": "A type-ascribed let `let _: T = rhs` is a coercion site: when rhs is `&mut U` and the annotation is a reference/pointer kind (`&mut`, `&`, `*`), the RHS is implicitly reborrowed, so the original `&mut` is restored after the binding's last use (NLL).",
+      "statement": "A type-ascribed let `let _: T = rhs` is a coercion site: when rhs is `&mut U` (thin, or an exclusive fat borrow `&mut [U]`, `&mut str`, `&mut dyn Tr`, `&mut S<dyn Tr>`) and the annotation is a reference/pointer kind (`&mut`, `&`, `*`), the RHS is implicitly reborrowed, so the original `&mut` is restored after the binding's last use (NLL).",
       "evidence": [
         "src/compiler/sema_stmt.cpp#L1991-L2003"
       ]
@@ -208,10 +208,10 @@
     {
       "id": "stmt.let.closure-capture-drop-ownership",
       "domain": "stmt",
-      "title": "A closure-RHS let owns its captures' drop slots",
-      "statement": "A let whose RHS is a closure literal owns the drop slots of that closure's (un-skipped) captures; they are dropped together with the binding, in capture order.",
+      "title": "A closure-RHS let owns the closure, and the closure its captures",
+      "statement": "A let whose RHS is a closure literal owns the closure value, as any other value; the closure owns its by-value captures and drops them when it is dropped (`type.drop.move-closure-captures`). The let owns no drop slot of a capture, and a capture's source scope does not drop a place the closure moved in.",
       "evidence": [
-        "src/compiler/sema_stmt.cpp#L2210-L2222"
+        "src/compiler/sema_expr.cpp (SemaChecker::lower_closure_expr)"
       ]
     },
     {

@@ -1,0 +1,14 @@
+// SOUNDNESS QUEUE row raw_deref_implicit_autoref_admitted (tier 2, `admits`). A method or index call whose
+// receiver is the place behind a raw pointer, `(*y).len()` / `&(*y)[1..]` with `y: *const [i64]`, or
+// `(*s).len()` with `s: *const str`, auto-borrows `*y` into a `&[i64]` with no `&` in the source. rustc refuses
+// it: "implicit autoref creates a reference to the dereference of a raw pointer" (lint
+// dangerous_implicit_autorefs, deny by default). `(&*y).len()` and `(*y)[0]` are legal; Logos admits all of them.
+// rustc 1.98.1 --edition 2024: error, dangerous_implicit_autorefs.
+// Found by the raw-place battery of squeue raw_slice_deref_index_hang; rowed with reason 3: it is
+// sema's method/index autoref of a raw deref, not the BIR checker's place walk.
+package raw_deref_implicit_autoref_admitted;
+fn n(y: *const [i64]) -> usize { unsafe { return (*y).len(); } }
+fn main() -> i32 {
+    let a: [i64; 3] = [11, 22, 33];
+    return n(&a) as i32;
+}

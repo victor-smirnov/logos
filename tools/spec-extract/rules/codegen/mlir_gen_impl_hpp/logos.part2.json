@@ -57,9 +57,11 @@
     {
       "id": "layout.closure.fat-pointer-pair",
       "domain": "layout",
-      "title": "Closure values are a 16-byte {fn,env} fat pair",
-      "statement": "A closure has a 16-byte {fn_ptr, env_ptr} fat-pointer representation.",
-      "evidence": ["src/compiler/mlir_gen_impl.hpp#L879"],
+      "title": "A closure value's size is its captures'",
+      "statement": "A closure value is its capture struct (`type.closure.fat-fn-env-repr`): zero bytes when it captures nothing, otherwise the struct of its capture fields by Logos's struct rule; there is no fixed-size closure handle. The id is historical.",
+      "evidence": [
+        "src/compiler/mlir_gen_impl.hpp (MLIRGenImpl::tuple_like_)"
+      ],
       "testability": "transitive"
     },
     {
@@ -103,9 +105,11 @@
     {
       "id": "layout.aggregate-member.indirect-fat-types",
       "domain": "layout",
-      "title": "Fat-typed aggregate members are stored as an 8-byte pointer",
-      "statement": "As a struct field, tuple element, or enum-variant payload field: Slice/Closure/Tuple members are stored as an 8-byte pointer (not their by-value fat footprint); Struct/Enum/Array/bare-dyn members are stored inline (full aggregate layout); an AnyVal member is stored as i32.",
-      "evidence": ["src/compiler/mlir_gen_impl.hpp#L858-L863"]
+      "title": "Aggregate members are stored inline at their by-value layout",
+      "statement": "As a struct field, tuple element, or enum-variant payload field, every member is stored INLINE at its by-value layout (Rust layout): struct, enum, array, tuple and closure members at their full footprint (a closure's is its capture struct), and every fat pointer (slice / `str`, `&dyn` / `&mut dyn` / `*const dyn` / `Box<dyn>`, custom-DST reference) as its 16-byte pair. A struct `{ s: &[i64], d: &dyn Tr, p: *const dyn Tr, q: &S<dyn Tr> }` is 64 bytes, as rustc. The id is historical.",
+      "evidence": [
+        "src/compiler/mlir_gen_types.cpp (MLIRGenImpl::aggregate_member_layout)"
+      ]
     },
     {
       "id": "layout.enum.discriminant-backing-type",
@@ -126,8 +130,10 @@
       "id": "layout.return.fat-ref-value-vs-pointer",
       "domain": "layout",
       "title": "Return-position representation of a fat reference is a separate axis from its storage repr",
-      "statement": "A reference value's return-position ABI is independent of its storage type: FatSlice and FatDyn return their 16-byte fat pair BY VALUE (avoiding a dangling pointer-to-local — the slice/dyn-return-by-value leak fix); FatClosure and FatCustomDst instead return an 8-byte POINTER to their fat pair (the pair's storage is owned by the callee's escape path or the caller's slot, not materialized fresh in the return); ThinPtr returns its 8-byte value directly; NotARef falls through to the ordinary non-reference return-type mapping.",
-      "evidence": ["src/compiler/mlir_gen_impl.hpp#L914-L928"],
+      "statement": "A reference value's return-position ABI is independent of its storage type: FatSlice, FatDyn, FatZoneMut and FatCustomDst return their 16-byte fat pair BY VALUE (avoiding a dangling pointer-to-local — the slice/dyn-return-by-value leak fix); ThinPtr returns its 8-byte value directly; NotARef (an aggregate, a closure among them) falls through to the ordinary non-reference return-type mapping.",
+      "evidence": [
+        "src/compiler/mlir_gen_types.cpp (MLIRGenImpl::repr_return_type)"
+      ],
       "testability": "transitive"
     },
     {
@@ -141,9 +147,11 @@
     {
       "id": "intrinsic.closure.drop-glue",
       "domain": "intrinsic",
-      "title": "Owned closures drop their owned captures then free an escaping env",
-      "statement": "Dropping an owned closure value runs per-closure-id drop glue, `__closure_drop__<id>(env_ptr)` (deduplicated per closure-id), that drops each owned droppable capture (the narrow captured FIELD when a per-capture narrow field type is set — RFC-2229-style disjoint capture — else the whole captured root), then, if the env is heap-allocated (an escaping closure), frees the env. Its symbol is stored at closure-env field 0.",
-      "evidence": ["src/compiler/mlir_gen_impl.hpp#L494-L510"]
+      "title": "An FnOnce body drops the fields it did not move out",
+      "statement": "A call of an `FnOnce` closure consumes `self`; its body, at each return, drops the by-value capture fields it did not move out (`__closure_once__<id>(self)`), as any by-value parameter. A by-value call (`call_once`) of an `Fn` / `FnMut` closure drops the struct after the call. A closure value that is not called by value drops through its type's drop glue (`expr.drop.closure-env-glue`).",
+      "evidence": [
+        "src/compiler/mlir_gen_dyn.cpp (MLIRGenImpl::emit_closure_drop_glue, MLIRGenImpl::call_closure_body_)"
+      ]
     },
     {
       "id": "intrinsic.dyn.vtable-drop-slot",

@@ -12,6 +12,7 @@ use logos.lang.str;
 use logos.lang.option;
 use logos.lang.iter;
 use logos.lang.ops;
+use logos.mem.collections.vec;
 
 extern fn fork() -> i32;
 extern fn execvp(file: *const u8, argv: *const *const u8) -> i32;
@@ -21,6 +22,10 @@ extern fn dup2(oldfd: i32, newfd: i32) -> i32;
 extern fn close(fd: i32) -> i32;
 extern fn write(fd: i32, buf: *const u8, n: i64) -> i64;
 extern fn read(fd: i32, buf: *mut u8, n: i64) -> i64;
+extern fn pidfd_open(pid: i32, flags: u32) -> i32;
+extern fn poll(fds: *mut u8, nfds: u64, timeout: i32) -> i32;
+extern fn mkfifo(path: *const u8, mode: u32) -> i32;
+extern fn open(path: *const u8, flags: i32, mode: i32) -> i32;
 
 // ---- ExitStatus -------------------------------------------------------------
 
@@ -107,6 +112,26 @@ impl Child {
         }
     }
 
+    /// The read end of the child's stdout pipe (-1 if not piped), for a poll.
+    pub fn stdout_fd(self: &Child) -> i32 { return self.stdout; }
+
+    /// A pidfd for the child (close-on-exec; readable once it exits), or -1. The caller closes it.
+    pub fn pidfd(self: &Child) -> i32 {
+        unsafe { return pidfd_open(self.pid, 0 as u32); }
+    }
+
+    /// The child's `ExitStatus` if it has exited (reaping it), else `None`. Never blocks.
+    pub fn try_wait(self: &mut Child) -> Option<ExitStatus> {
+        unsafe {
+            let mut status: i32 = 0;
+            if waitpid(self.pid, &mut status, 1) != self.pid { return Option::None; }   // WNOHANG
+            self.close_stdin();
+            self.close_stdout();
+            self.close_stderr();
+            return Option::Some(ExitStatus { raw: status });
+        }
+    }
+
     /// Blocks until the child exits and returns its `ExitStatus`.
     /// Closes any still-open stdin/stdout/stderr pipes before returning.
     pub fn wait(self: &mut Child) -> ExitStatus {
@@ -119,6 +144,63 @@ impl Child {
             return ExitStatus { raw: status };
         }
     }
+}
+
+// ---- waiting on several fds, fifos -------------------------------------------
+
+/// Blocks until one of `fds` is readable (or hung up) or `timeout_ms` passes (-1: no
+/// timeout); entry i says whether `fds[i]` is. All false on timeout or EINTR.
+pub fn poll_readable(fds: &Vec<i32>, timeout_ms: i32) -> Vec<bool> {
+    let n: usize = fds.length();
+    let mut pfd: Vec<i64> = Vec::<i64>::new();      // struct pollfd: fd i32, events i16, revents i16
+    let mut i: usize = 0;
+    while i < n { pfd.push((*fds.borrow(i) as i64 & 4294967295 as i64) | (1 as i64 << 32)); i = i + 1; }
+    let mut out: Vec<bool> = Vec::<bool>::new();
+    unsafe {
+        let rc: i32 = poll(pfd.as_mut_ptr() as *mut u8, n as u64, timeout_ms);
+        i = 0;
+        while i < n {
+            let revents: i64 = (*pfd.borrow(i) >> 48) & 65535 as i64;
+            out.push(rc > 0 && revents != 0 as i64);   // POLLIN, POLLHUP, POLLERR
+            i = i + 1;
+        }
+    }
+    return out;
+}
+
+/// Makes a fifo (named pipe) at `path`, mode 0600. Returns 0, or -1 on error.
+pub fn fifo_create(path: &str) -> i32 {
+    let mut c: String = String::new();
+    c.push_str(path);
+    c.push_u8(0 as u8);
+    unsafe { return if mkfifo(c.as_ptr(), 384 as u32) == 0 { 0 } else { 0 - 1 }; }
+}
+
+/// Opens the fifo at `path` read-write, non-blocking and close-on-exec (read-write so
+/// that the open never waits for a peer). Returns the fd, or -1.
+pub fn fifo_open(path: &str) -> i32 {
+    let mut c: String = String::new();
+    c.push_str(path);
+    c.push_u8(0 as u8);
+    unsafe { return open(c.as_ptr(), 2 | 2048 | 524288, 0); }   // O_RDWR | O_NONBLOCK | O_CLOEXEC
+}
+
+/// Reads one byte from a non-blocking fd: the byte, or -1 if none is there.
+pub fn fd_read_byte(fd: i32) -> i32 {
+    let mut b: [u8; 1] = [0 as u8];
+    unsafe { if read(fd, &mut b[0], 1 as i64) != 1 as i64 { return 0 - 1; } }
+    return b[0] as i32;
+}
+
+/// Writes one byte to `fd`; true when it was written.
+pub fn fd_write_byte(fd: i32, b: u8) -> bool {
+    let buf: [u8; 1] = [b];
+    unsafe { return write(fd, &buf[0], 1 as i64) == 1 as i64; }
+}
+
+/// Closes `fd`.
+pub fn fd_close(fd: i32) {
+    unsafe { close(fd); }
 }
 
 // ---- spawn ------------------------------------------------------------------

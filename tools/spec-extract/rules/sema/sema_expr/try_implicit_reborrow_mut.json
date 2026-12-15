@@ -8,7 +8,7 @@
       "id": "coerce.reborrow.mut-place-at-coercion-site",
       "domain": "coerce",
       "title": "Implicit reborrow of `&mut T` place at call/method argument sites",
-      "statement": "At an argument coercion site, an expression of type `&mut T` that is a PLACE (VarRef, FieldRead, or IndexRead) and whose formal parameter is ref-shaped — `&mut U`, `&U`, or `*U` — is implicitly reborrowed as `AddrOfTemp(Deref(e))` rather than moved, registering a borrow on the original `&mut T` binding instead of consuming it. Reborrow is structural: the result has the SAME pointee type as the source; the genuine argument type-check runs afterward.",
+      "statement": "At an argument coercion site, an expression of type `&mut T` — thin, or an exclusive fat borrow `&mut [T]`, `&mut str`, `&mut dyn Tr`, `&mut S<dyn Tr>` (`TypeRef::exclusive_borrow`) — that is a PLACE (VarRef, FieldRead, or IndexRead) and whose formal parameter is ref-shaped — `&mut U`, `&U`, or `*U` — is implicitly reborrowed as `AddrOfTemp(Deref(e))` rather than moved, registering a borrow on the original `&mut T` binding instead of consuming it. Reborrow is structural: the result has the SAME pointee type as the source; the genuine argument type-check runs afterward.",
       "evidence": [
         "src/compiler/sema_expr.cpp#L12924-L12955"
       ],
@@ -185,6 +185,16 @@
       "evidence": [
         "src/compiler/sema_expr.cpp#L13621-L13643"
       ]
+    },
+    {
+      "id": "coerce.reborrow.known-type-sites",
+      "domain": "coerce",
+      "title": "A `&mut` reborrows wherever its type is fixed before it is checked",
+      "statement": "A `&mut` place, thin or fat, is reborrowed, not moved, wherever the type it is checked against is fixed before the argument is checked, as rustc's coercion sites (`check_argument_types` with the expectation): an enum payload whose declared type is not a bare type parameter, or whose parameter the expected enum type fixes (`let o: Option<&mut i64> = Some(q);`); a struct-literal field of a declared type, or of a parameter an expected generic struct fixes; an array element under an annotated `&mut` element type; a method argument whose formal the receiver's type arguments fix (`Vec<&mut i64>::push`); a generic fn's or method's argument whose formal is fixed before it by the expectation unified with the return type, a turbofish, the receiver or an earlier argument (`let r: &mut i64 = id(q);` with `fn id<T>(t: T) -> T`). A shared `&T` formal reborrows shared. Where the value alone decides the parameter (`let o = Some(q);`, `let r = id(q);`) the `&mut` is moved, and a later use of `q` is E0382, as rustc.",
+      "evidence": [
+        "src/compiler/sema_impl.hpp (SemaChecker::payload_type_known_, SemaChecker::reborrow_at_known_formals_)"
+      ],
+      "testability": "behavioral"
     }
   ]
 }

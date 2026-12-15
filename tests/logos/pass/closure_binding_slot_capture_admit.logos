@@ -1,0 +1,35 @@
+// Closed squeue closure_box_dst_addr_of_capture_ice: a closure body names a captured binding only through the env.
+// Sema re-built two reads of a binding as a VarRef WITHOUT its slot, and the capture rewrite (which matches name AND
+// slot) left them naming the capture, an ICE in the BIR checker: `&q` deref-coerced from `q: Box<S<dyn Tr>>` to
+// `&S<dyn Tr>`, and the base of a struct update `P { a: 10, ..base }` (re-read per field taken, generic or not).
+// By-reference, `move`, called twice; stdout = rustc 1.98.1 --edition 2024.
+package closure_binding_slot_capture_admit;
+use logos.std.fmt;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct S<T: ?Sized> { a: i64, t: T }
+struct P { a: i64, b: i64, c: i64 }
+struct G<T> { a: T, b: T, c: i64 }
+fn rdv(y: &S<dyn Tr>) -> i64 { return y.a * 3 + y.t.get(); }
+fn main() -> i32 {
+    let q: Box<S<dyn Tr>> = Box::new(S { a: 40, t: D { k: 30 } });
+    let c = || -> i64 { return rdv(&q); };
+    println!("{} {}", c(), c());
+    let q2: Box<S<dyn Tr>> = Box::new(S { a: 41, t: D { k: 31 } });
+    let c2 = move || -> i64 { return rdv(&q2); };
+    println!("{}", c2());
+    let base = P { a: 1, b: 2, c: 3 };
+    let c3 = || -> i64 { let s = P { a: 10, ..base }; return s.a + s.b + s.c; };
+    println!("{}", c3());
+    let base2 = P { a: 1, b: 4, c: 3 };
+    let c4 = move || -> i64 { let s = P { a: 11, ..base2 }; return s.a + s.b + s.c; };
+    println!("{}", c4());
+    let gb: G<i64> = G { a: 1, b: 2, c: 5 };
+    let c5 = || -> i64 { let s = G { a: 20i64, ..gb }; return s.a + s.b + s.c; };
+    println!("{}", c5());
+    let gb2: G<i64> = G { a: 1, b: 6, c: 5 };
+    let c6 = move || -> i64 { let s = G { a: 21i64, ..gb2 }; return s.a + s.b + s.c; };
+    println!("{}", c6());
+    return 9;
+}

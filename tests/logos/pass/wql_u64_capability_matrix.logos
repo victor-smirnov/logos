@@ -264,9 +264,9 @@
 // ── A CONSTRAINT THAT EXPIRED WITH ITS SUBJECT (kept as the record) ─────────
 // (The static seam is closed; this constraint was about the two runtime tiers,
 // whose read-back API is what it describes. P5 deleted both, and
-// `stdlib/mem/deem/query.logos` with them, so nothing below can be re-measured.)
+// `stdlib/mem/wql/deem/query.logos` with them, so nothing below can be re-measured.)
 // `QRows` has five getters — get_i64/get_f64/get_bool/get_str/get_node
-// (stdlib/mem/deem/query.logos:68-78) — and none of them is unsigned. There is
+// (stdlib/mem/wql/deem/query.logos:68-78) — and none of them is unsigned. There is
 // therefore NO expression in the dynamic API for the value 2^64-1: a corrected
 // `max(u64)` arm has to assert `get_i64(…) == -1i64` and say in prose that -1 is
 // the bit pattern of 2^64-1. Fixing the domain properly means fixing the getter

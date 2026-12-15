@@ -1143,7 +1143,7 @@ and `impl BatchStream<RowsBatch<R>>` are the same impl. TWO deviations from
 
 * `Buffer<R>` (§4) does NOT live with the traits. The lang tier is
   no-alloc/no-OS and `Vec` is `logos.mem.collections.vec`, so the degenerate
-  stream is `logos.mem.stream` (`stdlib/mem/stream/buffer.logos`). It OWNS its
+  stream is `logos.mem.stream` (`stdlib/mem/core/stream/buffer.logos`). It OWNS its
   `Vec` — a Buffer is the RESULT of a materialization, and a Buffer borrowing
   its rows would not have materialized anything; the BATCH it hands out
   borrows (rung 1, §7: `push` while a batch lives is a borrow-check error).
@@ -1753,5 +1753,5 @@ slices; the Memoria handle change is ABI-breaking (bump owed as its own step).
 - ADR 0013 (DBSP; §10).
 - ADR 0023 (node stream-CRUD algebra — the WRITE-side sibling of this plane).
 - `stdlib/mem/bt/view.logos` — the borrow-carrying idiom this generalizes.
-- `stdlib/mem/pkd/pdtbuf.logos` — the columnar leaf the batches wrap.
+- `stdlib/mem/bt/pkd/pdtbuf.logos` — the columnar leaf the batches wrap.
 - `1f2dabe1` cursor navigation — the walk this ADR turns into leaf batches.

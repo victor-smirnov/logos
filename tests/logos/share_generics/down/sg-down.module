@@ -1,0 +1,8 @@
+module sg-down
+id sg_down_fixture
+version 0.1
+root tests/logos/share_generics/down/
+tier lang
+prelude logos.lang.prelude
+depends logos-lang
+depends sg-up

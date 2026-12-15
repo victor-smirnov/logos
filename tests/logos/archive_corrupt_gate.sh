@@ -133,8 +133,14 @@ fresh; ar d "$WORK/c/$LANG_A" logos-lang.dig && refused "no .dig" compile
 fresh; ( cd "$WORK/tmp" && head -c 32 /dev/zero > logos-lang.dig.bin \
     && objcopy -I binary -O elf64-x86-64 --rename-section .data=.ldigest logos-lang.dig.bin logos-lang.dig \
     && ar r "$WORK/c/$LANG_A" logos-lang.dig ) && refused "pre-R0c .dig" compile
-fresh; mkdir -p "$WORK/x" && ( cd "$WORK/x" && rm -f ./* && ar x "$WORK/c/$LANG_A" && printf 'front\n' > a.txt \
-    && rm "$WORK/c/$LANG_A" && ar rcs "$WORK/c/$LANG_A" a.txt $(ar t "$LIBDIR/$LANG_A") )
+# `ar rcs` rewrites the symbol index too, so the shift is 60 + |a.txt| plus the
+# index's change in size: a 6-byte front can land aligned by chance (it did when
+# the stdlib's objects changed size). A front 2 bytes longer then cannot.
+for front in 'front\n' 'front!!\n'; do
+    fresh; mkdir -p "$WORK/x" && ( cd "$WORK/x" && rm -f ./* && ar x "$WORK/c/$LANG_A" && printf "$front" > a.txt \
+        && rm "$WORK/c/$LANG_A" && ar rcs "$WORK/c/$LANG_A" a.txt $(ar t "$LIBDIR/$LANG_A") )
+    python3 -I "$WORK/regions.py" "$WORK/c/$LANG_A" | awk '$1 == ".wr0-header" { exit ($3 % 16 == 0) }' && break
+done
 python3 -I "$WORK/regions.py" "$WORK/c/$LANG_A" | awk '$1 == ".wr0-header" { exit ($3 % 16 == 0) }' \
     || bad "control: the re-archived .wr0 payload is still 16-byte aligned"
 refused misaligned compile

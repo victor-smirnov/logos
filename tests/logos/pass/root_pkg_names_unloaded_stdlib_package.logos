@@ -1,0 +1,7 @@
+// The root declares a package a stdlib archive provides, but nothing in this compile loads it:
+// one definition, so it compiles. rustc 1.98.1 compiles a crate named as an unloaded dependency.
+package logos.std.io.http;
+
+fn main() -> i32 {
+    return 7;
+}

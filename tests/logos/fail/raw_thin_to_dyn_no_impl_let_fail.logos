@@ -1,0 +1,5 @@
+// A thin raw pointer unsizes to a raw trait object only when its pointee implements the trait (rustc 1.98.1: E0277).
+package raw_thin_to_dyn_no_impl_let_fail;
+trait Tr { fn get(&self) -> i64; }
+struct A { n: i64 }
+fn main() { let x = A { n: 3 }; let p = &x as *const A; let q: *const dyn Tr = p; }

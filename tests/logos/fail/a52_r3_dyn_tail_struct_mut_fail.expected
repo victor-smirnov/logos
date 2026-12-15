@@ -1,0 +1,1 @@
+type mismatch — expected &mut S<dyn Tr>, got &S<A>

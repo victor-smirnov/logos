@@ -1952,6 +1952,7 @@ fn plan_decide_access(prm: &MacroParams, pc: &CProgram, argb: &mut String) -> Ac
     // and proving the base's narrowing subsumes it is a different claim from
     // the one exactness makes. An aggregate's base likewise.
     let simple: bool = !grouped && core_source_count(cl) == 1;
+    if grouped && plan_agg_reporter(prm, cl, base_reg, we, &mut ap) { return ap; }
     // ADR 0026 F1 — a conjunctive `where` narrows by ONE of its conjuncts: each
     // is tried alone, the narrowest access wins (exactness breaks a tie, the
     // earlier conjunct a remaining one), and the whole filter is KEPT — the
@@ -1959,6 +1960,7 @@ fn plan_decide_access(prm: &MacroParams, pc: &CProgram, argb: &mut String) -> Ac
     if !we.is_null() {
         let mut cj: Vec<WAny> = Vec::<WAny>::new();
         pw_conjuncts(we, &mut cj);
+        if cj.len() > 1 && plan_pair_op(prm, argb, &mut ap, base_reg, &cj, simple) { return ap; }
         if cj.len() > 1 {
             let mut best: Option<usize> = Option::None;
             let mut bcard: i32 = CARD_ALL();
@@ -1988,6 +1990,406 @@ fn plan_decide_access(prm: &MacroParams, pc: &CProgram, argb: &mut String) -> Ac
     }
     plan_narrow_rel(prm, argb, &mut ap, base_reg, !we.is_null(), we, simple, false);
     return ap;
+}
+
+/// ONE conjunct as `<col> <cmp> <bound>` over rel `r`'s own columns, the bound a
+/// literal (typed by the column) or a parameter of the column's type; false for
+/// any other shape. The new decisions below need this reading WITHOUT
+/// `plan_narrow_rel`'s ground facts, which record one access's reasons.
+fn pw_conj_bound<'a>(prm: &MacroParams, r: usize, w: WAny, col_out: &mut &'a str,
+                     cmp_out: &mut &'static str, arg_out: &mut String) -> bool {
+    match w.view::<SExpr>() {
+        SExpr::Bin(b) => {
+            let mut col: &str = pw_field_col(b.lhs_expr());
+            let col_left: bool = col.len() > 0;
+            if !col_left { col = pw_field_col(b.rhs_expr()); }
+            if col.len() == 0 { return false; }
+            let cti: usize = prm.rel_coff[r] as usize;
+            let cn: usize = prm.rel_ccnt[r] as usize;
+            let mut colty: &str = "";
+            let mut c0: usize = 0;
+            while c0 < cn {
+                if str_eq(prm.relc_name[cti + c0], col) { colty = prm.relc_ty[cti + c0]; c0 = cn; }
+                else { c0 = c0 + 1; }
+            }
+            if colty.len() == 0 { return false; }
+            let other: SExpr = if col_left { b.rhs_expr() } else { b.lhs_expr() };
+            let mut done: bool = false;
+            match other {
+                SExpr::Lit(l) => {
+                    let lv: WAny = l.val;
+                    if lv.is_int() { arg_out.push_i64(lv.as_i64()); arg_out.push_str(colty); done = true; }
+                }
+                // ADR 0048 R13: `-3500i64` is a negation over a literal.
+                SExpr::Un(u) => {
+                    match u.arg_expr() {
+                        SExpr::Lit(l) => {
+                            let lv: WAny = l.val;
+                            if u.op == OP_NEG() && lv.is_int() && lv.as_i64() >= 0i64 && str_byte_at(colty, 0i64) == 105u8 {   // 'i'
+                                arg_out.push_str("-"); arg_out.push_i64(lv.as_i64()); arg_out.push_str(colty); done = true;
+                            }
+                        }
+                        _ => { }
+                    }
+                }
+                _ => { }
+            }
+            if !done {
+                let pnm: &str = pw_bare_name(other);
+                if pnm.len() == 0 || !str_eq(prm.ty_of(pnm), colty) { return false; }
+                arg_out.push_str(pnm);
+            }
+            let cmp: &'static str = pw_cmp_name(b.op, col_left);
+            if cmp.len() == 0 { return false; }
+            *col_out = col;
+            *cmp_out = cmp;
+            return true;
+        }
+        _ => { return false; }
+    }
+}
+
+/// ADR 0048 R9.3 — an op over a PAIR of columns (`op row.(sym, rk) eq`, natspec
+/// col `sym+rk`): two equality conjuncts, one per column, answered by one call
+/// with both bounds. The whole filter retires when it is exactly those two and
+/// the shape may drop it.
+fn plan_pair_op(prm: &MacroParams, argb: &mut String, ap: &mut AccessPlan, ri: i64,
+                cj: &Vec<WAny>, may_drop: bool) -> bool {
+    if ri < 0i64 { return false; }
+    let r: usize = ri as usize;
+    let off: i64 = prm.op_off[r];
+    let mut k: i64 = 0i64;
+    while k < prm.op_cnt[r] {
+        let o: usize = (off + k) as usize;
+        let oc: &str = prm.opc_col[o];
+        let plus: i64 = str_index_of(oc, "+");
+        if plus > 0i64 && str_eq(prm.opc_cmp[o], "eq") {
+            let c1: &str = unsafe { str_from_raw(oc.as_ptr(), plus as usize) };
+            let c2: &str = unsafe { str_from_raw(((oc.as_ptr() as i64) + plus + 1i64) as *const u8,
+                                                 oc.len() - (plus as usize) - 1usize) };
+            let mut a1: String = String::new();
+            let mut a2: String = String::new();
+            let mut h1: bool = false;
+            let mut h2: bool = false;
+            let mut j: usize = 0;
+            while j < cj.len() {
+                let mut col: &str = "";
+                let mut cmp: &'static str = "";
+                let mut a: String = String::new();
+                if pw_conj_bound(prm, r, cj.get(j), &mut col, &mut cmp, &mut a) && str_eq(cmp, "eq") {
+                    if !h1 && str_eq(col, c1) { a1 = a; h1 = true; }
+                    else if !h2 && str_eq(col, c2) { a2 = a; h2 = true; }
+                }
+                j = j + 1;
+            }
+            if h1 && h2 {
+                argb.push_str(string_as_str(&a1));
+                argb.push_str(", ");
+                argb.push_str(string_as_str(&a2));
+                let mut g: AccessGround = ag_new();
+                let ex: bool = prm.opc_exact[o];
+                ag_fact(&mut g, AA_EXACT(), ex);
+                let drops: bool = ex && cj.len() == 2 && ag_fact(&mut g, AA_MAY_DROP(), may_drop);
+                g.rule = if drops { AR_EXACT_DROP() } else if ex { AR_EXACT_CONJ() } else { AR_SUPERSET() };
+                ap.choose(ri, off + k, prm.opc_fn[o], string_as_str(argb), oc, "eq", "eq", ex, &g);
+                if drops { ap.drop_where = true; }
+                return true;
+            }
+        }
+        k = k + 1i64;
+    }
+    return false;
+}
+
+/// ADR 0048 R9.3 — the call of rel `ri`'s declared `count` reporter for the
+/// conjuncts `cj`: ONE equality on a column with a keyed reporter, and at most
+/// one lower and one upper bound on the rel's ORDER column (inclusive; a strict
+/// bound at the end of i64 admits no row and guards the call instead of
+/// stepping past the end). With no keyed equality the keyless reporter (`*`)
+/// answers. `strict`: every conjunct must be one of those (a `count()` query,
+/// answered exactly); otherwise a conjunct the reporter cannot take is left out
+/// and the answer is an upper bound (a join position's size, R11.0). The call
+/// goes to `out`; the reporter's name is returned, "" for none.
+fn pw_reporter_call<'a>(prm: &'a MacroParams, ri: i64, cj: &Vec<WAny>, strict: bool, out: &mut String) -> &'a str {
+    let r: usize = ri as usize;
+    if prm.agg_cnt[r] == 0i64 { return ""; }
+    let ordc: &str = prm.rel_ordcol[r];
+    // ADR 0048 R13.1: the bounds are of the order column's own type (a map's
+    // key is any integer type). R15: a keyless reporter counts a range of the
+    // order column, so a source with none is offered no call and folds.
+    if ordc.len() == 0 { return ""; }
+    let mut oty: &str = "i64";
+    let cti: usize = prm.rel_coff[r] as usize;
+    let mut c0: usize = 0;
+    while c0 < (prm.rel_ccnt[r] as usize) { if str_eq(prm.relc_name[cti + c0], ordc) { oty = prm.relc_ty[cti + c0]; } c0 = c0 + 1; }
+    let omin: String = pw_ty_bound(oty, false);
+    let omax: String = pw_ty_bound(oty, true);
+    if omax.len() == 0 { return ""; }
+    let mut rfn: &str = "";
+    let mut kx: String = String::new();
+    let mut lo: String = String::new();
+    let mut hi: String = String::new();
+    let mut empty: String = String::new();
+    let mut j: usize = 0;
+    while j < cj.len() {
+        let mut col: &str = "";
+        let mut cmp: &'static str = "";
+        let mut a: String = String::new();
+        let mut took: bool = false;
+        if pw_conj_bound(prm, r, cj.get(j), &mut col, &mut cmp, &mut a) {
+            let f: &str = prm.rel_agg_fn(ri, col);
+            if f.len() > 0 && str_eq(cmp, "eq") && rfn.len() == 0 {
+                rfn = f; kx = a; took = true;
+            } else if ordc.len() > 0 && str_eq(col, ordc) {
+                let at: &str = string_as_str(&a);
+                let lower: bool = str_eq(cmp, "ge") || str_eq(cmp, "gt") || str_eq(cmp, "eq");
+                let upper: bool = str_eq(cmp, "le") || str_eq(cmp, "lt") || str_eq(cmp, "eq");
+                if (!lower || lo.len() == 0) && (!upper || hi.len() == 0) {
+                    if lower {
+                        lo.push_str("("); lo.push_str(at); if str_eq(cmp, "gt") { lo.push_str(" + 1"); lo.push_str(oty); } lo.push_str(")");
+                        if str_eq(cmp, "gt") {
+                            if empty.len() > 0 { empty.push_str(" || "); }
+                            empty.push_str("("); empty.push_str(at); empty.push_str(") == "); empty.push_str(string_as_str(&omax));
+                        }
+                    }
+                    if upper {
+                        hi.push_str("("); hi.push_str(at); if str_eq(cmp, "lt") { hi.push_str(" - 1"); hi.push_str(oty); } hi.push_str(")");
+                        if str_eq(cmp, "lt") {
+                            if empty.len() > 0 { empty.push_str(" || "); }
+                            empty.push_str("("); empty.push_str(at); empty.push_str(") == "); empty.push_str(string_as_str(&omin));
+                        }
+                    }
+                    took = true;
+                }
+            }
+        }
+        if !took && strict { return ""; }
+        j = j + 1;
+    }
+    let keyless: bool = rfn.len() == 0;
+    if keyless { rfn = prm.rel_agg_fn(ri, "*"); }
+    if rfn.len() == 0 { return ""; }
+    if lo.len() == 0 { lo.push_str(string_as_str(&omin)); }
+    if hi.len() == 0 { hi.push_str(string_as_str(&omax)); }
+    if empty.len() > 0 {
+        out.push_str("if "); out.push_str(string_as_str(&empty)); out.push_str(" { 0u64 } else { ");
+    }
+    out.push_str(rfn);
+    out.push_str("(");
+    out.push_str(prm.rel_marg[r]);
+    out.push_str(", ");
+    if !keyless { out.push_str(string_as_str(&kx)); out.push_str(", "); }
+    out.push_str(string_as_str(&lo));
+    out.push_str(", ");
+    out.push_str(string_as_str(&hi));
+    out.push_str(")");
+    if empty.len() > 0 { out.push_str(" }"); }
+    return rfn;
+}
+
+/// ADR 0048 R9.3 — `count()` from a declared reporter instead of a fold.
+///
+/// The shape: one source, a constant group key, one aggregate which is
+/// `count()`, no `having`, and a `where` the reporter answers exactly
+/// (`pw_reporter_call`, strict). No `where` is the whole source.
+fn plan_agg_reporter(prm: &MacroParams, cl: &CClause, ri: i64, we: WAny, ap: &mut AccessPlan) -> bool {
+    if ri < 0i64 || core_source_count(cl) != 1 { return false; }
+    let r: usize = ri as usize;
+    if prm.agg_cnt[r] == 0i64 { return false; }
+    let g: &CGroup = match &cl.group { Option::Some(g0) => g0, Option::None => { return false; } };
+    if g.aggs.len() != 1 || g.having.is_some() { return false; }
+    let a0: &CAgg = &g.aggs.as_slice()[0];
+    if agg_of_name(a0.func) != AGG_COUNT() || a0.arg.is_some() { return false; }
+    match g.key.view::<SExpr>() { SExpr::Lit(_l) => { } _ => { return false; } }
+    let mut cj: Vec<WAny> = Vec::<WAny>::new();
+    if !we.is_null() { pw_conjuncts(we, &mut cj); }
+    let mut call: String = String::new();
+    let rfn: &str = pw_reporter_call(prm, ri, &cj, true, &mut call);
+    if rfn.len() == 0 { return false; }
+    ap.agg_call.push_str(string_as_str(&call));
+    plan_trace(prm.rel_names[r], "count by reporter", rfn,
+               "the aggregate is count() over a filter answered exactly by a declared reporter: one call, no rows read");
+    return true;
+}
+
+/// The least or greatest value of integer type `ty`, as a literal expression.
+fn pw_ty_bound(ty: &str, upper: bool) -> String {
+    let mut s: String = String::new();
+    let mut m: &str = "";
+    if str_eq(ty, "i8") { m = if upper { "127" } else { "-127" }; }
+    else if str_eq(ty, "i16") { m = if upper { "32767" } else { "-32767" }; }
+    else if str_eq(ty, "i32") { m = if upper { "2147483647" } else { "-2147483647" }; }
+    else if str_eq(ty, "i64") || str_eq(ty, "isize") { m = if upper { "9223372036854775807" } else { "-9223372036854775807" }; }
+    else if str_eq(ty, "u8") { m = if upper { "255" } else { "0" }; }
+    else if str_eq(ty, "u16") { m = if upper { "65535" } else { "0" }; }
+    else if str_eq(ty, "u32") { m = if upper { "4294967295" } else { "0" }; }
+    else if str_eq(ty, "u64") || str_eq(ty, "usize") { m = if upper { "18446744073709551615" } else { "0" }; }
+    else { return s; }
+    let signed_lo: bool = !upper && str_byte_at(m, 0i64) == 45u8;   // '-'
+    s.push_str("(");
+    s.push_str(m); s.push_str(ty);
+    if signed_lo { s.push_str(" - 1"); s.push_str(ty); }
+    s.push_str(")");
+    return s;
+}
+
+/// ADR 0048 R11.3 — the call of rel `ri`'s declared box estimate over the
+/// conjuncts in `cj` that bound one of its columns (`==`, `<`, `<=`, `>`, `>=`,
+/// the first lower and the first upper bound per column); the others are left
+/// out, so the box only widens. A column with no bound spans its type. `.1` of
+/// the call, the point estimate, goes to `out`; the number of conjuncts taken
+/// is returned (0: no call).
+fn pw_estimate_call(prm: &MacroParams, ri: i64, cj: &Vec<WAny>, out: &mut String) -> i64 {
+    let r: usize = ri as usize;
+    let cols: &str = prm.rel_est_cols[r];
+    if prm.rel_est_fn[r].len() == 0 { return 0i64; }
+    let mut names: Vec<&str> = Vec::<&str>::new();
+    let n: i64 = cols.len() as i64;
+    let mut a0: i64 = 0i64;
+    while a0 < n {
+        let mut b0: i64 = a0;
+        while b0 < n && str_byte_at(cols, b0) != 44u8 { b0 = b0 + 1i64; }   // ','
+        names.push(pw_slice(cols, a0, b0));
+        a0 = b0 + 1i64;
+    }
+    let mut lo: Vec<String> = Vec::<String>::new();
+    let mut hi: Vec<String> = Vec::<String>::new();
+    let mut tys: Vec<&str> = Vec::<&str>::new();
+    let cti: usize = prm.rel_coff[r] as usize;
+    let cn: usize = prm.rel_ccnt[r] as usize;
+    let mut k: usize = 0;
+    while k < names.len() {
+        lo.push(String::new()); hi.push(String::new());
+        let mut ty: &str = "";
+        let mut c0: usize = 0;
+        while c0 < cn { if str_eq(prm.relc_name[cti + c0], names.get(k)) { ty = prm.relc_ty[cti + c0]; } c0 = c0 + 1; }
+        if pw_ty_bound(ty, true).len() == 0 { return 0i64; }
+        tys.push(ty);
+        k = k + 1;
+    }
+    let mut empty: String = String::new();
+    let mut took: i64 = 0i64;
+    let mut j: usize = 0;
+    while j < cj.len() {
+        let mut col: &str = "";
+        let mut cmp: &'static str = "";
+        let mut a: String = String::new();
+        if pw_conj_bound(prm, r, cj.get(j), &mut col, &mut cmp, &mut a) {
+            let mut x: usize = 0;
+            while x < names.len() && !str_eq(names.get(x), col) { x = x + 1; }
+            if x < names.len() {
+                let ty: &str = tys.get(x);
+                let at: &str = string_as_str(&a);
+                let lower: bool = str_eq(cmp, "ge") || str_eq(cmp, "gt") || str_eq(cmp, "eq");
+                let upper: bool = str_eq(cmp, "le") || str_eq(cmp, "lt") || str_eq(cmp, "eq");
+                if (!lower || lo[x].len() == 0) && (!upper || hi[x].len() == 0) {
+                    if lower {
+                        lo[x].push_str("("); lo[x].push_str(at);
+                        if str_eq(cmp, "gt") { lo[x].push_str(" + 1"); lo[x].push_str(ty); }
+                        lo[x].push_str(")");
+                        if str_eq(cmp, "gt") {
+                            if empty.len() > 0 { empty.push_str(" || "); }
+                            empty.push_str("("); empty.push_str(at); empty.push_str(") == ");
+                            empty.push_str(string_as_str(&pw_ty_bound(ty, true)));
+                        }
+                    }
+                    if upper {
+                        hi[x].push_str("("); hi[x].push_str(at);
+                        if str_eq(cmp, "lt") { hi[x].push_str(" - 1"); hi[x].push_str(ty); }
+                        hi[x].push_str(")");
+                        if str_eq(cmp, "lt") {
+                            if empty.len() > 0 { empty.push_str(" || "); }
+                            empty.push_str("("); empty.push_str(at); empty.push_str(") == ");
+                            empty.push_str(string_as_str(&pw_ty_bound(ty, false)));
+                        }
+                    }
+                    took = took + 1i64;
+                }
+            }
+        }
+        j = j + 1;
+    }
+    if took == 0i64 { return 0i64; }
+    if empty.len() > 0 { out.push_str("if "); out.push_str(string_as_str(&empty)); out.push_str(" { 0u64 } else { "); }
+    out.push_str(prm.rel_est_fn[r]);
+    out.push_str("(");
+    out.push_str(prm.rel_marg[r]);
+    k = 0;
+    while k < names.len() {
+        out.push_str(", ");
+        if lo[k].len() > 0 { out.push_str(string_as_str(&lo[k])); } else { out.push_str(string_as_str(&pw_ty_bound(tys.get(k), false))); }
+        out.push_str(", ");
+        if hi[k].len() > 0 { out.push_str(string_as_str(&hi[k])); } else { out.push_str(string_as_str(&pw_ty_bound(tys.get(k), true))); }
+        k = k + 1;
+    }
+    out.push_str(").1");
+    if empty.len() > 0 { out.push_str(" }"); }
+    return took;
+}
+
+/// ADR 0048 R11.0 — per chain slot (atoms and traversals, in order), the size
+/// a join position DELIVERS when its own filter is answered by a declared
+/// `count` reporter: the reporter's call over the `where` conjuncts that read
+/// that slot's row var and no other, "" where there is none. A conjunct the
+/// reporter cannot take is left out, so the number is an upper bound — still
+/// the filtered rows, not the whole rel's.
+fn pw_filtered_sizes(prm: &MacroParams, cl: &CClause) -> Vec<String> {
+    let bs: &[CLit] = cl.body.as_slice();
+    let mut vars: Vec<&str> = Vec::<&str>::new();
+    let mut regs: Vec<i64> = Vec::<i64>::new();
+    let mut wcj: Vec<WAny> = Vec::<WAny>::new();
+    let mut i: usize = 0;
+    while i < cl.body.len() {
+        match &bs[i] {
+            CLit::Atom(a) => { vars.push(a.var); regs.push(a.reg); }
+            CLit::Trav(t) => { vars.push(t.var); regs.push(-1i64); }
+            CLit::Cond(c) => { match &c.site { CSite::Where => { pw_conjuncts(c.e, &mut wcj); } CSite::On => { } } }
+        }
+        i = i + 1;
+    }
+    let mut out: Vec<String> = Vec::<String>::new();
+    let mut s: usize = 0;
+    while s < vars.len() {
+        let mut call: String = String::new();
+        if regs[s] >= 0i64 && (prm.agg_cnt[regs[s] as usize] > 0i64 || prm.rel_est_fn[regs[s] as usize].len() > 0) {
+            let mut cj: Vec<WAny> = Vec::<WAny>::new();
+            let mut j: usize = 0;
+            while j < wcj.len() {
+                let e: SExpr = wcj.get(j).view::<SExpr>();
+                let mut mine: bool = (refs_mask(e, vars[s]) & 1i32) != 0i32;
+                let mut u: usize = 0;
+                while mine && u < vars.len() {
+                    if u != s && (refs_mask(e, vars[u]) & 1i32) != 0i32 { mine = false; }
+                    u = u + 1;
+                }
+                if mine { cj.push(wcj.get(j)); }
+                j = j + 1;
+            }
+            if cj.len() > 0 {
+                // An exact reporter that takes every conjunct wins; else the box
+                // estimate (R11.3) when it takes any; else the reporter over the
+                // conjuncts it takes (an upper bound).
+                let mut ce: String = String::new();
+                let mut cx: String = String::new();
+                let exact: bool = pw_reporter_call(prm, regs[s], &cj, true, &mut cx).len() > 0;
+                let etook: i64 = if exact { 0i64 } else { pw_estimate_call(prm, regs[s], &cj, &mut ce) };
+                let mut c0: String = String::new();
+                let rfn: &str = if etook > 0i64 { "" } else { pw_reporter_call(prm, regs[s], &cj, false, &mut c0) };
+                if etook > 0i64 {
+                    call.push_str("(("); call.push_str(string_as_str(&ce)); call.push_str(") as i64)");
+                    plan_trace(vars[s], "size from box estimate", prm.rel_est_fn[regs[s] as usize],
+                               "the join position's own filter is a box over the columns of a declared estimate: its point estimate, measured with the sizes");
+                } else if rfn.len() > 0 {
+                    call.push_str("(("); call.push_str(string_as_str(&c0)); call.push_str(") as i64)");
+                    plan_trace(vars[s], "size from count reporter", rfn,
+                               "the join position's own filter is answered by a declared count reporter: the rows it delivers, measured with the sizes");
+                }
+            }
+        }
+        out.push(call);
+        s = s + 1;
+    }
+    return out;
 }
 
 /// The conjuncts of `w` — `a && b && c` flattened, left to right.
@@ -2388,7 +2790,7 @@ fn plan_entry_order<'d>(pc: &CProgram<'d>, prm: &MacroParams<'d>, h: &Writ) -> J
     match plan_entry_chain(pc, h) {
         Option::Some(ds) => {
             let scan: bool = match &ds.form { DForm::Scan => true, DForm::Empty => false, DForm::Identity => false };
-            return plan_join_order(cl, scan, ds.sort_key, prm, h);
+            return plan_join_order(cl, scan, ds.sort_key, prm, h, pw_filtered_sizes(prm, cl));
         }
         Option::None => { }
     }
@@ -3009,6 +3411,7 @@ fn plan_apply_access(prm: &mut MacroParams, ap: &AccessPlan, h: &Writ) {
     // entry's lowering reads (ADR 0031 R5.1) — the parsed query is no longer
     // rewritten to say it.
     prm.plan_where_retired = ap.drop_where;
+    prm.plan_agg_call = String::from_str(string_as_str(&ap.agg_call));
     let _ = h;
     // ⚠ `access_plan_explain` WAS CALLED HERE AND IS NOW CALLED BY THE CALLER
     // (ADR 0025 R-G). It has to be, and the reason is an ORDERING fact rather
@@ -3306,7 +3709,9 @@ fn register_native_rels<'d>(prm: &mut MacroParams<'d>, natspec: &'d str,
             let o0: i64 = i;
             while i < n && str_byte_at(natspec, i) != 36u8
                   && str_byte_at(natspec, i) != 63u8
-                  && str_byte_at(natspec, i) != 59u8 { i = i + 1i64; }  // '$'|'?'|';'
+                  && str_byte_at(natspec, i) != 126u8
+                  && str_byte_at(natspec, i) != 96u8 && str_byte_at(natspec, i) != 47u8
+                  && str_byte_at(natspec, i) != 59u8 { i = i + 1i64; }  // '$'|'?'|'~'|'`'|';'
             ordcol = pw_slice(natspec, o0, i);
         }
         // `?<col>` per UNIQUE column (#322, ADR 0026 F8), from the source's
@@ -3318,7 +3723,8 @@ fn register_native_rels<'d>(prm: &mut MacroParams<'d>, natspec: &'d str,
             while i < n && str_byte_at(natspec, i) != 36u8
                   && str_byte_at(natspec, i) != 63u8
                   && str_byte_at(natspec, i) != 126u8
-                  && str_byte_at(natspec, i) != 59u8 { i = i + 1i64; }  // '$'|'?'|'~'|';'
+                  && str_byte_at(natspec, i) != 96u8 && str_byte_at(natspec, i) != 47u8
+                  && str_byte_at(natspec, i) != 59u8 { i = i + 1i64; }  // '$'|'?'|'~'|'`'|';'
             uniq.push(pw_slice(natspec, q0, i));
         }
         // `$<fn>[%<ret-ty>]` — the source's declared SIZE operation (ADR 0024
@@ -3331,13 +3737,15 @@ fn register_native_rels<'d>(prm: &mut MacroParams<'d>, natspec: &'d str,
             let z0: i64 = i;
             while i < n && str_byte_at(natspec, i) != 37u8
                   && str_byte_at(natspec, i) != 126u8
-                  && str_byte_at(natspec, i) != 59u8 { i = i + 1i64; }  // '%'|'~'|';'
+                  && str_byte_at(natspec, i) != 96u8 && str_byte_at(natspec, i) != 47u8
+                  && str_byte_at(natspec, i) != 59u8 { i = i + 1i64; }  // '%'|'~'|'`'|';'
             szfn = pw_slice(natspec, z0, i);
             if i < n && str_byte_at(natspec, i) == 37u8 {                      // '%'
                 i = i + 1i64;
                 let zt: i64 = i;
                 while i < n && str_byte_at(natspec, i) != 126u8
-                      && str_byte_at(natspec, i) != 59u8 { i = i + 1i64; } // '~'|';'
+                      && str_byte_at(natspec, i) != 96u8 && str_byte_at(natspec, i) != 47u8
+                      && str_byte_at(natspec, i) != 59u8 { i = i + 1i64; } // '~'|'`'|';'
                 szty = pw_slice(natspec, zt, i);
             }
         }
@@ -3355,6 +3763,7 @@ fn register_native_rels<'d>(prm: &mut MacroParams<'d>, natspec: &'d str,
             i = i + 1i64;
             let f0: i64 = i;
             while i < n && str_byte_at(natspec, i) != 37u8 && str_byte_at(natspec, i) != 126u8
+                  && str_byte_at(natspec, i) != 96u8 && str_byte_at(natspec, i) != 47u8
                   && str_byte_at(natspec, i) != 59u8 { i = i + 1i64; }
             let dfn: &str = pw_slice(natspec, f0, i);
             let mut dty: &str = "";
@@ -3362,10 +3771,58 @@ fn register_native_rels<'d>(prm: &mut MacroParams<'d>, natspec: &'d str,
                 i = i + 1i64;
                 let t0: i64 = i;
                 while i < n && str_byte_at(natspec, i) != 126u8
+                      && str_byte_at(natspec, i) != 96u8 && str_byte_at(natspec, i) != 47u8
                       && str_byte_at(natspec, i) != 59u8 { i = i + 1i64; }
                 dty = pw_slice(natspec, t0, i);
             }
             ndv_col.push(dcol); ndv_fn.push(dfn); ndv_ty.push(dty); nndv = nndv + 1;
+        }
+        // `` `<col> count <fn>[%<ret-ty>] `` — the source's declared AGGREGATE
+        // reporters (ADR 0048 R9.3), last before `;`. `count` is the only one.
+        let mut agg_col: Vec<&str> = Vec::<&str>::new();
+        let mut agg_fn:  Vec<&str> = Vec::<&str>::new();
+        let mut agg_ty:  Vec<&str> = Vec::<&str>::new();
+        while i < n && str_byte_at(natspec, i) == 96u8 {                       // '`'
+            i = i + 1i64;
+            let a0: i64 = i;
+            while i < n && str_byte_at(natspec, i) != 32u8 { i = i + 1i64; }
+            let acol: &str = pw_slice(natspec, a0, i);
+            i = i + 1i64;
+            let k0: i64 = i;
+            while i < n && str_byte_at(natspec, i) != 32u8 { i = i + 1i64; }
+            let akind: &str = pw_slice(natspec, k0, i);
+            i = i + 1i64;
+            let f1: i64 = i;
+            while i < n && str_byte_at(natspec, i) != 37u8 && str_byte_at(natspec, i) != 96u8 && str_byte_at(natspec, i) != 47u8
+                  && str_byte_at(natspec, i) != 59u8 { i = i + 1i64; }
+            let afn: &str = pw_slice(natspec, f1, i);
+            let mut aty: &str = "";
+            if i < n && str_byte_at(natspec, i) == 37u8 {                      // '%'
+                i = i + 1i64;
+                let t1: i64 = i;
+                while i < n && str_byte_at(natspec, i) != 96u8 && str_byte_at(natspec, i) != 47u8
+                      && str_byte_at(natspec, i) != 59u8 { i = i + 1i64; }
+                aty = pw_slice(natspec, t1, i);
+            }
+            if !str_eq(akind, "count") {
+                logos.lang.panic::panic("ICE: a declared aggregate reporter other than `count` reached the planner (sema admits only count)");
+            }
+            agg_col.push(acol); agg_fn.push(afn); agg_ty.push(aty);
+        }
+        // `/<c1>,…,<cD>=<fn>[%<ret-ty>]` — the source's declared BOX ESTIMATE
+        // (ADR 0048 R11.3), last before `;`; every section above ends at `/`.
+        let mut est_cols: &str = "";
+        let mut est_fn: &str = "";
+        if i < n && str_byte_at(natspec, i) == 47u8 {                          // '/'
+            i = i + 1i64;
+            let e0: i64 = i;
+            while i < n && str_byte_at(natspec, i) != 61u8 { i = i + 1i64; }   // '='
+            est_cols = pw_slice(natspec, e0, i);
+            i = i + 1i64;
+            let e1: i64 = i;
+            while i < n && str_byte_at(natspec, i) != 37u8 && str_byte_at(natspec, i) != 59u8 { i = i + 1i64; }
+            est_fn = pw_slice(natspec, e1, i);
+            while i < n && str_byte_at(natspec, i) != 59u8 { i = i + 1i64; }   // '%<ret-ty>'
         }
         i = i + 1i64;                                                        // ';'
         rowtyb[k].push_str(")");
@@ -3415,6 +3872,18 @@ fn register_native_rels<'d>(prm: &mut MacroParams<'d>, natspec: &'d str,
             plan_trace(regname, "distinct-value count", ndv_col[d], prm.rel_ndv_fn(idx, ndv_col[d]));
             d = d + 1;
         }
+        let mut ag: usize = 0;
+        while ag < agg_col.len() {
+            prm.rel_add_agg(agg_col.get(ag), agg_fn.get(ag), agg_ty.get(ag));
+            plan_trace(regname, "count reporter", agg_col.get(ag), agg_fn.get(ag));
+            ag = ag + 1;
+        }
+        // ADR 0048 R11.3: a join position's own box prices by it (pw_filtered_sizes).
+        if est_fn.len() > 0 {
+            prm.rel_est_cols[r] = est_cols;
+            prm.rel_est_fn[r] = est_fn;
+            plan_trace(regname, "box estimate", est_cols, est_fn);
+        }
         k = k + 1;
     }
     return true;
@@ -3447,6 +3916,9 @@ fn pw_flag(flags: &str, c: u8) -> bool {
 fn emit_prelude_oneshot(prelude: &mut String, name: &str, prm: &MacroParams,
                         scc: &RelScc, r: usize) {
     if prm.rel_native[r] {
+        // ADR 0048 R9.3: a count answered by the source's reporter reads no row,
+        // so its producer is not even constructed.
+        if prm.plan_agg_call.len() > 0 { return; }
         // No size binding here (ADR 0026 F2): nothing in `_run` reads the size.
         // Its one reader is the prepared join order, which asks the reporter in
         // `prepare` (`size_binding_text`).
