@@ -8,17 +8,17 @@ trait Describe { fn d(self: &Self) -> i64; }
 impl Describe for i64 { fn d(self: &Self) -> i64 { return *self; } }
 fn main() -> i32 {
     let mut v: Vec<i64> = vec![10i64, 20i64, 30i64];
-    if v[1i64] != 20i64 { return 1i32; }   // read, suffixed index
+    if v[1] != 20i64 { return 1i32; }   // read, suffixed index
     if v[2] != 30i64 { return 2i32; }      // read, IntLit index
-    v[0i64] = 99i64;                        // write via IndexMut
-    if v[0i64] != 99i64 { return 3i32; }
+    v[0] = 99i64;                        // write via IndexMut
+    if v[0] != 99i64 { return 3i32; }
     v[1] = v[2] + 5i64;                     // index in both read + write
-    if v[1i64] != 35i64 { return 4i32; }
+    if v[1] != 35i64 { return 4i32; }
 
     // Index on a Vec of non-Copy elements (returns the element place).
     let mut s: Vec<String> = Vec::<String>::new();
     s.push(String::from("ab"));
-    if s[0i64] != "ab" { return 5i32; }
+    if s[0] != "ab" { return 5i32; }
 
     // Index a Vec of FAT (&dyn) elements: read must LOAD the 8-byte handle (a
     // no-op handle deref returned the slot pointer → bad vtable → SIGSEGV).
@@ -27,9 +27,9 @@ fn main() -> i32 {
     let n2: i64 = 11i64;
     dynv.push(&n1 as &dyn Describe);
     dynv.push(&n2 as &dyn Describe);
-    if dynv[0i64].d() != 7i64 { return 6i32; }
-    if dynv[1i64].d() != 11i64 { return 7i32; }
-    dynv[0i64] = &n2 as &dyn Describe;       // fat-element index write
-    if dynv[0i64].d() != 11i64 { return 8i32; }
+    if dynv[0].d() != 7i64 { return 6i32; }
+    if dynv[1].d() != 11i64 { return 7i32; }
+    dynv[0] = &n2 as &dyn Describe;       // fat-element index write
+    if dynv[0].d() != 11i64 { return 8i32; }
     return 0i32;
 }

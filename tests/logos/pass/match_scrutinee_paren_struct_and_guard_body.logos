@@ -1,0 +1,11 @@
+// A parenthesised struct literal is a valid match scrutinee, and an arm's body
+// may assign its `mut` binding (only the guard sees it immutably). rustc: 7 8.
+package match_scrutinee_paren_struct_and_guard_body;
+use logos.std.fmt;
+struct P { x: i64, y: i64 }
+fn f(x: i32) -> i32 { match x { mut n if n > 0 => { n += 1; n = n * 2; n }, n => n } }
+fn main() -> i32 {
+    let s = match (P { x: 3, y: 4 }) { P { x, y } => x + y };
+    println!("{} {}", s, f(3));
+    return 0;
+}

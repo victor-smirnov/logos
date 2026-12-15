@@ -44,7 +44,7 @@ pub struct LeafCG<const SCFG: WritStatic> {
 
 fn main() -> i32 {
     // Touch DerivedCG to force monomorphisation through codegen.
-    let sz: i64 = sizeof::<DerivedCG<SomeCfg>>();
-    if sz <= 0i64 { return 1; }
+    let sz: usize = sizeof::<DerivedCG<SomeCfg>>();
+    if sz <= 0 { return 1; }
     return 0;
 }

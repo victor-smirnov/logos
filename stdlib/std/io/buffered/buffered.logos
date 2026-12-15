@@ -58,7 +58,7 @@ pub struct BufWriter<W: Write> {
 
 /// Wraps any `Write` sink in a `BufWriter` with a `cap`-byte buffer.
 pub fn buf_writer_wrap<W: Write>(w: W, cap: i64) -> BufWriter<W> {
-    let buf: *mut u8 = alloc(cap);
+    let buf: *mut u8 = alloc(cap as usize);
     return BufWriter { writer: w, buf: buf, pos: 0 as i64, cap: cap };
 }
 
@@ -111,7 +111,7 @@ impl<W: Write> BufWriter<W> {
 
     /// Writes the bytes of `s`; returns bytes written, `<0` on error.
     pub fn write_str(self: &mut BufWriter<W>, s: &str) -> i64 {
-        unsafe { return self.write_bytes(s.as_ptr(), s.len()); }
+        unsafe { return self.write_bytes(s.as_ptr(), s.len() as i64); }
     }
 
     /// Writes a single byte; returns 1, or `<0` on flush error.
@@ -172,7 +172,7 @@ pub struct BufReader<R> {
 
 /// Wraps any `Read` source in a `BufReader` with a `cap`-byte buffer.
 pub fn buf_reader_wrap<R: Read>(r: R, cap: i64) -> BufReader<R> {
-    let buf: *mut u8 = alloc(cap);
+    let buf: *mut u8 = alloc(cap as usize);
     return BufReader { reader: r, buf: buf, start: 0 as i64, end: 0 as i64, cap: cap };
 }
 
@@ -262,7 +262,7 @@ impl<R: Read> BufReader<R> {
                     if found >= 0 as i64 { upto = found + 1 as i64; }
                     let chunk_ptr: *const u8 = (self.buf as i64 + self.start) as *const u8;
                     let chunk_len: i64 = upto - self.start;
-                    out.push_bytes(chunk_ptr, chunk_len);
+                    out.push_bytes(chunk_ptr, chunk_len as usize);
                     total = total + chunk_len;
                     self.start = upto;
                     if found >= 0 as i64 { done = true; }

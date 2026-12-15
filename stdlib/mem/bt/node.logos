@@ -102,7 +102,7 @@ unsafe fn mn(base: *mut u8) -> *mut MemNode { return base as *mut MemNode; }
 /// reader needs no header field and no per-engine stamping. A node cloned from
 /// another must therefore pass `node_ncols(src)`, not `elements()`.
 pub unsafe fn node_alloc(block_size: u32, ncols: u32, snp: u64) -> *mut u8 {
-    let base: *mut u8 = alloc(block_size as i64);
+    let base: *mut u8 = alloc(block_size as usize);
     node_init(base, block_size, ncols, snp);
     return base;
 }
@@ -167,7 +167,7 @@ pub unsafe fn node_user_slot(base: *mut u8) -> u32 {
 pub unsafe fn node_grow(base: *mut u8, total: u32) -> *mut u8 {
     let cur: u32 = node_block_size(base);
     if total <= cur { return base; }
-    let nb: *mut u8 = realloc_buf(base, total as i64);
+    let nb: *mut u8 = realloc_buf(base, total as usize);
     node_set_extent(nb, total);
     return nb;
 }
@@ -241,7 +241,7 @@ pub unsafe fn node_free(base: *mut u8) { dealloc(base); }
 /// reporting those shares is the store's business (`block_privatize`).
 pub unsafe fn node_copy_region(root: *mut u8, n: *mut u8, level: u32, cur: u64) {
     let sa: *mut PkdAlloc = node_pkd(root);
-    copy_bytes(node_pkd(n) as *mut u8, sa as *const u8, (*sa).block_size() as i64);
+    copy_bytes(node_pkd(n) as *mut u8, sa as *const u8, (*sa).block_size() as usize);
     node_set_snapshot(n, cur);
     node_set_child_slot(n, node_child_slot(root));
     node_set_value_ref_slot(n, node_value_ref_slot(root));

@@ -5,7 +5,7 @@ use logos.lang.writ.container;
 use logos.lang.writ.array;
 use logos.lang.rc;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(16384);
     let h: &Writ = rc.deref();
     let arr: &mut WArray<i32> = h.tarray::<i32>(4);
@@ -28,4 +28,4 @@ unsafe fn main() -> i32 {
     }
     if sum != 190i64 { return 3; }    // 0+..+19
     return 0;
-}
+} }

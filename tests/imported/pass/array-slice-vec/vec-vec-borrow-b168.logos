@@ -11,8 +11,8 @@ fn main() -> i32 {
     b.push(5i64);
     outer.push(a);
     outer.push(b);
-    let r0: &Vec<i64> = outer.borrow(0i64);
-    let r1: &Vec<i64> = outer.borrow(1i64);
-    if r0.get(0i64) + r0.get(1i64) + r1.get(0i64) != 35i64 { return 1i32; }
+    let r0: &Vec<i64> = outer.borrow(0);
+    let r1: &Vec<i64> = outer.borrow(1);
+    if r0.get(0) + r0.get(1) + r1.get(0) != 35i64 { return 1i32; }
     return 0i32;
 }

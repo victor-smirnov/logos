@@ -418,6 +418,15 @@ struct Solver {
                 ok = !args[a] || (env.mentions_tv && env.mentions_tv(args[a])) ||
                      unify(args[a], f.trait_args[a], f.generics, s, f.pack);
             if (!ok) continue;
+            // A generic carries an implicit `Sized` bound (Rust): `impl<T> Tr
+            // for T` does not hold at `[u8]` or `dyn Tr` unless T is `?Sized`.
+            bool sized_ok = true;
+            if (f.sized_known)
+            for (auto& [g, t] : s)
+                if (t && (t.kind() == K::UnsizedSlice || t.kind() == K::UnsizedDyn) &&
+                    std::find(f.unsized_ok.begin(), f.unsized_ok.end(), g) == f.unsized_ok.end())
+                    sized_ok = false;
+            if (!sized_ok) continue;
             if (f.negative) { neg = &f; continue; }
             bool nested = true;
             for (auto& b : f.bounds) {
@@ -466,7 +475,8 @@ struct Solver {
     }
 
     std::optional<TypeRef> project(std::string_view trait, TypeRef self, const std::vector<TypeRef>& args,
-                                   std::string_view name, const std::vector<TypeRef>& item_args = {}) {
+                                   std::string_view name, const std::vector<TypeRef>& item_args = {},
+                                   const std::vector<std::string>& item_lts = {}) {
         TypeRef best{};
         bool ambiguous = false;
         for (auto& c : candidates(trait, self, args))
@@ -475,13 +485,18 @@ struct Solver {
                 Subst s = c.subst;
                 for (size_t i = 0; i < item_args.size(); ++i) s[item.params[i]] = item_args[i];
                 TypeRef r = env.subst ? env.subst(item.type, s) : item.type;
+                if (!item.lt_params.empty() && item.lt_params.size() == item_lts.size() && env.rename_lts) {
+                    std::vector<std::pair<std::string, std::string>> lts;
+                    for (size_t i = 0; i < item_lts.size(); ++i) lts.emplace_back(item.lt_params[i], item_lts[i]);
+                    r = env.rename_lts(r, lts);
+                }
                 if (!best) best = r;
                 else if (!same_type(best, r)) ambiguous = true;
             }
         if (!best && !ambiguous && env.supertraits && depth < 48) {
             struct Depth { int& d; Depth(int& x) : d(x) { ++d; } ~Depth() { --d; } } guard{depth};
             for (auto& sup : env.supertraits(trait))
-                if (auto r = project(sup, self, {}, name, item_args)) {
+                if (auto r = project(sup, self, {}, name, item_args, item_lts)) {
                     if (!best) best = *r;
                     else if (!same_type(best, *r)) ambiguous = true;
                 }
@@ -498,7 +513,9 @@ struct Solver {
             // An open type whose HEAD no impl can take (`Option<{integer}>:
             // Iterator`) does not hold whatever the variable becomes — rustc
             // rejects it as no candidate. A builtin or auto trait still defers.
-            if (!builtin(trait, self, args) && !any_impl_could_take_(trait, self)) return {};
+            // A projection has no head yet: it waits whatever its impl names.
+            if (self.kind() != K::AssocType && !builtin(trait, self, args) && !any_impl_could_take_(trait, self))
+                return {};
             return {Kind::Deferred, nullptr, {}};
         }
         if (self.kind() == K::TypeVar) {
@@ -537,10 +554,10 @@ std::vector<Selection> candidates(const ImplTable& table, const Env& env, std::s
 
 std::optional<TypeRef> project(const ImplTable& table, const Env& env, std::string_view trait, TypeRef self,
                                const std::vector<TypeRef>& args, std::string_view name,
-                               const std::vector<TypeRef>& item_args) {
+                               const std::vector<TypeRef>& item_args, const std::vector<std::string>& item_lts) {
     EnvScope env_scope{env};
     Solver s{table, env, nullptr};
-    return s.project(trait, self, args, name, item_args);
+    return s.project(trait, self, args, name, item_args, item_lts);
 }
 
 int pattern_specificity(TypeRef t) {

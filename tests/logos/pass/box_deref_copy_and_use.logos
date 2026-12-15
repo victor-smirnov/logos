@@ -7,5 +7,5 @@ fn main() -> i32 {
     let x = *bi;                       // Copy deref by value — OK
     let bs: Box<String> = Box::new(String::from("abcd"));
     let n = bs.len();                  // deref-to-method (non-consuming) — OK
-    if x == 7i64 && n == 4i64 { 0i32 } else { 1i32 }
+    if x == 7i64 && n == 4 { 0i32 } else { 1i32 }
 }

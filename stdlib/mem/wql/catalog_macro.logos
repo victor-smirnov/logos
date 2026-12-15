@@ -59,7 +59,7 @@ fn K_ITEMS()     -> u8 { return 2 as u8; }   // GENERIC_INST: type-arg array
 // SView (borrowed AST bytes) → str (shares the AST arena for the hook's life).
 fn sv_str<'a>(sv: SView) -> &'a str {
     if sv.ptr == (0 as *const u8) || sv.len == (0 as u64) { return ""; }
-    return unsafe { str_from_raw(sv.ptr, sv.len as i64) };
+    return unsafe { str_from_raw(sv.ptr, sv.len as usize) };
 }
 
 // ── Integer-literal TOKEN decoding ─────────────────────────────────────────
@@ -69,7 +69,7 @@ fn sv_str<'a>(sv: SView) -> &'a str {
 struct U64Lit { ok: bool, v: u64 }
 
 fn parse_u64_lit(t: &str) -> U64Lit {
-    let n: i64 = t.len();
+    let n: i64 = t.len() as i64;
     let mut i: i64 = 0i64;
     let mut hex: bool = false;
     if n >= 2i64 && str_byte_at(t, 0i64) == 48u8 {
@@ -132,7 +132,7 @@ fn classify_field_type(view: &OView, fld: WAny) -> FieldTy {
             if !args.is_null() && view.array_len(args) == (1 as u64) {
                 let a0: WAny = view.array_get(args, 0 as u64);
                 let tn: &str = sv_str(view.ast_node_name(a0));
-                if tn.len() > 0i64 { return FieldTy { ty: "edge", target: tn, src: "" }; }
+                if tn.len() > 0 { return FieldTy { ty: "edge", target: tn, src: "" }; }
             }
         }
         return FieldTy { ty: "any", target: "", src: "" };
@@ -147,11 +147,11 @@ fn classify_field_type(view: &OView, fld: WAny) -> FieldTy {
 }
 
 // ── Requested-schema list (idents in the macro body) ───────────────────────
-struct NameList<'d> { names: Vec<&'d str>, n: i64 }
+struct NameList<'d> { names: Vec<&'d str>, n: usize }
 
 fn scan_names(s: &str) -> NameList {
-    let mut out: NameList = NameList { names: Vec::<&str>::new(), n: 0i64 };
-    let n: i64 = s.len();
+    let mut out: NameList = NameList { names: Vec::<&str>::new(), n: 0 };
+    let n: i64 = s.len() as i64;
     let mut i: i64 = 0i64;
     while i < n {
         let c: u8 = str_byte_at(s, i);
@@ -165,8 +165,8 @@ fn scan_names(s: &str) -> NameList {
                 if !alnum { break; }
                 i = i + 1i64;
             }
-            out.names.push(unsafe { str_from_raw((s.as_ptr() as i64 + start) as *const u8, i - start) });
-            out.n = out.n + 1i64;
+            out.names.push(unsafe { str_from_raw((s.as_ptr() as i64 + start) as *const u8, (i - start) as usize) });
+            out.n = out.n + 1;
         } else {
             i = i + 1i64;
         }
@@ -254,7 +254,7 @@ fn emit_schema_entry(buf: &mut String, view: &OView, nm: &str) -> bool {
         // The field's OWN type name, when the class representative is not it.
         // See `FieldTy`: this is the only surviving carrier of the width and
         // the signedness the class collapses.
-        if ft.src.len() > 0i64 && !str_eq(ft.src, ft.ty) {
+        if ft.src.len() > 0 && !str_eq(ft.src, ft.ty) {
             buf.push_str(", \"src\": \"");
             buf.push_str(ft.src);
             buf.push_str("\"");
@@ -286,12 +286,12 @@ fn str_of(s: &String) -> &str {
 #[token_macro]
 pub fn schema_catalog(name: &str, s: &str) -> ItemList {
     let out: ItemList = item_list_new();
-    if name.len() == 0i64 {
+    if name.len() == 0 {
         error("schema_catalog!: needs a binding name — write `resource <name> = schema_catalog!{ S1, S2 };`");
         return out;
     }
     let req: NameList = scan_names(s);
-    if req.n == 0i64 {
+    if req.n == 0 {
         error("schema_catalog!: needs at least one schema name — `resource cat = schema_catalog!{ Emp };`");
         return out;
     }
@@ -321,11 +321,11 @@ pub fn schema_catalog(name: &str, s: &str) -> ItemList {
     // body, and a quote's own imports are how a quote says that.
     let mut doc: String = String::new();
     doc.push_str("@{\"v\": 1, \"entries\": [");
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < req.n {
-        if i > 0i64 { doc.push_str(", "); }
+        if i > 0 { doc.push_str(", "); }
         if !emit_schema_entry(&mut doc, &view, req.names[i]) { return out; }
-        i = i + 1i64;
+        i = i + 1;
     }
     doc.push_str("]}");
 

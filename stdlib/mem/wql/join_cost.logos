@@ -303,12 +303,12 @@ pub fn jc_rows(r: i64, n: i64, d: i64) -> i64 {
 
 /// The divisor at candidate position `k` (= ix * JC_MAX_FL + j): the larger of the
 /// declared distinct counts of the two joined columns, EQ_DIV when neither has one.
-pub fn jc_div(t: &JCTable, k: i64) -> i64 {
+pub fn jc_div(t: &JCTable, k: usize) -> i64 {
     let mut d: i64 = -1i64;
     let l: i64 = t.dl[k];
     let r: i64 = t.dr[k];
-    if l >= 0i64 && l < 8i64 && t.ndv[l] > d { d = t.ndv[l]; }
-    if r >= 0i64 && r < 8i64 && t.ndv[r] > d { d = t.ndv[r]; }
+    if l >= 0i64 && l < 8i64 && t.ndv[l as usize] > d { d = t.ndv[l as usize]; }
+    if r >= 0i64 && r < 8i64 && t.ndv[r as usize] > d { d = t.ndv[r as usize]; }
     if d < 1i64 { return JC_EQ_DIV(); }
     return d;
 }
@@ -357,11 +357,11 @@ pub fn jc_order_cost(t: &JCTable, ix: i64, n0: i64, n1: i64, n2: i64, n3: i64) -
 /// which is how "the facts are not held" became "the cheapest candidate" the first
 /// time (see `jc_cap`).
 fn jc_cost_at(t: &JCTable, ix: i64, n0: i64, n1: i64, n2: i64, n3: i64) -> i64 {
-    let b: i64 = ix * JC_MAX_FL();
+    let b: usize = (ix * JC_MAX_FL()) as usize;
     let mut c: i64 = 0i64;
     let mut r: i64 = 1i64;
-    let mut j: i64 = 0i64;
-    while j < t.nfl {
+    let mut j: usize = 0;
+    while j < t.nfl as usize {
         let n: i64 = jc_cap(jc_size_at(t.slot[b + j], n0, n1, n2, n3));
         let role: i64 = t.role[b + j];
         if role == JC_SCAN() {
@@ -375,8 +375,8 @@ fn jc_cost_at(t: &JCTable, ix: i64, n0: i64, n1: i64, n2: i64, n3: i64) -> i64 {
             r = jc_rows(r, n, jc_div(t, b + j));
         }
         // A pinned step standing after this position reads every row reaching it.
-        c = c + JC_W_PIN() * r * t.pins_at[j + 1i64];
-        j = j + 1i64;
+        c = c + JC_W_PIN() * r * t.pins_at[j + 1];
+        j = j + 1;
     }
     return c;
 }

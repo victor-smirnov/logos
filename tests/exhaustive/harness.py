@@ -722,7 +722,8 @@ def _float_cmp(op, a, b):
 def _deem_struct(t, pos):
     fields = []
     for i in range(3):
-        fields.append(f"pub f{i}: " + (t if i == pos else "i64"))
+        # A bare `str` field is Rust's unsized `str` (a08258582): the slice field is `&'static str`.
+        fields.append(f"pub f{i}: " + (("&'static str" if t == "str" else t) if i == pos else "i64"))
     fields.append("pub id: i64")
     return "struct S { " + ", ".join(fields) + " }"
 
@@ -812,7 +813,8 @@ def _deem_body(c):
     else:
         elem = t if shape in ("select", "proj") else "i64"
         args = "&ss[..], &ts[..]" if shape in ("join", "anti") else "&ss[..]"
-        L.append(f"        let r: Vec<{elem}> = {q}({args}).unwrap();")
+        # The projected `str` column borrows the input's `&'static str` (a bare `str` is unsized).
+        L.append(f"        let r: Vec<{'&str' if elem == 'str' else elem}> = {q}({args}).unwrap();")
         L.append('        let mut _acc: String = String::new();')
         # The line is assembled by an explicit loop so its LENGTH is data, not
         # a number baked into the generator: a short/long answer is then a

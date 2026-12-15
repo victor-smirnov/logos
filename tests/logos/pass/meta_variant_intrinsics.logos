@@ -9,7 +9,7 @@ pub enum Empty { }
 pub enum Color { Red, Green, Blue, }
 pub enum Mixed { Tag, Pair(i32, bool), Triple(u8, u8, i64), }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let n0: i64 = variant_count_of::<Empty>();
     if n0 != (0 as i64) { return 1; }
 
@@ -45,4 +45,4 @@ unsafe fn main() -> i32 {
     if pts[4].uid != direct_i64.uid { return 14; }
 
     return 0;
-}
+} }

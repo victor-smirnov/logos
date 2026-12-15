@@ -8,4 +8,4 @@ struct Buffer {}
 impl Limit for Buffer {
     fn check(self: Buffer, v: i32) -> bool { return v <= 100; }
 }
-unsafe fn main() -> i32 { return 0; }
+fn main() -> i32 { unsafe { return 0; } }

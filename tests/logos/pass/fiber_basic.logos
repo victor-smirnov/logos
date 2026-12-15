@@ -15,7 +15,7 @@ fn inc_counter(arg: i64) {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let s: *mut Scheduler = sched_new();
 
     // Register scheduler before spawning so spawn() can enqueue fibers.
@@ -36,4 +36,4 @@ unsafe fn main() -> i32 {
         return 42;
     }
     return counter;  // fail: return actual count for debugging
-}
+} }

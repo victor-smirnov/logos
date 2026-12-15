@@ -14,12 +14,12 @@ fn main() -> i32 {
     if s != 6 { return 2; }
     let back: Vec<i32> = v.iter().copied().rev().collect();
     if back[0] != 3 { return 3; }
-    if v.iter().copied().len() != 3i64 { return 4; }
+    if v.iter().copied().len() != 3 { return 4; }
     let mut names: Vec<String> = Vec::<String>::new();
     names.push(String::from("x")); names.push(String::from("yz"));
     let owned: Vec<String> = names.iter().cloned().collect();
-    if owned[1].len() != 2i64 { return 5; }
-    if names[1].len() != 2i64 { return 6; }
+    if owned[1].len() != 2 { return 5; }
+    if names[1].len() != 2 { return 6; }
     let m = v.iter().copied().max();
     match m { Option::Some(x) => { if x != 3 { return 7; } } Option::None => { return 8; } }
     return 0;

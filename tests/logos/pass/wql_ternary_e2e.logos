@@ -29,10 +29,10 @@ fn main() -> i32 {
     ];
     let r: Vec<i64> = clamp(&people[..]).unwrap();
 
-    if r.len() != 4i64 { return 1i32; }
-    if r.get(0i64) != 0i64  { return 2i32; }
-    if r.get(1i64) != 18i64 { return 3i32; }
-    if r.get(2i64) != 40i64 { return 4i32; }
-    if r.get(3i64) != 0i64  { return 5i32; }
+    if r.len() != 4 { return 1i32; }
+    if r.get(0) != 0i64  { return 2i32; }
+    if r.get(1) != 18i64 { return 3i32; }
+    if r.get(2) != 40i64 { return 4i32; }
+    if r.get(3) != 0i64  { return 5i32; }
     return 0i32;
 }

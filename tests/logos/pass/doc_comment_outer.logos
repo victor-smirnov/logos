@@ -35,7 +35,7 @@ type DocAlias = i64;
 //! inner doc — silently skipped in Phase A.1
 
 /// Doc on main itself.
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let s = DocStruct { x: 41 };
     let r1: i64 = doc_fn(s.x);
     let r2: i64 = s.id();
@@ -43,4 +43,4 @@ unsafe fn main() -> i32 {
     // r1 must be 42, r2 must be 41, DOC_K must be 42 → exit code 0.
     let d: i64 = (r1 - 42) + (r2 - 41) + (DOC_K - 42);
     return d as i32;
-}
+} }

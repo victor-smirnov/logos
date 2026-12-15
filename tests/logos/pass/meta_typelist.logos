@@ -7,7 +7,7 @@ use logos.std.compiler.metaprog;
 pub struct Pair<A, B> { pub a: A, pub b: B, }
 pub struct Triple<A, B, C> { pub a: A, pub b: B, pub c: C, }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // length over a typelist-like generic and a non-generic.
     if typelist_len::<Pair<i32, bool>>()       != (2 as i64) { return 81; }
     if typelist_len::<Triple<i32, bool, u8>>() != (3 as i64) { return 82; }
@@ -39,4 +39,4 @@ unsafe fn main() -> i32 {
     if i32_a.uid == (0 as u64) { return 92; }
 
     return 0;
-}
+} }

@@ -43,6 +43,8 @@ pub use logos.lang.result;
 pub use logos.lang.drop;
 pub use logos.lang.option.Option.{Some, None};
 pub use logos.lang.result.Result.{Ok, Err};
+// `[T; N]::map` (the ArrayMap trait), as Rust's inherent array method.
+pub use logos.lang.array;
 pub use logos.lang.slice;
 pub use logos.lang.str;
 pub use logos.lang.char;

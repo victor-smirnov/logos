@@ -12,7 +12,7 @@ impl Drop for Res {
 
 struct Plain { value: i32, }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let result: i32 = 42;
     let a: Res = Res { id: 1 };
     let p1: Plain = Plain { value: 10 };
@@ -22,4 +22,4 @@ unsafe fn main() -> i32 {
     let p2: Plain = Plain { value: 20 };
     // drops should fire: d3 d2 d1 (reverse order of droppable vars only)
     return result;
-}
+} }

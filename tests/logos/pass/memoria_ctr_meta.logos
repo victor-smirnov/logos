@@ -50,7 +50,7 @@ container Ledger {
     measure max(key);
 }
 
-fn ms_of(s: &Arc<dyn Snapshot>) -> &MemorySnapshot {
+fn ms_of(s: &Rc<dyn Snapshot>) -> &MemorySnapshot {
     return memory_snapshot_of(&**s);
 }
 
@@ -73,13 +73,13 @@ fn kind_of(ms: &MemorySnapshot, ctr_id: u64) -> String {
         return out;
     }
     let sv: SView2 = vw.get_str_view(k);
-    out.push_str(unsafe { str_from_raw(sv.ptr, sv.len as i64) });
+    out.push_str(unsafe { str_from_raw(sv.ptr, sv.len as usize) });
     return out;
 }
 
 fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let s1: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     let ms: &MemorySnapshot = ms_of(&s1);
 
     // ── §A three families, three self-descriptions ──────────────────────────
@@ -93,11 +93,11 @@ fn run_all() -> i32 {
     // blocks. Nothing here names a container TYPE.
     {
         let ids: Vec<u64> = ms.container_ids();
-        if ids.len() != 2i64 { return 12i32; }
-        let mut i: i64 = 0i64;
+        if ids.len() != 2 { return 12i32; }
+        let mut i: usize = 0;
         while i < ids.len() {
-            if kind_of(ms, ids.get(i)).len() == 0i64 { return 13i32; }
-            i = i + 1i64;
+            if kind_of(ms, ids.get(i)).len() == 0 { return 13i32; }
+            i = i + 1;
         }
     }
 
@@ -130,7 +130,7 @@ fn run_all() -> i32 {
 
     // A forked snapshot CoW-privatizes the root; the clone byte-copies the
     // region, so the document rides along with no code involved.
-    let s2: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let s2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
         let mut mp2 = open_ctr::<typeof(Ledger)>(&s2, 1u64);
         mp2.insert(999999u64, 1u64);
@@ -157,13 +157,13 @@ fn run_all() -> i32 {
             Option::Some(v) => v,
             Option::None => { return 41i32; }
         };
-        let head: Arc<dyn Snapshot> = match store_find(&mut rs, 2u64) {
+        let head: Rc<dyn Snapshot> = match store_find(&mut rs, 2u64) {
             Option::Some(v) => v,
             Option::None => { return 45i32; }
         };
         let rms: &MemorySnapshot = ms_of(&head);
         let ids: Vec<u64> = rms.container_ids();
-        if ids.len() != 2i64 { return 42i32; }
+        if ids.len() != 2 { return 42i32; }
         if !str_eq(kind_of(rms, 1u64).as_str(), "ordered_map") { return 43i32; }
         if !str_eq(kind_of(rms, 2u64).as_str(), "multimap") { return 44i32; }
     }
@@ -173,7 +173,7 @@ fn run_all() -> i32 {
     // (node_privatize), so a document written while a frozen snapshot shares
     // that root cannot land in the frozen snapshot's block.
     {
-        let s3: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+        let s3: Rc<dyn Snapshot> = store_fork_rc(&mut store);
         let ms3: &MemorySnapshot = ms_of(&s3);
         if ms3.has_ctr_user_meta(1u64) { return 50i32; }
         let doc: *const u8 = writ_static_ptr(@{ "owner": "ledger-svc", "epoch": 7 });

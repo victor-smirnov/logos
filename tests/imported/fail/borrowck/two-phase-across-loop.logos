@@ -9,7 +9,7 @@ fn main() -> i32 {
     let mut strings: Vec<&String> = Vec::new();
     loop {
         strings.push(foo.get_string());
-        if strings.len() > 2i64 { break; }
+        if strings.len() > 2 { break; }
     }
     return 0i32;
 }

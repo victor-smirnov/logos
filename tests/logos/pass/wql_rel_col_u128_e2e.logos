@@ -18,7 +18,7 @@ fn main() -> i32 {
     let src: [Node; 1] = [ Node { id: 1i64, tag: big } ];
     let edges: [Edge; 2] = [ Edge { src: 1i64, dst: 2i64 }, Edge { src: 2i64, dst: 3i64 } ];
     let out: Vec<(i64, u128)> = q(&src[..], &edges[..]).unwrap();
-    if out.len() != 3i64 { return 1i32; }
-    if out.get(2i64).0 != 3i64 || out.get(2i64).1 != big { return 2i32; }
+    if out.len() != 3 { return 1i32; }
+    if out.get(2).0 != 3i64 || out.get(2).1 != big { return 2i32; }
     return 0i32;
 }

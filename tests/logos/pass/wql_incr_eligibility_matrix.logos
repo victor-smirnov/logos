@@ -1,5 +1,29 @@
 // WHICH QUERIES GAIN THE INCREMENTAL FORM — THE POPULATION, DERIVED.
 //
+// ⚠ PORTED AT ADR 0033 I5, AND THE POPULATION IS NOW ALL BUT TWO. The names
+// below (`ok_*` / `no_*`) and the comments under this block record the COMPILED
+// tier's verdicts: which queries got a `<q>_incremental` handle, and which of
+// those could `<q>_retract`. That tier is deleted. The DBSP translator turns
+// all but two queries here into a circuit, every circuit retracts (D2: a
+// retraction is a negative weight in `step`), and an f64 avg is exact on
+// retraction by construction (D5). The two without a circuit are gaps of the
+// translator, not of a tier: `no_limit` (an emission gap, S5) and `no_rowsel`
+// (a translation gap: the representative row). `plan_ground_facts_gate.sh`
+// pins every query's verdict — `rule=translated` or the gap — which is the
+// negative direction the deleted `incr_eligibility_gate.sh` used to read off
+// the plan trace. The names are kept so the history below still reads against
+// them.
+//
+// What this file asserts now, per query: the batch fn answers (the hand-derived
+// totals are unchanged), the circuit's snapshot after ONE tick of the same input
+// equals the batch as a MULTISET, and the negated tick leaves the snapshot
+// EMPTY (not for the two gaps). `ok_basic` also retracts one row and `ok_rel_rec` is fed in two ticks
+// with the duplicate edge in the second. The old "out-of-range source tag"
+// assertion has no counterpart: a circuit's delta is a struct with one typed
+// Z-set per source, so a tag that names no source cannot be written.
+//
+// ── THE COMPILED TIER'S HEADER, KEPT AS HISTORY ─────────────────────────────
+//
 // The incremental handle is emitted UNCONDITIONALLY-WHEN-ELIGIBLE: nothing in
 // the surface asks for it (the `deem` item head has no attribute slot and the
 // query DSL has no modifier slot, so every opt-in spelling would be a grammar
@@ -36,7 +60,11 @@ package test;
 
 use logos.std.wql.wql;
 use logos.std.wql.el;
+use logos.std.fmt;
 use logos.lang.result;
+use logos.lang.option;
+use logos.lang.num.float;
+use logos.mem.collections.zset;
 use logos.mem.string;
 use logos.lang.str;
 use logos.mem.collections.vec;
@@ -177,6 +205,17 @@ pub deem no_strkey(ss: &[S]) {
 // `select` REACHES THE SOURCE ROW: its index means nothing across epochs.
 pub deem no_rowsel(ss: &[S]) {
     from ss s group by s.g aggregate t = sum(s.v) select s.v
+}
+// ⚠ ITS TWO NEIGHBOURS (ADR 0033 I5): the same representative
+// row read by a grouping REL body, and by the envelope's `order by`. Both are
+// translation gaps for the same reason as `no_rowsel`; each sits on its own
+// clause of the translator (the clause's `select`/`having`, the entry's order).
+pub deem no_rowsel_rel(ss: &[S]) {
+    rel rp(a: i64, b: i64) { from ss s group by s.g aggregate t = sum(s.v) select (key, s.v); }
+    from rp x select (x.a, x.b)
+}
+pub deem no_rowsel_order(ss: &[S]) {
+    from ss s group by s.g aggregate t = sum(s.v) select (key, t) order by s.v
 }
 // ── A DECLARED `rel` — WHERE A SILENT WRONG ANSWER WAS CLOSED, AND WHERE THE
 // ── REFUSAL HAS SINCE BECOME AN ANSWER ─────────────────────────────────────
@@ -325,6 +364,29 @@ pub deem no_rel_agg(ws: &[W]) {
     from dist r group by r.node aggregate m = min(r.d) select (key, m)
 }
 
+
+// The batch's rows as a Z-set, so a circuit snapshot is compared as a MULTISET
+// and the batch's first-occurrence order plays no part.
+fn zs<X: Hash + Eq + Clone>(v: &Vec<X>) -> ZSet<X> {
+    let mut z: ZSet<X> = ZSet::new();
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v.borrow(i).clone(), 1i64); i = i + 1; }
+    return z;
+}
+fn fz(v: &Vec<(i64, f64)>) -> Vec<(i64, F64Data)> {
+    let mut o: Vec<(i64, F64Data)> = vec_new::<(i64, F64Data)>();
+    let mut i: usize = 0;
+    while i < v.len() { o.push((v.get(i).0, F64Data(v.get(i).1))); i = i + 1; }
+    return o;
+}
+// One verdict per circuit: `agree` after the tick, `gone` after its negation.
+// `code` is the query's own exit code, and the line printed says which half.
+fn verdict(name: &str, agree: bool, gone: bool, code: i32) -> i32 {
+    if !agree { println!("{}: the circuit's snapshot is not the batch's rows", name); return code; }
+    if !gone  { println!("{}: the negated tick did not empty the snapshot", name); return code; }
+    return 0i32;
+}
+
 fn rows() -> Vec<S> {
     let mut v: Vec<S> = vec_new::<S>();
     v.push(S { g: 0i64, v:  5i64, nm: "a" });
@@ -392,119 +454,316 @@ fn wrows() -> Vec<W> {
     return v;
 }
 
+
+// ── EVERY QUERY ON THE CIRCUIT: one tick == the batch, the negated tick == ∅ ──
+// Exit codes 106..124, one per query; the printed line names the half. 117
+// (`no_limit`) and 119 (`no_rowsel`) are unused: those two have no circuit.
+fn circuits(ss: &Vec<S>, tt: &Vec<T>, uu: &Vec<U>, vv: &Vec<V>, ff: &Vec<F>,
+            ee: &Vec<E>, ww: &Vec<W>) -> i32 {
+    let mut i: usize = 0;
+    let mut w: i64 = 1i64;
+
+    // ok_basic, and one row retracted: g=0's sum 12 − 5 = 7, g=1 untouched.
+    let b1: Vec<(i64, i64)> = match ok_basic(ss.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 106i32; } };
+    let mut c1: OkBasicCircuit = OkBasicCircuit::new();
+    let mut a1: bool = false;
+    w = 1i64;
+    while w >= -1i64 {
+        let mut d: OkBasicDeltaIn = OkBasicDeltaIn::new();
+        i = 0; while i < ss.len() { d.ss.insert(ok_basic_row_ss(&ss.get(i)), w); i = i + 1; }
+        match c1.step(&d) { Result::Ok(_o) => {} Result::Err(_e) => { return 106i32; } }
+        if w == 1i64 {
+            a1 = c1.snapshot().eq_zset(&zs(&b1));
+            let mut r: OkBasicDeltaIn = OkBasicDeltaIn::new();
+            r.ss.insert(ok_basic_row_ss(&S { g: 0i64, v: 5i64, nm: "a" }), -1i64);
+            match c1.step(&r) { Result::Ok(_o) => {} Result::Err(_e) => { return 106i32; } }
+            if c1.snapshot().len() != 2 || c1.snapshot().weight(&(0i64, 7i64)) != 1i64
+                || c1.snapshot().weight(&(1i64, -2i64)) != 1i64 {
+                println!("ok_basic: retracting (0, 5) did not leave {{(0, 7), (1, -2)}}");
+                return 106i32;
+            }
+            let mut u: OkBasicDeltaIn = OkBasicDeltaIn::new();
+            u.ss.insert(ok_basic_row_ss(&S { g: 0i64, v: 5i64, nm: "a" }), 1i64);
+            match c1.step(&u) { Result::Ok(_o) => {} Result::Err(_e) => { return 106i32; } }
+        }
+        w = w - 2i64;
+    }
+    let r1: i32 = verdict("ok_basic", a1, c1.snapshot().is_empty(), 106i32); if r1 != 0i32 { return r1; }
+
+    // no_retract_avg: an f64 avg, exact both ways (D5).
+    let b2: Vec<(i64, f64)> = match no_retract_avg(ss.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 107i32; } };
+    let mut c2: NoRetractAvgCircuit = NoRetractAvgCircuit::new();
+    let mut a2: bool = false;
+    w = 1i64;
+    while w >= -1i64 {
+        let mut d: NoRetractAvgDeltaIn = NoRetractAvgDeltaIn::new();
+        i = 0; while i < ss.len() { d.ss.insert(no_retract_avg_row_ss(&ss.get(i)), w); i = i + 1; }
+        match c2.step(&d) { Result::Ok(_o) => {} Result::Err(_e) => { return 107i32; } }
+        if w == 1i64 { a2 = c2.snapshot().eq_zset(&zs(&fz(&b2))); }
+        w = w - 2i64;
+    }
+    let r2: i32 = verdict("no_retract_avg", a2, c2.snapshot().is_empty(), 107i32); if r2 != 0i32 { return r2; }
+
+    // ok_join
+    let b3: Vec<(i64, i64, i64)> = match ok_join(uu.as_slice(), tt.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 108i32; } };
+    let mut c3: OkJoinCircuit = OkJoinCircuit::new();
+    let mut a3: bool = false;
+    w = 1i64;
+    while w >= -1i64 {
+        let mut d: OkJoinDeltaIn = OkJoinDeltaIn::new();
+        i = 0; while i < uu.len() { d.uu.insert(ok_join_row_uu(&uu.get(i)), w); i = i + 1; }
+        i = 0; while i < tt.len() { d.tt.insert(ok_join_row_tt(&tt.get(i)), w); i = i + 1; }
+        match c3.step(&d) { Result::Ok(_o) => {} Result::Err(_e) => { return 108i32; } }
+        if w == 1i64 { a3 = c3.snapshot().eq_zset(&zs(&b3)); }
+        w = w - 2i64;
+    }
+    let r3: i32 = verdict("ok_join", a3, c3.snapshot().is_empty(), 108i32); if r3 != 0i32 { return r3; }
+
+    // no_join_strrow: the joined row carries a `str` field.
+    let b4: Vec<(i64, i64)> = match no_join_strrow(ss.as_slice(), tt.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 109i32; } };
+    let mut c4: NoJoinStrrowCircuit = NoJoinStrrowCircuit::new();
+    let mut a4: bool = false;
+    w = 1i64;
+    while w >= -1i64 {
+        let mut d: NoJoinStrrowDeltaIn = NoJoinStrrowDeltaIn::new();
+        i = 0; while i < ss.len() { d.ss.insert(no_join_strrow_row_ss(&ss.get(i)), w); i = i + 1; }
+        i = 0; while i < tt.len() { d.tt.insert(no_join_strrow_row_tt(&tt.get(i)), w); i = i + 1; }
+        match c4.step(&d) { Result::Ok(_o) => {} Result::Err(_e) => { return 109i32; } }
+        if w == 1i64 { a4 = c4.snapshot().eq_zset(&zs(&b4)); }
+        w = w - 2i64;
+    }
+    let r4: i32 = verdict("no_join_strrow", a4, c4.snapshot().is_empty(), 109i32); if r4 != 0i32 { return r4; }
+
+    // no_join_f64key: the join key is an f64 (the transcribed disagreement:
+    // every tier now accepts it).
+    let b5: Vec<(i64, i64)> = match no_join_f64key(ff.as_slice(), ff.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 110i32; } };
+    let mut c5: NoJoinF64keyCircuit = NoJoinF64keyCircuit::new();
+    let mut a5: bool = false;
+    w = 1i64;
+    while w >= -1i64 {
+        let mut d: NoJoinF64keyDeltaIn = NoJoinF64keyDeltaIn::new();
+        i = 0; while i < ff.len() { d.ff.insert(no_join_f64key_row_ff(&ff.get(i)), w); d.gg.insert(no_join_f64key_row_gg(&ff.get(i)), w); i = i + 1; }
+        match c5.step(&d) { Result::Ok(_o) => {} Result::Err(_e) => { return 110i32; } }
+        if w == 1i64 { a5 = c5.snapshot().eq_zset(&zs(&b5)); }
+        w = w - 2i64;
+    }
+    let r5: i32 = verdict("no_join_f64key", a5, c5.snapshot().is_empty(), 110i32); if r5 != 0i32 { return r5; }
+
+    // no_join2: two join steps.
+    let b6: Vec<(i64, i64)> = match no_join2(uu.as_slice(), tt.as_slice(), vv.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 111i32; } };
+    let mut c6: NoJoin2Circuit = NoJoin2Circuit::new();
+    let mut a6: bool = false;
+    w = 1i64;
+    while w >= -1i64 {
+        let mut d: NoJoin2DeltaIn = NoJoin2DeltaIn::new();
+        i = 0; while i < uu.len() { d.uu.insert(no_join2_row_uu(&uu.get(i)), w); i = i + 1; }
+        i = 0; while i < tt.len() { d.tt.insert(no_join2_row_tt(&tt.get(i)), w); i = i + 1; }
+        i = 0; while i < vv.len() { d.vv.insert(no_join2_row_vv(&vv.get(i)), w); i = i + 1; }
+        match c6.step(&d) { Result::Ok(_o) => {} Result::Err(_e) => { return 111i32; } }
+        if w == 1i64 { a6 = c6.snapshot().eq_zset(&zs(&b6)); }
+        w = w - 2i64;
+    }
+    let r6: i32 = verdict("no_join2", a6, c6.snapshot().is_empty(), 111i32); if r6 != 0i32 { return r6; }
+
+    // no_join_avg: a join under an f64 avg.
+    let b7: Vec<(i64, f64)> = match no_join_avg(uu.as_slice(), tt.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 112i32; } };
+    let mut c7: NoJoinAvgCircuit = NoJoinAvgCircuit::new();
+    let mut a7: bool = false;
+    w = 1i64;
+    while w >= -1i64 {
+        let mut d: NoJoinAvgDeltaIn = NoJoinAvgDeltaIn::new();
+        i = 0; while i < uu.len() { d.uu.insert(no_join_avg_row_uu(&uu.get(i)), w); i = i + 1; }
+        i = 0; while i < tt.len() { d.tt.insert(no_join_avg_row_tt(&tt.get(i)), w); i = i + 1; }
+        match c7.step(&d) { Result::Ok(_o) => {} Result::Err(_e) => { return 112i32; } }
+        if w == 1i64 { a7 = c7.snapshot().eq_zset(&zs(&fz(&b7))); }
+        w = w - 2i64;
+    }
+    let r7: i32 = verdict("no_join_avg", a7, c7.snapshot().is_empty(), 112i32); if r7 != 0i32 { return r7; }
+
+    // no_join_outer: a left join, unmatched rows included.
+    let b8: Vec<(i64, i64)> = match no_join_outer(uu.as_slice(), tt.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 113i32; } };
+    let mut c8: NoJoinOuterCircuit = NoJoinOuterCircuit::new();
+    let mut a8: bool = false;
+    w = 1i64;
+    while w >= -1i64 {
+        let mut d: NoJoinOuterDeltaIn = NoJoinOuterDeltaIn::new();
+        i = 0; while i < uu.len() { d.uu.insert(no_join_outer_row_uu(&uu.get(i)), w); i = i + 1; }
+        i = 0; while i < tt.len() { d.tt.insert(no_join_outer_row_tt(&tt.get(i)), w); i = i + 1; }
+        match c8.step(&d) { Result::Ok(_o) => {} Result::Err(_e) => { return 113i32; } }
+        if w == 1i64 { a8 = c8.snapshot().eq_zset(&zs(&b8)); }
+        w = w - 2i64;
+    }
+    let r8: i32 = verdict("no_join_outer", a8, c8.snapshot().is_empty(), 113i32); if r8 != 0i32 { return r8; }
+
+    // no_join_self: one relation in two chain positions.
+    let b9: Vec<(i64, i64)> = match no_join_self(uu.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 114i32; } };
+    let mut c9: NoJoinSelfCircuit = NoJoinSelfCircuit::new();
+    let mut a9: bool = false;
+    w = 1i64;
+    while w >= -1i64 {
+        let mut d: NoJoinSelfDeltaIn = NoJoinSelfDeltaIn::new();
+        i = 0; while i < uu.len() { d.uu.insert(no_join_self_row_uu(&uu.get(i)), w); i = i + 1; }
+        match c9.step(&d) { Result::Ok(_o) => {} Result::Err(_e) => { return 114i32; } }
+        if w == 1i64 { a9 = c9.snapshot().eq_zset(&zs(&b9)); }
+        w = w - 2i64;
+    }
+    let r9: i32 = verdict("no_join_self", a9, c9.snapshot().is_empty(), 114i32); if r9 != 0i32 { return r9; }
+
+    // no_where: a pre-group filter.
+    let b10: Vec<(i64, i64)> = match no_where(ss.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 115i32; } };
+    let mut c10: NoWhereCircuit = NoWhereCircuit::new();
+    let mut a10: bool = false;
+    w = 1i64;
+    while w >= -1i64 {
+        let mut d: NoWhereDeltaIn = NoWhereDeltaIn::new();
+        i = 0; while i < ss.len() { d.ss.insert(no_where_row_ss(&ss.get(i)), w); i = i + 1; }
+        match c10.step(&d) { Result::Ok(_o) => {} Result::Err(_e) => { return 115i32; } }
+        if w == 1i64 { a10 = c10.snapshot().eq_zset(&zs(&b10)); }
+        w = w - 2i64;
+    }
+    let r10: i32 = verdict("no_where", a10, c10.snapshot().is_empty(), 115i32); if r10 != 0i32 { return r10; }
+
+    // no_order: `order by` is the envelope on read; the snapshot is the set.
+    let b11: Vec<(i64, i64)> = match no_order(ss.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 116i32; } };
+    let mut c11: NoOrderCircuit = NoOrderCircuit::new();
+    let mut a11: bool = false;
+    w = 1i64;
+    while w >= -1i64 {
+        let mut d: NoOrderDeltaIn = NoOrderDeltaIn::new();
+        i = 0; while i < ss.len() { d.ss.insert(no_order_row_ss(&ss.get(i)), w); i = i + 1; }
+        match c11.step(&d) { Result::Ok(_o) => {} Result::Err(_e) => { return 116i32; } }
+        if w == 1i64 { a11 = c11.snapshot().eq_zset(&zs(&b11)); }
+        w = w - 2i64;
+    }
+    let r11: i32 = verdict("no_order", a11, c11.snapshot().is_empty(), 116i32); if r11 != 0i32 { return r11; }
+
+    // no_limit: NO CIRCUIT — an emission gap, "a limit without an order: the
+    // scan order is not maintained (S5)". Its batch is asserted in `main`.
+
+    // no_strkey: a `str` group key.
+    let b13: Vec<i64> = match no_strkey(ss.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 118i32; } };
+    let mut c13: NoStrkeyCircuit = NoStrkeyCircuit::new();
+    let mut a13: bool = false;
+    w = 1i64;
+    while w >= -1i64 {
+        let mut d: NoStrkeyDeltaIn = NoStrkeyDeltaIn::new();
+        i = 0; while i < ss.len() { d.ss.insert(no_strkey_row_ss(&ss.get(i)), w); i = i + 1; }
+        match c13.step(&d) { Result::Ok(_o) => {} Result::Err(_e) => { return 118i32; } }
+        if w == 1i64 { a13 = c13.snapshot().eq_zset(&zs(&b13)); }
+        w = w - 2i64;
+    }
+    let r13: i32 = verdict("no_strkey", a13, c13.snapshot().is_empty(), 118i32); if r13 != 0i32 { return r13; }
+
+    // no_rowsel: NO CIRCUIT — a translation gap. After `group by`, `s` is the
+    // group's REPRESENTATIVE row, its first arrival (deem.md, stratified
+    // aggregates), and arrival order is not a Z-set fact. Until the
+    // translator admitted this query and the emitter wrote a `step` naming an
+    // unbound `s` — a compile error in the circuit, found by this port. Its
+    // batch is asserted in `main`.
+
+    // ok_rel_rec: TWO ticks, the duplicate edge in the second, then both
+    // negated in one tick.
+    let b15: Vec<(i64, i64)> = match ok_rel_rec(ee.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 120i32; } };
+    let mut c15: OkRelRecCircuit = OkRelRecCircuit::new();
+    let mut e1: OkRelRecDeltaIn = OkRelRecDeltaIn::new();
+    e1.es.insert(ok_rel_rec_row_es(&ee.get(0)), 1i64);
+    e1.es.insert(ok_rel_rec_row_es(&ee.get(1)), 1i64);
+    match c15.step(&e1) { Result::Ok(_o) => {} Result::Err(_e) => { return 120i32; } }
+    let mut e2: OkRelRecDeltaIn = OkRelRecDeltaIn::new();
+    e2.es.insert(ok_rel_rec_row_es(&ee.get(2)), 1i64);
+    e2.es.insert(ok_rel_rec_row_es(&ee.get(3)), 1i64);
+    match c15.step(&e2) { Result::Ok(_o) => {} Result::Err(_e) => { return 120i32; } }
+    let a15: bool = c15.snapshot().eq_zset(&zs(&b15));
+    let mut e3: OkRelRecDeltaIn = OkRelRecDeltaIn::new();
+    i = 0; while i < ee.len() { e3.es.insert(ok_rel_rec_row_es(&ee.get(i)), -1i64); i = i + 1; }
+    match c15.step(&e3) { Result::Ok(_o) => {} Result::Err(_e) => { return 120i32; } }
+    let r15: i32 = verdict("ok_rel_rec", a15, c15.snapshot().is_empty(), 120i32); if r15 != 0i32 { return r15; }
+
+    // no_rel_oneshot: a non-recursive rel is a SET; (1,2) arrives twice.
+    let b16: Vec<(i64, i64)> = match no_rel_oneshot(ee.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 121i32; } };
+    let mut c16: NoRelOneshotCircuit = NoRelOneshotCircuit::new();
+    let mut a16: bool = false;
+    w = 1i64;
+    while w >= -1i64 {
+        let mut d: NoRelOneshotDeltaIn = NoRelOneshotDeltaIn::new();
+        i = 0; while i < ee.len() { d.es.insert(no_rel_oneshot_row_es(&ee.get(i)), w); i = i + 1; }
+        match c16.step(&d) { Result::Ok(_o) => {} Result::Err(_e) => { return 121i32; } }
+        if w == 1i64 { a16 = c16.snapshot().eq_zset(&zs(&b16)); }
+        w = w - 2i64;
+    }
+    let r16: i32 = verdict("no_rel_oneshot", a16, c16.snapshot().is_empty(), 121i32); if r16 != 0i32 { return r16; }
+
+    // no_rel_join: a rel in join position.
+    let b17: Vec<(i64, i64)> = match no_rel_join(uu.as_slice(), ee.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 122i32; } };
+    let mut c17: NoRelJoinCircuit = NoRelJoinCircuit::new();
+    let mut a17: bool = false;
+    w = 1i64;
+    while w >= -1i64 {
+        let mut d: NoRelJoinDeltaIn = NoRelJoinDeltaIn::new();
+        i = 0; while i < uu.len() { d.uu.insert(no_rel_join_row_uu(&uu.get(i)), w); i = i + 1; }
+        i = 0; while i < ee.len() { d.es.insert(no_rel_join_row_es(&ee.get(i)), w); i = i + 1; }
+        match c17.step(&d) { Result::Ok(_o) => {} Result::Err(_e) => { return 122i32; } }
+        if w == 1i64 { a17 = c17.snapshot().eq_zset(&zs(&b17)); }
+        w = w - 2i64;
+    }
+    let r17: i32 = verdict("no_rel_join", a17, c17.snapshot().is_empty(), 122i32); if r17 != 0i32 { return r17; }
+
+    // no_rel_outside: a mutually recursive SCC plus a rel nobody scans. By
+    // hand over the 3-cycle: spath = es ∪ epath∘es, epath = spath∘es, so
+    // every node reaches every node; group count 3 each.
+    let b18: Vec<(i64, i64)> = match no_rel_outside(ee.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 123i32; } };
+    if b18.len() != 3 || b18.get(0).1 != 3i64 || b18.get(1).1 != 3i64 || b18.get(2).1 != 3i64 {
+        println!("no_rel_outside: the batch is not three groups of 3");
+        return 123i32;
+    }
+    let mut c18: NoRelOutsideCircuit = NoRelOutsideCircuit::new();
+    let mut a18: bool = false;
+    w = 1i64;
+    while w >= -1i64 {
+        let mut d: NoRelOutsideDeltaIn = NoRelOutsideDeltaIn::new();
+        i = 0; while i < ee.len() { d.es.insert(no_rel_outside_row_es(&ee.get(i)), w); i = i + 1; }
+        match c18.step(&d) { Result::Ok(_o) => {} Result::Err(_e) => { return 123i32; } }
+        if w == 1i64 { a18 = c18.snapshot().eq_zset(&zs(&b18)); }
+        w = w - 2i64;
+    }
+    let r18: i32 = verdict("no_rel_outside", a18, c18.snapshot().is_empty(), 123i32); if r18 != 0i32 { return r18; }
+
+    // no_rel_agg: the (min,+) lattice SCC.
+    let b19: Vec<(i64, i64)> = match no_rel_agg(ww.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 124i32; } };
+    let mut c19: NoRelAggCircuit = NoRelAggCircuit::new();
+    let mut a19: bool = false;
+    w = 1i64;
+    while w >= -1i64 {
+        let mut d: NoRelAggDeltaIn = NoRelAggDeltaIn::new();
+        i = 0; while i < ww.len() { d.ws.insert(no_rel_agg_row_ws(&ww.get(i)), w); i = i + 1; }
+        match c19.step(&d) { Result::Ok(_o) => {} Result::Err(_e) => { return 124i32; } }
+        if w == 1i64 { a19 = c19.snapshot().eq_zset(&zs(&b19)); }
+        w = w - 2i64;
+    }
+    let r19: i32 = verdict("no_rel_agg", a19, c19.snapshot().is_empty(), 124i32); if r19 != 0i32 { return r19; }
+    return 0i32;
+}
+
 fn main() -> i32 {
     let ss: Vec<S> = rows();
     let tt: Vec<T> = trows();
     let uu: Vec<U> = urows();
     let vv: Vec<V> = vrows();
+    let ff: Vec<F> = frows();
+    let ee: Vec<E> = erows();
+    let ww: Vec<W> = wrows();
 
-    // ── the ELIGIBLE query: the handle exists, and it agrees with the batch ──
+    // ── ok_basic ──
     // By hand: g=0 { 5, 7 } = 12, g=1 { -2 } = -2, in first-occurrence order.
     let bv: Vec<(i64, i64)> = match ok_basic(ss.as_slice()) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 10i32; }
     };
-    if bv.len() != 2i64      { return 11i32; }
-    if bv.get(0i64).1 != 12i64 { return 12i32; }
-    if bv.get(1i64).1 != -2i64 { return 13i32; }
-    let mut h: OkBasicIncr = ok_basic_incremental();
-    match ok_basic_epoch(&mut h, ss.as_slice()) {
-        Result::Ok(_n) => { } Result::Err(_e) => { return 14i32; }
-    }
-    let iv: Vec<(i64, i64)> = match ok_basic_snapshot(&h) {
-        Result::Ok(v) => { v } Result::Err(_e) => { return 15i32; }
-    };
-    if iv.len() != bv.len()    { return 16i32; }
-    if iv.get(0i64).1 != 12i64 { return 17i32; }
-    if iv.get(1i64).1 != -2i64 { return 18i32; }
-    // …and it RETRACTS, because every aggregate in its list runs backwards.
-    // By hand: retract (0, 5) and g=0's sum is 12 − 5 = 7; g=1 is untouched.
-    let r1: Vec<S> = one_row(0i64, 5i64);
-    match ok_basic_retract(&mut h, r1.as_slice()) {
-        Result::Ok(_n) => { } Result::Err(_e) => { return 19i32; }
-    }
-    let rv: Vec<(i64, i64)> = match ok_basic_snapshot(&h) {
-        Result::Ok(v) => { v } Result::Err(_e) => { return 40i32; }
-    };
-    if rv.len() != 2i64        { return 41i32; }
-    if rv.get(0i64).1 != 7i64  { return 42i32; }
-    if rv.get(1i64).1 != -2i64 { return 43i32; }
-
-    // ── THE RETRACT-DECLINED QUERY STILL HAS ITS HANDLE ────────────────────
-    // The decline takes away `_retract` and nothing else. By hand: g=0 mean of
-    // { 5, 7 } = 6.0, g=1 mean of { −2 } = −2.0, both exact in binary f64.
-    let mut ha: NoRetractAvgIncr = no_retract_avg_incremental();
-    match no_retract_avg_epoch(&mut ha, ss.as_slice()) {
-        Result::Ok(_n) => { } Result::Err(_e) => { return 44i32; }
-    }
-    let av: Vec<(i64, f64)> = match no_retract_avg_snapshot(&ha) {
-        Result::Ok(v) => { v } Result::Err(_e) => { return 45i32; }
-    };
-    if av.len() != 2i64          { return 46i32; }
-    if av.get(0i64).1 != 6.0f64  { return 47i32; }
-    if av.get(1i64).1 != -2.0f64 { return 48i32; }
-
-    // ── AN OUT-OF-RANGE SOURCE TAG ON A *ONE-SOURCE* QUERY ─────────────────
-    // ⚠⚠ THIS IS THE ASSERTION THE OLD BEHAVIOUR COULD NOT CARRY, AND IT BELONGS
-    // ON A BARE SCAN AND NOT ONLY ON A JOIN. `<q>_apply` used to answer `Ok(0)`
-    // for any tag but 0, with the ground "a delta for a source this operator
-    // does not read contributes nothing" — true while a tag could not be wrong,
-    // and a silent success that folds nothing as soon as it can be. `ok_basic`
-    // has exactly one relation, so 1 names none of them, and the answer must be
-    // an ERROR by NAME. `deem_incr_join_e2e` asserts the same thing where two
-    // sources exist; this is the half of the population that is not a join.
-    match ok_basic_apply(&mut h, 1i32, 1i64, ss.as_slice()) {
-        Result::Ok(_n) => { return 66i32; }
-        Result::Err(es) => {
-            match es {
-                ElError::SrcUnknown => { }
-                ElError::RetractAbsent => { return 67i32; }
-                ElError::Underflow  => { return 68i32; }
-                ElError::Overflow   => { return 69i32; }
-                ElError::DivByZero  => { return 70i32; }
-                ElError::Parse      => { return 70i32; }
-            }
-        }
-    }
-
-    // ── THE ELIGIBLE JOIN: `<q>_apply` is the whole surface ────────────────
-    // By hand over `uu` ⋈ `tt` on g: g=0 has U rows {5, 7} and T row w=3, so
-    // n=2 and w=6; g=1 has U row {−2} and T row w=4, so n=1 and w=4.
-    // ⚠ THE HANDLE IS DRIVEN ONE SIDE AT A TIME, WHICH IS THE ONLY SURFACE IT
-    // HAS — and the first call matches nothing because the other side is still
-    // empty. `deem_incr_join_e2e` is where the epoch algebra is asserted; what
-    // this file pins is that the three derived fns EXIST for a join at all.
-    let mut hj: OkJoinIncr = ok_join_incremental();
-    match ok_join_apply(&mut hj, 0i32, 1i64, uu.as_slice(), tt.as_slice()) {
-        Result::Ok(n) => { if n != 0i64 { return 50i32; } }
-        Result::Err(_e) => { return 51i32; }
-    }
-    match ok_join_apply(&mut hj, 1i32, 1i64, uu.as_slice(), tt.as_slice()) {
-        Result::Ok(n) => { if n != 3i64 { return 52i32; } }
-        Result::Err(_e) => { return 53i32; }
-    }
-    let jv: Vec<(i64, i64, i64)> = match ok_join_snapshot(&hj) {
-        Result::Ok(v) => { v } Result::Err(_e) => { return 54i32; }
-    };
-    if jv.len() != 2i64      { return 55i32; }
-    if jv.get(0i64).1 != 2i64 { return 56i32; }
-    if jv.get(0i64).2 != 6i64 { return 57i32; }
-    if jv.get(1i64).1 != 1i64 { return 58i32; }
-    if jv.get(1i64).2 != 4i64 { return 59i32; }
-    // …and the BATCH fn agrees with it.
-    let jb: Vec<(i64, i64, i64)> = match ok_join(uu.as_slice(), tt.as_slice()) {
-        Result::Ok(v) => { v } Result::Err(_e) => { return 60i32; }
-    };
-    if jb.len() != jv.len()          { return 61i32; }
-    if jb.get(0i64).1 != jv.get(0i64).1 { return 62i32; }
-    if jb.get(0i64).2 != jv.get(0i64).2 { return 63i32; }
-    if jb.get(1i64).1 != jv.get(1i64).1 { return 64i32; }
-    if jb.get(1i64).2 != jv.get(1i64).2 { return 65i32; }
-
-    // ── every INELIGIBLE query still compiles and still answers ─────────────
-    // The batch fn is untouched by the decline, which is the property that keeps
-    // "not eligible" from ever meaning "not supported".
+    if bv.len() != 2      { return 11i32; }
+    if bv.get(0).1 != 12i64 { return 12i32; }
+    if bv.get(1).1 != -2i64 { return 13i32; }
+    // ── the batch fns, by hand ──────────────────────────────────────────────
     match no_join_strrow(ss.as_slice(), tt.as_slice()) {
-        Result::Ok(v) => { if v.len() != 2i64 { return 20i32; } }
+        Result::Ok(v) => { if v.len() != 2 { return 20i32; } }
         Result::Err(_e) => { return 21i32; }
     }
     // THE ACCEPTING HALF OF THE TRANSCRIBED DISAGREEMENT (see `struct F`). The
@@ -514,50 +773,68 @@ fn main() -> i32 {
     // that matched nothing would give no rows at all. Both are distinguishable
     // from what is asserted here, which is why the totals are asserted and not
     // merely the row count.
-    let ff: Vec<F> = frows();
     match no_join_f64key(ff.as_slice(), ff.as_slice()) {
         Result::Ok(v) => {
-            if v.len() != 2i64        { return 100i32; }
-            if v.get(0i64).1 != 3i64  { return 101i32; }
-            if v.get(1i64).1 != 4i64  { return 102i32; }
+            if v.len() != 2        { return 100i32; }
+            if v.get(0).1 != 3i64  { return 101i32; }
+            if v.get(1).1 != 4i64  { return 102i32; }
         }
         Result::Err(_e) => { return 103i32; }
     }
     match no_join2(uu.as_slice(), tt.as_slice(), vv.as_slice()) {
-        Result::Ok(v) => { if v.len() != 1i64 { return 44i32; } }
+        Result::Ok(v) => { if v.len() != 1 { return 44i32; } }
         Result::Err(_e) => { return 45i32; }
     }
     match no_join_avg(uu.as_slice(), tt.as_slice()) {
-        Result::Ok(v) => { if v.len() != 2i64 { return 46i32; } }
+        Result::Ok(v) => { if v.len() != 2 { return 46i32; } }
         Result::Err(_e) => { return 47i32; }
     }
     match no_join_outer(uu.as_slice(), tt.as_slice()) {
-        Result::Ok(v) => { if v.len() != 2i64 { return 104i32; } }
+        Result::Ok(v) => { if v.len() != 2 { return 104i32; } }
         Result::Err(_e) => { return 105i32; }
     }
     match no_join_self(uu.as_slice()) {
-        Result::Ok(v) => { if v.len() != 2i64 { return 48i32; } }
+        Result::Ok(v) => { if v.len() != 2 { return 48i32; } }
         Result::Err(_e) => { return 49i32; }
     }
     match no_where(ss.as_slice()) {
-        Result::Ok(v) => { if v.len() != 1i64 { return 22i32; } }
+        Result::Ok(v) => { if v.len() != 1 { return 22i32; } }
         Result::Err(_e) => { return 23i32; }
     }
     match no_order(ss.as_slice()) {
-        Result::Ok(v) => { if v.len() != 2i64 { return 24i32; } }
+        Result::Ok(v) => { if v.len() != 2 { return 24i32; } }
         Result::Err(_e) => { return 25i32; }
     }
     match no_limit(ss.as_slice()) {
-        Result::Ok(v) => { if v.len() != 1i64 { return 26i32; } }
+        Result::Ok(v) => { if v.len() != 1 { return 26i32; } }
         Result::Err(_e) => { return 27i32; }
     }
     match no_strkey(ss.as_slice()) {
-        Result::Ok(v) => { if v.len() != 2i64 { return 28i32; } }
+        Result::Ok(v) => { if v.len() != 2 { return 28i32; } }
         Result::Err(_e) => { return 29i32; }
     }
     match no_rowsel(ss.as_slice()) {
-        Result::Ok(v) => { if v.len() != 2i64 { return 30i32; } }
+        Result::Ok(v) => { if v.len() != 2 { return 30i32; } }
         Result::Err(_e) => { return 31i32; }
+    }
+    // The representative row is the group's FIRST arrival: g=0 is (0, 5, "a")
+    // — not (0, 7) — and g=1 is (1, -2).
+    match no_rowsel_rel(ss.as_slice()) {
+        Result::Ok(v) => {
+            if v.len() != 2 { return 32i32; }
+            if v.get(0).0 != 0i64 || v.get(0).1 != 5i64 { return 33i32; }
+            if v.get(1).0 != 1i64 || v.get(1).1 != -2i64 { return 34i32; }
+        }
+        Result::Err(_e) => { return 35i32; }
+    }
+    // Ordered by the representative's v: g=1 (v=-2) before g=0 (v=5).
+    match no_rowsel_order(ss.as_slice()) {
+        Result::Ok(v) => {
+            if v.len() != 2 { return 36i32; }
+            if v.get(0).0 != 1i64 || v.get(0).1 != -2i64 { return 37i32; }
+            if v.get(1).0 != 0i64 || v.get(1).1 != 12i64 { return 38i32; }
+        }
+        Result::Err(_e) => { return 39i32; }
     }
     // ── THE TWO `rel` DECLINES: THE BATCH STILL RUNS THE WHOLE FIXPOINT ─────
     // ⚠ THE ASSERTION IS PLACED WHERE THE MECHANISM IS EXPENSIVE, WHICH ON A REL
@@ -568,56 +845,25 @@ fn main() -> i32 {
     // cannot see termination and it cannot see self-support. Checking only
     // `v.len() != 3` would be the cheap version, satisfied by a rel that
     // produced the raw edges and closed nothing, so the COUNTS are checked too.
-    let ee: Vec<E> = erows();
     match ok_rel_rec(ee.as_slice()) {
         Result::Ok(v) => {
-            if v.len() != 3i64      { return 71i32; }
-            if v.get(0i64).1 != 3i64 { return 72i32; }
-            if v.get(1i64).1 != 3i64 { return 73i32; }
-            if v.get(2i64).1 != 3i64 { return 74i32; }
+            if v.len() != 3      { return 71i32; }
+            if v.get(0).1 != 3i64 { return 72i32; }
+            if v.get(1).1 != 3i64 { return 73i32; }
+            if v.get(2).1 != 3i64 { return 74i32; }
         }
         Result::Err(_e) => { return 75i32; }
     }
-    // ── AND THE RECURSIVE REL'S HANDLE EXISTS AND ANSWERS — P3b ────────────
-    // The POSITIVE direction, which is the half a fixture can pin on its own: a
-    // handle that stopped being emitted makes this file fail to COMPILE. The
-    // numbers are the batch's over the same accumulated input, and the epochs
-    // are TWO so that the cross-epoch path is the one exercised — a single epoch
-    // would agree with a from-scratch re-run and prove nothing about it.
-    // ⚠ The DUPLICATE edge sits in the SECOND epoch on purpose: `erows()` carries
-    // (1,2) twice, so a handle that deduped only WITHIN a call would still count
-    // it twice here. `pass/wql_incr_rel_rec_epochs.logos` is where every epoch is
-    // checked against an independent closure; this is the existence assertion.
-    let mut hr: OkRelRecIncr = ok_rel_rec_incremental();
-    let mut e1: Vec<E> = vec_new::<E>();
-    e1.push(ee.get(0i64));
-    e1.push(ee.get(1i64));
-    let mut e2: Vec<E> = vec_new::<E>();
-    e2.push(ee.get(2i64));
-    e2.push(ee.get(3i64));
-    match ok_rel_rec_epoch(&mut hr, e1.as_slice()) {
-        Result::Ok(_n) => { } Result::Err(_e) => { return 81i32; }
-    }
-    match ok_rel_rec_epoch(&mut hr, e2.as_slice()) {
-        Result::Ok(_n) => { } Result::Err(_e) => { return 82i32; }
-    }
-    let rr: Vec<(i64, i64)> = match ok_rel_rec_snapshot(&hr) {
-        Result::Ok(v) => { v } Result::Err(_e) => { return 83i32; }
-    };
-    if rr.len() != 3i64       { return 84i32; }
-    if rr.get(0i64).1 != 3i64 { return 85i32; }
-    if rr.get(1i64).1 != 3i64 { return 86i32; }
-    if rr.get(2i64).1 != 3i64 { return 87i32; }
     // The one-shot rel: `es` carries (1,2) TWICE and a rel is a SET, so `dpath`
     // holds three rows and group 1 has count ONE. A count of 2 for group 1 is
     // precisely the dedup failing, which is one of the two properties the
     // declined handle could not carry across an epoch.
     match no_rel_oneshot(ee.as_slice()) {
         Result::Ok(v) => {
-            if v.len() != 3i64      { return 76i32; }
-            if v.get(0i64).1 != 1i64 { return 77i32; }
-            if v.get(1i64).1 != 1i64 { return 78i32; }
-            if v.get(2i64).1 != 1i64 { return 79i32; }
+            if v.len() != 3      { return 76i32; }
+            if v.get(0).1 != 1i64 { return 77i32; }
+            if v.get(1).1 != 1i64 { return 78i32; }
+            if v.get(2).1 != 1i64 { return 79i32; }
         }
         Result::Err(_e) => { return 80i32; }
     }
@@ -628,9 +874,9 @@ fn main() -> i32 {
     // ONE row of `jpath`. Without dedup it would match two and `n` would be 2.
     match no_rel_join(uu.as_slice(), ee.as_slice()) {
         Result::Ok(v) => {
-            if v.len() != 1i64       { return 88i32; }
-            if v.get(0i64).0 != 1i64 { return 90i32; }
-            if v.get(0i64).1 != 1i64 { return 91i32; }
+            if v.len() != 1       { return 88i32; }
+            if v.get(0).0 != 1i64 { return 90i32; }
+            if v.get(0).1 != 1i64 { return 91i32; }
         }
         Result::Err(_e) => { return 89i32; }
     }
@@ -642,22 +888,21 @@ fn main() -> i32 {
     // absorbed one round and stopped answers 9 here. Group ORDER is the fold's
     // first-occurrence order and is not what this row is about, so each pair is
     // matched by NODE and all three must be present exactly once.
-    let ww: Vec<W> = wrows();
     match no_rel_agg(ww.as_slice()) {
         Result::Ok(v) => {
-            if v.len() != 3i64 { return 92i32; }
+            if v.len() != 3 { return 92i32; }
             let mut seen: i64 = 0i64;
-            let mut i: i64 = 0i64;
-            while i < 3i64 {
+            let mut i: usize = 0;
+            while i < 3 {
                 let p: (i64, i64) = v.get(i);
                 if p.0 == 1i64 { if p.1 != 0i64 { return 93i32; } seen = seen + 1i64; }
                 if p.0 == 2i64 { if p.1 != 7i64 { return 94i32; } seen = seen + 1i64; }
                 if p.0 == 3i64 { if p.1 != 8i64 { return 95i32; } seen = seen + 1i64; }
-                i = i + 1i64;
+                i = i + 1;
             }
             if seen != 3i64 { return 96i32; }
         }
         Result::Err(_e) => { return 97i32; }
     }
-    return 0i32;
+    return circuits(&ss, &tt, &uu, &vv, &ff, &ee, &ww);
 }

@@ -136,11 +136,11 @@ pub deem r0q(es: &[E]) {
 
 // ── THE ORACLE: BFS OVER (node × Z/3) ─────────────────────────────────────
 fn seen_add(s: &mut Vec<(i64, i64)>, n: i64, r: i64) -> bool {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < s.len() {
         let c: (i64, i64) = s.get(i);
         if c.0 == n && c.1 == r { return false; }
-        i = i + 1i64;
+        i = i + 1;
     }
     s.push((n, r));
     return true;
@@ -153,17 +153,17 @@ fn prod_reach(es: &[E], key: i64) -> Vec<(i64, i64)> {
     // fact. A cycle that returns to (key, 0) records it then, which is exactly
     // `r0(key, key)`.
     q.push((key, 0i64));
-    let mut head: i64 = 0i64;
+    let mut head: usize = 0;
     while head < q.len() {
         let s: (i64, i64) = q.get(head);
-        head = head + 1i64;
-        let mut j: i64 = 0i64;
+        head = head + 1;
+        let mut j: usize = 0;
         while j < es.len() {
             if es[j].a == s.0 {
                 let nr: i64 = (s.1 + 1i64) % 3i64;
                 if seen_add(&mut seen, es[j].b, nr) { q.push((es[j].b, nr)); }
             }
-            j = j + 1i64;
+            j = j + 1;
         }
     }
     return seen;
@@ -173,10 +173,10 @@ fn prod_reach(es: &[E], key: i64) -> Vec<(i64, i64)> {
 fn prod_count(es: &[E], resid: i64, key: i64) -> i64 {
     let seen: Vec<(i64, i64)> = prod_reach(es, key);
     let mut n: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < seen.len() {
         if seen.get(i).1 == resid { n = n + 1i64; }
-        i = i + 1i64;
+        i = i + 1;
     }
     if n == 0i64 { return -1i64; }
     return n;
@@ -240,20 +240,20 @@ fn edge(a: i64, b: i64) -> Vec<E> {
 
 fn din1(d: &Vec<E>) -> R1qDeltaIn {
     let mut x: R1qDeltaIn = R1qDeltaIn::new();
-    let mut i: i64 = 0i64;
-    while i < d.len() { x.es.insert(r1q_row_es(&d.get(i)), 1i64); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < d.len() { x.es.insert(r1q_row_es(&d.get(i)), 1i64); i = i + 1; }
     return x;
 }
 fn din2(d: &Vec<E>) -> R2qDeltaIn {
     let mut x: R2qDeltaIn = R2qDeltaIn::new();
-    let mut i: i64 = 0i64;
-    while i < d.len() { x.es.insert(r2q_row_es(&d.get(i)), 1i64); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < d.len() { x.es.insert(r2q_row_es(&d.get(i)), 1i64); i = i + 1; }
     return x;
 }
 fn din0(d: &Vec<E>) -> R0qDeltaIn {
     let mut x: R0qDeltaIn = R0qDeltaIn::new();
-    let mut i: i64 = 0i64;
-    while i < d.len() { x.es.insert(r0q_row_es(&d.get(i)), 1i64); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < d.len() { x.es.insert(r0q_row_es(&d.get(i)), 1i64); i = i + 1; }
     return x;
 }
 
@@ -277,19 +277,19 @@ fn main() -> i32 {
         let still: bool = ei == 6i64;
 
         match h1.step(&din1(&d)) {
-            Result::Ok(od) => { if still && od.len() != 0i64 { return 19i32 + (ei as i32) * 10i32; } }
+            Result::Ok(od) => { if still && od.len() != 0 { return 19i32 + (ei as i32) * 10i32; } }
             Result::Err(_e) => { return 10i32 + (ei as i32) * 10i32; }
         }
         match h2.step(&din2(&d)) {
-            Result::Ok(od) => { if still && od.len() != 0i64 { return 19i32 + (ei as i32) * 10i32; } }
+            Result::Ok(od) => { if still && od.len() != 0 { return 19i32 + (ei as i32) * 10i32; } }
             Result::Err(_e) => { return 11i32 + (ei as i32) * 10i32; }
         }
         match h0.step(&din0(&d)) {
-            Result::Ok(od) => { if still && od.len() != 0i64 { return 19i32 + (ei as i32) * 10i32; } }
+            Result::Ok(od) => { if still && od.len() != 0 { return 19i32 + (ei as i32) * 10i32; } }
             Result::Err(_e) => { return 12i32 + (ei as i32) * 10i32; }
         }
-        let mut ai: i64 = 0i64;
-        while ai < d.len() { acc.push(d.get(ai)); ai = ai + 1i64; }
+        let mut ai: usize = 0;
+        while ai < d.len() { acc.push(d.get(ai)); ai = ai + 1; }
 
         let o1: &ZSet<(i64, i64)> = h1.snapshot();
         let o2: &ZSet<(i64, i64)> = h2.snapshot();
@@ -312,9 +312,9 @@ fn main() -> i32 {
 
         // ── EVERY KEY 1..5 OF EVERY MEMBER against the BFS oracle ──────────
         let mut k: i64 = 1i64;
-        let mut pop1: i64 = 0i64;
-        let mut pop2: i64 = 0i64;
-        let mut pop0: i64 = 0i64;
+        let mut pop1: usize = 0;
+        let mut pop2: usize = 0;
+        let mut pop0: usize = 0;
         while k <= 5i64 {
             let w1: i64 = prod_count(acc.as_slice(), 1i64, k);
             let w2: i64 = prod_count(acc.as_slice(), 2i64, k);
@@ -322,9 +322,9 @@ fn main() -> i32 {
             if cnt_of(o1, k) != w1 { return 100i32 + (ei as i32) * 20i32 + (k as i32); }
             if cnt_of(o2, k) != w2 { return 105i32 + (ei as i32) * 20i32 + (k as i32); }
             if cnt_of(o0, k) != w0 { return 110i32 + (ei as i32) * 20i32 + (k as i32); }
-            if w1 > 0i64 { pop1 = pop1 + 1i64; }
-            if w2 > 0i64 { pop2 = pop2 + 1i64; }
-            if w0 > 0i64 { pop0 = pop0 + 1i64; }
+            if w1 > 0i64 { pop1 = pop1 + 1; }
+            if w2 > 0i64 { pop2 = pop2 + 1; }
+            if w0 > 0i64 { pop0 = pop0 + 1; }
             k = k + 1i64;
         }
         // ── GROUP POPULATION — a group nobody asked about is caught here ───
@@ -369,9 +369,9 @@ fn main() -> i32 {
     // Group populations differ across the three members — 12 / 11 / 10 — so a
     // ROTATED wiring of the members is caught here even though all three row
     // types are identical.
-    if d1.len() != 12i64 { return 246i32; }
-    if d2.len() != 11i64 { return 247i32; }
-    if d0.len() != 10i64 { return 248i32; }
+    if d1.len() != 12 { return 246i32; }
+    if d2.len() != 11 { return 247i32; }
+    if d0.len() != 10 { return 248i32; }
     // ⚠ THE DEPTH CELL. r0(1,13) needs the full 12-round cascade; without it
     // key 1 of r0 answers 3 instead of 4.
     if cnt_of(d0, 1i64) != 4i64  { return 250i32; }

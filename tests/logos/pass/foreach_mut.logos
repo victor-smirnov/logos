@@ -1,6 +1,6 @@
 package foreach_mut;
 // F09: for-each over mutable array (we read, array is mutable)
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut a: [i32; 5] = [10, 8, 6, 9, 9];
     // use for-each to compute sum
     let mut sum: i32 = 0;
@@ -9,4 +9,4 @@ unsafe fn main() -> i32 {
     }
     // 10+8+6+9+9 = 42
     return sum;
-}
+} }

@@ -17,9 +17,10 @@
 // an address itself. That is what lets the same code run over a disk store,
 // where resolve is a cache lookup and disposal returns the page to the pool.
 //
-// NODE SHAPE (two FSE64 columns over the shared MemNode substrate):
+// NODE SHAPE (FSE64 columns over the shared MemNode substrate):
 //   LEAF   — slot 0 = keys (MAX-ordered), slot 1 = container-root refs
-//            (declared value_ref_slot ⇒ tree_release cascades, cow_clone bumps).
+//            (declared value_ref_slot ⇒ tree_release cascades, cow_clone bumps),
+//            slot 2 = flags (bit 0 = top_level, ADR 0027 D7).
 //   BRANCH — slot 0 = separators (MAX = subtree max key), slot 1 = child refs
 //            (declared child_slot ⇒ the ordinary structural spine).
 //
@@ -43,6 +44,7 @@
 package logos.mem.bt.dirmap;
 
 use logos.mem.pkd;               // PkdAlloc — only for the raw region byte-copy
+use logos.mem.pkd.pdtbuf;        // PDT_CAP_EXACT — a removed row gives its bytes back
 use logos.mem.bt.node;           // node_* header ops
 use logos.mem.bt.blockptr;       // MemBlockPtr + trait BlockStore — the block plane
 use logos.mem.bt.view;           // NodeView / ColRef — the borrow-checked column skin
@@ -50,24 +52,33 @@ use logos.mem.collections.vec;
 use logos.lang.mem;              // copy_bytes — the region byte-copy on clone
 use logos.lang.panic;
 
-// Column slots (shared leaf/branch layout: key column, then ref column).
+// Column slots (shared leaf/branch layout: key column, then ref column; a leaf
+// adds the flags column).
 pub const DIR_KEY: u32 = 0u32;   // keys (leaf) / separators (branch)
 pub const DIR_REF: u32 = 1u32;   // container roots (leaf) / child nodes (branch)
-const DIR_NSLOTS: u32 = 2u32;
+pub const DIR_FLAGS: u32 = 2u32; // a container's flags (leaf only)
+const DIR_LEAF_NSLOTS: u32 = 3u32;
+const DIR_BRANCH_NSLOTS: u32 = 2u32;
 
-// Directory node block size. Few slots, small fixed cells (8B key + 8B ref) ⇒ a
-// 4K node holds ~250 rows, so thousands of containers fit in a 2-level tree.
+/// Flag bit: the container is TOP-LEVEL, listed by `container_ids`. A nested
+/// container (a table's metadata container, D5 mode 2) has it clear. A first
+/// registration is top-level; a repoint keeps the flags.
+pub const DIR_TOP_LEVEL: u64 = 1u64;
+
+// Directory node block size. Few slots, small fixed cells (8B key + 8B ref + 8B
+// flags in a leaf) ⇒ a 4K node holds ~170 rows, so thousands of containers fit in a 2-level tree.
 const DIR_BLOCK: u32 = 4096u32;
 
 // ── node construction ────────────────────────────────────────────────────────
 
-/// A fresh empty directory LEAF: two FSE64 columns, the ref column declared as
+/// A fresh empty directory LEAF: three FSE64 columns, the ref column declared as
 /// the value-ref slot (so a release cascades through it).
 fn dir_leaf_new<S: BlockStore>(st: &S) -> MemBlockPtr {
-    let b: MemBlockPtr = st.alloc_block(DIR_BLOCK, DIR_NSLOTS);
+    let b: MemBlockPtr = st.alloc_block(DIR_BLOCK, DIR_LEAF_NSLOTS);
     let mut nv: NodeView = node_view(b);
     nv.fmt_slot(DIR_KEY, false, true);    // keys: FSE64, MAX-ordered
     nv.fmt_slot(DIR_REF, false, false);   // container roots: FSE64
+    nv.fmt_slot(DIR_FLAGS, false, false); // flags: FSE64
     b.set_value_ref_slot(DIR_REF);
     b.set_level(0u32);
     return b;
@@ -76,7 +87,7 @@ fn dir_leaf_new<S: BlockStore>(st: &S) -> MemBlockPtr {
 /// A fresh empty directory BRANCH at `level`: separators + child refs, the ref
 /// column declared as the ordinary child slot.
 fn dir_branch_new<S: BlockStore>(st: &S, level: u32) -> MemBlockPtr {
-    let b: MemBlockPtr = st.alloc_block(DIR_BLOCK, DIR_NSLOTS);
+    let b: MemBlockPtr = st.alloc_block(DIR_BLOCK, DIR_BRANCH_NSLOTS);
     let mut nv: NodeView = node_view(b);
     nv.fmt_slot(DIR_KEY, false, true);    // separators: FSE64, MAX-ordered
     nv.fmt_slot(DIR_REF, false, false);   // child nodes: FSE64
@@ -93,7 +104,7 @@ unsafe fn dir_clone_node<S: BlockStore>(st: &S, node: MemBlockPtr) -> MemBlockPt
     let sa: *mut PkdAlloc = node.pkd();
     let n: MemBlockPtr = st.alloc_block(node.block_size(), node.ncols());
     let da: *mut PkdAlloc = n.pkd();
-    copy_bytes(da as *mut u8, sa as *const u8, (*sa).block_size() as i64);
+    copy_bytes(da as *mut u8, sa as *const u8, (*sa).block_size() as usize);
     n.set_child_slot(node.child_slot());
     n.set_value_ref_slot(node.value_ref_slot());
     n.set_level(node.level());
@@ -186,20 +197,52 @@ pub fn dir_has<S: BlockStore>(st: &S, root: MemBlockPtr, level: u32, key: u64) -
     return dir_get::<S>(st, root, level, key) != 0u64;
 }
 
+/// The flags of `key`; asserts it is registered. O(log D) descent.
+pub fn dir_flags<S: BlockStore>(st: &S, root: MemBlockPtr, level: u32, key: u64) -> u64 {
+    let mut node: MemBlockPtr = root;
+    let mut lvl: u32 = level;
+    while lvl > 0u32 {
+        let nv: NodeView = node_view(node);
+        let ci: u32 = dir_find_child(&nv, key);
+        node = dir_child_at::<S>(st, &nv, ci as u64);
+        lvl = lvl - 1u32;
+    }
+    let nv2: NodeView = node_view(node);
+    let pos: u32 = nv2.lower_bound_u64(key);
+    let kb: ColRef = nv2.col(DIR_KEY);
+    assert((pos as u64) < kb.size() && kb.get(0u32, pos as u64) == key,
+           "directory: unknown container id");
+    return nv2.col(DIR_FLAGS).get(0u32, pos as u64);
+}
+
 /// Collect every CtrID in key order (the container_names walk).
 pub fn dir_keys<S: BlockStore>(st: &S, root: MemBlockPtr, level: u32, out: &mut Vec<u64>) {
+    dir_keys_masked::<S>(st, root, level, 0u64, out);
+}
+
+/// Collect the TOP-LEVEL CtrIDs in key order.
+pub fn dir_top_keys<S: BlockStore>(st: &S, root: MemBlockPtr, level: u32, out: &mut Vec<u64>) {
+    dir_keys_masked::<S>(st, root, level, DIR_TOP_LEVEL, out);
+}
+
+// The CtrIDs whose flags carry every bit of `mask`, in key order.
+fn dir_keys_masked<S: BlockStore>(st: &S, root: MemBlockPtr, level: u32, mask: u64, out: &mut Vec<u64>) {
     let nv: NodeView = node_view(root);
     if level == 0u32 {
         let kb: ColRef = nv.col(DIR_KEY);
+        let fb: ColRef = nv.col(DIR_FLAGS);
         let n: u64 = kb.size();
         let mut i: u64 = 0u64;
-        while i < n { out.push(kb.get(0u32, i)); i = i + 1u64; }
+        while i < n {
+            if (fb.get(0u32, i) & mask) == mask { out.push(kb.get(0u32, i)); }
+            i = i + 1u64;
+        }
         return;
     }
     let n: u64 = nv.col(DIR_REF).size();
     let mut i: u64 = 0u64;
     while i < n {
-        dir_keys::<S>(st, dir_child_at::<S>(st, &nv, i), level - 1u32, out);
+        dir_keys_masked::<S>(st, dir_child_at::<S>(st, &nv, i), level - 1u32, mask, out);
         i = i + 1u64;
     }
 }
@@ -245,14 +288,17 @@ fn dir_split_leaf<S: BlockStore>(st: &S, work: MemBlockPtr, key: u64,
     let at: u32 = nv.count() / 2u32;
     nv.split_col_to(&mut rv, DIR_KEY, at);
     nv.split_col_to(&mut rv, DIR_REF, at);
+    nv.split_col_to(&mut rv, DIR_FLAGS, at);
     if key <= dir_max_key(&nv) {
         let p: u32 = nv.lower_bound_u64(key);
         nv.put_cell(DIR_KEY, p, key);
         nv.put_cell(DIR_REF, p, new_ref);
+        nv.put_cell(DIR_FLAGS, p, DIR_TOP_LEVEL);
     } else {
         let p: u32 = rv.lower_bound_u64(key);
         rv.put_cell(DIR_KEY, p, key);
         rv.put_cell(DIR_REF, p, new_ref);
+        rv.put_cell(DIR_FLAGS, p, DIR_TOP_LEVEL);
     }
     return DirIns { node: work, split: true, sep_l: dir_max_key(&nv),
                     sep_r: dir_max_key(&rv), right: right };
@@ -278,10 +324,11 @@ fn dir_set_rec<S: BlockStore>(st: &S, node: MemBlockPtr, level: u32, key: u64,
             return DirIns { node: work, split: false, sep_l: dir_max_key(&nv),
                             sep_r: 0u64, right: block_null() };
         }
-        // INSERT a new container.
-        if nv.fits_row(DIR_NSLOTS) {
+        // INSERT a new container: top-level until dir_set_flags says otherwise.
+        if nv.fits_row(DIR_LEAF_NSLOTS) {
             nv.put_cell(DIR_KEY, pos, key);
             nv.put_cell(DIR_REF, pos, new_ref);
+            nv.put_cell(DIR_FLAGS, pos, DIR_TOP_LEVEL);
             return DirIns { node: work, split: false, sep_l: dir_max_key(&nv),
                             sep_r: 0u64, right: block_null() };
         }
@@ -303,7 +350,7 @@ fn dir_set_rec<S: BlockStore>(st: &S, node: MemBlockPtr, level: u32, key: u64,
                         sep_r: 0u64, right: block_null() };
     }
     // Graft the new right child at ci+1.
-    if nv.fits_row(DIR_NSLOTS) {
+    if nv.fits_row(DIR_BRANCH_NSLOTS) {
         nv.put_cell(DIR_KEY, ci + 1u32, r.sep_r);
         nv.put_cell(DIR_REF, ci + 1u32, st.cell_of(st.id_of(r.right)));
         return DirIns { node: work, split: false, sep_l: dir_max_key(&nv),
@@ -343,16 +390,19 @@ pub struct DirPriv { pub root: MemBlockPtr, pub level: u32, pub val: u64 }
 
 struct DirPrivRec { node: MemBlockPtr, val: u64 }
 
+// `set_flags`: also overwrite the key's flags with `flags` on the private leaf.
 fn dir_privatize_rec<S: BlockStore>(st: &S, node: MemBlockPtr, level: u32,
-                                    key: u64, cur: u64) -> DirPrivRec {
+                                    key: u64, cur: u64, set_flags: bool, flags: u64) -> DirPrivRec {
     if level == 0u32 {
         let work: MemBlockPtr = dir_leaf_private::<S>(st, node, cur);
-        let nv: NodeView = node_view(work);
+        let mut nv: NodeView = node_view(work);
         let pos: u32 = nv.lower_bound_u64(key);
-        let kb: ColRef = nv.col(DIR_KEY);
+        let mut hit: bool = false;
+        if (pos as u64) < nv.col(DIR_KEY).size() { hit = nv.col(DIR_KEY).get(0u32, pos as u64) == key; }
         let mut v: u64 = 0u64;
-        if (pos as u64) < kb.size() && kb.get(0u32, pos as u64) == key {
+        if hit {
             v = nv.col(DIR_REF).get(0u32, pos as u64);
+            if set_flags { dir_set_cell(&mut nv, DIR_FLAGS, pos, flags); }
         }
         return DirPrivRec { node: work, val: v };
     }
@@ -360,7 +410,7 @@ fn dir_privatize_rec<S: BlockStore>(st: &S, node: MemBlockPtr, level: u32,
     let mut nv: NodeView = node_view(work);
     let ci: u32 = dir_find_child(&nv, key);
     let old_child: MemBlockPtr = dir_child_at::<S>(st, &nv, ci as u64);
-    let r: DirPrivRec = dir_privatize_rec::<S>(st, old_child, level - 1u32, key, cur);
+    let r: DirPrivRec = dir_privatize_rec::<S>(st, old_child, level - 1u32, key, cur, set_flags, flags);
     if st.id_of(r.node) != st.id_of(old_child) {
         dir_set_cell(&mut nv, DIR_REF, ci, st.cell_of(st.id_of(r.node)));
         st.retire(st.id_of(old_child), level - 1u32);   // clone bumped it; release the old child
@@ -370,7 +420,21 @@ fn dir_privatize_rec<S: BlockStore>(st: &S, node: MemBlockPtr, level: u32,
 
 pub fn dir_privatize<S: BlockStore>(st: &S, root: MemBlockPtr, level: u32,
                                     key: u64, cur: u64) -> DirPriv {
-    let r: DirPrivRec = dir_privatize_rec::<S>(st, root, level, key, cur);
+    return dir_privatize_with::<S>(st, root, level, key, cur, false, 0u64);
+}
+
+/// Overwrite `key`'s flags (CoW: the path is privatized first, as for a
+/// mutation). Asserts `key` is registered. The level is unchanged.
+pub fn dir_set_flags<S: BlockStore>(st: &S, root: MemBlockPtr, level: u32,
+                                    key: u64, flags: u64, cur: u64) -> DirRoot {
+    let p: DirPriv = dir_privatize_with::<S>(st, root, level, key, cur, true, flags);
+    assert(p.val != 0u64, "directory: unknown container id");
+    return DirRoot { root: p.root, level: p.level };
+}
+
+fn dir_privatize_with<S: BlockStore>(st: &S, root: MemBlockPtr, level: u32,
+                                     key: u64, cur: u64, set_flags: bool, flags: u64) -> DirPriv {
+    let r: DirPrivRec = dir_privatize_rec::<S>(st, root, level, key, cur, set_flags, flags);
     let mut nrt: MemBlockPtr = root;
     if st.id_of(r.node) != st.id_of(root) {
         nrt = r.node;
@@ -400,6 +464,82 @@ pub fn dir_set<S: BlockStore>(st: &S, root: MemBlockPtr, level: u32, key: u64,
         tv.put_cell(DIR_REF, 1u32, st.cell_of(st.id_of(r.right)));
         nrt = top;
         nlv = level + 1u32;
+    }
+    return DirRoot { root: nrt, level: nlv };
+}
+
+// ── CoW remove ───────────────────────────────────────────────────────────────
+
+// The recursion's report: the (possibly new) node, whether it is now empty, and
+// its max key (the parent's new separator).
+struct DirRem { node: MemBlockPtr, empty: bool, sep: u64 }
+
+// Remove rows [i, i+1) from the first `nslots` columns.
+fn dir_remove_row(nv: &mut NodeView, nslots: u32, i: u32) {
+    let mut s: u32 = 0u32;
+    while s < nslots {
+        assert(nv.col_mut(s).remove_rows(i as u64, i as u64 + 1u64, PDT_CAP_EXACT),
+               "directory: row remove failed to prepare");
+        s = s + 1u32;
+    }
+}
+
+fn dir_remove_rec<S: BlockStore>(st: &S, node: MemBlockPtr, level: u32, key: u64,
+                                 cur: u64) -> DirRem {
+    if level == 0u32 {
+        let work: MemBlockPtr = dir_leaf_private::<S>(st, node, cur);
+        let mut nv: NodeView = node_view(work);
+        let pos: u32 = nv.lower_bound_u64(key);
+        let mut hit: bool = false;
+        if (pos as u64) < nv.col(DIR_KEY).size() { hit = nv.col(DIR_KEY).get(0u32, pos as u64) == key; }
+        assert(hit, "directory: unknown container id");
+        let c: u64 = nv.col(DIR_REF).get(0u32, pos as u64);
+        dir_remove_row(&mut nv, DIR_LEAF_NSLOTS, pos);
+        // The directory owns the container root: give up this snapshot's share
+        // (the privatized leaf acquired it).
+        let cr: MemBlockPtr = st.resolve_at(c);
+        st.retire(st.id_of(cr), cr.level());
+        return DirRem { node: work, empty: nv.count() == 0u32, sep: dir_max_key(&nv) };
+    }
+    let work: MemBlockPtr = dir_branch_private::<S>(st, node, cur);
+    let mut nv: NodeView = node_view(work);
+    let ci: u32 = dir_find_child(&nv, key);
+    let old_child: MemBlockPtr = dir_child_at::<S>(st, &nv, ci as u64);
+    let r: DirRem = dir_remove_rec::<S>(st, old_child, level - 1u32, key, cur);
+    if st.id_of(r.node) != st.id_of(old_child) {
+        dir_set_cell(&mut nv, DIR_REF, ci, st.cell_of(st.id_of(r.node)));
+        st.retire(st.id_of(old_child), level - 1u32);   // clone bumped it; release the old child
+    }
+    if r.empty {
+        // An emptied child leaves the branch: no separator may route to it.
+        dir_remove_row(&mut nv, DIR_BRANCH_NSLOTS, ci);
+        st.retire(st.id_of(r.node), level - 1u32);
+    } else {
+        dir_set_cell(&mut nv, DIR_KEY, ci, r.sep);      // the child's max may have shrunk
+    }
+    return DirRem { node: work, empty: nv.count() == 0u32, sep: dir_max_key(&nv) };
+}
+
+/// CoW-remove `key`, releasing its container root. Asserts `key` is registered.
+/// An emptied node leaves its parent; a root branch left with one child
+/// collapses into it, so the level may drop.
+pub fn dir_remove<S: BlockStore>(st: &S, root: MemBlockPtr, level: u32, key: u64,
+                                 cur: u64) -> DirRoot {
+    let r: DirRem = dir_remove_rec::<S>(st, root, level, key, cur);
+    if st.id_of(r.node) != st.id_of(root) {
+        st.retire(st.id_of(root), level);
+    }
+    // a root branch has two children or more (a split makes two, the collapse
+    // below keeps it so), so one removal cannot empty it
+    assert(!(r.empty && level > 0u32), "directory: a root branch emptied");
+    let mut nrt: MemBlockPtr = r.node;
+    let mut nlv: u32 = level;
+    while nlv > 0u32 && node_view(nrt).count() == 1u32 {
+        let child: MemBlockPtr = dir_child_at::<S>(st, &node_view(nrt), 0u64);
+        st.share(st.id_of(child));                      // the child outlives its parent
+        st.retire(st.id_of(nrt), nlv);
+        nrt = child;
+        nlv = nlv - 1u32;
     }
     return DirRoot { root: nrt, level: nlv };
 }

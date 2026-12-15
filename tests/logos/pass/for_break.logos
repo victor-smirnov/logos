@@ -1,6 +1,6 @@
 package for_break;
 // F08: break inside for loop
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut sum: i32 = 0;
     for i in 0..100 {
         if i == 10 { break; }
@@ -8,4 +8,4 @@ unsafe fn main() -> i32 {
     }
     // 45 - 3 = 42
     return sum - 3;
-}
+} }

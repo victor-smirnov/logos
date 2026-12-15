@@ -1,0 +1,19 @@
+// A qualified path whose self type has generic arguments, `<Vec<i64> as Default>::default()`:
+// the arguments are part of the self type, so they pick among the impls of one trait
+// (`Wrap<u8>` / `Wrap<u16>`) and instantiate a generic impl. Output is rustc's for the twin.
+package qualified_path_generic_self_type;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+use logos.lang.default;
+trait Tr { fn make(k: i64) -> i64; }
+struct Wrap<T> { _t: T }
+impl Tr for Wrap<u8> { fn make(k: i64) -> i64 { return k + 8; } }
+impl Tr for Wrap<u16> { fn make(k: i64) -> i64 { return k + 16; } }
+fn fresh<T>() -> Vec<T> { return <Vec<T> as Default>::default(); }
+fn main() -> i32 {
+    let mut v = <Vec<i64> as Default>::default();
+    v.push(5);
+    let w: Vec<u8> = fresh();
+    println!("{} {} {} {}", <Wrap<u8> as Tr>::make(1), <Wrap<u16> as Tr>::make(1), v.len(), w.len());
+    return 0;
+}

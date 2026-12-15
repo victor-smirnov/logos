@@ -20,29 +20,29 @@ impl Lcg {
 
 // ── the model over u64 rows ──
 fn m_add(m: &mut Vec<(u64, i64)>, k: u64, w: i64) {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < m.len() {
         if m[i].0 == k {
             let n: i64 = m[i].1 + w;
             if n == 0i64 { let _ = m.remove(i); } else { m[i].1 = n; }
             return;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     if w != 0i64 { m.push((k, w)); }
 }
 
 fn m_weight(m: &Vec<(u64, i64)>, k: u64) -> i64 {
-    let mut i: i64 = 0i64;
-    while i < m.len() { if m[i].0 == k { return m[i].1; } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < m.len() { if m[i].0 == k { return m[i].1; } i = i + 1; }
     return 0i64;
 }
 
 // z == model: same count, every model row at its weight, normal form.
 fn same(z: &ZSet<u64>, m: &Vec<(u64, i64)>) -> bool {
     if !z.is_normal() || z.len() != m.len() { return false; }
-    let mut i: i64 = 0i64;
-    while i < m.len() { if z.weight(&m[i].0) != m[i].1 { return false; } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < m.len() { if z.weight(&m[i].0) != m[i].1 { return false; } i = i + 1; }
     // and every row the iterator yields is the model's
     let mut it = z.iter();
     loop {
@@ -82,10 +82,10 @@ fn run_all() -> i32 {
 
         // a + b against the model
         let mut mab: Vec<(u64, i64)> = Vec::new();
-        let mut i: i64 = 0i64;
-        while i < ma.len() { m_add(&mut mab, ma[i].0, ma[i].1); i = i + 1i64; }
-        i = 0i64;
-        while i < mb.len() { m_add(&mut mab, mb[i].0, mb[i].1); i = i + 1i64; }
+        let mut i: usize = 0;
+        while i < ma.len() { m_add(&mut mab, ma[i].0, ma[i].1); i = i + 1; }
+        i = 0;
+        while i < mb.len() { m_add(&mut mab, mb[i].0, mb[i].1); i = i + 1; }
         let ab: ZSet<u64> = a.plus(&b);
         if !same(&ab, &mab) { return 2i32; }
 
@@ -104,8 +104,8 @@ fn run_all() -> i32 {
         // distinct: positive rows at weight 1
         let d: ZSet<u64> = ab.distinct();
         let mut md: Vec<(u64, i64)> = Vec::new();
-        i = 0i64;
-        while i < mab.len() { if mab[i].1 > 0i64 { md.push((mab[i].0, 1i64)); } i = i + 1i64; }
+        i = 0;
+        while i < mab.len() { if mab[i].1 > 0i64 { md.push((mab[i].0, 1i64)); } i = i + 1; }
         if !same(&d, &md) { return 6i32; }
         round = round + 1i64;
     }
@@ -115,7 +115,7 @@ fn run_all() -> i32 {
     s.insert(String::from("a"), 2i64);
     s.insert(String::from("b"), 1i64);
     s.insert(String::from("a"), 0i64 - 2i64);
-    if s.len() != 1i64 || s.weight(&String::from("a")) != 0i64 || s.weight(&String::from("b")) != 1i64 { return 10i32; }
+    if s.len() != 1 || s.weight(&String::from("a")) != 0i64 || s.weight(&String::from("b")) != 1i64 { return 10i32; }
     if !s.is_normal() { return 11i32; }
     return 0i32;
 }

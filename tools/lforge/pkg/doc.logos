@@ -128,7 +128,7 @@ pub fn cmd_doc(m: &Manifest, profile: &str) -> i32 {
     let logosc: String = resolve_logosc_path();
     let no_externals: Vec<ExternalLib> = vec_new::<ExternalLib>();
 
-    let order: Vec<i64> = match topo_order(&m.targets, &no_externals) {
+    let order: Vec<usize> = match topo_order(&m.targets, &no_externals) {
         Result::Err(e) => {
             print_str(2, "lforge: ");
             println_str(2, e.message.as_str());
@@ -147,16 +147,16 @@ pub fn cmd_doc(m: &Manifest, profile: &str) -> i32 {
     }
 
     let gd: String = gen_dir_for(profile);
-    let n_ord: i64 = order.length();
-    let mut k: i64 = 0 as i64;
+    let n_ord: usize = order.length();
+    let mut k: usize = 0;
     let mut wrote: i32 = 0;
     while k < n_ord {
-        let idx: i64 = *order.borrow(k);
-        k = k + 1 as i64;
+        let idx: usize = *order.borrow(k);
+        k = k + 1;
         let t: &Target = m.targets.borrow(idx);
         match t.kind {
             TargetKind::Lib => {
-                if t.src.len() == 0 as i64 { continue; }   // no Logos sources → nothing to document
+                if t.src.len() == 0 { continue; }   // no Logos sources → nothing to document
 
                 // Build the lib (generates its .module manifest + resolves deps).
                 let nod: String = String::new();

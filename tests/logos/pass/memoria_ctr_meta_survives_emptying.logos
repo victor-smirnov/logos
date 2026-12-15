@@ -1,0 +1,161 @@
+// ctr_meta_survives_emptying — a container's client document (ADR 0027 D5)
+// belongs to the container, not to its entries: removing the last entry, or
+// clearing, leaves the document in place. Found by the heap table (S7), whose
+// next OID lives in that document: a bounded map emptied by its last removal
+// came back with no document at all. Checks, each against the document's
+// column count:
+//   * a bounded map: the last key removed, at level 0 and after a deep tree;
+//     clear();
+//   * a vector: the last element removed, at level 0 and after a deep tree;
+//   * an unbounded map: the last key removed (it already kept the document);
+//   * a spilled document (its own nested container): the last key removed
+//     keeps the reference and the nested container;
+//   * a fork empties its containers; the frozen parent keeps its entries, and
+//     both keep their documents.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.bt.ctrmeta;
+use logos.mem.writ.table;
+use logos.mem.collections.vec;
+use logos.mem.sync;
+use logos.mem.string;
+use logos.lang.option;
+use logos.lang.result;
+use logos.std.io;
+use logos.std.fmt;
+
+container Ledger { kind ordered_map; entry { key: u64, val: u64 } measure max(key); }
+container Vled { kind vector; entry { elem: u64 } measure count; }
+container Blobs { kind ordered_map; entry { key: u64, val: str } value unbounded; measure max(key); }
+
+fn ms_of(s: &Rc<dyn Snapshot>) -> &MemorySnapshot { return memory_snapshot_of(&**s); }
+
+fn need(o: Option<Rc<dyn Snapshot>>) -> Rc<dyn Snapshot> {
+    return match o {
+        Option::Some(s) => s,
+        Option::None => { panic("ctr_meta_survives_emptying: snapshot not found") }
+    };
+}
+
+// A table document of `cols` columns whose names are `name_len` bytes long.
+fn table_doc(cols: i64, name_len: usize) -> Vec<u8> {
+    let mut t: TableMetadata = TableMetadata::new(TableKind::Heap);
+    let mut i: i64 = 0i64;
+    while i < cols {
+        let mut n: String = String::new();
+        n.push_str("c");
+        n.push_i64(i);
+        while n.len() < name_len { n.push_str("_"); }
+        let _ = t.add_column(n.as_str(), ColType::Int, false);
+        i = i + 1i64;
+    }
+    return t.blob().ok().unwrap();
+}
+
+fn doc_ptr(b: &Vec<u8>) -> *const u8 { return ((b.as_ptr() as i64) + 8i64) as *const u8; }
+
+// The document's column count; -1 when the container has none, -2 when it
+// does not decode.
+fn cols(ms: &MemorySnapshot, id: u64) -> i64 {
+    if !ctr_meta_has(ms, id) { return -1i64; }
+    return match from_writ(ctr_meta_get(ms, id).view().root()) {
+        Result::Ok(t) => t.id_span(),
+        Result::Err(_) => -2i64,
+    };
+}
+
+fn run_all() -> i32 {
+    let small: Vec<u8> = table_doc(5i64, 1);
+    let big: Vec<u8> = table_doc(600i64, 2000);
+    let mut st: Arc<MemoryStore> = store_new();
+    let s: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let ms: &MemorySnapshot = ms_of(&s);
+
+    // a bounded map: one key
+    let mut a = create_ctr::<typeof(Ledger)>(&s, 1u64);
+    a.insert(7u64, 70u64);
+    ctr_meta_set(ms, 1u64, doc_ptr(&small));
+    if !a.remove(7u64) || a.size() != 0u64 { return 10i32; }
+    if cols(ms, 1u64) != 5i64 { return 11i32; }
+    // a deep tree, emptied
+    let mut i: u64 = 0u64;
+    while i < 3000u64 { a.insert(i * 3u64, i); i = i + 1u64; }
+    if cols(ms, 1u64) != 5i64 { return 12i32; }
+    i = 0u64;
+    while i < 3000u64 { if !a.remove(((i * 7u64) % 3000u64) * 3u64) { return 13i32; } i = i + 1u64; }
+    if a.size() != 0u64 || cols(ms, 1u64) != 5i64 { return 14i32; }
+    // clear()
+    i = 0u64;
+    while i < 3000u64 { a.insert(i, i); i = i + 1u64; }
+    a.clear();
+    if a.size() != 0u64 || cols(ms, 1u64) != 5i64 { return 15i32; }
+    a.insert(1u64, 1u64);
+    if a.size() != 1u64 || cols(ms, 1u64) != 5i64 { return 16i32; }
+
+    // a vector
+    let mut v = create_ctr::<typeof(Vled)>(&s, 2u64);
+    v.append(5u64);
+    ctr_meta_set(ms, 2u64, doc_ptr(&small));
+    v.remove_at(0u64);
+    if v.size() != 0u64 || cols(ms, 2u64) != 5i64 { return 20i32; }
+    i = 0u64;
+    while i < 5000u64 { v.append(i); i = i + 1u64; }
+    i = 0u64;
+    while i < 5000u64 { v.remove_at(v.size() / 2u64); i = i + 1u64; }
+    if v.size() != 0u64 || cols(ms, 2u64) != 5i64 { return 21i32; }
+
+    // an unbounded map
+    let mut b = create_ctr::<typeof(Blobs)>(&s, 3u64);
+    let mut payload: Vec<u8> = Vec::new();
+    while payload.len() < 9000 { payload.push(((payload.len() * 13) % 251) as u8); }
+    b.insert(4u64, payload.as_slice());
+    ctr_meta_set(ms, 3u64, doc_ptr(&small));
+    if !b.remove(4u64) || b.len() != 0u64 || cols(ms, 3u64) != 5i64 { return 30i32; }
+
+    // a spilled document
+    let mut c = create_ctr::<typeof(Ledger)>(&s, 4u64);
+    i = 0u64;
+    while i < 400u64 { c.insert(i, i); i = i + 1u64; }
+    ctr_meta_set(ms, 4u64, doc_ptr(&big));
+    if ctr_meta_get(ms, 4u64).mode() == 1u32 { return 40i32; }
+    let ids: usize = ms.all_container_ids().len();
+    i = 0u64;
+    while i < 400u64 { if !c.remove(i) { return 41i32; } i = i + 1u64; }
+    if cols(ms, 4u64) != 600i64 || ctr_meta_get(ms, 4u64).mode() == 1u32 { return 42i32; }
+    if ms.all_container_ids().len() != ids { return 43i32; }
+
+    // a fork empties; the parent keeps its entries; both keep their documents
+    a.insert(2u64, 2u64);
+    v.append(9u64);
+    s.commit();
+    let v1: u64 = s.snapshot_id();
+    {
+        let f: Rc<dyn Snapshot> = need(store_fork_from(&mut st, v1));
+        let fm: &MemorySnapshot = ms_of(&f);
+        let mut fa = open_ctr::<typeof(Ledger)>(&f, 1u64);
+        let mut fv = open_ctr::<typeof(Vled)>(&f, 2u64);
+        if !fa.remove(1u64) || !fa.remove(2u64) || fa.size() != 0u64 { return 50i32; }
+        fa.clear();
+        fv.remove_at(0u64);
+        if fv.size() != 0u64 { return 51i32; }
+        if cols(fm, 1u64) != 5i64 || cols(fm, 2u64) != 5i64 { return 52i32; }
+    }
+    if a.size() != 2u64 || v.size() != 1u64 { return 53i32; }
+    if cols(ms, 1u64) != 5i64 || cols(ms, 2u64) != 5i64 { return 54i32; }
+    println("emptied by the last removal or by clear: bounded map, vector, unbounded map, spilled document, fork; every document kept");
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL ctr_meta_survives_emptying: diagnostic code ");
+    msg.push_i64(code as i64);
+    println(msg.as_str());
+    return 1i32;
+}

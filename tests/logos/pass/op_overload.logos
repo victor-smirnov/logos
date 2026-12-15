@@ -18,7 +18,7 @@ impl Eq for Vec2 {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: Vec2 = Vec2 { x: 10, y: 20 };
     let b: Vec2 = Vec2 { x: 5, y: 7 };
     let c: Vec2 = a + b;
@@ -26,4 +26,4 @@ unsafe fn main() -> i32 {
         return c.x + c.y;
     }
     return 0;
-}
+} }

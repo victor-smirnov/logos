@@ -71,45 +71,45 @@ fn main() -> i32 {
 
     hdr("every `engine` setting, wherever it sits");
     let eng: Vec<&str> = engines(&doc).unwrap();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < eng.len() {
         println!("  {}", eng.get(i));
-        i = i + 1i64;
+        i = i + 1;
     }
 
     hdr("numeric leaves >= 1000");
     let nums: Vec<(i64, i64)> = big_nums(&doc, 1000i64).unwrap();
-    let mut j: i64 = 0i64;
+    let mut j: usize = 0;
     while j < nums.len() {
         let row: (i64, i64) = nums.get(j);
         println!("  idx {} -> {}", row.0, row.1);
-        j = j + 1i64;
+        j = j + 1;
     }
 
     hdr("top-level sections");
     let secs: Vec<&str> = sections(&doc).unwrap();
-    let mut k: i64 = 0i64;
+    let mut k: usize = 0;
     while k < secs.len() {
         println!("  {}", secs.get(k));
-        k = k + 1i64;
+        k = k + 1;
     }
 
     hdr("i64 leaves under `db` (recursive rel)");
     let dbv: Vec<(&str, i64)> = db_ints(&doc).unwrap();
-    let mut k2: i64 = 0i64;
+    let mut k2: usize = 0;
     while k2 < dbv.len() {
         let row2: (&str, i64) = dbv.get(k2);
         println!("  {} = {}", row2.0, row2.1);
-        k2 = k2 + 1i64;
+        k2 = k2 + 1;
     }
 
     hdr("how many edges under each top-level map section");
     let sz: Vec<(&str, i64)> = section_sizes(&doc).unwrap();
-    let mut k3: i64 = 0i64;
+    let mut k3: usize = 0;
     while k3 < sz.len() {
         let row3: (&str, i64) = sz.get(k3);
         println!("  {:<10} {}", row3.0, row3.1);
-        k3 = k3 + 1i64;
+        k3 = k3 + 1;
     }
 
     println!("\ndone.");

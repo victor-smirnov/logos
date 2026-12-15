@@ -65,7 +65,7 @@ pub struct SpscRing {
 
 fn spsc_ring_new(cap: i64) -> *mut SpscRing {
     let r: *mut SpscRing = alloc(sizeof::<SpscRing>()) as *mut SpscRing;
-    let buf: *mut u8 = alloc(cap * 16);
+    let buf: *mut u8 = alloc(cap as usize * 16);
     unsafe {
         r.buf  = buf as *mut i64;
         r.head = 0;
@@ -306,7 +306,7 @@ pub fn thread_pool_new(n: i32) -> *mut ThreadPool {
     unsafe { logos_xwake_set(cross_thread_enqueue as *const u8 as i64); }
 
     let pool: *mut ThreadPool = alloc(sizeof::<ThreadPool>()) as *mut ThreadPool;
-    let buf:  *mut u8         = alloc(n as i64 * 8);
+    let buf:  *mut u8         = alloc(n as usize * 8);
     unsafe {
         pool.count    = n;
         pool.shutdown = 0;

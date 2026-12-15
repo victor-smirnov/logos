@@ -1,0 +1,23 @@
+// Range patterns with const bounds (`LO..=0`, `1..HI`, `HI..=TOP`, a negative const) and
+// raw borrows (`&raw const x`, `&raw mut x`), as rustc. Both were syntax errors.
+// Stdout from rustc 1.98.1.
+package range_pattern_const_bounds_and_raw_borrow;
+use logos.std.fmt;
+const LO: i32 = -5;
+const HI: i32 = 10;
+const TOP: i32 = 100;
+fn class(x: i32) -> i32 {
+    match x {
+        LO..=0 => 1,
+        1..HI => 2,
+        HI..=TOP => 3,
+        _ => 4,
+    }
+}
+fn main() {
+    let mut x: i32 = 42;
+    let p = &raw const x;
+    let q = &raw mut x;
+    unsafe { *q = 7; }
+    println!("{} {} {} {} {} {}", class(-5), class(0), class(9), class(10), class(101), unsafe { *p });
+}

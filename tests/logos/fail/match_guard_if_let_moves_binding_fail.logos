@@ -1,0 +1,12 @@
+// An `if let` guard whose scrutinee moves the arm's binding `s`: the guard sees it by
+// reference (rustc E0507 "cannot move out of `s` in pattern guard").
+package match_guard_if_let_moves_binding_fail;
+use logos.mem.string;
+fn parse(s: String) -> Option<i64> { return Option::Some(s.len()); }
+fn main() -> i32 {
+    let o: Option<String> = Option::Some(String::new());
+    match o {
+        Option::Some(s) if let Option::Some(n) = parse(s) => { return n as i32; }
+        _ => { return 0; }
+    }
+}

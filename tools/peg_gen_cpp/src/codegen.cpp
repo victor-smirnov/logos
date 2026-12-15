@@ -2128,11 +2128,20 @@ private:
                 w.line(R"(if (c == '"') {)");
                 w.indent();
                 w.line("++pos_;");
-                // B-lx-05: bound the unterminated-string scan to a single
-                // line so the diagnostic doesn't span the rest of the file.
-                w.line(R"(while (pos_ < source_.size() && source_[pos_] != '"' && source_[pos_] != '\n') {)");
-                w.line(R"(    if (source_[pos_] == '\\' && pos_+1 < source_.size() && source_[pos_+1] != '\n') ++pos_;)");
-                w.line("    ++pos_;");
+                // A string may span lines (a newline is a character of it, and
+                // `\<newline>` a continuation the consumer strips). B-lx-05: an
+                // UNTERMINATED one still ends at its first newline, so the
+                // diagnostic does not span the rest of the file.
+                w.line("{");
+                w.line("    const size_t body = pos_;");
+                w.line("    size_t nl = std::string_view::npos; uint32_t nls = 0;");
+                w.line(R"(    while (pos_ < source_.size() && source_[pos_] != '"') {)");
+                w.line(R"(        if (source_[pos_] == '\\' && pos_+1 < source_.size()) { if (source_[pos_+1] == '\n') { if (nl == std::string_view::npos) nl = pos_+1; ++nls; } ++pos_; })");
+                w.line(R"(        else if (source_[pos_] == '\n') { if (nl == std::string_view::npos) nl = pos_; ++nls; })");
+                w.line("        ++pos_;");
+                w.line("    }");
+                w.line(R"(    if (pos_ >= source_.size() && nl != std::string_view::npos) { pos_ = nl; nls = 0; })");
+                w.line("    (void)body; line_ += nls;");
                 w.line("}");
                 w.line(R"(if (pos_ < source_.size() && source_[pos_] == '"') ++pos_;)");
                 w.fmt("return {{TK::{}, source_.substr(start, pos_ - start), start_line_}};", safe_tok_name(t.name));

@@ -110,14 +110,14 @@ fn main() -> i32 {
     let xv: Vec<f64> = match q_max(ss.as_slice()) {
         Result::Ok(v) => { v } Result::Err(_d) => { return 13i32; }
     };
-    if sv.len() != 4i64 || av.len() != 4i64 || nv.len() != 4i64 || xv.len() != 4i64 { return 14i32; }
-    let mut g1: i64 = 0i64;
-    while g1 < 4i64 {
-        if sv.get(g1) != exp_sum(g1) { return 15i32; }
-        if av.get(g1) != exp_avg(g1) { return 16i32; }
-        if nv.get(g1) != exp_min(g1) { return 17i32; }
-        if xv.get(g1) != exp_max(g1) { return 18i32; }
-        g1 = g1 + 1i64;
+    if sv.len() != 4 || av.len() != 4 || nv.len() != 4 || xv.len() != 4 { return 14i32; }
+    let mut g1: usize = 0;
+    while g1 < 4 {
+        if sv.get(g1) != exp_sum(g1 as i64) { return 15i32; }
+        if av.get(g1) != exp_avg(g1 as i64) { return 16i32; }
+        if nv.get(g1) != exp_min(g1 as i64) { return 17i32; }
+        if xv.get(g1) != exp_max(g1 as i64) { return 18i32; }
+        g1 = g1 + 1;
     }
 
     return 0i32;

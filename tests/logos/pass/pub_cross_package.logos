@@ -3,7 +3,7 @@ package pub_cross_package;
 
 use mylib;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let result = make_point(3, 4);
     return result;
-}
+} }

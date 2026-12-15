@@ -1,0 +1,14 @@
+// Recursive types through indirection are finite: Option<Box<Node>>, Vec<Node>,
+// Box<Tree> payloads (rustc accepts). The E0072 check walks generic instances
+// substituted, and must stop at a pointer. Exit 10.
+package recursive_type_through_indirection;
+use logos.mem.collections.vec;
+use logos.mem.boxed;
+struct Node { v: i32, next: Option<Box<Node>>, kids: Vec<Node> }
+enum Tree { Leaf(i32), Pair(Box<Tree>, Box<Tree>) }
+fn main() -> i32 {
+    let n = Node { v: 1, next: Option::Some(Box::new(Node { v: 2, next: Option::None, kids: Vec::new() })), kids: Vec::new() };
+    let t = Tree::Pair(Box::new(Tree::Leaf(3)), Box::new(Tree::Leaf(4)));
+    let s = match t { Tree::Pair(a, b) => match (*a, *b) { (Tree::Leaf(x), Tree::Leaf(y)) => x + y, _ => 0 }, _ => 0 };
+    match n.next { Option::Some(b) => b.v + n.v + s, Option::None => 0 }
+}

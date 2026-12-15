@@ -1,0 +1,98 @@
+// ctr_unbounded_top_keys — a `value unbounded;` map over u64 keys at the top of
+// the range, u64::MAX itself included. A BTFL branch keeps each child's max key
+// in its separator slot, bisected and never summed; the per-symbol counts are
+// summed into the span index. When the keys shared the counts' SUM buffer,
+// summing keys near 2^63 overflowed. 200 keys, scrambled, values spanning
+// leaves, so a branch holds more than one 32-row index span.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.result;
+use logos.lang.option;
+use logos.std.io;
+use logos.std.fmt;
+
+container Top { kind ordered_map; entry { key: u64, val: str } value unbounded; measure max(key); }
+
+pub deem top_keys(m: &<typeof(Top) as CtrFamily>::Handle) {
+    from m e select e.key
+}
+pub deem top_from(m: &<typeof(Top) as CtrFamily>::Handle, lo: u64) {
+    from m e where e.key >= lo select e.val
+}
+
+const TOP: u64 = 18446744073709551615u64;
+
+// The j-th key from the top: u64::MAX, u64::MAX - 10, …
+fn key(j: u64) -> u64 { return TOP - j * 10u64; }
+fn vb(j: u64, i: u64) -> u8 { return ((j * 131u64 + i * 7u64) % 251u64) as u8; }
+fn vlen(j: u64) -> u64 { return 1u64 + (j * 7919u64) % 9000u64; }
+fn val(j: u64) -> Vec<u8> {
+    let mut v: Vec<u8> = vec_new::<u8>();
+    let mut i: u64 = 0u64;
+    while i < vlen(j) { v.push(vb(j, i)); i = i + 1u64; }
+    return v;
+}
+fn val_ok(b: &Vec<u8>, j: u64) -> bool {
+    if b.len() as u64 != vlen(j) { return false; }
+    let mut i: u64 = 0u64;
+    while i < vlen(j) { if b.get(i as usize) != vb(j, i) { return false; } i = i + 1u64; }
+    return true;
+}
+
+fn run_all() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut m = create_ctr::<typeof(Top)>(&snap, 1u64);
+    let mut s: u64 = 0u64;
+    while s < 200u64 {
+        let j: u64 = (s * 37u64) % 200u64;
+        m.insert(key(j), val(j).as_slice());
+        s = s + 1u64;
+    }
+    if !m.check() { return 1i32; }
+    if m.len() != 200u64 { return 2i32; }
+    if m.level() < 1u32 { return 3i32; }
+    let ks = top_keys(&m).unwrap();
+    if ks.len() != 200 { return 4i32; }
+    let mut i: usize = 0;
+    while i < ks.len() {
+        if ks.get(i) != key(199u64 - (i as u64)) { return 5i32; }
+        i = i + 1;
+    }
+    let mut out: Vec<u8> = vec_new::<u8>();
+    if !m.get(TOP, &mut out) || !val_ok(&out, 0u64) { return 6i32; }
+    out = vec_new::<u8>();
+    if !m.get(key(31u64), &mut out) || !val_ok(&out, 31u64) { return 7i32; }
+    if m.contains_key(TOP - 5u64) || !m.contains_key(key(199u64)) { return 8i32; }
+    let mut nhi: usize = 0;
+    {   // the handles borrow `m`; they end before `remove`
+    let hi = top_from(&m, key(9u64)).unwrap();          // the ten top keys
+    if hi.len() != 10 || hi.get(9).key() != TOP { return 9i32; }
+    i = 0;
+    while i < hi.len() { let h = hi.get(i); if !val_ok(&h.to_vec(), 9u64 - (i as u64)) { return 10i32; } i = i + 1; }
+    nhi = hi.len();
+    }
+    if !m.remove(TOP) || m.remove(TOP) { return 11i32; }
+    if !m.check() || m.len() != 199u64 { return 12i32; }
+    if top_keys(&m).unwrap().get(198) != key(1u64) { return 13i32; }
+    m.insert(TOP, val(0u64).as_slice());
+    if !m.check() || !m.contains_key(TOP) { return 14i32; }
+    println_string(&format!("top: keys {} from {} after {}", ks.len(), nhi, m.len()));
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    eprintln_string(&format!("FAIL ctr_unbounded_top_keys: diagnostic code {}", code));
+    return 1i32;
+}

@@ -12,9 +12,9 @@ impl Shape for Circ  { fn area(self: Circ)  -> i32 { return self.r * self.r * 3;
 
 fn compute_area(s: &dyn Shape) -> i32 { return s.area(); }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let t: Tri   = Tri   { base: 4, height: 6 };   // 4*6/2 = 12
     let r: Rect2 = Rect2 { w: 5, h: 6 };            // 30
     // 12 + 30 = 42
     return compute_area(&t) + compute_area(&r);
-}
+} }

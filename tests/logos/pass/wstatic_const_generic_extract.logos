@@ -40,7 +40,7 @@ unsafe fn read_k<const CFG: WritStatic>() -> i64 {
     return kv.as_i64();
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: i64 = read_k::<@{"k": 7}>();
     let b: i64 = read_k::<@{"k": 13}>();
     let c: i64 = read_k::<@{"k": 7}>();   // identical to a → same instantiation
@@ -49,4 +49,4 @@ unsafe fn main() -> i32 {
     if c != 7  { return 3; }
     if a != c  { return 4; }
     return 0;
-}
+} }

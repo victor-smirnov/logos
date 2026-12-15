@@ -31,6 +31,6 @@ fn main() -> i32 {
     }
     // The USE is what asks the question — NLL flags the first use past the
     // scope, not the store itself.
-    if k.f.len() >= 0i64 { return 0i32; }
+    if k.f.len() >= 0 { return 0i32; }
     return 1i32;
 }

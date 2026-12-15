@@ -5,8 +5,8 @@ use logos.lang.marker;
 // ── helper traits / types ────────────────────────────────────────────────────
 
 // rule trait.impl.str-is-byte-slice: impl Trait for str dispatches on a str value.
-trait Yell { fn yell(self: &Self) -> i64; }
-impl Yell for str { fn yell(self: &Self) -> i64 { return self.len(); } }
+trait Yell { fn yell(self: &Self) -> usize; }
+impl Yell for str { fn yell(self: &Self) -> usize { return self.len(); } }
 
 // rule trait.bound.generic-arg-recursion: Wrap<T>: Boxed requires T: Inner.
 trait Inner { fn ival(self: &Self) -> i64; }
@@ -74,7 +74,7 @@ fn main() -> i64 {
     // canonical &[u8] wire form for impl lookup).
     {
         let s: &str = "hello";
-        if s.yell() != 5i64 { return 3; }
+        if s.yell() != 5 { return 3; }
     }
 
     // @rule trait.bound.generic-arg-recursion

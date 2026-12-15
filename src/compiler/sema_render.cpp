@@ -2351,6 +2351,13 @@ std::string SemaChecker::render_writ_val_inner_(TinyMapView node) {
     case la::WRIT_TYPE_LIT: {
         if (node.has_key(la::TYPE)) {
             auto tnode = map_of(node.get(la::TYPE.code));
+            // A syntactic render (the dump path) has no type pool to resolve
+            // into: the slot is its spelling, the bare `str` still the tag.
+            if (dump_syntactic_types_) {
+                std::string ts = render_type_src(tnode);
+                if (ts == "str") return "\"str\"";
+                return "<type:" + ts + ">";
+            }
             TypeRef vt = resolve_type(tnode);
             // ADR 0021 C1: an unsized/VLE value column canonicalizes to the
             // string tag ("str"), byte-identical to the concrete-decl doc's

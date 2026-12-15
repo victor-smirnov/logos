@@ -23,7 +23,7 @@ fn emit_inst() -> QuoteItemBlob {
 
 metacall emit_inst();
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let b: Box<i64> = Box::<i64> { v: 42i64 };
     return b.weight() as i32;
-}
+} }

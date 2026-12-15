@@ -125,10 +125,10 @@ fn wg_is_container(v: WAny) -> bool {
 }
 
 fn wg_seen_has(seen: &Vec<u64>, h: u64) -> bool {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < seen.len() {
         if seen.get(i) == h { return true; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return false;
 }
@@ -190,7 +190,7 @@ fn wg_emit<'a>(out: &mut Vec<WritEdgeRow<'a>>, parent: WAny, key: &'a str, idx: 
               child.type_code() as i64, wg_vi(child), child.as_wstr()));
 }
 
-fn wg_descend(child: WAny, out: &mut Vec<WritEdgeRow>, seen: &mut Vec<u64>) {
+fn wg_descend<'d>(child: WAny, out: &mut Vec<WritEdgeRow<'d>>, seen: &mut Vec<u64>) {
     if !wg_is_container(child) { return; }
     let hw: u64 = child.raw() as u64;
     if wg_seen_has(seen, hw) { return; }   // expanded already (DAG/cycle)
@@ -198,7 +198,7 @@ fn wg_descend(child: WAny, out: &mut Vec<WritEdgeRow>, seen: &mut Vec<u64>) {
     wg_walk(child, out, seen);
 }
 
-fn wg_walk(v: WAny, out: &mut Vec<WritEdgeRow>, seen: &mut Vec<u64>) {
+fn wg_walk<'d>(v: WAny, out: &mut Vec<WritEdgeRow<'d>>, seen: &mut Vec<u64>) {
     if v.is_map() {
         let m: &WMap<WString, WAny> = v.as_map();
         let mut ord: i64 = 0i64;
@@ -346,7 +346,7 @@ pub fn writ_graph_edges(root: &Writ) -> Vec<WritEdgeRow> {
 // vocabulary refuses on principle.
 
 /// The invented batch boundary (see the block comment). Rows, not bytes.
-pub const WG_BATCH_CAP: i64 = 64i64;
+pub const WG_BATCH_CAP: usize = 64;
 
 // The three container shapes, as a frame tag. Spelled as constants rather than
 // re-asked per step (`v.is_map()` …) because the frame's shape is decided ONCE,
@@ -398,7 +398,7 @@ pub struct WritWalk<'a> {
 impl<'a> WritWalk<'a> {
     /// A fresh walk over `root`. Costs one empty frame stack — it does NOT
     /// touch the document until the first pull.
-    pub fn new(root: &Writ) -> WritWalk {
+    pub fn new(root: &'a Writ) -> WritWalk<'a> {
         return WritWalk {
             doc: root,
             stack: vec_new::<WgFrame>(),
@@ -439,8 +439,8 @@ impl<'a> WritWalk<'a> {
     ///
     /// Returns false when the stack is empty, i.e. the walk is over.
     fn step(&mut self) -> bool {
-        while self.stack.len() > 0i64 {
-            let ti: i64 = self.stack.len() - 1i64;
+        while self.stack.len() > 0 {
+            let ti: usize = self.stack.len() - 1;
             let fk: i32 = self.stack.get(ti).kind;
             let fv: WAny = self.stack.get(ti).node;
             let mut p: i64 = self.stack.get(ti).pos;
@@ -520,15 +520,16 @@ impl<'a> WritWalk<'a> {
         while self.buf.len() < WG_BATCH_CAP {
             if !self.step() { break; }
         }
-        if self.buf.len() == 0i64 { return Option::None; }
+        if self.buf.len() == 0 { return Option::None; }
         return Option::Some(self.buf.as_slice());
     }
 }
 
 // The walk IS a batch stream, and the batch is row-major (`WritEdgeRow` tuples
 // in a slice), which is what makes the emitter spell the row `bb[j]`.
-impl<'a> BatchStream<&[WritEdgeRowIn<'a>]> for WritWalk<'a> {
-    fn next(&mut self) -> Option<&[WritEdgeRowIn<'a>]> { return self.next_batch(); }
+impl<'a> BatchStream for WritWalk<'a> {
+    type Batch<'b> = &'b [WritEdgeRowIn<'a>] where Self: 'b;
+    fn next(&mut self) -> Option<&'_ [WritEdgeRowIn<'a>]> { return self.next_batch(); }
 }
 impl<'a> RowMajor for WritWalk<'a> {}
 
@@ -668,7 +669,8 @@ pub fn writ_walk(root: &Writ) -> WritWalk {
 //      sites in `rexpr_walk.logos`". THE NINE SITES ARE THE WRONG POPULATION and
 //      the price is wrong in both directions. Read them: `push_dep_params`
 //      (a rel-helper fn's PARAMETER `, <src>: &[<rowty>]`, not a read at all),
-//      four inside `emit_scc_fn` and four inside `emit_scc_od_fns` — every one
+//      four inside `emit_scc_fn` and four inside `emit_scc_od_fns` (deleted at
+//      ADR 0033 I5) — every one
 //      of the eight binding or renaming the FIXPOINT PLANE'S OWN accumulators
 //      (`__tot_`/`__rd_`/`__od_`/`__dl_`) or substituting semi-naive delta
 //      names. NOT ONE of them is a writ rel's second read, and the fixpoint /

@@ -1,0 +1,7 @@
+// Inside a generic body the caller's parameters are rigid: `same<T>(a: T, b: T)`
+// called with `t: T` and `u: U` binds the callee's T to the caller's T, and `u`
+// does not meet it (rustc E0308), whatever types a later instantiation picks.
+package generic_callee_rigid_param_mismatch_fail;
+fn same<T>(a: T, b: T) -> T { return b; }
+fn g<T, U>(t: T, u: U) -> T { return same(t, u); }
+fn main() -> i32 { return (g(1i64, 2i64) - 2) as i32; }

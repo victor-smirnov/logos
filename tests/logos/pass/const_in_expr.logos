@@ -4,7 +4,7 @@ let LIMIT: i32 = 10;
 let FACTOR: i32 = 7;
 let OFFSET: i32 = -28;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut sum: i32 = 0;
     for i in 0..LIMIT {
         sum = sum + i;   // 0+1+...+9 = 45
@@ -12,4 +12,4 @@ unsafe fn main() -> i32 {
     // 45 * FACTOR = 315, too big
     // sum = 45, return sum - 3 = 42
     return sum - 3;
-}
+} }

@@ -4,7 +4,7 @@
 // Ported (the slice surface Logos provides today — see stdlib/lang/slice):
 //   - test_binary_search — full case sweep from upstream, adapted from
 //     method form `b.binary_search(&x)` to the free fn
-//     `slice_binary_search::<T>(s, x)` returning `Result<i64, i64>`
+//     `slice_binary_search::<T>(s, x)` returning `Result<usize, usize>`
 //     (Logos has no `[T]::binary_search` inherent method yet).
 //   - test_chunks_count — `chunks(n).count()` adapted to a manual drain
 //     of the `Chunks<T>` iterator (`slice_chunks::<T>(s, n)`).
@@ -43,8 +43,8 @@ use logos.lang.iter;
 //   Err(i) →  -(i + 1)     (< 0)
 fn bs(s: &[i32], target: i32) -> i64 {
     match slice_binary_search::<i32>(s, target) {
-        Result::Ok(i)  => { return i; }
-        Result::Err(i) => { return -(i + 1i64); }
+        Result::Ok(i)  => { return i as i64; }
+        Result::Err(i) => { return -((i as i64) + 1i64); }
     }
 }
 fn ok(i: i64) -> i64  { return i; }
@@ -101,12 +101,12 @@ fn test_binary_search() {
 }
 
 // Drain a Chunks<T> iterator and return how many chunks it yields.
-fn chunk_count(s: &[i32], n: i64) -> i64 {
+fn chunk_count(s: &[i32], n: usize) -> usize {
     let mut it = slice_chunks::<i32>(s, n);
-    let mut count: i64 = 0i64;
+    let mut count: usize = 0;
     loop {
         match it.next() {
-            Option::Some(_) => { count = count + 1i64; }
+            Option::Some(_) => { count = count + 1; }
             Option::None    => { break; }
         }
     }
@@ -117,13 +117,13 @@ fn chunk_count(s: &[i32], n: i64) -> i64 {
 #[test]
 fn test_chunks_count() {
     let v: [i32; 6] = [0i32, 1i32, 2i32, 3i32, 4i32, 5i32];
-    assert!(chunk_count(&v, 3i64) == 2i64);
+    assert!(chunk_count(&v, 3) == 2);
 
     let v2: [i32; 5] = [0i32, 1i32, 2i32, 3i32, 4i32];
-    assert!(chunk_count(&v2, 2i64) == 3i64);
+    assert!(chunk_count(&v2, 2) == 3);
 
     let v3: [i32; 0] = [];
-    assert!(chunk_count(&v3, 2i64) == 0i64);
+    assert!(chunk_count(&v3, 2) == 0);
 }
 
 // Chunk contents: chunks(2) over [1..7] → (1,2),(3,4),(5,6); sums 3,7,11.
@@ -171,9 +171,9 @@ fn test_windows_contents() {
 fn test_split_at() {
     let arr: [i32; 6] = [1i32, 2i32, 3i32, 4i32, 5i32, 6i32];
     let s: &[i32] = &arr;
-    let pair = slice_split_at::<i32>(s, 3i64);
-    assert!(pair.left_len == 3i64);
-    assert!(pair.right_len == 3i64);
+    let pair = slice_split_at::<i32>(s, 3);
+    assert!(pair.left_len == 3);
+    assert!(pair.right_len == 3);
     unsafe {
         let left  = slice_from_raw::<i32>(pair.left_ptr, pair.left_len);
         let right = slice_from_raw::<i32>(pair.right_ptr, pair.right_len);
@@ -182,9 +182,9 @@ fn test_split_at() {
     }
 
     // Clamp: mid past the end yields the whole slice on the left.
-    let pair2 = slice_split_at::<i32>(s, 100i64);
-    assert!(pair2.left_len == 6i64);
-    assert!(pair2.right_len == 0i64);
+    let pair2 = slice_split_at::<i32>(s, 100);
+    assert!(pair2.left_len == 6);
+    assert!(pair2.right_len == 0);
 }
 
 // Insertion sort over a *mut T, len pair (Logos's [T]::sort stand-in).
@@ -192,7 +192,7 @@ fn test_split_at() {
 fn test_sort() {
     let mut a: [i32; 8] = [3i32, 1i32, 4i32, 1i32, 5i32, 9i32, 2i32, 6i32];
     let base: *mut i32 = &mut a[0] as *mut i32;
-    unsafe { slice_sort::<i32>(base, 8i64); }
+    unsafe { slice_sort::<i32>(base, 8); }
     assert!(a[0] == 1i32);
     assert!(a[1] == 1i32);
     assert!(a[2] == 2i32);
@@ -205,12 +205,12 @@ fn test_sort() {
     // Already-sorted and reverse inputs.
     let mut b: [i32; 4] = [10i32, 20i32, 30i32, 40i32];
     let bb: *mut i32 = &mut b[0] as *mut i32;
-    unsafe { slice_sort::<i32>(bb, 4i64); }
+    unsafe { slice_sort::<i32>(bb, 4); }
     assert!(b[0] == 10i32 && b[3] == 40i32);
 
     let mut c: [i32; 4] = [40i32, 30i32, 20i32, 10i32];
     let cc: *mut i32 = &mut c[0] as *mut i32;
-    unsafe { slice_sort::<i32>(cc, 4i64); }
+    unsafe { slice_sort::<i32>(cc, 4); }
     assert!(c[0] == 10i32 && c[1] == 20i32 && c[2] == 30i32 && c[3] == 40i32);
 }
 

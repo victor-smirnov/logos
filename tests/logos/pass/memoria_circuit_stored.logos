@@ -54,8 +54,8 @@ pub deem p(es: &[E]) {
 }
 pub deem x(ts: &[T]) { from ts t where t.live select (t.name, t.n) }
 
-const TICKS: i64 = 24i64;
-const CHECK: i64 = 10i64;
+const TICKS: usize = 24;
+const CHECK: usize = 10;
 
 struct Lcg { s: u64 }
 impl Lcg {
@@ -83,16 +83,16 @@ fn gen(rng: &mut Lcg, rs: &mut Vec<R>, ss: &mut Vec<S>, es: &mut Vec<E>, ts: &mu
         let pick: u64 = rng.next() % 4u64;
         let del: bool = rng.next() % 3u64 == 0u64;
         if pick == 0u64 {
-            if del && rs.len() > 0i64 { let r: R = rs.remove((rng.next() % (rs.len() as u64)) as i64); k.r.push((r, -1i64)); }
+            if del && rs.len() > 0 { let r: R = rs.remove((rng.next() % (rs.len() as u64)) as usize); k.r.push((r, -1i64)); }
             else { let r: R = R { k: (rng.next() % 4u64) as i64, v: (rng.next() % 5u64) as i64 - 1i64 }; rs.push(R { k: r.k, v: r.v }); k.r.push((r, 1i64)); }
         } else if pick == 1u64 {
-            if del && ss.len() > 0i64 { let s: S = ss.remove((rng.next() % (ss.len() as u64)) as i64); k.s.push((s, -1i64)); }
+            if del && ss.len() > 0 { let s: S = ss.remove((rng.next() % (ss.len() as u64)) as usize); k.s.push((s, -1i64)); }
             else { let s: S = S { k: (rng.next() % 4u64) as i64, w: (rng.next() % 4u64) as i64 }; ss.push(S { k: s.k, w: s.w }); k.s.push((s, 1i64)); }
         } else if pick == 2u64 {
-            if del && es.len() > 0i64 { let e: E = es.remove((rng.next() % (es.len() as u64)) as i64); k.e.push((e, -1i64)); }
+            if del && es.len() > 0 { let e: E = es.remove((rng.next() % (es.len() as u64)) as usize); k.e.push((e, -1i64)); }
             else { let e: E = E { a: (rng.next() % 5u64) as i64, b: (rng.next() % 5u64) as i64 }; es.push(E { a: e.a, b: e.b }); k.e.push((e, 1i64)); }
         } else {
-            if del && ts.len() > 0i64 { let t: T = ts.remove((rng.next() % (ts.len() as u64)) as i64); k.t.push((t, -1i64)); }
+            if del && ts.len() > 0 { let t: T = ts.remove((rng.next() % (ts.len() as u64)) as usize); k.t.push((t, -1i64)); }
             else { let t: T = T { name: names(rng.next() % 30u64), n: (rng.next() % 5u64) as i64 - 2i64, live: rng.next() % 3u64 != 0u64 }; ts.push(copy_t(&t)); k.t.push((t, 1i64)); }
         }
         i = i + 1u64;
@@ -102,42 +102,42 @@ fn gen(rng: &mut Lcg, rs: &mut Vec<R>, ss: &mut Vec<S>, es: &mut Vec<E>, ts: &mu
 
 fn dg(k: &Tick) -> GDeltaIn {
     let mut d: GDeltaIn = GDeltaIn::new();
-    let mut i: i64 = 0i64;
-    while i < k.r.len() { d.rs.insert(g_row_rs(&k.r[i].0), k.r[i].1); i = i + 1i64; }
-    i = 0i64;
-    while i < k.s.len() { d.ss.insert(g_row_ss(&k.s[i].0), k.s[i].1); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < k.r.len() { d.rs.insert(g_row_rs(&k.r[i].0), k.r[i].1); i = i + 1; }
+    i = 0;
+    while i < k.s.len() { d.ss.insert(g_row_ss(&k.s[i].0), k.s[i].1); i = i + 1; }
     return d;
 }
 fn dp(k: &Tick) -> PDeltaIn {
     let mut d: PDeltaIn = PDeltaIn::new();
-    let mut i: i64 = 0i64;
-    while i < k.e.len() { d.es.insert(p_row_es(&k.e[i].0), k.e[i].1); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < k.e.len() { d.es.insert(p_row_es(&k.e[i].0), k.e[i].1); i = i + 1; }
     return d;
 }
 fn dx(k: &Tick) -> XDeltaIn {
     let mut d: XDeltaIn = XDeltaIn::new();
-    let mut i: i64 = 0i64;
-    while i < k.t.len() { d.ts.insert(x_row_ts(&k.t[i].0), k.t[i].1); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < k.t.len() { d.ts.insert(x_row_ts(&k.t[i].0), k.t[i].1); i = i + 1; }
     return d;
 }
 
 fn zi(v: &Vec<i64>) -> ZSet<i64> {
     let mut z: ZSet<i64> = ZSet::new();
-    let mut i: i64 = 0i64;
-    while i < v.len() { z.insert(v[i], 1i64); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v[i], 1i64); i = i + 1; }
     return z;
 }
 fn zx(v: &Vec<(String, i64)>) -> ZSet<(String, i64)> {
     let mut z: ZSet<(String, i64)> = ZSet::new();
-    let mut i: i64 = 0i64;
-    while i < v.len() { z.insert((v[i].0.clone(), v[i].1), 1i64); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < v.len() { z.insert((v[i].0.clone(), v[i].1), 1i64); i = i + 1; }
     return z;
 }
 
 // The three circuits of one model and the store their state lives in.
 struct Model { st: Arc<MemoryStore>, cg: GCircuit, cp: PCircuit, cx: XCircuit, at_check: u64 }
 
-fn step_in<C: StoredCircuit>(s: &Arc<dyn Snapshot>, first: bool, id: u64, c: &mut C, d: &C::Tick) -> Option<Delta<C::Out>> {
+fn step_in<C: StoredCircuit>(s: &Rc<dyn Snapshot>, first: bool, id: u64, c: &mut C, d: &C::Tick) -> Option<Delta<C::Out>> {
     if first {
         let mut z = create_ctr::<typeof(ZRows)>(s, id);
         return match circuit_tick::<C, _>(c, d, &mut z) { Result::Ok(o) => Option::Some(o), Result::Err(_) => Option::None };
@@ -146,13 +146,13 @@ fn step_in<C: StoredCircuit>(s: &Arc<dyn Snapshot>, first: bool, id: u64, c: &mu
     return match circuit_tick::<C, _>(c, d, &mut z) { Result::Ok(o) => Option::Some(o), Result::Err(_) => Option::None };
 }
 
-fn open_in<C: StoredCircuit>(s: &Arc<dyn Snapshot>, id: u64, c: &mut C) -> bool {
+fn open_in<C: StoredCircuit>(s: &Rc<dyn Snapshot>, id: u64, c: &mut C) -> bool {
     let z = open_ctr::<typeof(ZRows)>(s, id);
     return match circuit_open::<C, _>(c, &z) { Result::Ok(b) => b, Result::Err(_) => false };
 }
 
 // One tick of a model on a writable snapshot: one commit for all three.
-fn tick_on(s: Arc<dyn Snapshot>, first: bool, cg: &mut GCircuit, cp: &mut PCircuit, cx: &mut XCircuit, k: &Tick,
+fn tick_on(s: Rc<dyn Snapshot>, first: bool, cg: &mut GCircuit, cp: &mut PCircuit, cx: &mut XCircuit, k: &Tick,
            og: &ZSet<i64>, op: &ZSet<i64>, ox: &ZSet<(String, i64)>) -> bool {
     let a: bool = match step_in::<GCircuit>(&s, first, 1u64, cg, &dg(k)) { Option::Some(o) => o.eq_zset(og), Option::None => false };
     let b: bool = match step_in::<PCircuit>(&s, first, 2u64, cp, &dp(k)) { Option::Some(o) => o.eq_zset(op), Option::None => false };
@@ -162,7 +162,7 @@ fn tick_on(s: Arc<dyn Snapshot>, first: bool, cg: &mut GCircuit, cp: &mut PCircu
 }
 
 // The circuits a snapshot holds, opened new: equal to the outputs given.
-fn opens_as(s: &Arc<dyn Snapshot>, og: &ZSet<i64>, op: &ZSet<i64>, ox: &ZSet<(String, i64)>) -> bool {
+fn opens_as(s: &Rc<dyn Snapshot>, og: &ZSet<i64>, op: &ZSet<i64>, ox: &ZSet<(String, i64)>) -> bool {
     let mut cg: GCircuit = GCircuit::new();
     let mut cp: PCircuit = PCircuit::new();
     let mut cx: XCircuit = XCircuit::new();
@@ -180,55 +180,55 @@ fn run(name: &str, m: &mut Model, ticks: &Vec<Tick>, og: &Vec<ZSet<i64>>, op: &V
        dg_: &Vec<ZSet<i64>>, dp_: &Vec<ZSet<i64>>, dx_: &Vec<ZSet<(String, i64)>>) {
     // the ticks: each model output delta equals the plain circuit's
     let mut ok: bool = true;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < TICKS {
-        let s: Arc<dyn Snapshot> = store_fork_arc(&mut m.st);
+        let s: Rc<dyn Snapshot> = store_fork_rc(&mut m.st);
         if i == CHECK { m.at_check = s.snapshot_id(); }
-        if !tick_on(s, i == 0i64, &mut m.cg, &mut m.cp, &mut m.cx, &ticks[i], &dg_[i], &dp_[i], &dx_[i]) { ok = false; }
-        i = i + 1i64;
+        if !tick_on(s, i == 0, &mut m.cg, &mut m.cp, &mut m.cx, &ticks[i], &dg_[i], &dp_[i], &dx_[i]) { ok = false; }
+        i = i + 1;
     }
     println!("{} ticks {}", name, ok);
 
     // checkpoint: the tick-10 snapshot opens as the tick-10 outputs
-    let c10: Arc<dyn Snapshot> = match store_find(&mut m.st, m.at_check) { Option::Some(s) => s, Option::None => { panic("stored: no tick-10 snapshot") } };
+    let c10: Rc<dyn Snapshot> = match store_find(&mut m.st, m.at_check) { Option::Some(s) => s, Option::None => { panic("stored: no tick-10 snapshot") } };
     println!("{} checkpoint {}", name, opens_as(&c10, &og[CHECK], &op[CHECK], &ox[CHECK]));
 
     // replay: a fork of it, rebuilt from it, steps the recorded ticks again
-    let f0: Arc<dyn Snapshot> = match store_fork_from(&mut m.st, m.at_check) { Option::Some(s) => s, Option::None => { panic("stored: no fork") } };
+    let f0: Rc<dyn Snapshot> = match store_fork_from(&mut m.st, m.at_check) { Option::Some(s) => s, Option::None => { panic("stored: no fork") } };
     let mut rg: GCircuit = GCircuit::new();
     let mut rp: PCircuit = PCircuit::new();
     let mut rx: XCircuit = XCircuit::new();
     let mut rok: bool = open_in::<GCircuit>(&f0, 1u64, &mut rg) && open_in::<PCircuit>(&f0, 2u64, &mut rp) && open_in::<XCircuit>(&f0, 3u64, &mut rx);
     let mut fid: u64 = f0.snapshot_id();
-    rok = tick_on(f0, false, &mut rg, &mut rp, &mut rx, &ticks[CHECK + 1i64], &dg_[CHECK + 1i64], &dp_[CHECK + 1i64], &dx_[CHECK + 1i64]) && rok;
-    i = CHECK + 2i64;
+    rok = tick_on(f0, false, &mut rg, &mut rp, &mut rx, &ticks[CHECK + 1], &dg_[CHECK + 1], &dp_[CHECK + 1], &dx_[CHECK + 1]) && rok;
+    i = CHECK + 2;
     while i < TICKS {
-        let f: Arc<dyn Snapshot> = match store_fork_from(&mut m.st, fid) { Option::Some(s) => s, Option::None => { panic("stored: no fork") } };
+        let f: Rc<dyn Snapshot> = match store_fork_from(&mut m.st, fid) { Option::Some(s) => s, Option::None => { panic("stored: no fork") } };
         fid = f.snapshot_id();
         rok = tick_on(f, false, &mut rg, &mut rp, &mut rx, &ticks[i], &dg_[i], &dp_[i], &dx_[i]) && rok;
-        i = i + 1i64;
+        i = i + 1;
     }
-    println!("{} replay {} {}", name, rok, rg.snapshot().eq_zset(&og[TICKS - 1i64]) && rp.snapshot().eq_zset(&op[TICKS - 1i64]) && rx.snapshot().eq_zset(&ox[TICKS - 1i64]));
+    println!("{} replay {} {}", name, rok, rg.snapshot().eq_zset(&og[TICKS - 1]) && rp.snapshot().eq_zset(&op[TICKS - 1]) && rx.snapshot().eq_zset(&ox[TICKS - 1]));
 
     // fork: one more tick on the fork only (tick 0's rows again); its delta is
     // a plain circuit's after every tick and then that one, the fork's head
     // opens as that circuit, and the master head opens as it was
-    let f: Arc<dyn Snapshot> = match store_fork_from(&mut m.st, fid) { Option::Some(s) => s, Option::None => { panic("stored: no fork") } };
+    let f: Rc<dyn Snapshot> = match store_fork_from(&mut m.st, fid) { Option::Some(s) => s, Option::None => { panic("stored: no fork") } };
     let extra: &Tick = &ticks[0];
     let mut eg: GCircuit = GCircuit::new();
     let mut ep: PCircuit = PCircuit::new();
     let mut ex: XCircuit = XCircuit::new();
-    i = 0i64;
-    while i < TICKS { let _ = eg.step(&dg(&ticks[i])); let _ = ep.step(&dp(&ticks[i])); let _ = ex.step(&dx(&ticks[i])); i = i + 1i64; }
+    i = 0;
+    while i < TICKS { let _ = eg.step(&dg(&ticks[i])); let _ = ep.step(&dp(&ticks[i])); let _ = ex.step(&dx(&ticks[i])); i = i + 1; }
     let wg: ZSet<i64> = match eg.step(&dg(extra)) { Result::Ok(o) => o, Result::Err(_) => { panic("stored: extra tick") } };
     let wp: ZSet<i64> = match ep.step(&dp(extra)) { Result::Ok(o) => o, Result::Err(_) => { panic("stored: extra tick") } };
     let wx: ZSet<(String, i64)> = match ex.step(&dx(extra)) { Result::Ok(o) => o, Result::Err(_) => { panic("stored: extra tick") } };
     let fx: u64 = f.snapshot_id();
     let moved: bool = tick_on(f, false, &mut rg, &mut rp, &mut rx, extra, &wg, &wp, &wx);
-    let fh: Arc<dyn Snapshot> = match store_find(&mut m.st, fx) { Option::Some(s) => s, Option::None => { panic("stored: no fork head") } };
+    let fh: Rc<dyn Snapshot> = match store_find(&mut m.st, fx) { Option::Some(s) => s, Option::None => { panic("stored: no fork head") } };
     let fork_ok: bool = moved && opens_as(&fh, eg.snapshot(), ep.snapshot(), ex.snapshot());
-    let head: Arc<dyn Snapshot> = store_fork_arc(&mut m.st);
-    println!("{} fork {} {}", name, fork_ok, opens_as(&head, &og[TICKS - 1i64], &op[TICKS - 1i64], &ox[TICKS - 1i64]));
+    let head: Rc<dyn Snapshot> = store_fork_rc(&mut m.st);
+    println!("{} fork {} {}", name, fork_ok, opens_as(&head, &og[TICKS - 1], &op[TICKS - 1], &ox[TICKS - 1]));
     head.commit();
 }
 
@@ -250,7 +250,7 @@ fn run_all() -> i32 {
     let mut dp_: Vec<ZSet<i64>> = Vec::new();
     let mut dx_: Vec<ZSet<(String, i64)>> = Vec::new();
     let mut oracle: bool = true;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < TICKS {
         let k: Tick = gen(&mut rng, &mut rs, &mut ss, &mut es, &mut ts);
         match pg.step(&dg(&k)) { Result::Ok(o) => { dg_.push(o); } Result::Err(_) => { return 1i32; } }
@@ -262,7 +262,7 @@ fn run_all() -> i32 {
         match p(es.as_slice()) { Result::Ok(v) => { if !pp.snapshot().eq_zset(&zi(&v)) { oracle = false; } } Result::Err(_) => { return 5i32; } }
         match x(ts.as_slice()) { Result::Ok(v) => { if !px.snapshot().eq_zset(&zx(&v)) { oracle = false; } } Result::Err(_) => { return 6i32; } }
         ticks.push(k);
-        i = i + 1i64;
+        i = i + 1;
     }
     println!("oracle {}", oracle);
 
@@ -275,8 +275,8 @@ fn run_all() -> i32 {
     let pub_ok: bool = store_publish(&mut dev.st);
     let Model { st: dst, cg: _a, cp: _b, cx: _c, at_check: _d } = dev;
     let mut st2: Arc<MemoryStore> = match store_reopen(dst) { Option::Some(s) => s, Option::None => { return 7i32; } };
-    let head: Arc<dyn Snapshot> = store_fork_arc(&mut st2);
-    println!("device restart {} {}", pub_ok, opens_as(&head, &og[TICKS - 1i64], &op[TICKS - 1i64], &ox[TICKS - 1i64]));
+    let head: Rc<dyn Snapshot> = store_fork_rc(&mut st2);
+    println!("device restart {} {}", pub_ok, opens_as(&head, &og[TICKS - 1], &op[TICKS - 1], &ox[TICKS - 1]));
 
     // tampered: a stored row added outside the circuit; the circuit refuses to open
     {

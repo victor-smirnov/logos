@@ -114,7 +114,7 @@ fn main() -> i32 {
     };
     let ws: [W; 2] = [a, b];
     let r = wide(&ws[..]).unwrap();
-    if r.len() != 1i64 { return 1i32; }
-    if !str_eq(r.get(0i64), "hit") { return 2i32; }
+    if r.len() != 1 { return 1i32; }
+    if !str_eq(r.get(0), "hit") { return 2i32; }
     return 0i32;
 }

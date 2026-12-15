@@ -32,13 +32,13 @@ use logos.lang.clone;
 struct Pair { a: i32, b: i32 }
 #[derive_clone]
 struct Trio { x: i32, y: i32, z: i32 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p: Pair = Pair { a: 11, b: 22 };
     let t: Trio = Trio { x: 1, y: 2, z: 3 };
     let q: Pair = p.clone();
     let u: Trio = t.clone();
     return q.a + u.z;
-}
+} }
 EOF
 # Source layout (line-number-sensitive, do not reformat):
 #   line 5 = struct Pair (derive_clone fires here)

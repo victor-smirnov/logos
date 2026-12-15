@@ -8,13 +8,13 @@ extern fn malloc(size: i64) -> *mut u8;
 
 struct Seg { used: i64, data: [u8] }
 
-unsafe fn main() -> i32 {
-    let cap: i64 = 8;
-    let raw: *mut u8 = malloc(sizeof::<Seg>() as i64 + cap);
+fn main() -> i32 { unsafe {
+    let cap: usize = 8;
+    let raw: *mut u8 = malloc((sizeof::<Seg>() + cap) as i64);
     let s: &mut Seg = dst_from_raw_parts_mut::<Seg>(raw, cap);
 
     s.used = 5;                                   // prefix-field write
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < cap { s.data[i] = (i + 1) as u8; i = i + 1; }   // tail write
 
     if s.used != 5 { return 1; }
@@ -25,4 +25,4 @@ unsafe fn main() -> i32 {
     while i < cap { sum = sum + s.data[i] as i64; i = i + 1; }
     if sum != 36 { return 3; }                    // 1+2+...+8
     return 42;
-}
+} }

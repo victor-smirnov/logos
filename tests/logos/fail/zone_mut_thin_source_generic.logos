@@ -12,9 +12,9 @@ extern fn malloc(n: i64) -> *mut u8;
 #[zone_mut] struct Box2 { v: i64 }
 unsafe fn gmk<'a, T>(p: *mut T) -> &'a mut T { return &mut *p; }
 fn take(r: &mut Box2) -> i64 { return r.v; }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p: *mut Box2 = malloc(8i64) as *mut Box2;
     (*p).v = 42i64;
     let r: &mut Box2 = gmk::<Box2>(p);     // ERROR at the INSTANTIATION
     return take(r) as i32;
-}
+} }

@@ -39,10 +39,10 @@ fn cellE(s: Sel) {
     pr("k=%ld ", k.n);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     ps("D-L "); cellD(Sel::L); ps("\n");
     ps("D-R "); cellD(Sel::R); ps("\n");
     ps("E-L "); cellE(Sel::L); ps("\n");
     ps("E-R "); cellE(Sel::R); ps("\n");
     return 0;
-}
+} }

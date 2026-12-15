@@ -41,8 +41,8 @@ const JOURNAL: u64 = 2u64;
 
 fn beq(b: &[u8], want: &str) -> bool {
     if b.len() != want.len() { return false; }
-    let mut i: i64 = 0i64;
-    while i < b.len() { if b[i] != str_byte_at(want, i) { return false; } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < b.len() { if b[i] != str_byte_at(want, i as i64) { return false; } i = i + 1; }
     return true;
 }
 
@@ -50,7 +50,7 @@ fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
 
     // ── v1: fork, CREATE both containers in the snapshot, fill, commit ──
-    let mut s1: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let mut s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     let mut ledger = create_ctr::<typeof(Ledger)>(&s1, LEDGER);
     let mut journal = create_ctr::<typeof(Journal)>(&s1, JOURNAL);
     let n: u64 = 5000u64;
@@ -63,7 +63,7 @@ fn run_all() -> i32 {
     s1.commit();
 
     // ── v2: branch, mutate BOTH — CoW copies only the touched paths ──
-    let mut s2: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let mut s2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     let mut l2 = open_ctr::<typeof(Ledger)>(&s2, LEDGER);
     let mut j2 = open_ctr::<typeof(Journal)>(&s2, JOURNAL);
     l2.insert(0u64, 999u64);              // overwrite in v2

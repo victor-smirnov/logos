@@ -130,13 +130,13 @@ impl<E: ?Sized> AsMut<E> for Box<E> {
     fn as_mut(&mut self) -> &mut E { return &mut **self; }
 }
 
-impl<T> Deref<T> for Box<T> {
+impl<T: ?Sized> Deref<T> for Box<T> {
     fn deref(&self) -> &T {
         unsafe { return &*self.ptr; }
     }
 }
 
-impl<T> DerefMut<T> for Box<T> {
+impl<T: ?Sized> DerefMut<T> for Box<T> {
     fn deref_mut(&mut self) -> &mut T {
         unsafe { return &mut *self.ptr; }
     }

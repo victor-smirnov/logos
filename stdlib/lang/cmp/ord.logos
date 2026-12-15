@@ -156,7 +156,7 @@ impl PartialOrd for i64 {
 // whenever the element type is (there were hand copies for `&i32` / `&i64` only).
 // max / min / clamp are spelled against T: the trait's default bodies call
 // `self.cmp(&other)`, which for Self = &T resolves to T's `cmp` (method probe).
-impl<T: Ord> Ord for &T {
+impl<T: Ord + ?Sized> Ord for &T {
     fn cmp(&self, other: &&T) -> Ordering { return (**self).cmp(*other); }
     fn max(self: Self, other: Self) -> Self {
         match (*self).cmp(other) { Ordering::Greater => { return self; } _ => { return other; } }
@@ -172,7 +172,7 @@ impl<T: Ord> Ord for &T {
     }
 }
 // Rust's `impl<A: PartialOrd> PartialOrd for &A`: a reference orders as its referent.
-impl<T: PartialOrd> PartialOrd for &T {
+impl<T: PartialOrd + ?Sized> PartialOrd for &T {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return (**self).partial_cmp(*other); }
 }
 // Arrays order lexicographically (Rust's `impl<T: PartialOrd, const N: usize>
@@ -1172,16 +1172,16 @@ impl<T: Ord, E: Ord> Ord for Result<T, E> {
 
 // Raw pointers order by ADDRESS (Rust: `impl<T: ?Sized> Ord for *const T` / `*mut T`);
 // the pointee is never read.
-impl<T> PartialOrd for *const T {
+impl<T: ?Sized> PartialOrd for *const T {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some((*self as usize).cmp(&(*other as usize))); }
 }
-impl<T> Ord for *const T {
+impl<T: ?Sized> Ord for *const T {
     fn cmp(&self, other: &Self) -> Ordering { return (*self as usize).cmp(&(*other as usize)); }
 }
-impl<T> PartialOrd for *mut T {
+impl<T: ?Sized> PartialOrd for *mut T {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some((*self as usize).cmp(&(*other as usize))); }
 }
-impl<T> Ord for *mut T {
+impl<T: ?Sized> Ord for *mut T {
     fn cmp(&self, other: &Self) -> Ordering { return (*self as usize).cmp(&(*other as usize)); }
 }
 

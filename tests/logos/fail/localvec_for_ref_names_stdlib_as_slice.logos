@@ -9,11 +9,11 @@ package localvec_for_ref_names_stdlib_as_slice;
 
 pub struct Vec<T> {
     a: i64,
-    b: i64,
+    b: i64, _t: PhantomData<T>,
 }
 
 fn main() -> i32 {
-    let v: Vec<i64> = Vec { a: 1i64, b: 2i64 };
+    let v: Vec<i64> = Vec { a: 1i64, b: 2i64, _t: PhantomData {} };
     let mut t: i64 = 0i64;
     for x in &v {
         t = t + *x;

@@ -596,10 +596,10 @@ static CONTROL: [u32; 4] = [
 
 // `c` lies in one of `t`'s ranges: binary search over the range starts.
 fn in_ranges(t: &[u32], c: u32) -> bool {
-    let mut lo: i64 = 0;
-    let mut hi: i64 = t.len() / 2;
+    let mut lo: usize = 0;
+    let mut hi: usize = t.len() / 2;
     while lo < hi {
-        let mid: i64 = (lo + hi) / 2;
+        let mid: usize = (lo + hi) / 2;
         if c < t[2 * mid] { hi = mid; }
         else if c > t[2 * mid + 1] { lo = mid + 1; }
         else { return true; }

@@ -7,7 +7,7 @@ use logos.std.fmt;
 
 fn main() -> i32 {
     let x = [22i64];
-    let y = &x[0u64];
+    let y = &x[0];
     assert_eq!(*y, 22i64);
     return 0;
 }

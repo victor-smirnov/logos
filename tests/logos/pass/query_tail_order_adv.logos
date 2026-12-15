@@ -47,59 +47,59 @@ impl Rng {
 }
 
 // raw data flat stride 3; col2 forced to row index (unique tag).
-fn gen_rows(rng: &mut Rng, n: i64, vrange: i64) -> Vec<i64> {
+fn gen_rows(rng: &mut Rng, n: usize, vrange: i64) -> Vec<i64> {
     let mut v: Vec<i64> = vec_new::<i64>();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < n {
         v.push(rng.upto(vrange));   // a0
         v.push(rng.upto(vrange));   // a1
-        v.push(i);                  // a2 = row index (unique)
-        i = i + 1i64;
+        v.push(i as i64);           // a2 = row index (unique)
+        i = i + 1;
     }
     return v;
 }
-fn rg(v: &Vec<i64>, row: i64, col: i64) -> i64 { return v.get(row * 3i64 + col); }
-fn nrows_of(v: &Vec<i64>) -> i64 { return v.len() / 3i64; }
+fn rg(v: &Vec<i64>, row: usize, col: usize) -> i64 { return v.get(row * 3 + col); }
+fn nrows_of(v: &Vec<i64>) -> usize { return v.len() / 3; }
 fn contains(v: &Vec<i64>, x: i64) -> bool {
-    let mut i: i64 = 0i64;
-    while i < v.len() { if v.get(i) == x { return true; } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < v.len() { if v.get(i) == x { return true; } i = i + 1; }
     return false;
 }
 
 // POSITIONAL (ordered) equality — NO sorting; the query defines the order.
 fn eq_ord(a: &Vec<i64>, b: &Vec<i64>) -> bool {
     if a.len() != b.len() { return false; }
-    let mut i: i64 = 0i64;
-    while i < a.len() { if a.get(i) != b.get(i) { return false; } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < a.len() { if a.get(i) != b.get(i) { return false; } i = i + 1; }
     return true;
 }
 
 fn slabA(raw: &Vec<i64>) -> Vec<SA> {
-    let mut v: Vec<SA> = vec_new::<SA>(); let n: i64 = nrows_of(raw); let mut i: i64 = 0i64;
-    while i < n { v.push(SA { a0: rg(raw, i, 0i64), a1: rg(raw, i, 1i64), a2: rg(raw, i, 2i64) }); i = i + 1i64; }
+    let mut v: Vec<SA> = vec_new::<SA>(); let n: usize = nrows_of(raw); let mut i: usize = 0;
+    while i < n { v.push(SA { a0: rg(raw, i, 0), a1: rg(raw, i, 1), a2: rg(raw, i, 2) }); i = i + 1; }
     return v;
 }
 
 // ── naive STABLE sort of row indices by key column `kc`, asc/desc ─────────────
 // preserves input order among equal keys (== engine's stable insertion sort).
-fn stable_order(raw: &Vec<i64>, kc: i64, desc: bool) -> Vec<i64> {
-    let n: i64 = nrows_of(raw);
-    let mut ord: Vec<i64> = vec_new::<i64>();
-    let mut i: i64 = 0i64;
+fn stable_order(raw: &Vec<i64>, kc: usize, desc: bool) -> Vec<usize> {
+    let n: usize = nrows_of(raw);
+    let mut ord: Vec<usize> = vec_new::<usize>();
+    let mut i: usize = 0;
     while i < n {
         // insertion of i keeping stability
         ord.push(i);
-        let mut j: i64 = ord.len() - 1i64;
-        while j > 0i64 {
-            let kb: i64 = rg(raw, ord.get(j - 1i64), kc);
+        let mut j: usize = ord.len() - 1;
+        while j > 0 {
+            let kb: i64 = rg(raw, ord.get(j - 1), kc);
             let kv: i64 = rg(raw, ord.get(j), kc);
             let swap: bool = if desc { kb < kv } else { kb > kv };
-            if !swap { j = -1i64; } else {
-                let t: i64 = ord.get(j); ord.set(j, ord.get(j - 1i64)); ord.set(j - 1i64, t);
-                j = j - 1i64;
+            if !swap { break; } else {
+                let t: usize = ord.get(j); ord.set(j, ord.get(j - 1)); ord.set(j - 1, t);
+                j = j - 1;
             }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return ord;
 }
@@ -113,11 +113,11 @@ fn main() -> i32 {
     while it < NITER {
         let shape: i64 = rng.upto(8i64);
         let VRANGE: i64 = rng.range(2i64, 7i64);
-        let na: i64 = rng.upto(MAXROWS);
+        let na: usize = rng.upto(MAXROWS) as usize;
         let av: Vec<i64> = gen_rows(&mut rng, na, VRANGE);
         let thr: i64 = rng.upto(VRANGE);
         // limit boundary: negative, 0, mid, > rowcount
-        let lim: i64 = rng.range(-2i64, na + 3i64);
+        let lim: i64 = rng.range(-2i64, na as i64 + 3i64);
 
         let sla: Vec<SA> = slabA(&av);
 
@@ -127,85 +127,85 @@ fn main() -> i32 {
         if shape == 0i64 {
             // order by a0 ASC
             stat = so_asc(sla.as_slice()).unwrap();
-            let ord: Vec<i64> = stable_order(&av, 0i64, false);
-            let mut k: i64 = 0i64;
-            while k < ord.len() { let r: i64 = ord.get(k); naive.push(rg(&av, r, 0i64) * 1000i64 + rg(&av, r, 2i64)); k = k + 1i64; }
+            let ord: Vec<usize> = stable_order(&av, 0, false);
+            let mut k: usize = 0;
+            while k < ord.len() { let r: usize = ord.get(k); naive.push(rg(&av, r, 0) * 1000i64 + rg(&av, r, 2)); k = k + 1; }
         } else if shape == 1i64 {
             // order by a0 DESC
             stat = so_desc(sla.as_slice()).unwrap();
-            let ord: Vec<i64> = stable_order(&av, 0i64, true);
-            let mut k: i64 = 0i64;
-            while k < ord.len() { let r: i64 = ord.get(k); naive.push(rg(&av, r, 0i64) * 1000i64 + rg(&av, r, 2i64)); k = k + 1i64; }
+            let ord: Vec<usize> = stable_order(&av, 0, true);
+            let mut k: usize = 0;
+            while k < ord.len() { let r: usize = ord.get(k); naive.push(rg(&av, r, 0) * 1000i64 + rg(&av, r, 2)); k = k + 1; }
         } else if shape == 2i64 {
             // order by a1 ASC (different key column)
             stat = so_k1(sla.as_slice()).unwrap();
-            let ord: Vec<i64> = stable_order(&av, 1i64, false);
-            let mut k: i64 = 0i64;
-            while k < ord.len() { let r: i64 = ord.get(k); naive.push(rg(&av, r, 1i64) * 1000i64 + rg(&av, r, 2i64)); k = k + 1i64; }
+            let ord: Vec<usize> = stable_order(&av, 1, false);
+            let mut k: usize = 0;
+            while k < ord.len() { let r: usize = ord.get(k); naive.push(rg(&av, r, 1) * 1000i64 + rg(&av, r, 2)); k = k + 1; }
         } else if shape == 3i64 {
             // where a1>=thr, order by a0 DESC, limit param
             stat = so_wlim(sla.as_slice(), thr, lim).unwrap();
-            let ord: Vec<i64> = stable_order(&av, 0i64, true);
-            let mut k: i64 = 0i64; let mut cnt: i64 = 0i64;
-            let cap: i64 = if lim < 0i64 { 0i64 } else { lim };
+            let ord: Vec<usize> = stable_order(&av, 0, true);
+            let mut k: usize = 0; let mut cnt: usize = 0;
+            let cap: usize = if lim < 0i64 { 0 } else { lim as usize };
             while k < ord.len() {
-                let r: i64 = ord.get(k);
-                if rg(&av, r, 1i64) >= thr { if cnt < cap { naive.push(rg(&av, r, 0i64) * 1000i64 + rg(&av, r, 2i64)); cnt = cnt + 1i64; } }
-                k = k + 1i64;
+                let r: usize = ord.get(k);
+                if rg(&av, r, 1) >= thr { if cnt < cap { naive.push(rg(&av, r, 0) * 1000i64 + rg(&av, r, 2)); cnt = cnt + 1; } }
+                k = k + 1;
             }
         } else if shape == 4i64 {
             // order by a0 ASC, limit param
             stat = so_lim(sla.as_slice(), lim).unwrap();
-            let ord: Vec<i64> = stable_order(&av, 0i64, false);
-            let cap: i64 = if lim < 0i64 { 0i64 } else { lim };
-            let mut k: i64 = 0i64;
-            while k < ord.len() && k < cap { let r: i64 = ord.get(k); naive.push(rg(&av, r, 0i64) * 1000i64 + rg(&av, r, 2i64)); k = k + 1i64; }
+            let ord: Vec<usize> = stable_order(&av, 0, false);
+            let cap: usize = if lim < 0i64 { 0 } else { lim as usize };
+            let mut k: usize = 0;
+            while k < ord.len() && k < cap { let r: usize = ord.get(k); naive.push(rg(&av, r, 0) * 1000i64 + rg(&av, r, 2)); k = k + 1; }
         } else if shape == 5i64 {
             // group by a0 aggregate sum(a1), order by key DESC
             stat = sg_ord(sla.as_slice()).unwrap();
             // distinct keys, then order desc
-            let mut keys: Vec<i64> = vec_new::<i64>(); let mut r: i64 = 0i64;
-            while r < na { let k: i64 = rg(&av, r, 0i64); if !contains(&keys, k) { keys.push(k); } r = r + 1i64; }
+            let mut keys: Vec<i64> = vec_new::<i64>(); let mut r: usize = 0;
+            while r < na { let k: i64 = rg(&av, r, 0); if !contains(&keys, k) { keys.push(k); } r = r + 1; }
             // selection sort keys DESC (keys unique, stability irrelevant)
-            let mut i2: i64 = 0i64;
+            let mut i2: usize = 0;
             while i2 < keys.len() {
-                let mut m: i64 = i2; let mut j2: i64 = i2 + 1i64;
-                while j2 < keys.len() { if keys.get(j2) > keys.get(m) { m = j2; } j2 = j2 + 1i64; }
+                let mut m: usize = i2; let mut j2: usize = i2 + 1;
+                while j2 < keys.len() { if keys.get(j2) > keys.get(m) { m = j2; } j2 = j2 + 1; }
                 if m != i2 { let t: i64 = keys.get(i2); keys.set(i2, keys.get(m)); keys.set(m, t); }
-                i2 = i2 + 1i64;
+                i2 = i2 + 1;
             }
-            let mut ki: i64 = 0i64;
+            let mut ki: usize = 0;
             while ki < keys.len() {
-                let k: i64 = keys.get(ki); let mut sm: i64 = 0i64; let mut r2: i64 = 0i64;
-                while r2 < na { if rg(&av, r2, 0i64) == k { sm = sm + rg(&av, r2, 1i64); } r2 = r2 + 1i64; }
-                naive.push(k * 1000i64 + sm); ki = ki + 1i64;
+                let k: i64 = keys.get(ki); let mut sm: i64 = 0i64; let mut r2: usize = 0;
+                while r2 < na { if rg(&av, r2, 0) == k { sm = sm + rg(&av, r2, 1); } r2 = r2 + 1; }
+                naive.push(k * 1000i64 + sm); ki = ki + 1;
             }
         } else if shape == 6i64 {
             // group by a0 aggregate count, having c>=2, order by key ASC
             stat = sg_hav(sla.as_slice()).unwrap();
-            let mut keys: Vec<i64> = vec_new::<i64>(); let mut r: i64 = 0i64;
-            while r < na { let k: i64 = rg(&av, r, 0i64); if !contains(&keys, k) { keys.push(k); } r = r + 1i64; }
+            let mut keys: Vec<i64> = vec_new::<i64>(); let mut r: usize = 0;
+            while r < na { let k: i64 = rg(&av, r, 0); if !contains(&keys, k) { keys.push(k); } r = r + 1; }
             // sort keys ASC
-            let mut i2: i64 = 0i64;
+            let mut i2: usize = 0;
             while i2 < keys.len() {
-                let mut m: i64 = i2; let mut j2: i64 = i2 + 1i64;
-                while j2 < keys.len() { if keys.get(j2) < keys.get(m) { m = j2; } j2 = j2 + 1i64; }
+                let mut m: usize = i2; let mut j2: usize = i2 + 1;
+                while j2 < keys.len() { if keys.get(j2) < keys.get(m) { m = j2; } j2 = j2 + 1; }
                 if m != i2 { let t: i64 = keys.get(i2); keys.set(i2, keys.get(m)); keys.set(m, t); }
-                i2 = i2 + 1i64;
+                i2 = i2 + 1;
             }
-            let mut ki: i64 = 0i64;
+            let mut ki: usize = 0;
             while ki < keys.len() {
-                let k: i64 = keys.get(ki); let mut cc: i64 = 0i64; let mut r2: i64 = 0i64;
-                while r2 < na { if rg(&av, r2, 0i64) == k { cc = cc + 1i64; } r2 = r2 + 1i64; }
+                let k: i64 = keys.get(ki); let mut cc: i64 = 0i64; let mut r2: usize = 0;
+                while r2 < na { if rg(&av, r2, 0) == k { cc = cc + 1i64; } r2 = r2 + 1; }
                 if cc >= 2i64 { naive.push(k * 100i64 + cc); }
-                ki = ki + 1i64;
+                ki = ki + 1;
             }
         } else {
             // limit-only (no order): first `lim` in SCAN order (non-sorted scan-limit path)
             stat = so_scan(sla.as_slice(), lim).unwrap();
-            let cap: i64 = if lim < 0i64 { 0i64 } else { lim };
-            let mut k: i64 = 0i64;
-            while k < na && k < cap { naive.push(rg(&av, k, 0i64) * 1000i64 + rg(&av, k, 2i64)); k = k + 1i64; }
+            let cap: usize = if lim < 0i64 { 0 } else { lim as usize };
+            let mut k: usize = 0;
+            while k < na && k < cap { naive.push(rg(&av, k, 0) * 1000i64 + rg(&av, k, 2)); k = k + 1; }
         }
 
         if !eq_ord(&stat, &naive) { return 40i32 + (shape as i32); }

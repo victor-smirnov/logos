@@ -22,12 +22,12 @@ impl<T: Ord> BinaryHeap<T> {
     pub fn new() -> BinaryHeap<T> { return BinaryHeap { data: Vec::<T>::new() }; }
 
     /// Creates an empty heap with room for at least `n` elements.
-    pub fn with_capacity(n: i64) -> BinaryHeap<T> {
+    pub fn with_capacity(n: usize) -> BinaryHeap<T> {
         return BinaryHeap { data: vec_with_capacity::<T>(n) };
     }
 
     /// The number of elements.
-    pub fn len(&self) -> i64 { return self.data.len(); }
+    pub fn len(&self) -> usize { return self.data.len(); }
 
     /// `true` if the heap holds no elements.
     pub fn is_empty(&self) -> bool { return self.data.len() == 0; }
@@ -38,9 +38,9 @@ impl<T: Ord> BinaryHeap<T> {
     /// Pushes `item`, restoring the heap order (O(log n)).
     pub fn push(&mut self, item: T) {
         self.data.push(item);
-        let mut i: i64 = self.data.len() - 1;
+        let mut i: usize = self.data.len() - 1;
         while i > 0 {
-            let parent: i64 = (i - 1) / 2;
+            let parent: usize = (i - 1) / 2;
             let up: bool = match self.data.borrow(i).cmp(self.data.borrow(parent)) {
                 Ordering::Greater => true, _ => false,
             };
@@ -52,16 +52,16 @@ impl<T: Ord> BinaryHeap<T> {
 
     /// Removes and returns the greatest element, or `None` if empty (O(log n)).
     pub fn pop(&mut self) -> Option<T> {
-        let n: i64 = self.data.len();
+        let n: usize = self.data.len();
         if n == 0 { return Option::None; }
         let top: T = self.data.swap_remove(0);
-        let m: i64 = n - 1;
-        let mut i: i64 = 0;
+        let m: usize = n - 1;
+        let mut i: usize = 0;
         loop {
-            let l: i64 = 2 * i + 1;
+            let l: usize = 2 * i + 1;
             if l >= m { break; }
-            let r: i64 = l + 1;
-            let mut big: i64 = l;
+            let r: usize = l + 1;
+            let mut big: usize = l;
             if r < m {
                 match self.data.borrow(r).cmp(self.data.borrow(l)) {
                     Ordering::Greater => { big = r; }

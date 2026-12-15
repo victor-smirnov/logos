@@ -5,6 +5,6 @@ use logos.lang.str;
 fn main() -> i32 {
     let s: &str = include_str!("include_str_data/payload.txt");
     // Length includes trailing newline.
-    if s.len() != 24i64 { return 1i32; }
+    if s.len() != 24 { return 1i32; }
     return 0i32;
 }

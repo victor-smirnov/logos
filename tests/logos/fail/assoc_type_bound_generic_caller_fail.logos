@@ -1,0 +1,9 @@
+// A caller passing its own parameter must itself have the projection bound the
+// callee asks for: `U: Tr` says nothing of `U::A: Copy` (rustc E0277).
+package assoc_type_bound_generic_caller_fail;
+trait Tr { type A; fn get(&self) -> Self::A; }
+struct S { v: i64 }
+impl Tr for S { type A = i64; fn get(&self) -> i64 { return self.v; } }
+fn need<T: Tr<A: Copy>>(t: &T) -> i32 { return 0; }
+fn bad<U: Tr>(u: &U) -> i32 { return need(u); }
+fn main() -> i32 { let s = S { v: 1 }; return bad(&s); }

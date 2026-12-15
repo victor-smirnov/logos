@@ -1,0 +1,15 @@
+// Digit separators as Rust: `_` repeats, ends a run, precedes a suffix or an exponent,
+// follows a radix prefix. Output is rustc's for the twin.
+package numeric_literal_separators;
+use logos.std.fmt;
+fn main() -> i32 {
+    let a = 8.4_e-2_f64;
+    let b = 1_000.5_f64;
+    let c = 0x_ff_u32;
+    let d = 1e1_0_f64;
+    let e = 0o7_7_i64;
+    let f = 2___f32;
+    println!("{} {} {} {} {} {}", a, b, c, d, e, f);
+    println!("{} {} {} {} {} {} {} {} {} {}", 0o7_, 1_, 1.0_, 0o_7, 1.0e1_, 0x_FF, 1__2, 0b10_, 0xFF_, 0b_10);
+    return 0;
+}

@@ -41,7 +41,7 @@ pub fn io_slice(ptr: *const u8, len: i64) -> IoSlice {
 pub fn write_all<W: Write>(w: &mut W, buf: *const u8, len: i64) -> i64 {
     let mut total: i64 = 0;
     while total < len {
-        let n: i64 = w.write(unsafe { buf.byte_add(total) }, len - total);
+        let n: i64 = w.write(unsafe { buf.byte_add(total as usize) }, len - total);
         if n <= 0 { return n; }
         total = total + n;
     }

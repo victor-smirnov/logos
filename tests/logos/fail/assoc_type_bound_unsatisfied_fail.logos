@@ -1,0 +1,18 @@
+// An impl's associated type must satisfy the trait's bound on it (rustc E0277): NoClone is not Clone.
+package assoc_type_bound_unsatisfied_fail;
+
+trait Container {
+    type Item: Clone;
+    fn get(self) -> Self::Item;
+}
+
+struct NoClone { x: i32 }
+
+struct Foo { x: i32 }
+
+impl Container for Foo {
+    type Item = NoClone;
+    fn get(self) -> NoClone { return NoClone { x: self.x }; }
+}
+
+fn main() -> i32 { return 0; }

@@ -9,8 +9,8 @@ package test;
 struct Cell<T> { v: T }
 unsafe fn gfield<T>(c: &mut Cell<T>) -> &mut T { return &mut c.v; }
 fn take(r: &mut Box2) -> i64 { return r.v; }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut c: Cell<Box2> = Cell::<Box2> { v: Box2 { v: 42i64 } };
     let r: &mut Box2 = gfield::<Box2>(&mut c);   // ERROR at the INSTANTIATION
     return take(r) as i32;
-}
+} }

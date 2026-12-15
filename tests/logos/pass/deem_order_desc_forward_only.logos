@@ -102,11 +102,11 @@ fn main() -> i32 {
     unsafe { PULLED = 0i64; }
     let fa: Vec<(i64, i64)> = match tick_asc(&tk)
     { Result::Ok(vv) => { vv } Result::Err(_e) => { return 1i32; } };
-    if fa.len() != N { return 2i32; }
+    if fa.len() != N as usize { return 2i32; }
     let mut jf: i64 = 0i64;
     while jf < N {
-        if fa.get(jf).0 != jf { return 3i32; }
-        if fa.get(jf).1 != jf * 10i64 { return 4i32; }
+        if fa.get(jf as usize).0 != jf { return 3i32; }
+        if fa.get(jf as usize).1 != jf * 10i64 { return 4i32; }
         jf = jf + 1i64;
     }
     // N pulls for N rows and no more: the elided plan reads the source once,
@@ -121,12 +121,12 @@ fn main() -> i32 {
     unsafe { PULLED = 0i64; }
     let fd: Vec<(i64, i64)> = match tick_desc(&tk)
     { Result::Ok(vv) => { vv } Result::Err(_e) => { return 6i32; } };
-    if fd.len() != N { return 7i32; }
+    if fd.len() != N as usize { return 7i32; }
     let mut jd: i64 = 0i64;
     while jd < N {
         let want: i64 = (N - 1i64) - jd;
-        if fd.get(jd).0 != want { return 8i32; }
-        if fd.get(jd).1 != want * 10i64 { return 9i32; }
+        if fd.get(jd as usize).0 != want { return 8i32; }
+        if fd.get(jd as usize).1 != want * 10i64 { return 9i32; }
         jd = jd + 1i64;
     }
     unsafe { if PULLED != N { return 10i32; } }

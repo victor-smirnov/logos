@@ -48,22 +48,22 @@ struct RBinds<'d> {
     bvals: [bool; 40],
     svals: [&'d str; 40],
     words: [i64; 40],
-    n:     i64,
+    n:     usize,
 }
 fn rbinds_new<'a>() -> RBinds<'a> {
     return RBinds {
         names: [""; 40], kinds: [0i32; 40], ivals: [0i64; 40], fvals: [0.0f64; 40],
-        bvals: [false; 40], svals: [""; 40], words: [0i64; 40], n: 0i64,
+        bvals: [false; 40], svals: [""; 40], words: [0i64; 40], n: 0,
     };
 }
 impl<'d> RBinds<'d> {
-    fn find(self: &Self, name: &str) -> i64 {
-        let mut i: i64 = self.n - 1i64;
-        while i >= 0i64 {
-            if str_eq(self.names[i], name) { return i; }
-            i = i - 1i64;
+    fn find(self: &Self, name: &str) -> Option<usize> {
+        let mut i: usize = self.n;
+        while i > 0 {
+            i = i - 1;
+            if str_eq(self.names[i], name) { return Option::Some(i); }
         }
-        return -1i64;
+        return Option::None;
     }
 
     // Two-part DOTTED lookup ("root.fld") without composing a String — the
@@ -71,20 +71,20 @@ impl<'d> RBinds<'d> {
     // their columns as dotted names ("e.parent"); Field eval probes here
     // before the generic base-eval path. Zero-alloc: length + prefix + '.' +
     // suffix comparison.
-    fn find2(self: &Self, root: &str, fld: &str) -> i64 {
-        let want: i64 = root.len() + 1i64 + fld.len();
-        let mut i: i64 = self.n - 1i64;
-        while i >= 0i64 {
+    fn find2(self: &Self, root: &str, fld: &str) -> Option<usize> {
+        let want: usize = root.len() + 1 + fld.len();
+        let mut i: usize = self.n;
+        while i > 0 {
+            i = i - 1;
             let nm: &str = self.names[i];
             if nm.len() == want
             && str_starts_with(nm, root)
-            && str_byte_at(nm, root.len()) == 46u8   // '.'
-            && str_ends_with(nm, fld) { return i; }
-            i = i - 1i64;
+            && nm[root.len()] == 46u8   // '.'
+            && str_ends_with(nm, fld) { return Option::Some(i); }
         }
-        return -1i64;
+        return Option::None;
     }
-    fn val(self: &Self, i: i64) -> RtVal {
+    fn val(self: &Self, i: usize) -> RtVal {
         let k: i32 = self.kinds[i];
         if k == QB_I64  { return RtVal::I(self.ivals[i]); }
         if k == QB_F64  { return RtVal::F(self.fvals[i]); }
@@ -95,13 +95,13 @@ impl<'d> RBinds<'d> {
     }
     // Push a binding holding `v` (scoping is the caller's mark/rollback).
     fn bind_val(self: &mut Self, name: &'d str, v: RtVal<'d>) {
-        if self.n >= 40i64 { return; }
+        if self.n >= 40 { return; }
         self.names[self.n] = name;
         self.set_val(self.n, v);
-        self.n = self.n + 1i64;
+        self.n = self.n + 1;
     }
     // Overwrite slot `i`'s value (per-iteration loop-var rebind).
-    fn set_val(self: &mut Self, i: i64, v: RtVal<'d>) {
+    fn set_val(self: &mut Self, i: usize, v: RtVal<'d>) {
         match v {
             RtVal::I(x) => { self.kinds[i] = QB_I64;  self.ivals[i] = x; }
             RtVal::F(x) => { self.kinds[i] = QB_F64;  self.fvals[i] = x; }
@@ -115,7 +115,7 @@ impl<'d> RBinds<'d> {
 }
 
 // A QEnv binding as an RtVal.
-fn env_val<'d>(env: &QEnv<'d>, i: i64) -> RtVal<'d> {
+fn env_val<'d>(env: &QEnv<'d>, i: usize) -> RtVal<'d> {
     let k: i32 = env.kinds[i];
     if k == QB_I64   { return RtVal::I(env.ivals[i]); }
     if k == QB_F64   { return RtVal::F(env.fvals[i]); }
@@ -134,10 +134,8 @@ fn env_val<'d>(env: &QEnv<'d>, i: i64) -> RtVal<'d> {
 // caller's &mut RBinds must not be pinned by the shared read here.
 fn eval_root<'d>(name: &'d str, env: &QEnv<'d>, lb: *const RBinds<'d>) -> RtVal<'d> {
     let lbv: &RBinds = unsafe { &*lb };
-    let li: i64 = lbv.find(name);
-    if li >= 0i64 { return lbv.val(li); }
-    let ei: i64 = env.find(name);
-    if ei >= 0i64 { return env_val(env, ei); }
+    match lbv.find(name) { Option::Some(li) => { return lbv.val(li); } Option::None => { } }
+    match env.find(name) { Option::Some(ei) => { return env_val(env, ei); } Option::None => { } }
     return RtVal::Null;
 }
 
@@ -162,10 +160,8 @@ fn field_read<'d>(cat: &SchemaCatalog<'d>, w: WAny, fname: &'d str) -> RtVal<'d>
         return wany_to_rt(sv);
     }
     let code: u64 = node_schema_code(w);
-    let si: i64 = cat.sidx_of_code(code);
-    if si < 0i64 { return RtVal::Null; }
-    let fi: i64 = cat.fidx(si, fname);
-    if fi < 0i64 { return RtVal::Null; }
+    let si: usize = match cat.sidx_of_code(code) { Option::Some(x) => x, Option::None => { return RtVal::Null; } };
+    let fi: usize = match cat.fidx(si, fname) { Option::Some(x) => x, Option::None => { return RtVal::Null; } };
     let m: &WMap<Wu6, WAny> = tom_at(w);
     let v: WAny = m.get(cat.f_keys.get(fi) as u8);
     if cat.f_kinds.get(fi) == (FK_EDGE as i64) || cat.f_kinds.get(fi) == (FK_EARR as i64) {
@@ -251,9 +247,11 @@ fn eval_sexpr<'d>(e: SExpr, cat: &SchemaCatalog<'d>, env: &QEnv<'d>, lb: *const 
                 }
                 _ => { }
             }
-            if tr_root.len() > 0i64 {
-                let di: i64 = unsafe { (&*lb).find2(tr_root, f.name) };
-                if di >= 0i64 { return unsafe { (&*lb).val(di) }; }
+            if tr_root.len() > 0 {
+                match unsafe { (&*lb).find2(tr_root, f.name) } {
+                    Option::Some(di) => { return unsafe { (&*lb).val(di) }; }
+                    Option::None => { }
+                }
             }
             let base: RtVal = eval_sexpr(f.base_expr(), cat, env, lb, scratch);
             match base {
@@ -423,7 +421,7 @@ fn eval_sexpr<'d>(e: SExpr, cat: &SchemaCatalog<'d>, env: &QEnv<'d>, lb: *const 
                     a1 = eval_sexpr(args.arg_at(1i64), cat, env, lb, scratch);
                     if rt_kind(a1) != 4i32 { return RtVal::Null; }
                 }
-                if bfn == BFN_LEN() { return RtVal::I(rt_s(a0).len()); }
+                if bfn == BFN_LEN() { return RtVal::I(rt_s(a0).len() as i64); }
                 if bfn == BFN_UPPER() {
                     let u2: String = wql_upper(rt_s(a0));
                     return RtVal::S(intern_str(scratch, sstr(&u2)));
@@ -439,14 +437,15 @@ fn eval_sexpr<'d>(e: SExpr, cat: &SchemaCatalog<'d>, env: &QEnv<'d>, lb: *const 
                 return RtVal::B(str_starts_with(rt_s(a0), rt_s(a1)));
             }
             // Registered UDF (builtin-first precedence; arity/types checked).
-            let ui: i64 = env.find_fn(c.fn_name);
-            if ui >= 0i64 {
+            let fi: Option<usize> = env.find_fn(c.fn_name);
+            if fi.is_some() {
+                let ui: usize = fi.unwrap();
                 let mut argv: [RtVal; 8] = [RtVal::Null; 8];
-                let na: i64 = args.len();
-                let mut k: i64 = 0i64;
-                while k < na && k < 8i64 {
-                    argv[k] = eval_sexpr(args.arg_at(k), cat, env, lb, scratch);
-                    k = k + 1i64;
+                let na: usize = args.len() as usize;
+                let mut k: usize = 0;
+                while k < na && k < 8 {
+                    argv[k] = eval_sexpr(args.arg_at(k as i64), cat, env, lb, scratch);
+                    k = k + 1;
                 }
                 let f: QFn = env.f_ptrs[ui];
                 // ⚠ THE ARGUMENT BUFFER IS HANDED OVER AS A RAW SLICE, and the
@@ -467,7 +466,7 @@ fn eval_sexpr<'d>(e: SExpr, cat: &SchemaCatalog<'d>, env: &QEnv<'d>, lb: *const 
                 // regions as a declaration than as a mono instance, so
                 // `labels()` and `walk_type()` disagree and every call
                 // through it falls back to "?" — which matches everything.
-                let ap: *const RtVal<'d> = &argv[0i64] as *const RtVal<'d>;
+                let ap: *const RtVal<'d> = &argv[0] as *const RtVal<'d>;
                 let r: RtVal<'d> = f(unsafe { slice_from_raw::<RtVal<'d>>(ap, na) });
                 return r;
             }
@@ -485,20 +484,20 @@ fn eval_sexpr<'d>(e: SExpr, cat: &SchemaCatalog<'d>, env: &QEnv<'d>, lb: *const 
 // `` \` `` `\\`) to their bare characters (the emit_escaped de-escape rules,
 // applied directly to the output instead of to generated source).
 fn push_deescaped(out: &mut String, s: &str) {
-    let n: i64 = s.len();
-    let mut i: i64 = 0i64;
+    let n: usize = s.len();
+    let mut i: usize = 0;
     while i < n {
-        let c: u8 = str_byte_at(s, i);
-        if c == 92u8 && i + 1i64 < n {
-            let e: u8 = str_byte_at(s, i + 1i64);
+        let c: u8 = s[i];
+        if c == 92u8 && i + 1 < n {
+            let e: u8 = s[i + 1];
             if e == 123u8 || e == 125u8 || e == 96u8 || e == 92u8 {
                 out.push_u8(e);
-                i = i + 2i64;
+                i = i + 2;
                 continue;
             }
         }
         out.push_u8(c);
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
@@ -518,7 +517,7 @@ fn render_stmts<'d>(head: i64, cat: &SchemaCatalog<'d>, env: &QEnv<'d>, lb: *mut
             }
             TStmt::If(i) => {
                 let cv: RtVal = eval_sx(i.expr_expr(), cat, env, lb, scratch, chk);
-                let mark: i64 = unsafe { (&*lb).n };
+                let mark: usize = unsafe { (&*lb).n };
                 if rt_truthy(cv) {
                     render_stmts(body_word(&i.body), cat, env, lb, scratch, out, chk);
                 } else {
@@ -536,9 +535,9 @@ fn render_stmts<'d>(head: i64, cat: &SchemaCatalog<'d>, env: &QEnv<'d>, lb: *mut
                     RtVal::Node(w) => {
                         if w.is_array() {
                             let arr: &WArray<WAny> = w.as_array();
-                            let mark2: i64 = unsafe { (&*lb).n };
+                            let mark2: usize = unsafe { (&*lb).n };
                             unsafe { (&mut *lb).bind_val(f.var, RtVal::Null); }
-                            let slot: i64 = unsafe { (&*lb).n } - 1i64;
+                            let slot: usize = unsafe { (&*lb).n } - 1;
                             let n: i64 = arr.len();
                             let mut i2: i64 = 0i64;
                             while i2 < n {
@@ -680,7 +679,7 @@ fn bin_op_name(op: i32) -> &'static str {
 
 // Template-local CHECK bindings ({% for %} loop vars, {% set %} vars) —
 // scoped: callers mark/rollback around bodies; lookups scan newest-first.
-const CB_CAP: i64 = 40i64;
+const CB_CAP: usize = 40;
 struct CBinds<'d> {
     names: [&'d str; 40],
     tags:  [i32; 40],
@@ -691,11 +690,11 @@ struct CBinds<'d> {
     // this the bit dies at the binding and an `order by` over either falls back
     // to the signed compare.
     ordws: [bool; 40],
-    n:     i64,
+    n:     usize,
 }
 fn cbinds_new<'a>() -> CBinds<'a> {
     return CBinds { names: [""; 40], tags: [0i32; 40], codes: [0u64; 40],
-                    ordws: [false; 40], n: 0i64 };
+                    ordws: [false; 40], n: 0 };
 }
 impl<'d> CBinds<'d> {
     fn bind(self: &mut Self, name: &'d str, tag: i32, code: u64) {
@@ -707,15 +706,15 @@ impl<'d> CBinds<'d> {
         self.tags[self.n]  = tag;
         self.codes[self.n] = code;
         self.ordws[self.n] = ordw;
-        self.n = self.n + 1i64;
+        self.n = self.n + 1;
     }
-    fn find(self: &Self, name: &str) -> i64 {
-        let mut i: i64 = self.n - 1i64;
-        while i >= 0i64 {
-            if str_eq(self.names[i], name) { return i; }
-            i = i - 1i64;
+    fn find(self: &Self, name: &str) -> Option<usize> {
+        let mut i: usize = self.n;
+        while i > 0 {
+            i = i - 1;
+            if str_eq(self.names[i], name) { return Option::Some(i); }
         }
-        return -1i64;
+        return Option::None;
     }
 }
 
@@ -733,7 +732,7 @@ fn src_elem_ty(name: &str, word: i64, cat: &SchemaCatalog, chk: &mut Chk) -> CTy
     let e0: WAny = arr.get(0i64);
     let code: u64 = node_schema_code(e0);
     if code != 0u64 {
-        if cat.sidx_of_code(code) < 0i64 {
+        if cat.sidx_of_code(code).is_none() {
             chk_fail(chk, "source '", name,
                      "' has an element schema that is not in the catalog — add it to schema_catalog!",
                      "", "");
@@ -764,28 +763,33 @@ fn src_elem_ty(name: &str, word: i64, cat: &SchemaCatalog, chk: &mut Chk) -> CTy
 // through the CT_RELROW binding of their root var against the rel registry.
 fn check_root(name: &str, cat: &SchemaCatalog, env: &QEnv, strict: bool,
               lb: &CBinds, chk: &mut Chk, reg: &QRelReg) -> CTy {
-    let li: i64 = lb.find(name);
-    if li >= 0i64 { return CTy { t: lb.tags[li], code: lb.codes[li], ordw: lb.ordws[li], lit: false }; }
-    let dot: i64 = dotted_at(name);
-    if dot > 0i64 {
+    match lb.find(name) {
+        Option::Some(li) => { return CTy { t: lb.tags[li], code: lb.codes[li], ordw: lb.ordws[li], lit: false }; }
+        Option::None => { }
+    }
+    let dot: usize = match dotted_at(name) { Option::Some(d) => d, Option::None => 0 };
+    if dot > 0 {
         let root: &str = str_prefix(name, dot);
-        let li2: i64 = lb.find(root);
-        if li2 >= 0i64 && lb.tags[li2] == CT_RELROW {
-            let ri: i64 = lb.codes[li2] as i64;
-            let ci: i64 = qreg_col(reg, ri, str_suffix(name, dot + 1i64));
-            if ci < 0i64 {
-                // Unreachable post-rewrite (the rewrite validated columns);
-                // defensive for hand-built IR.
-                chk_fail(chk, "unknown column '", str_suffix(name, dot + 1i64),
-                         "' on rel '", reg.names[ri], "'");
-                return ct(CT_UNKNOWN);
-            }
+        let li2: Option<usize> = lb.find(root);
+        if li2.is_some() && lb.tags[li2.unwrap()] == CT_RELROW {
+            let ri: usize = lb.codes[li2.unwrap()] as usize;
+            let ci: usize = match qreg_col(reg, ri, str_suffix(name, dot + 1)) {
+                Option::Some(x) => x,
+                Option::None => {
+                    // Unreachable post-rewrite (the rewrite validated columns);
+                    // defensive for hand-built IR.
+                    chk_fail(chk, "unknown column '", str_suffix(name, dot + 1),
+                             "' on rel '", reg.names[ri], "'");
+                    return ct(CT_UNKNOWN);
+                }
+            };
             return ct(reg.ctys.get(reg.coff[ri] + ci) as i32);
         }
         return ct(CT_UNKNOWN);
     }
-    let ei: i64 = env.find(name);
-    if ei >= 0i64 {
+    let efound: Option<usize> = env.find(name);
+    if efound.is_some() {
+        let ei: usize = efound.unwrap();
         let k: i32 = env.kinds[ei];
         if k == QB_I64  { return ct(CT_INT); }
         if k == QB_F64  { return ct(CT_FLT); }
@@ -797,7 +801,7 @@ fn check_root(name: &str, cat: &SchemaCatalog, env: &QEnv, strict: bool,
                          "' is not bound to a schema'd Writ object", "", "");
                 return ct(CT_UNKNOWN);
             }
-            if cat.sidx_of_code(env.codes[ei]) < 0i64 {
+            if cat.sidx_of_code(env.codes[ei]).is_none() {
                 chk_fail(chk, "variable '", name,
                          "' has a schema that is not in the catalog — add it to schema_catalog!",
                          "", "");
@@ -864,18 +868,22 @@ fn check_expr(e: SExpr, cat: &SchemaCatalog, env: &QEnv, strict: bool,
             let bt: CTy = check_expr(f.base_expr(), cat, env, strict, lb, chk, reg);
             if chk.failed { return ct(CT_UNKNOWN); }
             if bt.t == CT_NODE {
-                let si: i64 = cat.sidx_of_code(bt.code);
-                if si < 0i64 {
-                    chk_fail(chk, "field '", f.name,
-                             "': the object's schema is not in the catalog", "", "");
-                    return ct(CT_UNKNOWN);
-                }
-                let fi: i64 = cat.fidx(si, f.name);
-                if fi < 0i64 {
-                    chk_fail(chk, "unknown field '", f.name, "' on schema '",
-                             cat.s_names.get(si), "'");
-                    return ct(CT_UNKNOWN);
-                }
+                let si: usize = match cat.sidx_of_code(bt.code) {
+                    Option::Some(x) => x,
+                    Option::None => {
+                        chk_fail(chk, "field '", f.name,
+                                 "': the object's schema is not in the catalog", "", "");
+                        return ct(CT_UNKNOWN);
+                    }
+                };
+                let fi: usize = match cat.fidx(si, f.name) {
+                    Option::Some(x) => x,
+                    Option::None => {
+                        chk_fail(chk, "unknown field '", f.name, "' on schema '",
+                                 cat.s_names.get(si), "'");
+                        return ct(CT_UNKNOWN);
+                    }
+                };
                 if cat.f_kinds.get(fi) == (FK_EDGE as i64) {
                     if cat.f_targets.get(fi) == 0u64 {
                         chk_fail(chk, "edge field '", f.name,
@@ -1188,17 +1196,19 @@ fn check_expr(e: SExpr, cat: &SchemaCatalog, env: &QEnv, strict: bool,
                 return ct(builtin_ret_ty(bfn));   // EL_TY_* == CT_* on the scalar tier
             }
             // Not a builtin: the UDF registry (builtin-first precedence, ADR §6).
-            let ui: i64 = env.find_fn(c.fn_name);
-            if ui >= 0i64 {
+            let ufi: Option<usize> = env.find_fn(c.fn_name);
+            if ufi.is_some() {
+                let ui: usize = ufi.unwrap();
                 let uargs: SExprArr = c.args_arr();
-                if uargs.len() != env.f_arity[ui] {
+                let nua: usize = uargs.len() as usize;
+                if nua != env.f_arity[ui] {
                     chk_fail(chk, "wrong number of arguments for '", c.fn_name,
                              "' — the registered signature differs", "", "");
                     return ct(CT_UNKNOWN);
                 }
-                let mut ai: i64 = 0i64;
-                while ai < uargs.len() {
-                    let uat: CTy = check_expr(uargs.arg_at(ai), cat, env, strict, lb, chk, reg);
+                let mut ai: usize = 0;
+                while ai < nua {
+                    let uat: CTy = check_expr(uargs.arg_at(ai as i64), cat, env, strict, lb, chk, reg);
                     if chk.failed { return ct(CT_UNKNOWN); }
                     // EXACT match (no implicit numeric promotion): the UDF
                     // body pattern-matches the RtVal variant it declared.
@@ -1210,7 +1220,7 @@ fn check_expr(e: SExpr, cat: &SchemaCatalog, env: &QEnv, strict: bool,
                                  "' — the registered signature differs", "", "");
                         return ct(CT_UNKNOWN);
                     }
-                    ai = ai + 1i64;
+                    ai = ai + 1;
                 }
                 return ct(env.f_ret[ui]);
             }
@@ -1255,7 +1265,7 @@ fn check_stmts(head: i64, cat: &SchemaCatalog, env: &QEnv, strict: bool,
                 if !chk.failed && ct_is_obj(c.t) {
                     chk_fail(chk, "an object is not a condition", "", "", "", "");
                 }
-                let mark: i64 = lb.n;
+                let mark: usize = lb.n;
                 check_stmts(body_word(&i.body), cat, env, strict, lb, chk, reg);
                 lb.n = mark;
                 let altw: i64 = alt_word(&i.alt);
@@ -1267,7 +1277,7 @@ fn check_stmts(head: i64, cat: &SchemaCatalog, env: &QEnv, strict: bool,
             TStmt::For(f) => {
                 let it: CTy = check_expr(f.expr_expr(), cat, env, strict, lb, chk, reg);
                 if !chk.failed {
-                    let mark2: i64 = lb.n;
+                    let mark2: usize = lb.n;
                     if it.t == CT_ARR {
                         lb.bind(f.var, CT_NODE, it.code);
                     } else if it.t == CT_SARR {

@@ -4,6 +4,7 @@
 // before the length gate, and strode a `&str` element as 8 bytes (`[.., last]` over `&[&str]` read
 // the middle element; `[x, y, z]` read a length as a pointer: SIGSEGV).
 package slice_patterns_one_tester;
+use logos.std.compiler.metaprog;   // registers #[derive_copy] / #[derive_clone]
 use logos.mem.collections.vec; use logos.mem.string; use logos.lang.option; use logos.lang.result;
 #[derive_copy]
 #[derive_clone]

@@ -6,10 +6,10 @@ fn main() -> i32 {
     v.push(2i32);
     v.push(3i32);
     let mut sum: i32 = 0i32;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < v.length() {
         sum = sum + v.get(i);
-        i = i + 1i64;
+        i = i + 1;
     }
     return sum - 6i32;
 }

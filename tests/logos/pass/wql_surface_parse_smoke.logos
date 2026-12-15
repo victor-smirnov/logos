@@ -59,8 +59,8 @@ fn main() -> i32 {
             RQuery::Simple(s) => {
                 // fn_name / row_ty are NOT set by the parser: the handler stamps
                 // them (binding name + slice-param element type) — empty here.
-                if s.fn_name.len() != 0i64       { return 2i32; }
-                if s.row_ty.len() != 0i64        { return 3i32; }
+                if s.fn_name.len() != 0       { return 2i32; }
+                if s.row_ty.len() != 0        { return 3i32; }
                 if !str_eq(s.src_name, "people") { return 4i32; }
                 if !str_eq(s.var_name, "p")      { return 5i32; }
                 if !s.has_where                  { return 6i32; }
@@ -132,12 +132,12 @@ fn main() -> i32 {
         let plan: RQuery = root.view::<RQuery>();
         match plan {
             RQuery::Join(j) => {
-                if j.fn_name.len() != 0i64  { return 21i32; }   // parser leaves fn_name empty
+                if j.fn_name.len() != 0  { return 21i32; }   // parser leaves fn_name empty
                 if !str_eq(j.a_name, "a")   { return 22i32; }
-                if j.a_ty.len() != 0i64     { return 23i32; }   // handler-stamped, empty here
+                if j.a_ty.len() != 0     { return 23i32; }   // handler-stamped, empty here
                 if !str_eq(j.x_var, "x")    { return 24i32; }
                 let steps: RQJoinStepArr = j.steps_arr();
-                if steps.len() != 1i64      { return 25i32; }
+                if steps.len() != 1      { return 25i32; }
                 let s0: RQJoinStep = steps.step_at(0i64);
                 if s0.is_anti                 { return 26i32; }
                 if !str_eq(s0.src_name, "b")  { return 27i32; }   // handler stamps row_ty later
@@ -167,7 +167,7 @@ fn main() -> i32 {
             RQuery::Join(j) => {
                 if !str_eq(j.a_name, "a") { return 101i32; }
                 let steps: RQJoinStepArr = j.steps_arr();
-                if steps.len() != 2i64    { return 102i32; }
+                if steps.len() != 2    { return 102i32; }
                 let s0: RQJoinStep = steps.step_at(0i64);
                 if s0.is_anti                { return 103i32; }
                 if !str_eq(s0.src_name, "b") { return 104i32; }
@@ -197,7 +197,7 @@ fn main() -> i32 {
             RQuery::Aggr(g) => {
                 if !g.has_steps()  { return 121i32; }
                 let steps: RQJoinStepArr = g.steps_arr();
-                if steps.len() != 1i64 { return 122i32; }
+                if steps.len() != 1 { return 122i32; }
                 if !str_eq(steps.step_at(0i64).src_name, "d") { return 123i32; }
             }
             _ => { return 124i32; }
@@ -213,7 +213,7 @@ fn main() -> i32 {
         let plan: RQuery = root.view::<RQuery>();
         match plan {
             RQuery::Aggr(g) => {
-                if g.fn_name.len() != 0i64     { return 41i32; }   // parser leaves fn_name empty
+                if g.fn_name.len() != 0     { return 41i32; }   // parser leaves fn_name empty
                 if !str_eq(g.a_name, "o")      { return 42i32; }
                 if !str_eq(g.x_var, "r")       { return 43i32; }
                 if g.has_where                 { return 44i32; }
@@ -228,7 +228,7 @@ fn main() -> i32 {
 
                 // aggregate total = sum(r.amt) → one RQAgg(name="total", fn_name="sum", has_arg).
                 let aa: RQAggArr = g.aggs_arr();
-                if aa.len() != 1i64 { return 48i32; }
+                if aa.len() != 1 { return 48i32; }
                 let a0: RQAgg = aa.agg_at(0i64);
                 if !str_eq(a0.name, "total")  { return 49i32; }
                 if !str_eq(a0.fn_name, "sum") { return 50i32; }
@@ -283,7 +283,7 @@ fn main() -> i32 {
             RQuery::Aggr(g) => {
                 if !g.has_where { return 71i32; }
                 let aa: RQAggArr = g.aggs_arr();
-                if aa.len() != 2i64 { return 72i32; }
+                if aa.len() != 2 { return 72i32; }
                 let a0: RQAgg = aa.agg_at(0i64);
                 if !str_eq(a0.name, "n")        { return 73i32; }
                 if !str_eq(a0.fn_name, "count") { return 74i32; }

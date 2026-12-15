@@ -3,8 +3,8 @@
 // Modifications: covariance/lifetime axis dropped (not a runtime feature); kept the v.get(0)/empty-default shape via &Vec helper. cloned()/or_else() expressed directly.
 package vec_first_or_default_av;
 fn first_or(v: &Vec<i64>, d: i64) -> i64 {
-    if v.length() == 0i64 { return d; }
-    return v.get(0i64);
+    if v.length() == 0 { return d; }
+    return v.get(0);
 }
 fn main() -> i32 {
     let mut a = vec_new::<i64>(); a.push(22i64);

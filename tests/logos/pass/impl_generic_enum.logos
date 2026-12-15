@@ -20,10 +20,10 @@ impl<T> GOpt<T> {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: GOpt<i32> = GOpt::Some(42);
     let b: GOpt<i32> = GOpt::None;
     printi("%d\n", a.unwrap_or(0));    // 42
     printi("%d\n", b.unwrap_or(99));   // 99
     return 0;
-}
+} }

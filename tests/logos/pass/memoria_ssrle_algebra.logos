@@ -113,28 +113,28 @@ fn syms_eq(a: &Vec<u64>, b: &Vec<u64>) -> bool {
     if a.length() != b.length() {
         return false;
     }
-    let n: i64 = a.length();
-    let mut i: i64 = 0i64;
+    let n: usize = a.length();
+    let mut i: usize = 0;
     while i < n {
         if a.get(i) != b.get(i) {
             return false;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
 
 fn syms_concat(a: &Vec<u64>, b: &Vec<u64>) -> Vec<u64> {
     let mut v: Vec<u64> = vec_new::<u64>();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < a.length() {
         v.push(a.get(i));
-        i = i + 1i64;
+        i = i + 1;
     }
-    i = 0i64;
+    i = 0;
     while i < b.length() {
         v.push(b.get(i));
-        i = i + 1i64;
+        i = i + 1;
     }
     return v;
 }
@@ -142,20 +142,20 @@ fn syms_concat(a: &Vec<u64>, b: &Vec<u64>) -> Vec<u64> {
 // base[0..at) ++ ins ++ base[at..)
 fn syms_splice(base: &Vec<u64>, at: u64, ins: &Vec<u64>) -> Vec<u64> {
     let mut v: Vec<u64> = vec_new::<u64>();
-    let mut i: i64 = 0i64;
-    while i < at as i64 {
+    let mut i: usize = 0;
+    while i < at as usize {
         v.push(base.get(i));
-        i = i + 1i64;
+        i = i + 1;
     }
-    let mut j: i64 = 0i64;
+    let mut j: usize = 0;
     while j < ins.length() {
         v.push(ins.get(j));
-        j = j + 1i64;
+        j = j + 1;
     }
-    i = at as i64;
+    i = at as usize;
     while i < base.length() {
         v.push(base.get(i));
-        i = i + 1i64;
+        i = i + 1;
     }
     return v;
 }
@@ -163,12 +163,12 @@ fn syms_splice(base: &Vec<u64>, at: u64, ins: &Vec<u64>) -> Vec<u64> {
 // base without [from, to)
 fn syms_cut(base: &Vec<u64>, from: u64, to: u64) -> Vec<u64> {
     let mut v: Vec<u64> = vec_new::<u64>();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < base.length() {
-        if i < from as i64 || i >= to as i64 {
+        if i < from as usize || i >= to as usize {
             v.push(base.get(i));
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return v;
 }
@@ -195,12 +195,12 @@ fn rle_suite_scenarios() -> i32 {
     if run.pattern_length != 7u32 {
         return 2i32;
     }
-    let mut c: i64 = 0i64;
-    while c < 7i64 {
+    let mut c: usize = 0;
+    while c < 7 {
         if run.symbol(bps, c as u64) != syms.get(c) {
             return 3i32;
         }
-        c = c + 1i64;
+        c = c + 1;
     }
     // testRank: full_rank_eq(0) = 3*10; rank_eq(7*2+4, 0) = 3*2+1
     if run.full_rank_eq(bps, 0u64) != 30u64 {
@@ -229,7 +229,7 @@ fn rle_suite_scenarios() -> i32 {
 
 fn check_run_split(bps: u32, st: &mut u64) -> i32 {
     let shapes: Vec<SsrleRun> = shape_runs(bps, st);
-    let mut s: i64 = 0i64;
+    let mut s: usize = 0;
     while s < shapes.length() {
         let run: SsrleRun = shapes.get(s);
         let whole: Vec<SsrleRun> = one_run(run);
@@ -240,7 +240,7 @@ fn check_run_split(bps: u32, st: &mut u64) -> i32 {
             let mut left: Vec<SsrleRun> = vec_new::<SsrleRun>();
             let mut right: Vec<SsrleRun> = vec_new::<SsrleRun>();
             ssrle_run_split_to(bps, &run, at, &mut left, &mut right);
-            if left.length() > 2i64 || right.length() > 2i64 {
+            if left.length() > 2 || right.length() > 2 {
                 return 10i32;
             }
             // invalid quirk-runs carry zero symbols, so the raw count works
@@ -259,7 +259,7 @@ fn check_run_split(bps: u32, st: &mut u64) -> i32 {
             // FIX-POLICY LAW (split rl=0 guard, increment 6): every emitted
             // run is VALID and encodable — C++ leaked {plen=1, rl=0} runs at
             // the at=0/at=full boundaries of a {plen=1, rl>1} split.
-            let mut k: i64 = 0i64;
+            let mut k: usize = 0;
             while k < left.length() {
                 let r: SsrleRun = left.get(k);
                 if !r.is_valid() {
@@ -268,9 +268,9 @@ fn check_run_split(bps: u32, st: &mut u64) -> i32 {
                 if !ssrle_is_fit(bps, r.pattern_length as u64, r.run_length) {
                     return 14i32;
                 }
-                k = k + 1i64;
+                k = k + 1;
             }
-            k = 0i64;
+            k = 0;
             while k < right.length() {
                 let r: SsrleRun = right.get(k);
                 if !r.is_valid() {
@@ -279,11 +279,11 @@ fn check_run_split(bps: u32, st: &mut u64) -> i32 {
                 if !ssrle_is_fit(bps, r.pattern_length as u64, r.run_length) {
                     return 15i32;
                 }
-                k = k + 1i64;
+                k = k + 1;
             }
             at = at + 1u64;
         }
-        s = s + 1i64;
+        s = s + 1;
     }
     return 0i32;
 }
@@ -292,7 +292,7 @@ fn check_run_split(bps: u32, st: &mut u64) -> i32 {
 
 fn check_run_extract_remove(bps: u32, st: &mut u64) -> i32 {
     let shapes: Vec<SsrleRun> = shape_runs(bps, st);
-    let mut s: i64 = 0i64;
+    let mut s: usize = 0;
     while s < shapes.length() {
         let run: SsrleRun = shapes.get(s);
         let whole: Vec<SsrleRun> = one_run(run);
@@ -326,7 +326,7 @@ fn check_run_extract_remove(bps: u32, st: &mut u64) -> i32 {
             }
             from = from + step;
         }
-        s = s + 1i64;
+        s = s + 1;
     }
     return 0i32;
 }
@@ -335,13 +335,13 @@ fn check_run_extract_remove(bps: u32, st: &mut u64) -> i32 {
 
 fn check_run_insert(bps: u32, st: &mut u64) -> i32 {
     let shapes: Vec<SsrleRun> = shape_runs(bps, st);
-    let mut s: i64 = 0i64;
+    let mut s: usize = 0;
     while s < shapes.length() {
         let host: SsrleRun = shapes.get(s);
         let host_syms: Vec<u64> = syms_of_run(bps, host);
         let full: u64 = host.full_run_length();
         let step: u64 = full / 9u64 + 1u64;
-        let mut g: i64 = 0i64;
+        let mut g: usize = 0;
         while g < shapes.length() {
             let guest: SsrleRun = shapes.get(g);
             let guest_syms: Vec<u64> = syms_of_run(bps, guest);
@@ -364,7 +364,7 @@ fn check_run_insert(bps: u32, st: &mut u64) -> i32 {
                     }
                 }
             }
-            g = g + 1i64;
+            g = g + 1;
         }
         // same-pattern fast paths: insert host into itself at a pattern
         // boundary and at every position of the first pattern
@@ -381,17 +381,17 @@ fn check_run_insert(bps: u32, st: &mut u64) -> i32 {
             // FIX-POLICY LAW (insert budget check, increment 6): every
             // emitted run is encodable — C++'s fast paths could sum past
             // max_run_length.
-            let mut k2: i64 = 0i64;
+            let mut k2: usize = 0;
             while k2 < out2.length() {
                 let rr: SsrleRun = out2.get(k2);
                 if rr.is_valid() && !ssrle_is_fit(bps, rr.pattern_length as u64, rr.run_length) {
                     return 32i32;
                 }
-                k2 = k2 + 1i64;
+                k2 = k2 + 1;
             }
             at2 = at2 + 1u64;
         }
-        s = s + 1i64;
+        s = s + 1;
     }
     // The carved C++ case, targeted: two same-pattern runs at the rl budget
     // edge — the C++ fast path emits a NON-ENCODABLE {plen=1, rl>max} run;
@@ -407,7 +407,7 @@ fn check_run_insert(bps: u32, st: &mut u64) -> i32 {
         let mut out3: Vec<SsrleRun> = vec_new::<SsrleRun>();
         ssrle_run_insert_to(bps, &hostm, &guestm, at3, &mut out3);
         let mut logical: u64 = 0u64;
-        let mut k3: i64 = 0i64;
+        let mut k3: usize = 0;
         while k3 < out3.length() {
             let rr: SsrleRun = out3.get(k3);
             if rr.is_valid() {
@@ -427,7 +427,7 @@ fn check_run_insert(bps: u32, st: &mut u64) -> i32 {
                 }
                 logical = logical + rr.full_run_length();
             }
-            k3 = k3 + 1i64;
+            k3 = k3 + 1;
         }
         if logical != 2u64 * mrl {
             return 36i32;
@@ -511,13 +511,13 @@ fn runs_exactly_eq(a: &Vec<SsrleRun>, b: &Vec<SsrleRun>) -> bool {
     if a.length() != b.length() {
         return false;
     }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < a.length() {
         let x: SsrleRun = a.get(i);
         if !x.eq(b.borrow(i)) {
             return false;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
@@ -541,7 +541,7 @@ fn check_compactify(bps: u32, st: &mut u64) -> i32 {
             return 51i32;
         }
         // every surviving run stays encodable
-        let mut k: i64 = 0i64;
+        let mut k: usize = 0;
         while k < y.length() {
             let r: SsrleRun = y.get(k);
             if r.is_valid() {
@@ -552,7 +552,7 @@ fn check_compactify(bps: u32, st: &mut u64) -> i32 {
                     return 53i32;
                 }
             }
-            k = k + 1i64;
+            k = k + 1;
         }
         rep = rep + 1i64;
     }
@@ -564,8 +564,8 @@ fn check_compactify(bps: u32, st: &mut u64) -> i32 {
     v.push(a);
     v.push(b);
     ssrle_compactify(bps, &mut v);
-    let first: SsrleRun = v.get(0i64);
-    let second: SsrleRun = v.get(1i64);
+    let first: SsrleRun = v.get(0);
+    let second: SsrleRun = v.get(1);
     if first.run_length != 7u64 || !second.is_null() {
         return 54i32;
     }
@@ -663,7 +663,7 @@ fn check_rank_select_sym(bps: u32, runs: &Vec<SsrleRun>, syms: &Vec<u64>, sym: u
             return 80i32;
         }
         if pos < size {
-            let here: u64 = syms.get(pos as i64);
+            let here: u64 = syms.get(pos as usize);
             if here == sym {
                 // select of the cnt-th occurrence lands exactly here
                 if ssrle_select_fw_eq(bps, runs, cnt, sym) != pos {
@@ -710,13 +710,13 @@ fn check_rank_select(bps: u32, st: &mut u64) -> i32 {
     } else {
         tested.push(1u64);
     }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < tested.length() {
         let rc: i32 = check_rank_select_sym(bps, &runs, &syms, tested.get(i));
         if rc != 0i32 {
             return rc;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return 0i32;
 }
@@ -832,7 +832,7 @@ fn check_op_sym(bps: u32, runs: &Vec<SsrleRun>, stream: &Vec<u64>, sym: u64, op:
             }
         }
         if pos < size {
-            if ssrle_op_matches(op, stream.get(pos as i64), sym) {
+            if ssrle_op_matches(op, stream.get(pos as usize), sym) {
                 if ssrle_select_fw_op(bps, runs, cnt, sym, op) != pos {
                     return 102i32;
                 }
@@ -878,17 +878,17 @@ fn check_ranks_vector(bps: u32, runs: &Vec<SsrleRun>, stream: &Vec<u64>) -> i32 
         samples.push(size - 1u64);
     }
     samples.push(size);
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < samples.length() {
         let pos: u64 = samples.get(i);
         let rv: Vec<u64> = ssrle_ranks(bps, runs, pos, alpha);
-        if rv.length() != alpha as i64 {
+        if rv.length() != alpha as usize {
             return 110i32;
         }
         let mut colsum: u64 = 0u64;
         let mut s: u64 = 0u64;
         while s < alpha {
-            let col: u64 = rv.get(s as i64);
+            let col: u64 = rv.get(s as usize);
             colsum = colsum + col;
             if col != ssrle_rank_eq(bps, runs, pos, s) {
                 return 111i32;
@@ -898,7 +898,7 @@ fn check_ranks_vector(bps: u32, runs: &Vec<SsrleRun>, stream: &Vec<u64>) -> i32 
         if colsum != pos {
             return 112i32;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return 0i32;
 }
@@ -927,17 +927,17 @@ fn check_op_family(bps: u32, st: &mut u64) -> i32 {
         tested.push(alpha / 2u64);
         tested.push(rnd(st) % alpha);
     }
-    let mut oi: i64 = 0i64;
+    let mut oi: usize = 0;
     while oi < ops.length() {
-        let mut ti: i64 = 0i64;
+        let mut ti: usize = 0;
         while ti < tested.length() {
             let rc: i32 = check_op_sym(bps, &runs, &stream, tested.get(ti), ops.get(oi));
             if rc != 0i32 {
                 return rc;
             }
-            ti = ti + 1i64;
+            ti = ti + 1;
         }
-        oi = oi + 1i64;
+        oi = oi + 1;
     }
     let rcr: i32 = check_ranks_vector(bps, &runs, &stream);
     if rcr != 0i32 {
@@ -954,17 +954,17 @@ fn check_op_family(bps: u32, st: &mut u64) -> i32 {
     btested.push(0u64);
     btested.push(bound);       // absent
     btested.push(alpha - 1u64); // absent (== bound when alpha == 2)
-    oi = 0i64;
+    oi = 0;
     while oi < ops.length() {
-        let mut ti: i64 = 0i64;
+        let mut ti: usize = 0;
         while ti < btested.length() {
             let rc: i32 = check_op_sym(bps, &bruns, &bstream, btested.get(ti), ops.get(oi));
             if rc != 0i32 {
                 return rc + 20i32;
             }
-            ti = ti + 1i64;
+            ti = ti + 1;
         }
-        oi = oi + 1i64;
+        oi = oi + 1;
     }
     let rcb: i32 = check_ranks_vector(bps, &bruns, &bstream);
     if rcb != 0i32 {

@@ -43,7 +43,7 @@ fn build_deep(h: &Writ, depth: i64) -> WAny {
     return cur;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // (A) wbs_read depth bomb: (0x40 0x01)*N + 0x00. Must return null, no crash.
     let mut bomb: Vec<u8> = Vec::new();
     let n: i64 = 200000i64;
@@ -60,9 +60,9 @@ unsafe fn main() -> i32 {
     let h1: Writ = writ_new(1048576i64);
     let deep: WAny = build_deep(&h1, 200000i64);
     let s: String = stringify(deep);
-    if s.len() <= 0i64 { return 2; }                   // produced *some* bounded text
+    if s.len() <= 0 { return 2; }                   // produced *some* bounded text
     let bytes: Vec<u8> = wbs_write(deep);
-    if bytes.len() <= 0i64 { return 3; }               // produced *some* bounded bytes
+    if bytes.len() <= 0 { return 3; }               // produced *some* bounded bytes
 
     // (C) SHALLOW correctness preserved: parse → wbs_write → wbs_read == original,
     //     and stringify is faithful.
@@ -80,4 +80,4 @@ unsafe fn main() -> i32 {
     if !str_eq(sv.as_str(), "[1, 2, 3]") { return 5; }
 
     return 0;
-}
+} }

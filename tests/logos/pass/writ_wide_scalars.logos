@@ -39,7 +39,7 @@ fn main() -> i32 {
     // HBS round-trip
     let bytes: Vec<u8> = wbs_write(WAny::from(&*a));
     let h2: Writ = writ_new(2048i64);
-    let back: WAny = wbs_read(&h2, bytes.as_slice().as_ptr(), bytes.len());
+    let back: WAny = wbs_read(&h2, bytes.as_slice().as_ptr(), bytes.len() as i64);
     if !str_eq(stringify(back).as_str(), "[7, 9000000000000000000, 3.14, -2.5]") { return 9; }
 
     // compactify (boxed scalars re-boxed into the fresh arena)

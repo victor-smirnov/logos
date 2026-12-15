@@ -80,6 +80,11 @@ use logos.mem.bt.btfl;            // NOT used here — the MODULE-GRAPH edge for
                                   // itself LOAD the module; this edge carries
                                   // it (and pkd.ssrle/sseq transitively) into
                                   // every declaring unit's graph.
+use logos.lcm.canon.writcell;     // NOT used here — the MODULE-GRAPH edge for the
+                                  // generated `impl BytesMap` on every bytes
+                                  // family (ADR 0027 S12)
+use logos.mem.bt.keycodec;        // NOT used here — the MODULE-GRAPH edge for the
+                                  // unbounded family's key codec (`kc_enc`/`kc_dec`)
 
 
 // ── verdict-doc readers (M4) ────────────────────────────────────────────────
@@ -274,12 +279,12 @@ fn cv_report_errors(vroot: &WMap<WString, WAny>, name: &str) -> i64 {
 // type_param_list AST (empty string → an empty list that renders no `<...>`).
 fn build_generics(generics: &str, bound_param: &str) -> String {
     let mut out: String = String::new();
-    if generics.len() == 0i64 {
+    if generics.len() == 0 {
         return out;
     }
-    let inner: &str = unsafe { cf_sub(generics, 1i64, generics.len() - 1i64) };
+    let inner: &str = unsafe { cf_sub(generics, 1i64, generics.len() as i64 - 1i64) };
     out.push_str("<");
-    let n: i64 = inner.len();
+    let n: i64 = inner.len() as i64;
     let mut a: i64 = 0i64;
     let mut first: bool = true;
     while a < n {
@@ -298,9 +303,9 @@ fn build_generics(generics: &str, bound_param: &str) -> String {
         }
         first = false;
         out.push_str(seg);
-        if bound_param.len() > 0i64 {
+        if bound_param.len() > 0 {
             let c: i64 = cf_find(seg, 0i64, 58u8);   // ':'
-            let mut ne: i64 = if c >= 0i64 { c } else { seg.len() };
+            let mut ne: i64 = if c >= 0i64 { c } else { seg.len() as i64 };
             while ne > 0i64 && str_byte_at(seg, ne - 1i64) == 32u8 {
                 ne = ne - 1i64;
             }
@@ -392,7 +397,7 @@ fn emit_leaf_node(name: &str, kty: &str, vty: &str, policy: &str, cow: bool) {
     lb_u.push_str("u32");
     let lbs: ExprBlob = parse_expr(lb_u.as_str());
     let mut lb_i: String = fmt_display_to_string(&scfg.leaf_bytes());
-    lb_i.push_str("i64");
+    lb_i.push_str("usize");
     let lbsi: ExprBlob = parse_expr(lb_i.as_str());
 
     // Struct + cow/vol-INDEPENDENT methods (two columns: key=kty, val=vty; for a
@@ -473,6 +478,17 @@ fn emit_leaf_node(name: &str, kty: &str, vty: &str, policy: &str, cow: bool) {
     };
     let kvle: ExprBlob = parse_expr(if kstr { "true" } else { "false" });
     let kord: ExprBlob = parse_expr(if kstr { "false" } else { "true" });
+    let lkbytes: ExprBlob = if kstr { quote_expr! { key.len() as u64 } } else { quote_expr! { 8u64 } };
+    // A CoW leaf has a frame limit (frame_limit below); with_entry holds it on
+    // the entry `f` produced, as `insert` does at the surface (entry_fits).
+    let wefg: ExprBlob = if cow {
+        quote_block! {
+            let eb: u64 = #(lkbytes) + (v.len() as u64);
+            if eb > (self.cap as u64) / 16u64 {
+                assert(eb <= (#nm::frame_limit() as u64), "ordered_map: with_entry: an entry over the container's frame limit (frame_limit())");
+            }
+        }
+    } else { quote_block! { } };
 
     // ── ADR 0023 S4: the leaf's MUTATION mechanics are generated ALGEBRA
     // kernels. The Canon verdict lowers to the schema's wire spelling and
@@ -508,8 +524,9 @@ fn emit_leaf_node(name: &str, kty: &str, vty: &str, policy: &str, cow: bool) {
     // val_at / try_insert / split_index — VERDICT-SELECTED (Canon fast|volume).
     if vol {
         // Volume: VLE value column — val_at borrows bytes (&[u8]); try_insert
-        // admits on entry bytes with a length-fit check + replace-on-hit via
-        // remove+insert (VLE has no set); split_index is byte-volume-balanced.
+        // admits on entry bytes with a length-fit check + replace-on-hit as one
+        // sized update of the value (ADR 0027 S11); split_index is
+        // byte-volume-balanced.
         let vb: QuoteItemBlob = quote_item! {
             use logos.mem.bt.btss;
             use logos.mem.pkd;
@@ -535,8 +552,8 @@ fn emit_leaf_node(name: &str, kty: &str, vty: &str, policy: &str, cow: bool) {
                         let b: PdtBuf = self.vc();
                         let off: u64 = b.row_offset(0u32, 0u32, i as u64);
                         let len: u64 = b.row_len(0u32, 0u32, i as u64);
-                        return slice_from_raw::<u8>(b.payload(0u32, 0u32).byte_add(off as i64),
-                                                    len as i64);
+                        return slice_from_raw::<u8>(b.payload(0u32, 0u32).byte_add(off as usize),
+                                                    len as usize);
                     }
                 }
                 pub fn try_insert(self: &mut #nm, key: #(kid), val: #(vid)) -> bool {
@@ -574,6 +591,7 @@ fn emit_leaf_node(name: &str, kty: &str, vty: &str, policy: &str, cow: bool) {
                         }
                         match f(cur) {
                             Option::Some(v) => {
+                                #(wefg);
                                 let mut d: LeafBatchDatum = leaf_batch_datum_new();
                                 let mut ck: DatumCol = datum_col_new();
                                 if !hit {
@@ -840,6 +858,7 @@ fn emit_branch_node(name: &str, kty: &str, cow: bool) {
     // longest key a leaf admits (`can_insert_child` is not told the separator).
     let kstr: bool = str_eq(kty, "str");
     let kid: ExprBlob = parse_type(if kstr { "&str" } else { kty });
+    let kidv: ExprBlob = parse_type(if kstr { "&'a str" } else { kty });   // a separator READ: the block's view, as sep_at
     let kvle0: ExprBlob = parse_expr(if kstr { "true" } else { "false" });
     let kord0: ExprBlob = parse_expr(if kstr { "false" } else { "true" });
     // Store-configuration plane (S2): node form + geometry baked from StoreCfg.
@@ -849,7 +868,7 @@ fn emit_branch_node(name: &str, kty: &str, cow: bool) {
     bb_u.push_str("u32");
     let bbs: ExprBlob = parse_expr(bb_u.as_str());
     let mut bb_i: String = fmt_display_to_string(&scfg.branch_bytes());
-    bb_i.push_str("i64");
+    bb_i.push_str("usize");
     let bbsi: ExprBlob = parse_expr(bb_i.as_str());
 
     // The struct + the cow-INDEPENDENT methods (three FSE columns: sep=kty,
@@ -894,7 +913,7 @@ fn emit_branch_node(name: &str, kty: &str, cow: bool) {
                     c.set(0u32, i as u64, cell);
                 }
             }
-            pub fn max_sep(self: &#nm) -> #(kid) {
+            pub fn max_sep<'a>(self: &#nm) -> #(kidv) {
                 let n: u32 = self.child_count();
                 assert(n > 0u32, "max_sep: empty branch");
                 return self.sep_at(n - 1u32);
@@ -909,7 +928,7 @@ fn emit_branch_node(name: &str, kty: &str, cow: bool) {
                     let v: &[u64] = b.values(0u32);
                     let mut s: u64 = 0u64;
                     let mut i: u32 = 0u32;
-                    while i < c { s = s + v[i as i64]; i = i + 1u32; }
+                    while i < c { s = s + v[i as usize]; i = i + 1u32; }
                     return s;
                 }
             }
@@ -936,7 +955,7 @@ fn emit_branch_node(name: &str, kty: &str, cow: bool) {
                 let ci: u32 = self.find_child(key);
                 return probe(s.resolve_at(self.child_cell(ci)).ptr(), key, sentinel);
             }
-            pub fn split_into(self: &mut #nm, dst: &mut #nm) -> #(kid) {
+            pub fn split_into<'a>(self: &mut #nm, dst: &mut #nm) -> #(kidv) {
                 let at: u32 = self.child_count() / 2u32;
                 unsafe {
                     self.split_col(&*dst, 0u32, at);
@@ -999,7 +1018,7 @@ fn emit_branch_node(name: &str, kty: &str, cow: bool) {
                         let n: i64 = self.child_count() as i64;
                         let held: i64 = btss_key_weight(self.a(), n as u32) as i64;
                         let mut pad: Vec<u8> = Vec::new();
-                        pad.resize((n + 1i64) * STR_KEY_RESERVE - held, 0u8);
+                        pad.resize(((n + 1i64) * STR_KEY_RESERVE - held) as usize, 0u8);
                         return btss_fits_row_span(self.a(), 3u32, pad.as_slice());
                     }
                 }
@@ -1019,7 +1038,7 @@ fn emit_branch_node(name: &str, kty: &str, cow: bool) {
                         let v: &[u64] = b.values(0u32);
                         let mut i: u32 = 0u32;
                         while i < n {
-                            if v[i as i64] as #(kid) >= key {
+                            if v[i as usize] as #(kid) >= key {
                                 return i;
                             } i = i + 1u32;
                         }
@@ -1165,16 +1184,20 @@ fn emit_branch_node(name: &str, kty: &str, cow: bool) {
 // one-line bodies below do not self-recurse.
 fn emit_bt_leaf_impl(lname: &str, kty: &str, vty: &str, vol: bool) {
     let nm:  Ident = Ident::new(lname);
-    let kid: ExprBlob = parse_type(if str_eq(kty, "str") { "&str" } else { kty });   // a `str` key is `&str` (M4b)
+    // A `str` key is `&'k str` (M4b), `'k` the impl header's region: the node
+    // returns a view conjured from its block, not a borrow of the handle, so
+    // `key_at -> K` is `&'k str` exactly as the trait's K (as rustc compares
+    // an impl method with the trait's under the header's regions).
+    let kid: ExprBlob = parse_type(if str_eq(kty, "str") { "&'k str" } else { kty });
     // VIn = declared value type verbatim (volume declares `val: str`); VOut is
     // the read-side type — by value for fast (FSE), a &[u8] view for volume (VLE).
-    let vi: ExprBlob = parse_type(if str_eq(vty, "str") { "&str" } else { vty });
-    let vo: ExprBlob = if vol { parse_type("&[u8]") } else { parse_type(vty) };
+    let vi: ExprBlob = parse_type(if str_eq(vty, "str") { "&'k str" } else { vty });
+    let vo: ExprBlob = if vol { parse_type("&'k [u8]") } else { parse_type(vty) };
     let b: QuoteItemBlob = quote_item! {
         use logos.mem.bt.map;
         use logos.mem.bt.blockptr;
         use logos.lang.option;
-        impl BtLeaf<#(kid), #(vi), #(vo)> for #nm {
+        impl<'k> BtLeaf<#(kid), #(vi), #(vo)> for #nm {
             fn adopt(mem: *mut u8) -> #nm { return #nm::adopt(mem); }
             fn new_sibling<S: BlockStore>(self: &#nm, s: &S, snp: u64) -> #nm { return #nm::new_in_size(s, snp, self.node_bytes()); }
             fn block(self: &#nm) -> *mut u8 { return self.block(); }
@@ -1195,11 +1218,11 @@ fn emit_bt_leaf_impl(lname: &str, kty: &str, vty: &str, vol: bool) {
 // The branch analog — value-agnostic, so only K threads through.
 fn emit_bt_branch_impl(bname: &str, kty: &str) {
     let nm:  Ident = Ident::new(bname);
-    let kid: ExprBlob = parse_type(if str_eq(kty, "str") { "&str" } else { kty });   // a `str` key is `&str` (M4b)
+    let kid: ExprBlob = parse_type(if str_eq(kty, "str") { "&'k str" } else { kty });   // as the leaf's
     let b: QuoteItemBlob = quote_item! {
         use logos.mem.bt.map;
         use logos.mem.bt.blockptr;
-        impl BtBranch<#(kid), 1> for #nm {
+        impl<'k> BtBranch<#(kid), 1> for #nm {
             fn adopt(mem: *mut u8) -> #nm { return #nm::adopt(mem); }
             fn new_sibling<S: BlockStore>(self: &#nm, s: &S, snp: u64) -> #nm { return #nm::new_in_size(s, snp, self.node_bytes()); }
             fn block(self: &#nm) -> *mut u8 { return self.block(); }
@@ -1287,7 +1310,7 @@ fn emit_tree(tname: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol: b
             use logos.lang.slice;
             impl #tid {
                 pub fn get_or(self: &#tid, key: #(kid)) -> &[u8] {
-                    let miss: &[u8] = unsafe { slice_from_raw::<u8>(self.root as *const u8, 0i64) };
+                    let miss: &[u8] = unsafe { slice_from_raw::<u8>(self.root as *const u8, 0) };
                     return bt_descend_get::<#(kid), #(vi), #(vo), #(lid), #(bid), MemBlocks>(&mem_blocks_at(0u64), self.root, self.root_level, key, miss);
                 }
             }
@@ -1362,7 +1385,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
     // A `str` key longer than the branch row reserve is a CONTRACT violation
     // (the separator could not be stored), refused loudly at the surface.
     let kguard: ExprBlob = if kstr {
-        quote_block! { assert(key.len() <= STR_KEY_RESERVE, "ordered_map: a `str` key longer than STR_KEY_RESERVE (255) bytes"); }
+        quote_block! { assert(key.len() <= STR_KEY_RESERVE as usize, "ordered_map: a `str` key longer than STR_KEY_RESERVE (255) bytes"); }
     } else { quote_block! { } };
     let vi: ExprBlob = parse_type(if str_eq(vty, "str") { "&str" } else { vty });
     let vo: ExprBlob = if vol { parse_type("&[u8]") } else { parse_type(vty) };
@@ -1389,13 +1412,13 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
         use logos.mem.bt.meta;           // the container SCHEMA document plane
         use logos.lang.writ.wstatic;     // WritStatic — the schema document handle
         use logos.mem.bt.ops;
-        use logos.mem.sync;               // Arc — the parent hold
+        use logos.lang.rc;                // Rc — the parent hold
         use logos.lang.option;            // Option — the with_entry quad
         use logos.mem.bt.btss;            // STR_KEY_RESERVE — a `str` key's bound
         use logos.lang.panic;
         pub struct #nm {
-            // the PARENT HOLD (Ctr ──Arc→ Snapshot): the ONE snapshot field.
-            snap: Arc<dyn Snapshot>,
+            // the PARENT HOLD (Ctr ──Rc→ Snapshot): the ONE snapshot field.
+            snap: Rc<dyn Snapshot>,
             ctr_id: u64,
         }
         impl #nm {
@@ -1404,7 +1427,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
             fn ms(self: &#nm) -> &<#nd as StoreProfile>::Store {
                 return store_of::<<#nd as StoreProfile>::Store>(&*self.snap);
             }
-            pub static fn create(snap: &Arc<dyn Snapshot>, ctr_id: u64) -> #nm {
+            pub static fn create(snap: &Rc<dyn Snapshot>, ctr_id: u64) -> #nm {
                 let msr: &<#nd as StoreProfile>::Store = store_of::<<#nd as StoreProfile>::Store>(&**snap);
                 let lf: #lid = #lid::new_in(msr, snap.snapshot_id());
                 {
@@ -1413,7 +1436,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                 }
                 return #nm { snap: snap.clone_ref(), ctr_id: ctr_id };
             }
-            pub static fn open(snap: &Arc<dyn Snapshot>, ctr_id: u64) -> #nm {
+            pub static fn open(snap: &Rc<dyn Snapshot>, ctr_id: u64) -> #nm {
                 return #nm { snap: snap.clone_ref(), ctr_id: ctr_id };
             }
             // Mutators take `&mut self` — ADR 0025 §7 rung 1: stability while
@@ -1469,6 +1492,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
             /// privatization, root repoint, root-split graft. `f` may run
             /// again if the leaf splits — keep it pure.
             pub fn with_entry(self: &mut #nm, key: #(kid), f: fn(Option<#(vo)>) -> Option<#(vi)>) {
+                #(kguard);
                 unsafe {
                     let e: DirEntry = self.ms().root_of_mut(self.ctr_id);
                     let cur: u64 = self.snap.snapshot_id();
@@ -1507,16 +1531,17 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
             }
             pub fn is_empty(self: &#nm) -> bool { return self.size() == 0u64; }
             /// Drop every entry: the container's root becomes a fresh empty
-            /// leaf (what `remove` of the last key leaves, schema document
-            /// republished from the family's blob) and this snapshot's share
-            /// of the old tree is released — nodes another snapshot still
-            /// holds only lose a reference.
+            /// leaf (what `remove` of the last key leaves: schema document
+            /// republished from the family's blob, the client document carried
+            /// over) and this snapshot's share of the old tree is released —
+            /// nodes another snapshot still holds only lose a reference.
             pub fn clear(self: &mut #nm) {
                 unsafe {
                     let e: DirEntry = self.ms().root_of_mut(self.ctr_id);
                     let lf: #lid = #lid::new_in(self.ms(), self.snap.snapshot_id());
                     {
-                        let __mroot: *mut u8 = ctr_publish_meta_static(self.ms(), lf.block(), #(mexpr));
+                        let __lroot: *mut u8 = user_meta_restore(self.ms(), lf.block(), &user_meta_take(e.root));
+                        let __mroot: *mut u8 = ctr_publish_meta_static(self.ms(), __lroot, #(mexpr));
                         self.ms().set_root(self.ctr_id, __mroot, 0u32);
                     }
                     bt_retire(self.ms(), e.root, e.level);
@@ -1555,8 +1580,8 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                         let k: &str = c.key();
                         let w: i64 = c.value();
                         let mut b: Vec<u8> = Vec::new();
-                        let mut i: i64 = 0i64;
-                        while i < k.len() { b.push(k.as_bytes()[i]); i = i + 1i64; }
+                        let mut i: usize = 0;
+                        while i < k.len() { b.push(k.as_bytes()[i]); i = i + 1; }
                         out.push((b, w));
                         c = self.next(&c);
                     }
@@ -1618,7 +1643,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                 pub fn get_or(self: &#nm, key: #(kid)) -> &[u8] {
                     unsafe {
                         let e: DirEntry = self.ms().root_of(self.ctr_id);
-                        let miss: &[u8] = slice_from_raw::<u8>(e.root as *const u8, 0i64);
+                        let miss: &[u8] = slice_from_raw::<u8>(e.root as *const u8, 0);
                         return bt_descend_get::<#(kid), #(vi), #(vo), #(lid), #(bid), <#nd as StoreProfile>::Store>(self.ms(), e.root, e.level, key, miss);
                     }
                 }
@@ -1743,11 +1768,11 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
             use logos.mem.sync;
             impl Versioned for #nm {
                 type Row = (#(krow), #(vo));
-                type Version = Arc<dyn Snapshot>;
-                fn delta_since(self: &#nm, v: &Arc<dyn Snapshot>) -> Delta<(#(krow), #(vo))> {
+                type Version = Rc<dyn Snapshot>;
+                fn delta_since(self: &#nm, v: &Rc<dyn Snapshot>) -> Delta<(#(krow), #(vo))> {
                     return #rows(&self.delta_from(&#nm::open(v, self.ctr_id)));
                 }
-                fn version(self: &#nm) -> Arc<dyn Snapshot> { return self.snap.clone_ref(); }
+                fn version(self: &#nm) -> Rc<dyn Snapshot> { return self.snap.clone_ref(); }
             }
         };
         unsafe { logos_emit_item_blob_subst(&vq); }
@@ -1838,7 +1863,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
             impl #bufid {
                 pub fn push(self: &mut #bufid, key: #(kid), val: &str) {
                     // the staging-boundary entry bound (1/4 of the block)
-                    assert(8i64 + val.len() <= 1024i64,
+                    assert(8 + val.len() <= 1024,
                            "batch: value exceeds the entry bound (1/4 block)");
                     unsafe {
                         self.inner.push_span(key as u64,
@@ -1848,7 +1873,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                 /// One adapter-implementing application entry.
                 pub fn push_from<T: BatchMapEntryVol>(self: &mut #bufid, e: &T) {
                     let v: &str = e.val_str();
-                    assert(8i64 + v.len() <= 1024i64,
+                    assert(8 + v.len() <= 1024,
                            "batch: value exceeds the entry bound (1/4 block)");
                     unsafe {
                         self.inner.push_span(e.key_cell(),
@@ -1857,10 +1882,10 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                 }
                 /// A whole collection of adapter entries.
                 pub fn extend_from<T: BatchMapEntryVol>(self: &mut #bufid, items: &Vec<T>) {
-                    let mut i: i64 = 0i64;
+                    let mut i: usize = 0;
                     while i < items.length() {
                         self.push_from(items.borrow(i));
-                        i = i + 1i64;
+                        i = i + 1;
                     }
                 }
             }
@@ -1880,10 +1905,10 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                 }
                 /// A whole collection of adapter entries.
                 pub fn extend_from<T: BatchMapEntry>(self: &mut #bufid, items: &Vec<T>) {
-                    let mut i: i64 = 0i64;
+                    let mut i: usize = 0;
                     while i < items.length() {
                         self.push_from(items.borrow(i));
-                        i = i + 1i64;
+                        i = i + 1;
                     }
                 }
             }
@@ -2014,9 +2039,10 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
     // descent `seek` exposes), so the projection rides the container's public
     // read surface and holds no layout knowledge of its own.
     //
-    // FSE values only for now: a volume family's value is a `&[u8]`, which
-    // projects as a `str` rel column — a second shape, not a harder one.
-    if !vol && !kstr {   // a `str` key projects later (M4b S4)
+    // A volume family's value (VLE, `str`) projects as a LAZY HANDLE (ADR 0027
+    // S5(d3)): `{N}Value<'a>` names the value of one key; the walk is the FSE
+    // arm's, the batch differs in its value column only.
+    if !kstr {   // a `str` key projects later (M4b S4)
         let mut size_s: String = String::new();
         size_s.push_str("__ctr_size_"); size_s.push_str(name);
         let sizefn: Ident = Ident::new(size_s.as_str());
@@ -2056,6 +2082,9 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
         let mut bupto_s: String = String::new();
         bupto_s.push_str("__ctr_bupto_"); bupto_s.push_str(name);
         let buptofn: Ident = Ident::new(bupto_s.as_str());
+        let valid_s: String = bf_name(name, "Value");
+        let valid: Ident = Ident::new(valid_s.as_str());
+        if !vol {
         let pq: QuoteItemBlob = quote_item! {
             use logos.mem.bt.map;
             use logos.std.wql.source;         // trait OrderedMapSource — the query plane's source vocabulary (#342)
@@ -2115,6 +2144,22 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
             }
         };
         unsafe { logos_emit_item_blob_subst(&pq); }
+        } else {
+            let pv: QuoteItemBlob = quote_item! {
+                use logos.mem.bt.map;
+                use logos.std.wql.source;
+                pub fn #sizefn(c: &#nm) -> u64 { return c.size(); }
+                impl<'a> OrderedMapSource<#(kid), #valid<'a>> for #nm {
+                    rel entry = #browsfn;
+                    op entry.key eq = #batfn    exact;
+                    op entry.key ge = #bfromfn  exact;
+                    op entry.key le = #buptofn  exact;
+                    size entry = #sizefn;
+                    order entry = key;
+                }
+            };
+            unsafe { logos_emit_item_blob_subst(&pv); }
+        }
 
         // ── ADR 0025 §5: the LEAF-BATCH producer — THE ONLY ONE ────────────
         //
@@ -2140,7 +2185,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
         // column is not a cast (`as bool` does not exist): the leaf's own
         // `val_at` reads it as `!= 0`, and the batch reads the same cell, so
         // the conversion has to be spelled the same way here.
-        let vconv: ExprBlob = cell_to_value_expr("__raw", vty);
+        let vconv: ExprBlob = if vol { parse_expr("__raw") } else { cell_to_value_expr("__raw", vty) };
         let lq: QuoteItemBlob = quote_item! {
             use logos.lang.option;
             use logos.lang.panic;
@@ -2191,7 +2236,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
             /// borrow-carrying result takes the provenance of its REFERENCE
             /// arguments, and that provenance is not re-exported through a
             /// second hop.
-            pub fn #bmkfn(leaf: &NodeView, lo: u64, hi: u64) -> #bbid {
+            pub fn #bmkfn(leaf: &NodeView, _c: *const #nm, lo: u64, hi: u64) -> #bbid {
                 return #bbid {
                     nv: *leaf,
                     kb: cols_batch_at(leaf, 0u32, lo, hi),
@@ -2238,6 +2283,80 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                 /// Row `i`'s value — same point-read contract as `key_at`.
                 pub fn val_at(self: &#bbid, i: u64) -> #(vo) { return self.col_val().at(i); }
             }
+        };
+        if !vol {
+            unsafe { logos_emit_item_blob_subst(&lq); }
+        } else {
+            let vq: QuoteItemBlob = quote_item! {
+                use logos.lang.clone;
+                use logos.lang.marker;
+                use logos.mem.bt.view;
+                use logos.mem.bt.batch;
+                use logos.mem.pkd.pdtbuf;
+                use logos.mem.collections.vec;
+                // Borrows the container, not the batch it was read from. The
+                // bytes are one VLE cell of one leaf, so `bytes` lends them.
+                pub struct #valid<'a> { c: &'a #nm, k: #(kid) }
+                impl<'a> Clone for #valid<'a> {
+                    fn clone(self: &#valid<'a>) -> #valid<'a> { return #valid { c: self.c, k: self.k }; }
+                }
+                impl<'a> Copy for #valid<'a> { }
+                impl<'a> #valid<'a> {
+                    pub fn key(self: &#valid<'a>) -> #(kid) { return self.k; }
+                    pub fn bytes(self: &#valid<'a>) -> &'a [u8] {
+                        let h: &'a #nm = self.c;
+                        return h.get_or(self.k);
+                    }
+                    pub fn len(self: &#valid<'a>) -> u64 { return self.bytes().len() as u64; }
+                    /// Appends the value's bytes to `out`.
+                    pub fn read(self: &#valid<'a>, out: &mut Vec<u8>) {
+                        let b: &[u8] = self.bytes();
+                        let mut i: usize = 0;
+                        while i < b.len() { out.push(b[i]); i = i + 1; }
+                    }
+                    pub fn to_vec(self: &#valid<'a>) -> Vec<u8> {
+                        let mut v: Vec<u8> = vec_new::<u8>();
+                        self.read(&mut v);
+                        return v;
+                    }
+                }
+                #[borrow_carrying]
+                pub struct #bbid { nv: NodeView, c: *const #nm, kb: ColsBatch, n: u64 }
+                pub fn #bmkfn(leaf: &NodeView, c: *const #nm, lo: u64, hi: u64) -> #bbid {
+                    return #bbid { nv: *leaf, c: c, kb: cols_batch_at(leaf, 0u32, lo, hi), n: hi - lo };
+                }
+                #[borrow_carrying]
+                pub struct #c1id { c: PdtCol }
+                impl #c1id {
+                    pub fn at(self: &#c1id, i: u64) -> #(kid) { return self.c.at(i) as #(kid); }
+                }
+                #[borrow_carrying]
+                pub struct #c2id { c: *const #nm, k: PdtCol }
+                impl #c2id {
+                    pub fn at<'a>(self: &#c2id, i: u64) -> #valid<'a> {
+                        let c: &'a #nm = unsafe { &*self.c };
+                        return #valid { c: c, k: self.k.at(i) as #(kid) };
+                    }
+                }
+                impl #bbid {
+                    pub fn len(self: &#bbid) -> u64 { return self.n; }
+                    pub fn keys(self: &#bbid) -> PdtCol { return pdt_col(&self.nv, &self.kb, 0u32); }
+                    pub fn col_key(self: &#bbid) -> #c1id { return #c1id { c: self.keys() }; }
+                    pub fn col_val(self: &#bbid) -> #c2id { return #c2id { c: self.c, k: self.keys() }; }
+                    pub fn key_at(self: &#bbid, i: u64) -> #(kid) { return self.col_key().at(i); }
+                    pub fn val_at<'a>(self: &#bbid, i: u64) -> #valid<'a> { return self.col_val().at(i); }
+                }
+            };
+            unsafe { logos_emit_item_blob_subst(&vq); }
+        }
+        let lw: QuoteItemBlob = quote_item! {
+            use logos.lang.option;
+            use logos.lang.panic;
+            use logos.lang.stream;        // BatchStream / SizedStream / OrderedBy / Landed
+                                          // + the traversal axis: Bidirectional / RandomAccess
+            use logos.mem.bt.view;        // NodeView — the leaf region the batch borrows
+            use logos.mem.bt.batch;       // ColsBatch / PdtCol — the columnar batch (ADR §2)
+            use logos.mem.pkd.pdtbuf;
             /// The relation as a stream of LEAF BATCHES (ADR 0025 §5) — the
             /// family's ONE relation producer since S1, with four landings and
             /// one bound. Its per-row predecessor `{N}Walk` is deleted.
@@ -2402,7 +2521,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                 pub fn batch(self: &#bsid, c: &#nm) -> #bbid {
                     assert(c as *const #nm == self.c,
                            "leaf batch: the container witness is not this stream's container");
-                    return #bmkfn(&self.nv, self.clo as u64, self.chi as u64);
+                    return #bmkfn(&self.nv, self.c, self.clo as u64, self.chi as u64);
                 }
                 /// ADR §1's pinned pull, and the trait's. THE RESULT IS
                 /// BORROW-TIED (re-measured 2026-08-11 after D1 closed — see
@@ -2421,7 +2540,8 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                     }
                 }
             }
-            impl BatchStream<#bbid> for #bsid {
+            impl BatchStream for #bsid {
+                type Batch<'a> = #bbid where Self: 'a;
                 fn next(self: &mut #bsid) -> Option<#bbid> { return self.next_batch(); }
             }
             /// Free: the count is a landing-time property (the container's own
@@ -2538,7 +2658,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                     self.seek_nth(self.size());
                 }
             }
-            impl Bidirectional<#bbid> for #bsid {
+            impl Bidirectional for #bsid {
                 fn prev(self: &mut #bsid) -> Option<#bbid> { return self.prev_batch(); }
             }
             /// Random access BY ORDINAL, counted from THIS stream's landing
@@ -2552,7 +2672,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
             /// `n` past the last row leaves the stream exhausted, never a panic;
             /// `size()` is the LANDING's total and does NOT move (`Landed::seek_key`
             /// and `Rewind` re-land, `seek_nth` does not).
-            impl RandomAccess<#bbid> for #bsid {
+            impl RandomAccess for #bsid {
                 fn seek_nth(self: &mut #bsid, n: u64) {
                     let t: u64 = self.base + n;
                     let p: u64 = if t > self.endr { self.endr } else { t };
@@ -2627,7 +2747,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                                pblk: c0.leaf_block(), pidx: c0.leaf_idx(), pat: 0u64, pok: c0.valid() };
             }
         };
-        unsafe { logos_emit_item_blob_subst(&lq); }
+        unsafe { logos_emit_item_blob_subst(&lw); }
 
         // ── ADR 0025 S1: the LEAF-BATCH face, as its OWN impl ──────────────
         //
@@ -2647,12 +2767,11 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
         //     container_item_e2e`, which builds a vector family through the
         //     factory, is the live test that catches it);
         //   * the impl guarded up in `__container_factory` on `kind ==
-        //     ordered_map` ⇒ `pass/metaclass_str_generic` (a str-valued, i.e.
-        //     VLE/volume, ordered_map — which lands in the `vol` arm and emits no
-        //     leaf batches) reds the same way.
+        //     ordered_map` ⇒ a `str`-keyed ordered_map (no leaf batches until
+        //     M4b S4) reds the same way.
         // ADR §3's rule, applied: existence of a capability = trait membership.
         // Pinned in both directions by `pass/ctr_leaf_family_spelling` and
-        // `fail/ctr_leaf_family_volume_refused`.
+        // `fail/ctr_leaf_family_str_key_refused`.
         //
         // `cfg` is NULL on the declaration path (the `container` item seam),
         // where there is no `CtrClass<CFG>` instance to implement for; the impl
@@ -2710,7 +2829,7 @@ fn emit_cfg_doc(name: &str, cs: &ContainerSpec) -> bool {
     // name. A vector without one could only ever be reached through a
     // hand-written backing type, which is the wave-0 scaffold this removes.
     if str_eq(cs.kind, KIND_VECTOR) {
-        let ce0: i64 = cs.entry.len();
+        let ce0: i64 = cs.entry.len() as i64;
         let b0: i64 = cf_next_comma(cs.entry, 0i64, ce0);
         if b0 != ce0 {
             error("container item: a `kind vector` config takes exactly one entry column");
@@ -2740,11 +2859,11 @@ fn emit_cfg_doc(name: &str, cs: &ContainerSpec) -> bool {
     if !str_eq(cs.kind, KIND_ORDERED_MAP) {
         return true;
     } // map + vector surface
-    if cs.pkg.len() == 0i64 {
+    if cs.pkg.len() == 0 {
         error("container item: ordered_map spec carries no `pkg=` segment (compiler seam regression?)");
         return false;
     }
-    let ce: i64 = cs.entry.len();
+    let ce: i64 = cs.entry.len() as i64;
     let nb0: i64 = cf_next_comma(cs.entry, 0i64, ce);
     if nb0 == ce {
         error("container item: a `kind ordered_map` needs two entry columns (`entry { key: K, val: V }`)");
@@ -2791,6 +2910,68 @@ fn emit_cfg_doc(name: &str, cs: &ContainerSpec) -> bool {
     cfgnm_s.push_str("Cfg");
     let cfgnm: Ident = Ident::new(cfgnm_s.as_str());
     let gp: ExprBlob = parse_type_params(cs.generics);
+    // An UNBOUNDED value (ADR 0027 S5): the value is a byte array that may
+    // cross blocks, so the factory backs the map with BTFL instead of BTSS.
+    // v0: a u64 key (BTFL's key stream) and a byte-string value (`str`, or a
+    // Writ object stored as its cell bytes).
+    if str_eq(cs.value, "unbounded") {
+        // The key's codec (logos.mem.bt.keycodec) maps it into the BTFL key
+        // column's form, order preserved: `OrdU64` to a u64, `OrdRow` to
+        // bytes. The declaration may name it (`codec OrdRow;`); else the key
+        // type picks it. The CFG records it, so two codecs of one key type
+        // are two families.
+        let codec: &str = if cs.codec.len() > 0 { cs.codec } else if ord_u64_key(kty) { "OrdU64" } else { "OrdRow" };
+        if !codec_admits(codec, kty) {
+            error("container item: `value unbounded`: the key codec does not admit the key type — `OrdU64` takes the integer types and `bool`; `OrdRow` takes those, `str`, and tuples of them (ADR 0027 S5(e2d))");
+            return false;
+        }
+        if !str_eq(vty, "WritObjectData") && !str_eq(vty, "str") {
+            error("container item: `value unbounded` takes a byte-string value: `str` or `WritObjectData`");
+            return false;
+        }
+        let wr: bool = str_eq(vty, "WritObjectData");
+        let cdx: ExprBlob = parse_type(codec);
+        // SUM keys (ADR 0027 S14): a key column of gaps needs a codec that
+        // adds, enc(a) + enc(b) == enc(a + b) — `OrdU64` over an unsigned key.
+        let sum: bool = measures_sum(cs.measures);
+        if sum && (!sum_key(kty) || !str_eq(codec, "OrdU64")) {
+            error("container item: `measure sum(key)` takes an integer key (`u64` … `u8`, `i64` … `i8`) under the `OrdU64` codec: a SUM key's codec must keep the differences of keys (ADR 0027 S14)");
+            return false;
+        }
+        if sum {
+            let kt: ExprBlob = parse_type(kty);
+            let b: QuoteItemBlob = if wr { quote_item! {
+                use logos.lang.writ.wstatic;
+                pub const #cfgnm #(gp): WritStatic = @{ "kind": "ordered_map", "key": <type:#(kt)>, "value": "str", "bound": "unbounded", "codec": <type:#(cdx)>, "measure": "sum", "writ": "1" };
+            } } else { quote_item! {
+                use logos.lang.writ.wstatic;
+                pub const #cfgnm #(gp): WritStatic = @{ "kind": "ordered_map", "key": <type:#(kt)>, "value": "str", "bound": "unbounded", "codec": <type:#(cdx)>, "measure": "sum" };
+            } };
+            unsafe { logos_emit_item_blob_subst(&b); }
+            return true;
+        }
+        if str_eq(kty, "str") {
+            let b: QuoteItemBlob = if wr { quote_item! {
+                use logos.lang.writ.wstatic;
+                pub const #cfgnm #(gp): WritStatic = @{ "kind": "ordered_map", "key": "str", "value": "str", "bound": "unbounded", "codec": <type:#(cdx)>, "writ": "1" };
+            } } else { quote_item! {
+                use logos.lang.writ.wstatic;
+                pub const #cfgnm #(gp): WritStatic = @{ "kind": "ordered_map", "key": "str", "value": "str", "bound": "unbounded", "codec": <type:#(cdx)> };
+            } };
+            unsafe { logos_emit_item_blob_subst(&b); }
+            return true;
+        }
+        let kt: ExprBlob = parse_type(kty);
+        let b: QuoteItemBlob = if wr { quote_item! {
+            use logos.lang.writ.wstatic;
+            pub const #cfgnm #(gp): WritStatic = @{ "kind": "ordered_map", "key": <type:#(kt)>, "value": "str", "bound": "unbounded", "codec": <type:#(cdx)>, "writ": "1" };
+        } } else { quote_item! {
+            use logos.lang.writ.wstatic;
+            pub const #cfgnm #(gp): WritStatic = @{ "kind": "ordered_map", "key": <type:#(kt)>, "value": "str", "bound": "unbounded", "codec": <type:#(cdx)> };
+        } };
+        unsafe { logos_emit_item_blob_subst(&b); }
+        return true;
+    }
     // A DView map (M4b): a `str`/`str` family underneath plus the DView
     // surface the factory adds on the `"dview"` flag (logos.lcm.canon.dvmap).
     if str_eq(kty, "DView") || str_eq(vty, "DView") {
@@ -2882,21 +3063,21 @@ fn emit_cfg_doc(name: &str, cs: &ContainerSpec) -> bool {
 // the factory's CtrFamily impl splices), then spliced into the quoted const.
 fn emit_cfg_doc_multimap(name: &str, cs: &ContainerSpec,
                          vm: &WMap<WString, WAny>) -> bool {
-    if cs.pkg.len() == 0i64 {
+    if cs.pkg.len() == 0 {
         error("container item: multimap spec carries no `pkg=` segment (compiler seam regression?)");
         return false;
     }
     // Per-stream layout verdicts (decl-time Canon; v0 row).
     let mut lay: String = String::new();
     {
-        let cn: i64 = cs.streams.len();
+        let cn: i64 = cs.streams.len() as i64;
         let mut a: i64 = 0i64;
         let mut first: bool = true;
         while a < cn {
             let b: i64 = cf_next_comma(cs.streams, a, cn);
             let sname: &str = unsafe { cf_sub(cs.streams, a, b) };
             let l: &str = cv_stream_layout(vm, name, sname);
-            if l.len() == 0i64 {
+            if l.len() == 0 {
                 error("container item: Canon produced no layout verdict for a declared stream (Canon seam regression?)");
                 return false;
             }
@@ -2921,7 +3102,7 @@ fn emit_cfg_doc_multimap(name: &str, cs: &ContainerSpec,
     src.push_str(lay.as_str());
     src.push_str("\", \"cols\": [");
     {
-        let ce: i64 = cs.entry.len();
+        let ce: i64 = cs.entry.len() as i64;
         let mut a: i64 = 0i64;
         let mut first: bool = true;
         while a < ce {
@@ -2985,7 +3166,7 @@ fn emit_cfg_doc_multimap(name: &str, cs: &ContainerSpec,
 fn emit_btfl_family(name: &str, cs: &ContainerSpec, vm: &WMap<WString, WAny>,
                     mexpr: ExprBlob) {
     // ── v0 shape validation ─────────────────────────────────────────────────
-    let sn: i64 = cs.streams.len();
+    let sn: i64 = cs.streams.len() as i64;
     let s0e: i64 = cf_next_comma(cs.streams, 0i64, sn);
     if s0e == sn {
         error("container factory: multimap cfg carries fewer than two streams (Canon gate regression?)");
@@ -3003,13 +3184,13 @@ fn emit_btfl_family(name: &str, cs: &ContainerSpec, vm: &WMap<WString, WAny>,
     // factory generates — row and col coincide physically; the runtime is
     // layout-agnostic until multi-column entries arrive. The verdict must
     // still EXIST for every stream (the Canon seam contract).
-    if cv_stream_layout(vm, name, s0).len() == 0i64
-            || cv_stream_layout(vm, name, s1).len() == 0i64 {
+    if cv_stream_layout(vm, name, s0).len() == 0
+            || cv_stream_layout(vm, name, s1).len() == 0 {
         error("container factory: Canon produced no layout verdict for a declared stream (Canon seam regression?)");
         return;
     }
     // Columns: exactly one per stream, both u64 (the 8a runtime's column type).
-    let ce: i64 = cs.entry.len();
+    let ce: i64 = cs.entry.len() as i64;
     let b0: i64 = cf_next_comma(cs.entry, 0i64, ce);
     if b0 == ce {
         error("container factory: multimap cfg carries fewer than two entry columns (seam regression?)");
@@ -3078,13 +3259,14 @@ fn emit_btfl_family(name: &str, cs: &ContainerSpec, vm: &WMap<WString, WAny>,
         use logos.mem.bt.memstore;
         use logos.mem.bt.meta;           // the container SCHEMA document plane
         use logos.lang.writ.wstatic;     // WritStatic — the schema document handle
-        use logos.mem.sync;               // Arc — the parent hold
+        use logos.lang.rc;                // Rc — the parent hold
         use logos.mem.collections.vec;
         use logos.lang.panic;
+        use logos.mem.pkd.pdtbuf;         // PdtVals — the empty span carrier of an FSE append
         pub struct #nm {
-            // the PARENT HOLD (ownership chain: Ctr ──Arc→ Snapshot): the ONE
+            // the PARENT HOLD (ownership chain: Ctr ──Rc→ Snapshot): the ONE
             // snapshot field.
-            snap: Arc<dyn Snapshot>,
+            snap: Rc<dyn Snapshot>,
             ctr_id: u64,
             leaf_bytes: u32,
             branch_bytes: u32,
@@ -3095,10 +3277,10 @@ fn emit_btfl_family(name: &str, cs: &ContainerSpec, vm: &WMap<WString, WAny>,
             fn ms(self: &#nm) -> &<#nd as StoreProfile>::Store {
                 return store_of::<<#nd as StoreProfile>::Store>(&*self.snap);
             }
-            pub static fn create(snap: &Arc<dyn Snapshot>, ctr_id: u64) -> #nm {
+            pub static fn create(snap: &Rc<dyn Snapshot>, ctr_id: u64) -> #nm {
                 return #nm::create_with(snap, ctr_id, #(lbs), #(bbs));
             }
-            pub static fn create_with(snap: &Arc<dyn Snapshot>, ctr_id: u64,
+            pub static fn create_with(snap: &Rc<dyn Snapshot>, ctr_id: u64,
                                       leaf_bytes: u32, branch_bytes: u32) -> #nm {
                 let msr: &<#nd as StoreProfile>::Store = store_of::<<#nd as StoreProfile>::Store>(&**snap);
                 let t: Btfl<2, #nd> = btfl_create::<2, #nd>(msr, leaf_bytes, branch_bytes);
@@ -3113,7 +3295,7 @@ fn emit_btfl_family(name: &str, cs: &ContainerSpec, vm: &WMap<WString, WAny>,
                     branch_bytes: branch_bytes,
                 };
             }
-            pub static fn open(snap: &Arc<dyn Snapshot>, ctr_id: u64) -> #nm {
+            pub static fn open(snap: &Rc<dyn Snapshot>, ctr_id: u64) -> #nm {
                 return #nm {
                     snap: snap.clone_ref(),
                     ctr_id: ctr_id,
@@ -3124,12 +3306,7 @@ fn emit_btfl_family(name: &str, cs: &ContainerSpec, vm: &WMap<WString, WAny>,
             pub fn tree(self: &#nm) -> Btfl<2, #nd> {
                 unsafe {
                     let e: DirEntry = self.ms().root_of(self.ctr_id);
-                    return Btfl::<2, #nd> {
-                        root: e.root,
-                        level: e.level,
-                        leaf_bytes: self.leaf_bytes,
-                        branch_bytes: self.branch_bytes,
-                    };
+                    return btfl_at::<2, #nd>(e.root, e.level, self.leaf_bytes, self.branch_bytes);
                 }
             }
             // The MUTATION view: privatizes this snapshot's directory path first
@@ -3138,12 +3315,7 @@ fn emit_btfl_family(name: &str, cs: &ContainerSpec, vm: &WMap<WString, WAny>,
             fn tree_mut(self: &#nm) -> Btfl<2, #nd> {
                 unsafe {
                     let e: DirEntry = self.ms().root_of_mut(self.ctr_id);
-                    return Btfl::<2, #nd> {
-                        root: e.root,
-                        level: e.level,
-                        leaf_bytes: self.leaf_bytes,
-                        branch_bytes: self.branch_bytes,
-                    };
+                    return btfl_at::<2, #nd>(e.root, e.level, self.leaf_bytes, self.branch_bytes);
                 }
             }
             /// Re-creates the (EMPTY — asserted) container with new node
@@ -3178,6 +3350,21 @@ fn emit_btfl_family(name: &str, cs: &ContainerSpec, vm: &WMap<WString, WAny>,
                     return ok;
                 }
             }
+            /// Append `vals` to the end of `key`'s run; the run continues
+            /// across leaves (ADR 0027 S5). False = no such key.
+            pub fn append(self: &#nm, key: u64, vals: &Vec<u64>) -> bool {
+                unsafe {
+                    let mut t: Btfl<2, #nd> = self.tree_mut();
+                    let ok: bool = btfl_append_rows::<2, #nd>(self.ms(), &mut t, key, 1u32, vals, &pdt_vals_new());
+                    if ok {
+                        {
+                            let __mroot: *mut u8 = ctr_publish_meta_static(self.ms(), t.root, #(mexpr));
+                            self.ms().set_root(self.ctr_id, __mroot, t.level);
+                        }
+                    }
+                    return ok;
+                }
+            }
             pub fn find(self: &#nm, key: u64, out: &mut Vec<u64>) -> bool {
                 let t: Btfl<2, #nd> = self.tree();
                 return btfl_key_stream::<2, #nd>(self.ms(), &t, key, 1u32, out);
@@ -3189,7 +3376,7 @@ fn emit_btfl_family(name: &str, cs: &ContainerSpec, vm: &WMap<WString, WAny>,
             pub fn remove(self: &mut #nm, key: u64) -> bool {
                 unsafe {
                     let mut t: Btfl<2, #nd> = self.tree_mut();
-                    let ok: bool = btfl_remove::<#nd>(self.ms(), &mut t, key);
+                    let ok: bool = btfl_remove::<2, #nd>(self.ms(), &mut t, key);
                     if ok {
                         {
                             let __mroot: *mut u8 = ctr_publish_meta_static(self.ms(), t.root, #(mexpr));
@@ -3279,10 +3466,10 @@ fn emit_btfl_family(name: &str, cs: &ContainerSpec, vm: &WMap<WString, WAny>,
             }
             /// A whole collection of adapter entries.
             pub fn extend_from<T: BatchMmEntry>(self: &mut #mbufid, items: &Vec<T>) {
-                let mut i: i64 = 0i64;
+                let mut i: usize = 0;
                 while i < items.length() {
                     self.push_from(items.borrow(i));
-                    i = i + 1i64;
+                    i = i + 1;
                 }
             }
         }
@@ -3314,9 +3501,10 @@ fn emit_btfl_family(name: &str, cs: &ContainerSpec, vm: &WMap<WString, WAny>,
     // ── the hierarchical entry seek (stream-size feature, BTFL semantics):
     // `ctr.seek(n)` = cursor at the n-th KEY (symbol 0 marks the top nesting
     // level), `key_cur.seek(m)` = cursor at the m-th VALUE of that key — the
-    // RELATIVE seek, resolved inside the key's leaf (the cheap case the C++
-    // shuttles optimize for). Cursor movement is the cursors arc; these are
-    // the v0 position pairs with typed reads.
+    // RELATIVE seek, resolved globally: the key cursor keeps its run's row
+    // range, the value seek selects row from + m (a run can span leaves,
+    // ADR 0027 S5). Cursor movement is the cursors arc; these are the v0
+    // position pairs with typed reads.
     let mut kcn: String = String::new();
     kcn.push_str(name);
     kcn.push_str("KeyCur");
@@ -3334,11 +3522,12 @@ fn emit_btfl_family(name: &str, cs: &ContainerSpec, vm: &WMap<WString, WAny>,
         use logos.lang.panic;
         // #[borrow_carrying] — ADR 0025 §7 rung 1 (req. 1): both hold a raw
         // leaf pointer that a mutation through the handle can free. The key
-        // cursor borrows the container; the value cursor is opened from
-        // `&#kcid`, so its borrow reaches the container THROUGH the key
-        // cursor — one chain, no second rule.
+        // cursor borrows the container (and keeps it, `ctr`, for the value
+        // seek); the value cursor is opened from `&#kcid`, so its borrow
+        // reaches the container THROUGH the key cursor — one chain, no
+        // second rule.
         #[borrow_carrying]
-        pub struct #kcid { pub found: bool, leaf: *mut u8, kidx: u32 }
+        pub struct #kcid { pub found: bool, leaf: *mut u8, kidx: u32, from: u64, count: u64, ctr: *const #nm }
         #[borrow_carrying]
         pub struct #vcid { pub found: bool, leaf: *mut u8, vidx: u32 }
         impl #kcid {
@@ -3350,12 +3539,17 @@ fn emit_btfl_family(name: &str, cs: &ContainerSpec, vm: &WMap<WString, WAny>,
             /// The size of this key's value run.
             pub fn val_count(self: &#kcid) -> u64 {
                 assert(self.found, "key cursor: val_count() past the end");
-                return btfl_entry_stream_count::<2, #nd>(self.leaf, self.kidx, 1u32);
+                return self.count;
             }
             /// The RELATIVE seek: cursor at the m-th value of THIS key.
             pub fn seek(self: &#kcid, m: u64) -> #vcid {
                 assert(self.found, "key cursor: seek() past the end");
-                let c: BtflValCur = btfl_entry_seek::<2, #nd>(self.leaf, self.kidx, 1u32, m);
+                if m >= self.count {
+                    return #vcid { found: false, leaf: self.leaf, vidx: 0u32 };
+                }
+                let h: &#nm = unsafe { &*self.ctr };
+                let t: Btfl<2, #nd> = h.tree();
+                let c: BtflValCur = btfl_row_at::<2, #nd>(h.ms(), &t, 1u32, self.from + m);
                 return #vcid { found: c.found, leaf: c.leaf, vidx: c.vidx };
             }
         }
@@ -3372,7 +3566,9 @@ fn emit_btfl_family(name: &str, cs: &ContainerSpec, vm: &WMap<WString, WAny>,
             pub fn seek(self: &#nm, n: u64) -> #kcid {
                 let t: Btfl<2, #nd> = self.tree();
                 let c: BtflEntryCur = btfl_seek_nth::<2, #nd>(self.ms(), &t, n);
-                return #kcid { found: c.found, leaf: c.leaf, kidx: c.kidx };
+                let r: BtflRun = btfl_key_run::<2, #nd>(self.ms(), &t, n, 1u32);
+                return #kcid { found: c.found, leaf: c.leaf, kidx: c.kidx,
+                               from: r.from, count: r.count, ctr: self as *const #nm };
             }
         }
     };
@@ -3419,11 +3615,11 @@ fn emit_btvec_family(name: &str, vty: &str, mexpr: ExprBlob, cfg: ExprBlob) {
         use logos.mem.bt.memstore;
         use logos.mem.bt.meta;           // the container SCHEMA document plane
         use logos.lang.writ.wstatic;     // WritStatic — the schema document handle
-        use logos.mem.sync;               // Arc — the parent hold
+        use logos.lang.rc;                // Rc — the parent hold
         use logos.lang.panic;
         pub struct #nm {
-            // the PARENT HOLD (Ctr ──Arc→ Snapshot): the ONE snapshot field.
-            snap: Arc<dyn Snapshot>,
+            // the PARENT HOLD (Ctr ──Rc→ Snapshot): the ONE snapshot field.
+            snap: Rc<dyn Snapshot>,
             ctr_id: u64,
             leaf_bytes: u32,
             branch_bytes: u32,
@@ -3461,10 +3657,10 @@ fn emit_btvec_family(name: &str, vty: &str, mexpr: ExprBlob, cfg: ExprBlob) {
             fn ms(self: &#nm) -> &<#nd as StoreProfile>::Store {
                 return store_of::<<#nd as StoreProfile>::Store>(&*self.snap);
             }
-            pub static fn create(snap: &Arc<dyn Snapshot>, ctr_id: u64) -> #nm {
+            pub static fn create(snap: &Rc<dyn Snapshot>, ctr_id: u64) -> #nm {
                 return #nm::create_with(snap, ctr_id, #(lbs), #(bbs));
             }
-            pub static fn create_with(snap: &Arc<dyn Snapshot>, ctr_id: u64,
+            pub static fn create_with(snap: &Rc<dyn Snapshot>, ctr_id: u64,
                                       leaf_bytes: u32, branch_bytes: u32) -> #nm {
                 let msr: &<#nd as StoreProfile>::Store = store_of::<<#nd as StoreProfile>::Store>(&**snap);
                 let t: Btvec<#nd> = btvec_create::<#nd>(msr, leaf_bytes, branch_bytes);
@@ -3479,7 +3675,7 @@ fn emit_btvec_family(name: &str, vty: &str, mexpr: ExprBlob, cfg: ExprBlob) {
                     branch_bytes: branch_bytes,
                 };
             }
-            pub static fn open(snap: &Arc<dyn Snapshot>, ctr_id: u64) -> #nm {
+            pub static fn open(snap: &Rc<dyn Snapshot>, ctr_id: u64) -> #nm {
                 return #nm {
                     snap: snap.clone_ref(),
                     ctr_id: ctr_id,
@@ -3490,12 +3686,7 @@ fn emit_btvec_family(name: &str, vty: &str, mexpr: ExprBlob, cfg: ExprBlob) {
             pub fn tree(self: &#nm) -> Btvec<#nd> {
                 unsafe {
                     let e: DirEntry = self.ms().root_of(self.ctr_id);
-                    return Btvec::<#nd> {
-                        root: e.root,
-                        level: e.level,
-                        leaf_bytes: self.leaf_bytes,
-                        branch_bytes: self.branch_bytes,
-                    };
+                    return btvec_at::<#nd>(e.root, e.level, self.leaf_bytes, self.branch_bytes);
                 }
             }
             // The MUTATION view (privatizes the directory path first — see the
@@ -3503,12 +3694,7 @@ fn emit_btvec_family(name: &str, vty: &str, mexpr: ExprBlob, cfg: ExprBlob) {
             fn tree_mut(self: &#nm) -> Btvec<#nd> {
                 unsafe {
                     let e: DirEntry = self.ms().root_of_mut(self.ctr_id);
-                    return Btvec::<#nd> {
-                        root: e.root,
-                        level: e.level,
-                        leaf_bytes: self.leaf_bytes,
-                        branch_bytes: self.branch_bytes,
-                    };
+                    return btvec_at::<#nd>(e.root, e.level, self.leaf_bytes, self.branch_bytes);
                 }
             }
             /// Re-creates the (EMPTY — asserted) container with new node
@@ -4014,7 +4200,8 @@ fn emit_btvec_family(name: &str, vty: &str, mexpr: ExprBlob, cfg: ExprBlob) {
                     self.seek_nth(self.size());
                 }
             }
-            impl BatchStream<#bbid> for #bsid {
+            impl BatchStream for #bsid {
+                type Batch<'a> = #bbid where Self: 'a;
                 fn next(self: &mut #bsid) -> Option<#bbid> { return self.next_batch(); }
             }
             /// The count is a landing-time property — an ordinal difference,
@@ -4025,7 +4212,7 @@ fn emit_btvec_family(name: &str, vty: &str, mexpr: ExprBlob, cfg: ExprBlob) {
             /// A positional walk IS ordered — by its ordinal, which is the
             /// relation's `pos` column. An `order by pos` can be a no-op.
             impl OrderedBy<i64> for #bsid { }
-            impl Bidirectional<#bbid> for #bsid {
+            impl Bidirectional for #bsid {
                 fn prev(self: &mut #bsid) -> Option<#bbid> { return self.prev_batch(); }
             }
             /// Random access BY ORDINAL, counted from THIS stream's landing
@@ -4035,7 +4222,7 @@ fn emit_btvec_family(name: &str, vty: &str, mexpr: ExprBlob, cfg: ExprBlob) {
             /// THE NEXT PULL's, so repositioning plus reading costs ONE descent
             /// in total. `n` past the last row leaves the stream exhausted,
             /// never a panic; `size()` is the LANDING's total and does NOT move.
-            impl RandomAccess<#bbid> for #bsid {
+            impl RandomAccess for #bsid {
                 fn seek_nth(self: &mut #bsid, n: u64) {
                     let t: u64 = self.base + n;
                     let p: u64 = if t > self.endr { self.endr } else { t };
@@ -4136,12 +4323,12 @@ fn emit_btvec_family(name: &str, vty: &str, mexpr: ExprBlob, cfg: ExprBlob) {
         // cannot come apart. That co-location IS the structural guard, and it is
         // the reason `CtrLeafFamily` is a SECOND trait rather than two more
         // members on `CtrFamily`: `impl CtrFamily` is emitted for ordered_map,
-        // multimap AND vector, and these types now for the ordered_map FSE arm
-        // and the vector arm — but still NOT for the volume (`vol`) ordered_map
-        // arm nor for the multimap, so membership is still a fact about the arm
-        // and not about every family. The abuse direction moved with it:
-        // `fail/ctr_leaf_family_volume_refused` now holds the refusal this
-        // arm's admission vacated.
+        // multimap AND vector, and these types now for the ordered_map arm (FSE
+        // and, since ADR 0027 S5(d3), volume) and the vector arm — but still
+        // NOT for a `str`-keyed ordered_map nor for the multimap, so membership
+        // is still a fact about the arm and not about every family. The abuse
+        // direction moved with it: `fail/ctr_leaf_family_str_key_refused` now
+        // holds the refusal.
         //
         // `cfg` is NULL on the declaration path (the `container` item
         // seam), where there is no `CtrClass<CFG>` instance to implement for.
@@ -4262,8 +4449,8 @@ fn cfg_text(s: WAny) -> &'static str {
 // A string token without its quotes (a WRIT_STR VALUE and a WRIT_ENTRY KEY
 // keep them); the token itself when it is not quoted.
 fn cfg_unquote(t: &'static str) -> &'static str {
-    if t.len() >= 2i64 && str_byte_at(t, 0i64) == 34u8 && str_byte_at(t, t.len() - 1i64) == 34u8 {
-        return unsafe { cf_sub(t, 1i64, t.len() - 1i64) };
+    if t.len() >= 2 && str_byte_at(t, 0i64) == 34u8 && str_byte_at(t, t.len() as i64 - 1i64) == 34u8 {
+        return unsafe { cf_sub(t, 1i64, t.len() as i64 - 1i64) };
     }
     return t;
 }
@@ -4313,7 +4500,7 @@ fn cfg_type(n: WAny) -> &'static str {
 // A column type: a type slot, or the "str" tag of an unsized column; "" else.
 fn cfg_col_type(n: WAny) -> &'static str {
     let t: &'static str = cfg_type(n);
-    if t.len() > 0i64 {
+    if t.len() > 0 {
         return t;
     }
     let tag: &'static str = cfg_str(n);
@@ -4442,10 +4629,631 @@ fn emit_dview_surface(name: &str) {
     unsafe { logos_emit_item_blob_subst(&q); }
 }
 
+// `a` ++ `b`, for the generated names.
+fn bf_name(a: &str, b: &str) -> String {
+    let mut s: String = String::new();
+    s.push_str(a);
+    s.push_str(b);
+    return s;
+}
+
+// The `value unbounded;` ordered_map (ADR 0027 S5): u64 keys, byte-string
+// values of any length. A BTFL tree of two streams: stream 0 the keys, stream
+// 1 (VLE) the value cut into rows of at most a part of a leaf; a key's run
+// continues across leaves (btfl_append_rows), so a value is bounded by the
+// tree, not by a leaf. `writ` adds the object surface over the same bytes
+// (cell = tag ++ run, logos.lcm.canon.writcell); a read assembles the run,
+// so a Writ value here is a copy, not a view.
+/// The declared measures name `sum(..)`: SUM keys (ADR 0027 S14).
+fn measures_sum(m: &str) -> bool {
+    let n: i64 = m.len() as i64;
+    let mut a: i64 = 0i64;
+    while a < n {
+        let b: i64 = cf_next_comma(m, a, n);
+        if b - a > 4i64 && str_eq(unsafe { cf_sub(m, a, a + 4i64) }, "sum(") {
+            return true;
+        }
+        a = b + 1i64;
+    }
+    return false;
+}
+
+/// A SUM key: an integer. `OrdU64` maps it by a monotone bias, so the
+/// difference of two keys is the difference of their codes: a gap is exact
+/// and the bias rides the first key's term alone (ADR 0027 S14).
+fn sum_key(kty: &str) -> bool {
+    return str_eq(kty, "u64") || str_eq(kty, "u32") || str_eq(kty, "u16") || str_eq(kty, "u8")
+        || str_eq(kty, "i64") || str_eq(kty, "i32") || str_eq(kty, "i16") || str_eq(kty, "i8");
+}
+
+// The key type's least and largest values, as literals.
+fn sum_key_min(kty: &str) -> &'static str {
+    if str_eq(kty, "i8") { return "-128i8"; }
+    if str_eq(kty, "i16") { return "-32768i16"; }
+    if str_eq(kty, "i32") { return "-2147483648i32"; }
+    if str_eq(kty, "i64") { return "-9223372036854775807i64 - 1i64"; }
+    if str_eq(kty, "u8") { return "0u8"; }
+    if str_eq(kty, "u16") { return "0u16"; }
+    if str_eq(kty, "u32") { return "0u32"; }
+    return "0u64";
+}
+fn sum_key_max(kty: &str) -> &'static str {
+    if str_eq(kty, "i8") { return "127i8"; }
+    if str_eq(kty, "i16") { return "32767i16"; }
+    if str_eq(kty, "i32") { return "2147483647i32"; }
+    if str_eq(kty, "i64") { return "9223372036854775807i64"; }
+    if str_eq(kty, "u8") { return "255u8"; }
+    if str_eq(kty, "u16") { return "65535u16"; }
+    if str_eq(kty, "u32") { return "4294967295u32"; }
+    return "18446744073709551615u64";
+}
+
+/// A key `OrdU64` maps into a u64 (logos.mem.bt.keycodec): the integer types
+/// and `bool`.
+fn ord_u64_key(kty: &str) -> bool {
+    return str_eq(kty, "u64") || str_eq(kty, "u32") || str_eq(kty, "u16") || str_eq(kty, "u8")
+        || str_eq(kty, "i64") || str_eq(kty, "i32") || str_eq(kty, "i16") || str_eq(kty, "i8")
+        || str_eq(kty, "bool");
+}
+
+// A key `OrdRow` maps to bytes (logos.mem.collections.rowkey): an `OrdU64`
+// key, `str`, or a tuple of those.
+fn ord_row_key(kty: &str) -> bool {
+    if ord_u64_key(kty) || str_eq(kty, "str") {
+        return true;
+    }
+    let n: i64 = kty.len() as i64;
+    if n < 2i64 || str_byte_at(kty, 0i64) != 40u8 || str_byte_at(kty, n - 1i64) != 41u8 {
+        return false;
+    }
+    let mut from: i64 = 1i64;
+    let mut parts: i64 = 0i64;
+    while from < n - 1i64 {
+        let e: i64 = cf_next_comma(kty, from, n - 1i64);
+        let mut a: i64 = from;
+        let mut b: i64 = e;
+        while a < b && str_byte_at(kty, a) == 32u8 { a = a + 1i64; }
+        while b > a && str_byte_at(kty, b - 1i64) == 32u8 { b = b - 1i64; }
+        let part: &str = unsafe { cf_sub(kty, a, b) };
+        if !ord_u64_key(part) && !str_eq(part, "str") {
+            return false;
+        }
+        parts = parts + 1i64;
+        from = e + 1i64;
+    }
+    return parts >= 2i64;
+}
+
+/// Does `codec` (a codec of logos.mem.bt.keycodec) admit key type `kty`?
+fn codec_admits(codec: &str, kty: &str) -> bool {
+    if str_eq(codec, "OrdU64") {
+        return ord_u64_key(kty);
+    }
+    if str_eq(codec, "OrdRow") {
+        return ord_row_key(kty);
+    }
+    return false;
+}
+
+// The codec's key type: `str` (a view) becomes the owned `String`, inside a
+// tuple too.
+fn codec_key_type(kty: &str) -> String {
+    let mut out: String = String::new();
+    let n: i64 = kty.len() as i64;
+    let mut i: i64 = 0i64;
+    while i < n {
+        let word: bool = i + 3i64 <= n && str_eq(unsafe { cf_sub(kty, i, i + 3i64) }, "str")
+            && (i == 0i64 || !cf_is_ident_byte(str_byte_at(kty, i - 1i64)))
+            && (i + 3i64 == n || !cf_is_ident_byte(str_byte_at(kty, i + 3i64)));
+        if word {
+            out.push_str("String");
+            i = i + 3i64;
+        } else {
+            out.push_u8(str_byte_at(kty, i));
+            i = i + 1i64;
+        }
+    }
+    return out;
+}
+
+fn cf_is_ident_byte(c: u8) -> bool {
+    return (c >= 97u8 && c <= 122u8) || (c >= 65u8 && c <= 90u8) || (c >= 48u8 && c <= 57u8) || c == 95u8;
+}
+
+fn emit_btfl_bytes_family(name: &str, writ: bool, mexpr: ExprBlob, kty: &str, codec: &str, sum: bool) {
+    let nm: Ident = Ident::new(name);
+    let nd: Ident = Ident::new(MEM_STORE_NODE);
+    // The declared key and its codec: the tree holds `kc_encode(key)`, a u64
+    // (`OrdU64`) or bytes (`OrdRow`). `kid` is what the map's methods take
+    // (`&str` for a `str` key), `kcd` the codec's key type (`String` for
+    // `str`), which keys read back as and the Deem source speaks.
+    let bytes: bool = str_eq(codec, "OrdRow");
+    let kstr: bool = str_eq(kty, "str");
+    let kcd_s: String = codec_key_type(kty);
+    let kcd: ExprBlob = parse_type(kcd_s.as_str());
+    let kid: ExprBlob = parse_type(if kstr { "&str" } else { kcd_s.as_str() });
+    let cdc: ExprBlob = parse_type(codec);
+    let kconv: ExprBlob = if kstr { quote_expr! { String::from_str(key) } } else { quote_expr! { key } };
+    let kcode: ExprBlob = if bytes { quote_expr! { BTFL_KIND_VLE } } else if sum { quote_expr! { BTFL_KIND_SUM64 } } else { quote_expr! { BTFL_KIND_FSE64 } };
+    let encb: ExprBlob = if bytes { quote_block! {
+        let b: Vec<u8> = kc_enc_bytes::<#(cdc), #(kcd)>(k);
+        return btfl_key_bytes(b.as_slice());
+    } } else { quote_block! {
+        return btfl_key_u64(kc_enc::<#(cdc), #(kcd)>(k));
+    } };
+    let decb: ExprBlob = if bytes { quote_block! {
+        return kc_dec_bytes::<#(cdc), #(kcd)>(btfl_key_slice(f));
+    } } else { quote_block! {
+        return kc_dec::<#(cdc), #(kcd)>(f.w);
+    } };
+    let kenc_s: String = bf_name("__ctr_kenc_", name);
+    let kenc: Ident = Ident::new(kenc_s.as_str());
+    let kdec_s: String = bf_name("__ctr_kdec_", name);
+    let kdec: Ident = Ident::new(kdec_s.as_str());
+    let scfg: StoreCfg = mem_store_cfg(STORE_CFG_DEFAULT);
+    let mut lbs_s: String = fmt_display_to_string(&scfg.leaf_bytes());
+    lbs_s.push_str("u32");
+    let lbs: ExprBlob = parse_expr(lbs_s.as_str());
+    let mut bbs_s: String = fmt_display_to_string(&scfg.branch_bytes());
+    bbs_s.push_str("u32");
+    let bbs: ExprBlob = parse_expr(bbs_s.as_str());
+    let b: QuoteItemBlob = quote_item! {
+        use logos.mem.bt.btfl;
+        use logos.mem.bt.map;
+        use logos.mem.bt.node;
+        use logos.mem.bt.memstore;
+        use logos.mem.bt.meta;
+        use logos.mem.pkd.pdtbuf;
+        use logos.lang.writ.wstatic;
+        use logos.lang.slice;
+        use logos.mem.sync;
+        use logos.mem.collections.vec;
+        use logos.lang.panic;
+        use logos.mem.bt.keycodec;
+        use logos.mem.string;
+        pub fn #kenc(k: #(kcd)) -> BtflKey { #(encb); }
+        pub fn #kdec(f: &BtflKey) -> #(kcd) { #(decb); }
+        pub struct #nm {
+            snap: Rc<dyn Snapshot>,
+            ctr_id: u64,
+            leaf_bytes: u32,
+            branch_bytes: u32,
+        }
+        impl #nm {
+            fn ms(self: &#nm) -> &<#nd as StoreProfile>::Store {
+                return store_of::<<#nd as StoreProfile>::Store>(&*self.snap);
+            }
+            pub static fn create(snap: &Rc<dyn Snapshot>, ctr_id: u64) -> #nm {
+                return #nm::create_with(snap, ctr_id, #(lbs), #(bbs));
+            }
+            pub static fn create_with(snap: &Rc<dyn Snapshot>, ctr_id: u64,
+                                      leaf_bytes: u32, branch_bytes: u32) -> #nm {
+                let msr: &<#nd as StoreProfile>::Store = store_of::<<#nd as StoreProfile>::Store>(&**snap);
+                let mut codes: Vec<u64> = vec_new::<u64>();
+                codes.push(BTFL_KIND_VLE);
+                let t: Btfl<2, #nd> = btfl_create_keyed::<2, #nd>(msr, leaf_bytes, branch_bytes, #(kcode), &codes);
+                {
+                    let __mroot: *mut u8 = ctr_publish_meta_static(msr, t.root, #(mexpr));
+                    msr.set_root(ctr_id, __mroot, t.level);
+                }
+                return #nm {
+                    snap: snap.clone_ref(),
+                    ctr_id: ctr_id,
+                    leaf_bytes: leaf_bytes,
+                    branch_bytes: branch_bytes,
+                };
+            }
+            pub static fn open(snap: &Rc<dyn Snapshot>, ctr_id: u64) -> #nm {
+                return #nm {
+                    snap: snap.clone_ref(),
+                    ctr_id: ctr_id,
+                    leaf_bytes: #(lbs),
+                    branch_bytes: #(bbs),
+                };
+            }
+            fn tree(self: &#nm) -> Btfl<2, #nd> {
+                unsafe {
+                    let e: DirEntry = self.ms().root_of(self.ctr_id);
+                    return btfl_at::<2, #nd>(e.root, e.level, self.leaf_bytes, self.branch_bytes);
+                }
+            }
+            fn tree_mut(self: &#nm) -> Btfl<2, #nd> {
+                unsafe {
+                    let e: DirEntry = self.ms().root_of_mut(self.ctr_id);
+                    return btfl_at::<2, #nd>(e.root, e.level, self.leaf_bytes, self.branch_bytes);
+                }
+            }
+            fn publish(self: &#nm, t: &Btfl<2, #nd>) {
+                unsafe {
+                    let __mroot: *mut u8 = ctr_publish_meta_static(self.ms(), t.root, #(mexpr));
+                    self.ms().set_root(self.ctr_id, __mroot, t.level);
+                }
+            }
+            /// Insert or replace `key` -> `val`, of any length: the key alone,
+            /// then the value as rows of at most an eighth of a leaf appended
+            /// to its run. A replace is one splice of the run: the rows that
+            /// fit are overwritten in place, the rest removed or appended
+            /// (ADR 0027 S11).
+            pub fn insert(self: &mut #nm, key: #(kid), val: &[u8]) {
+                let key: BtflKey = #kenc(#(kconv));
+                let mut t: Btfl<2, #nd> = self.tree_mut();
+                let row: i64 = (self.leaf_bytes / 8u32) as i64;
+                if btfl_vle_run_splice_k::<2, #nd>(self.ms(), &mut t, &key, 1u32, val, row) {
+                    self.publish(&t);
+                    return;
+                }
+                let none: Vec<u64> = vec_new::<u64>();
+                let mut lens: Vec<u64> = vec_new::<u64>();
+                lens.push(0u64);
+                let ok: bool = btfl_insert_entry_k::<2, #nd>(self.ms(), &mut t, &key, &none, &lens, &pdt_vals_new());
+                assert(ok, "unbounded map: an absent key is present");
+                let mut sp: PdtVals = pdt_vals_new();
+                let mut off: usize = 0;
+                while off < val.len() {
+                    let n: usize = if val.len() - off < row as usize { val.len() - off } else { row as usize };
+                    sp.push_span(unsafe { slice_from_raw::<u8>(val.as_ptr().byte_add(off), n) });
+                    off = off + n;
+                }
+                btfl_append_rows_k::<2, #nd>(self.ms(), &mut t, &key, 1u32, &none, &sp);
+                self.publish(&t);
+            }
+            /// The value at `key` appended to `out`; false when absent.
+            pub fn get(self: &#nm, key: #(kid), out: &mut Vec<u8>) -> bool {
+                return self.get_k(&#kenc(#(kconv)), out);
+            }
+            fn get_k(self: &#nm, key: &BtflKey, out: &mut Vec<u8>) -> bool {
+                let t: Btfl<2, #nd> = self.tree();
+                let r: BtflRun = btfl_run_of_k::<2, #nd>(self.ms(), &t, key, 1u32);
+                if !r.found {
+                    return false;
+                }
+                btfl_vle_rows_bytes::<2, #nd>(self.ms(), &t, 1u32, r.from, r.count, out);
+                return true;
+            }
+            pub fn contains_key(self: &#nm, key: #(kid)) -> bool {
+                let key: BtflKey = #kenc(#(kconv));
+                let t: Btfl<2, #nd> = self.tree();
+                return btfl_seek_k::<2, #nd>(self.ms(), &t, &key).found;
+            }
+            /// Remove `key` and its whole value. False = absent.
+            pub fn remove(self: &mut #nm, key: #(kid)) -> bool {
+                let key: BtflKey = #kenc(#(kconv));
+                let mut t: Btfl<2, #nd> = self.tree_mut();
+                let ok: bool = btfl_remove_k::<2, #nd>(self.ms(), &mut t, &key);
+                if ok {
+                    self.publish(&t);
+                }
+                return ok;
+            }
+            pub fn len(self: &#nm) -> u64 {
+                return btfl_count::<2, #nd>(&self.tree(), 0u64);
+            }
+            /// The `n`-th key in key order (n < len()).
+            pub fn key_at(self: &#nm, n: u64) -> #(kcd) {
+                let cu: BtflEntryCur = btfl_seek_nth::<2, #nd>(self.ms(), &self.tree(), n);
+                assert(cu.found, "unbounded map: key_at past the keys");
+                return #kdec(&btfl_leaf_key_abs::<#nd>(cu.leaf, cu.base, cu.kidx));
+            }
+            pub fn check(self: &#nm) -> bool {
+                let t: Btfl<2, #nd> = self.tree();
+                return btfl_check::<2, #nd>(self.ms(), &t);
+            }
+            pub fn level(self: &#nm) -> u32 {
+                return self.tree().level;
+            }
+        }
+        impl Ctr for #nm {
+            fn size(self: &#nm) -> u64 { return self.len(); }
+        }
+    };
+    unsafe { logos_emit_item_blob_subst(&b); }
+    // SUM keys (ADR 0027 S14): `shift` moves every key from `from` on by
+    // `by`; refused, nothing moved, onto the key before or past the key
+    // type's largest value.
+    if sum {
+        let kmin: ExprBlob = parse_expr(sum_key_min(kty));
+        let kmax: ExprBlob = parse_expr(sum_key_max(kty));
+        let sb: QuoteItemBlob = quote_item! {
+            use logos.mem.bt.btfl;
+            use logos.mem.bt.map;
+            use logos.mem.bt.node;
+            use logos.mem.bt.memstore;
+            use logos.mem.sync;
+            impl #nm {
+                /// Moves every key `>= key` by `by`, up, or down when `down`.
+                /// False, nothing moved: a key would land on or below the key
+                /// before it, or past the key type's least or largest value.
+                pub fn shift(self: &mut #nm, key: #(kid), by: u64, down: bool) -> bool {
+                    let n: u64 = self.len();
+                    if !down && n > 0u64 && self.key_at(n - 1u64) >= key
+                       && #kenc(#(kmax)).w - #kenc(self.key_at(n - 1u64)).w < by {
+                        return false;
+                    }
+                    if down && n > 0u64 && self.key_at(0u64) >= key
+                       && #kenc(self.key_at(0u64)).w - #kenc(#(kmin)).w < by {
+                        return false;
+                    }
+                    let key: BtflKey = #kenc(#(kconv));
+                    let mut t: Btfl<2, #nd> = self.tree_mut();
+                    let ok: bool = btfl_shift_k::<2, #nd>(self.ms(), &mut t, &key, by, down);
+                    if ok {
+                        self.publish(&t);
+                    }
+                    return ok;
+                }
+            }
+        };
+        unsafe { logos_emit_item_blob_subst(&sb); }
+    }
+    // ── the Deem source (ADR 0027 S5(d2)): a row's value is a LAZY HANDLE ──
+    // `{N}Value` names the value of one key of one container; nothing is read
+    // until `len` / `read` / `to_vec` (or `obj`). A batch is the keys of one
+    // leaf, from the leaf of the walk's next key rank: one descent per leaf;
+    // a leaf that holds only a run's tail is never landed on.
+    let valid_s: String = bf_name(name, "Value");
+    let valid: Ident = Ident::new(valid_s.as_str());
+    let bbid_s: String = bf_name(name, "LeafBatch");
+    let bbid: Ident = Ident::new(bbid_s.as_str());
+    let c1id_s: String = bf_name(name, "KeyCol");
+    let c1id: Ident = Ident::new(c1id_s.as_str());
+    let c2id_s: String = bf_name(name, "ValCol");
+    let c2id: Ident = Ident::new(c2id_s.as_str());
+    let bsid_s: String = bf_name(name, "LeafWalk");
+    let bsid: Ident = Ident::new(bsid_s.as_str());
+    let sizefn_s: String = bf_name("__ctr_size_", name);
+    let sizefn: Ident = Ident::new(sizefn_s.as_str());
+    let browsfn_s: String = bf_name("__ctr_brows_", name);
+    let browsfn: Ident = Ident::new(browsfn_s.as_str());
+    let batfn_s: String = bf_name("__ctr_bat_", name);
+    let batfn: Ident = Ident::new(batfn_s.as_str());
+    let bfromfn_s: String = bf_name("__ctr_bfrom_", name);
+    let bfromfn: Ident = Ident::new(bfromfn_s.as_str());
+    let buptofn_s: String = bf_name("__ctr_bupto_", name);
+    let buptofn: Ident = Ident::new(buptofn_s.as_str());
+    let sq: QuoteItemBlob = quote_item! {
+        use logos.mem.bt.btfl;
+        use logos.mem.bt.node;
+        use logos.mem.bt.map;
+        use logos.mem.bt.memstore;
+        use logos.lang.option;
+        use logos.lang.clone;
+        use logos.lang.marker;
+        use logos.lang.stream;
+        use logos.std.wql.source;
+        use logos.mem.collections.vec;
+        // Borrows the container, not the batch it was read from: a query's
+        // result holds it after the batch is gone, as long as the container.
+        pub struct #valid<'a> { c: &'a #nm, k: BtflKey }
+        impl<'a> Clone for #valid<'a> {
+            fn clone(self: &#valid<'a>) -> #valid<'a> { return #valid { c: self.c, k: self.k }; }
+        }
+        impl<'a> Copy for #valid<'a> { }
+        impl<'a> #valid<'a> {
+            pub fn key(self: &#valid<'a>) -> #(kcd) { return #kdec(&self.k); }
+            /// The value's byte length; reads no payload.
+            pub fn len(self: &#valid<'a>) -> u64 {
+                let h: &#nm = self.c;
+                let t: Btfl<2, #nd> = h.tree();
+                let r: BtflRun = btfl_run_of_k::<2, #nd>(h.ms(), &t, &self.k, 1u32);
+                assert(r.found, "value handle: the key is gone");
+                return btfl_vle_rows_size::<2, #nd>(h.ms(), &t, 1u32, r.from, r.count);
+            }
+            /// Appends the value's bytes to `out`.
+            pub fn read(self: &#valid<'a>, out: &mut Vec<u8>) {
+                let h: &#nm = self.c;
+                assert(h.get_k(&self.k, out), "value handle: the key is gone");
+            }
+            pub fn to_vec(self: &#valid<'a>) -> Vec<u8> {
+                let mut v: Vec<u8> = vec_new::<u8>();
+                self.read(&mut v);
+                return v;
+            }
+        }
+        // `base`: the keys' base under SUM keys (btfl_leaf_key_abs)
+        #[borrow_carrying]
+        pub struct #bbid { c: *const #nm, leaf: *mut u8, lo: u32, n: u64, base: u64 }
+        #[borrow_carrying]
+        pub struct #c1id { leaf: *mut u8, lo: u32, base: u64 }
+        impl #c1id {
+            pub fn at(self: &#c1id, i: u64) -> #(kcd) {
+                return #kdec(&btfl_leaf_key_abs::<#nd>(self.leaf, self.base, self.lo + (i as u32)));
+            }
+        }
+        #[borrow_carrying]
+        pub struct #c2id { c: *const #nm, leaf: *mut u8, lo: u32, base: u64 }
+        impl #c2id {
+            pub fn at<'a>(self: &#c2id, i: u64) -> #valid<'a> {
+                let c: &'a #nm = unsafe { &*self.c };
+                return #valid { c: c, k: btfl_leaf_key_abs::<#nd>(self.leaf, self.base, self.lo + (i as u32)) };
+            }
+        }
+        impl #bbid {
+            pub fn len(self: &#bbid) -> u64 { return self.n; }
+            pub fn col_key(self: &#bbid) -> #c1id { return #c1id { leaf: self.leaf, lo: self.lo, base: self.base }; }
+            pub fn col_val(self: &#bbid) -> #c2id { return #c2id { c: self.c, leaf: self.leaf, lo: self.lo, base: self.base }; }
+            pub fn key_at(self: &#bbid, i: u64) -> #(kcd) { return self.col_key().at(i); }
+            pub fn val_at<'a>(self: &#bbid, i: u64) -> #valid<'a> { return self.col_val().at(i); }
+        }
+        /// Keys of key rank [at, endr), a leaf at a time.
+        #[borrow_carrying]
+        pub struct #bsid { c: *const #nm, at: u64, endr: u64, n0: u64 }
+        impl #bsid {
+            pub fn next_batch(self: &mut #bsid) -> Option<#bbid> {
+                if self.at >= self.endr { return Option::None; }
+                let h: &#nm = unsafe { &*self.c };
+                let t: Btfl<2, #nd> = h.tree();
+                let cu: BtflEntryCur = btfl_seek_nth::<2, #nd>(h.ms(), &t, self.at);
+                assert(cu.found, "leaf batch: the key rank is past the keys");
+                let kc: u32 = btfl_leaf_key_count::<#nd>(cu.leaf);
+                let avail: u64 = (kc - cu.kidx) as u64;
+                let rem: u64 = self.endr - self.at;
+                let n: u64 = if rem < avail { rem } else { avail };
+                self.at = self.at + n;
+                return Option::Some(#bbid { c: self.c, leaf: cu.leaf, lo: cu.kidx, n: n, base: cu.base });
+            }
+        }
+        impl BatchStream for #bsid {
+            type Batch<'a> = #bbid where Self: 'a;
+            fn next(self: &mut #bsid) -> Option<#bbid> { return self.next_batch(); }
+        }
+        impl SizedStream for #bsid {
+            fn size(self: &#bsid) -> u64 { return self.n0; }
+        }
+        impl OrderedBy<#(kcd)> for #bsid { }
+        pub fn #sizefn(c: &#nm) -> u64 { return c.len(); }
+        pub fn #browsfn(c: &#nm) -> #bsid {
+            let n: u64 = c.len();
+            return #bsid { c: c as *const #nm, at: 0u64, endr: n, n0: n };
+        }
+        pub fn #batfn(c: &#nm, k: #(kcd)) -> #bsid {
+            let sk: BtflSeek = btfl_seek_k::<2, #nd>(c.ms(), &c.tree(), &#kenc(k));
+            let e: u64 = if sk.found { sk.rank + 1u64 } else { sk.rank };
+            return #bsid { c: c as *const #nm, at: sk.rank, endr: e, n0: e - sk.rank };
+        }
+        pub fn #bfromfn(c: &#nm, lo: #(kcd)) -> #bsid {
+            let sk: BtflSeek = btfl_seek_k::<2, #nd>(c.ms(), &c.tree(), &#kenc(lo));
+            let n: u64 = c.len();
+            return #bsid { c: c as *const #nm, at: sk.rank, endr: n, n0: n - sk.rank };
+        }
+        pub fn #buptofn(c: &#nm, hi: #(kcd)) -> #bsid {
+            let sk: BtflSeek = btfl_seek_k::<2, #nd>(c.ms(), &c.tree(), &#kenc(hi));
+            let e: u64 = if sk.found { sk.rank + 1u64 } else { sk.rank };
+            return #bsid { c: c as *const #nm, at: 0u64, endr: e, n0: e };
+        }
+        impl<'a> OrderedMapSource<#(kcd), #valid<'a>> for #nm {
+            rel entry = #browsfn;
+            op entry.key eq = #batfn    exact;
+            op entry.key ge = #bfromfn  exact;
+            op entry.key le = #buptofn  exact;
+            size entry = #sizefn;
+            order entry = key;
+        }
+    };
+    unsafe { logos_emit_item_blob_subst(&sq); }
+    // The byte face (ADR 0027 S12), on every bytes family: the base of the indexes.
+    emit_key_walk(name, kcd_s.as_str());
+    let kwid_s: String = bf_name(name, "KeyWalk");
+    let kwid: Ident = Ident::new(kwid_s.as_str());
+    let bkarg: ExprBlob = if kstr { quote_expr! { key.as_str() } } else { quote_expr! { key } };
+    let bmq: QuoteItemBlob = quote_item! {
+        use logos.lcm.canon.writcell;     // BytesMap
+        use logos.lang.rc;
+        use logos.mem.bt.map;             // Snapshot
+        use logos.mem.collections.vec;
+        impl BytesMap<#(kcd)> for #nm {
+            fn bm_put(self: &mut #nm, key: #(kcd), v: &[u8]) { self.insert(#(bkarg), v); }
+            fn bm_get(self: &#nm, key: #(kcd), out: &mut Vec<u8>) -> bool { return self.get(#(bkarg), out); }
+            fn bm_has(self: &#nm, key: #(kcd)) -> bool { return self.contains_key(#(bkarg)); }
+            fn bm_remove(self: &mut #nm, key: #(kcd)) -> bool { return self.remove(#(bkarg)); }
+            fn bm_len(self: &#nm) -> u64 { return self.len(); }
+            type BKeys = #kwid;
+            fn bm_keys(self: &#nm) -> #kwid { return #kwid::over(#browsfn(self)); }
+            fn bm_keys_ge(self: &#nm, lo: #(kcd)) -> #kwid { return #kwid::over(#bfromfn(self, lo)); }
+            fn bm_keys_le(self: &#nm, hi: #(kcd)) -> #kwid { return #kwid::over(#buptofn(self, hi)); }
+            fn bm_snap(self: &#nm) -> &Rc<dyn Snapshot> { return &self.snap; }
+            fn bm_ctr_id(self: &#nm) -> u64 { return self.ctr_id; }
+        }
+    };
+    unsafe { logos_emit_item_blob_subst(&bmq); }
+    if !writ {
+        return;
+    }
+    let karg: ExprBlob = if kstr { quote_expr! { key.as_str() } } else { quote_expr! { key } };
+    let q: QuoteItemBlob = quote_item! {
+        use logos.lcm.canon.writcell;
+        use logos.lcm.canon.metaclass;    // InsertError
+        use logos.lang.writ.objdata;
+        use logos.lang.option;
+        use logos.lang.result;
+        use logos.lang.rc;
+        use logos.mem.bt.map;             // Snapshot
+        use logos.mem.collections.vec;
+        impl WritMap<#(kcd)> for #nm {
+            fn wm_put(self: &mut #nm, key: #(kcd), v: &WritObjectData) -> Result<(), InsertError> {
+                self.insert_obj(#(karg), v);
+                return Result::Ok(());
+            }
+            fn wm_get(self: &#nm, key: #(kcd)) -> Option<WritObjectData> { return self.get_obj(#(karg)); }
+            fn wm_has(self: &#nm, key: #(kcd)) -> bool { return self.contains_key(#(karg)); }
+            fn wm_remove(self: &mut #nm, key: #(kcd)) -> bool { return self.remove(#(karg)); }
+            fn wm_len(self: &#nm) -> u64 { return self.len(); }
+            fn wm_snap(self: &#nm) -> &Rc<dyn Snapshot> { return &self.snap; }
+            fn wm_ctr_id(self: &#nm) -> u64 { return self.ctr_id; }
+            type Keys = #kwid;
+            fn wm_keys(self: &#nm) -> #kwid { return #kwid::over(#browsfn(self)); }
+            fn wm_keys_eq(self: &#nm, key: #(kcd)) -> #kwid { return #kwid::over(#batfn(self, key)); }
+            fn wm_keys_ge(self: &#nm, lo: #(kcd)) -> #kwid { return #kwid::over(#bfromfn(self, lo)); }
+            fn wm_keys_le(self: &#nm, hi: #(kcd)) -> #kwid { return #kwid::over(#buptofn(self, hi)); }
+        }
+        impl #nm {
+            /// Insert or replace `key` -> `v`, of any size.
+            pub fn insert_obj(self: &mut #nm, key: #(kid), v: &WritObjectData) {
+                let mut b: Vec<u8> = Vec::new();
+                writ_cell_bytes(v, &mut b);
+                self.insert(key, b.as_slice());
+            }
+            /// The object at `key`, an owned copy; None when absent.
+            pub fn get_obj(self: &#nm, key: #(kid)) -> Option<WritObjectData> {
+                let mut b: Vec<u8> = Vec::new();
+                if !self.get(key, &mut b) {
+                    return Option::None;
+                }
+                return writ_of_cell(b.as_slice());
+            }
+        }
+        impl<'a> #valid<'a> {
+            /// The object: the value's bytes assembled and read as a Writ cell.
+            pub fn obj(self: &#valid<'a>) -> Option<WritObjectData> {
+                let b: Vec<u8> = self.to_vec();
+                return writ_of_cell(b.as_slice());
+            }
+        }
+    };
+    unsafe { logos_emit_item_blob_subst(&q); }
+}
+
 // The Writ surface of an `entry { key: K, val: WritObjectData }` ordered_map
 // (ADR 0039 M1w): objects in, owned objects out, over the `str`-valued family
 // (cell = tag ++ run, logos.lcm.canon.writcell). An object over the frame
 // limit is refused at INSERT.
+// The key walk of a Writ map's `WritMap::Keys`: the keys of a leaf-batch walk
+// (`{N}LeafWalk`, either arm), one at a time. A batch borrows its walk, so the
+// walk copies each leaf's keys out and lets the batch go. `kty` is the key type
+// the batch's `key_at` returns.
+fn emit_key_walk(name: &str, kty: &str) {
+    let kwid_s: String = bf_name(name, "KeyWalk");
+    let kwid: Ident = Ident::new(kwid_s.as_str());
+    let bsid_s: String = bf_name(name, "LeafWalk");
+    let bsid: Ident = Ident::new(bsid_s.as_str());
+    let kt: ExprBlob = parse_type(kty);
+    let q: QuoteItemBlob = quote_item! {
+        use logos.lang.option;
+        use logos.lang.iter;
+        use logos.mem.collections.vec;
+        #[borrow_carrying]
+        pub struct #kwid { s: #bsid, ks: Vec<#(kt)> }   // the leaf's keys still to hand out, last first
+        impl #kwid {
+            pub static fn over(s: #bsid) -> #kwid { return #kwid { s: s, ks: Vec::new() }; }
+        }
+        impl Iterator for #kwid {
+            type Item = #(kt);
+            fn next(self: &mut #kwid) -> Option<#(kt)> {
+                while self.ks.len() == 0 {
+                    match self.s.next_batch() {
+                        Option::Some(b) => {
+                            let mut j: u64 = b.len();
+                            while j > 0u64 { j = j - 1u64; self.ks.push(b.key_at(j)); }
+                        }
+                        Option::None => { return Option::None; }
+                    }
+                }
+                return self.ks.pop();
+            }
+        }
+    };
+    unsafe { logos_emit_item_blob_subst(&q); }
+}
+
 fn emit_writ_surface(name: &str, kty: &str) {
     let nm: Ident = Ident::new(name);
     let kid: ExprBlob = parse_type(if str_eq(kty, "str") { "&str" } else { kty });
@@ -4481,11 +5289,64 @@ fn emit_writ_surface(name: &str, kty: &str) {
         }
     };
     unsafe { logos_emit_item_blob_subst(&q); }
+    if !str_eq(kty, "str") {   // the trait takes the key by value; a `&str` key has no owned form here
+        emit_key_walk(name, kty);
+        let kwid_s: String = bf_name(name, "KeyWalk");
+        let kwid: Ident = Ident::new(kwid_s.as_str());
+        let browsfn_s: String = bf_name("__ctr_brows_", name);
+        let browsfn: Ident = Ident::new(browsfn_s.as_str());
+        let batfn_s: String = bf_name("__ctr_bat_", name);
+        let batfn: Ident = Ident::new(batfn_s.as_str());
+        let bfromfn_s: String = bf_name("__ctr_bfrom_", name);
+        let bfromfn: Ident = Ident::new(bfromfn_s.as_str());
+        let buptofn_s: String = bf_name("__ctr_bupto_", name);
+        let buptofn: Ident = Ident::new(buptofn_s.as_str());
+        let wq: QuoteItemBlob = quote_item! {
+            use logos.lcm.canon.writcell;
+            use logos.lcm.canon.metaclass;    // InsertError
+            use logos.lang.writ.objdata;
+            use logos.lang.option;
+            use logos.lang.result;
+            use logos.lang.rc;
+            use logos.mem.bt.map;             // Snapshot
+            impl WritMap<#(kid)> for #nm {
+                fn wm_put(self: &mut #nm, key: #(kid), v: &WritObjectData) -> Result<(), InsertError> {
+                    return self.try_insert_obj(key, v);
+                }
+                fn wm_get(self: &#nm, key: #(kid)) -> Option<WritObjectData> { return self.get_obj(key); }
+                fn wm_has(self: &#nm, key: #(kid)) -> bool { return self.get_or(key).len() > 0; }
+                fn wm_remove(self: &mut #nm, key: #(kid)) -> bool { return self.remove(key); }
+                fn wm_len(self: &#nm) -> u64 { return self.size(); }
+                fn wm_snap(self: &#nm) -> &Rc<dyn Snapshot> { return &self.snap; }
+                fn wm_ctr_id(self: &#nm) -> u64 { return self.ctr_id; }
+                type Keys = #kwid;
+                fn wm_keys(self: &#nm) -> #kwid { return #kwid::over(#browsfn(self)); }
+                fn wm_keys_eq(self: &#nm, key: #(kid)) -> #kwid { return #kwid::over(#batfn(self, key)); }
+                fn wm_keys_ge(self: &#nm, lo: #(kid)) -> #kwid { return #kwid::over(#bfromfn(self, lo)); }
+                fn wm_keys_le(self: &#nm, hi: #(kid)) -> #kwid { return #kwid::over(#buptofn(self, hi)); }
+            }
+        };
+        unsafe { logos_emit_item_blob_subst(&wq); }
+    }
+    if !str_eq(kty, "str") {   // a `str`-keyed family has no source (M4b S4)
+        let valid_s: String = bf_name(name, "Value");
+        let valid: Ident = Ident::new(valid_s.as_str());
+        let oq: QuoteItemBlob = quote_item! {
+            use logos.lcm.canon.writcell;
+            use logos.lang.writ.objdata;
+            use logos.lang.option;
+            impl<'a> #valid<'a> {
+                /// The object this value holds, an owned copy.
+                pub fn obj(self: &#valid<'a>) -> Option<WritObjectData> { return writ_of_cell(self.bytes()); }
+            }
+        };
+        unsafe { logos_emit_item_blob_subst(&oq); }
+    }
 }
 
 pub fn __container_factory(hash_hex: &str) -> ItemList {
     let out: ItemList = item_list_new();
-    if hash_hex.len() == 0i64 {
+    if hash_hex.len() == 0 {
         error("container factory: empty CFG hash (driver drain regression?)");
         return out;
     }
@@ -4494,7 +5355,7 @@ pub fn __container_factory(hash_hex: &str) -> ItemList {
 
     // ── read the CFG doc (the co-located emit_cfg_doc shape) ──────────────
     let kind: &str = cfg_str(cfg_get(root, "kind"));
-    if kind.len() == 0i64 {
+    if kind.len() == 0 {
         error("container factory: CFG document has no readable kind (emit_cfg_doc format skew?)");
         return out;
     }
@@ -4512,13 +5373,13 @@ pub fn __container_factory(hash_hex: &str) -> ItemList {
     if str_eq(kind, KIND_ORDERED_MAP) {
         // A type slot, or the `"str"` VLE tag (a byte-string key).
         let kty: &str = cfg_col_type(cfg_get(root, "key"));
-        if kty.len() == 0i64 {
+        if kty.len() == 0 {
             error("container factory: CFG `key` slot is neither <type:K> nor the \"str\" VLE tag (emit_cfg_doc format skew?)");
             return out;
         }
         // A type slot, or the `"str"` VLE tag (str is unsized).
         let vty: &str = cfg_col_type(cfg_get(root, "value"));
-        if vty.len() == 0i64 {
+        if vty.len() == 0 {
             error("container factory: CFG `value` slot is neither <type:V> nor the \"str\" VLE tag (emit_cfg_doc format skew?)");
             return out;
         }
@@ -4531,7 +5392,7 @@ pub fn __container_factory(hash_hex: &str) -> ItemList {
         // The positional container: one value column, no key, no measures —
         // the branch information is the subtree entry count alone (btvec).
         let vty: &str = cfg_type(cfg_get(root, "value"));
-        if vty.len() == 0i64 {
+        if vty.len() == 0 {
             error("container factory: vector CFG document has no readable `value` type slot (emit_cfg_doc format skew?)");
             return out;
         }
@@ -4544,7 +5405,7 @@ pub fn __container_factory(hash_hex: &str) -> ItemList {
         // (stream, name, <type:T>) re-parse by forward scan (they sit LAST
         // in the doc by construction, emit_cfg_doc_multimap).
         let streams: &str = cfg_str(cfg_get(root, "streams"));
-        if streams.len() == 0i64 {
+        if streams.len() == 0 {
             error("container factory: multimap CFG document has no readable streams list (emit_cfg_doc format skew?)");
             return out;
         }
@@ -4564,7 +5425,7 @@ pub fn __container_factory(hash_hex: &str) -> ItemList {
             let sname: &str = cfg_str(cfg_get(row, "stream"));
             let colnm: &str = cfg_str(cfg_get(row, "name"));
             let tty: &str = cfg_type(cfg_get(row, "ty"));
-            if sname.len() == 0i64 || colnm.len() == 0i64 || tty.len() == 0i64 {
+            if sname.len() == 0 || colnm.len() == 0 || tty.len() == 0 {
                 error("container factory: malformed multimap cols row (emit_cfg_doc format skew?)");
                 return out;
             }
@@ -4590,7 +5451,7 @@ pub fn __container_factory(hash_hex: &str) -> ItemList {
         sp.push_str(measures);
         sp.push_str("|streams=");
         sp.push_str(streams);
-        if mmops.len() > 0i64 {
+        if mmops.len() > 0 {
             sp.push_str("|ops=");
             sp.push_str(mmops);
         }
@@ -4612,15 +5473,21 @@ pub fn __container_factory(hash_hex: &str) -> ItemList {
     ukey.push_u8(0u8);
     unsafe { logos_emit_unit_push(ukey.as_ptr() as *const u8); }
 
-    container_item_run(fam.as_str(), sp.as_str(), false, cfg);
+    if str_eq(kind, KIND_ORDERED_MAP) && cfg_has(cfg, "bound") {
+        emit_btfl_bytes_family(fam.as_str(), cfg_has(cfg, "writ"), cfg,
+                               cfg_col_type(cfg_get(root, "key")), cfg_type(cfg_get(root, "codec")),
+                               str_eq(cfg_str(cfg_get(root, "measure")), MFN_SUM));
+    } else {
+        container_item_run(fam.as_str(), sp.as_str(), false, cfg);
+    }
     // A DView map: the runtime-typed surface over the `str`/`str` family.
     if str_eq(kind, KIND_ORDERED_MAP) && cfg_has(cfg, "dview") {
         emit_dview_surface(fam.as_str());
     }
     // A Writ map: the object surface over the `str`-valued family.
-    if str_eq(kind, KIND_ORDERED_MAP) && cfg_has(cfg, "writ") {
+    if str_eq(kind, KIND_ORDERED_MAP) && cfg_has(cfg, "writ") && !cfg_has(cfg, "bound") {
         let mut wkty: &str = cfg_type(cfg_get(root, "key"));
-        if wkty.len() == 0i64 { wkty = "str"; }
+        if wkty.len() == 0 { wkty = "str"; }
         emit_writ_surface(fam.as_str(), wkty);
     }
 
@@ -4655,10 +5522,10 @@ pub fn __container_factory(hash_hex: &str) -> ItemList {
             fn family_id() -> u64 {
                 return #(idexpr);
             }
-            fn create(snap: &Arc<dyn Snapshot>, ctr_id: u64) -> #famid {
+            fn create(snap: &Rc<dyn Snapshot>, ctr_id: u64) -> #famid {
                 return #famid::create(snap, ctr_id);
             }
-            fn open(snap: &Arc<dyn Snapshot>, ctr_id: u64) -> #famid {
+            fn open(snap: &Rc<dyn Snapshot>, ctr_id: u64) -> #famid {
                 return #famid::open(snap, ctr_id);
             }
         }
@@ -4675,7 +5542,7 @@ pub fn __container_factory(hash_hex: &str) -> ItemList {
 #[token_macro]
 pub fn __container_item(name: &str, spec: &str) -> ItemList {
     let out: ItemList = item_list_new();
-    if name.len() == 0i64 {
+    if name.len() == 0 {
         error("container item: empty container name (compiler seam regression?)");
         return out;
     }
@@ -4698,7 +5565,7 @@ pub fn __container_item(name: &str, spec: &str) -> ItemList {
 // (__container_factory, emit_cfg=false — the factory's input IS the CFG doc,
 // re-emitting it would be circular). facts → Canon verdicts → capability-
 // gated emission; diagnostics ride error() (nothing to thread back).
-fn container_item_run(name: &str, spec: &str, emit_cfg: bool, cfg: ExprBlob) {
+fn container_item_run<'d>(name: &str, spec: &'d str, emit_cfg: bool, cfg: ExprBlob) {
     let facts: Writ = container_facts(name, spec);
     // Shape gate on the fact mirror — a malformed spec (or a fact-builder
     // regression) must fail the COMPILE, not silently drop the declaration.
@@ -4714,7 +5581,7 @@ fn container_item_run(name: &str, spec: &str, emit_cfg: bool, cfg: ExprBlob) {
         return;
     }
     let caa: &WArray<WAny> = ca.as_array();
-    if caa.len() != 1i64 {
+    if caa.len() != 1 {
         error("container item: fact doc missing its containers row (seam regression?)");
         return;
     }
@@ -4746,10 +5613,22 @@ fn container_item_run(name: &str, spec: &str, emit_cfg: bool, cfg: ExprBlob) {
     // ── emission (M4): mechanical, capability-gated. Wave-0 emits the scan
     // projection for kind=vector only; ordered_map stops at verdicts (its
     // substrate is a later track).
-    let mut cs: ContainerSpec = container_spec_new();
+    let mut cs: ContainerSpec<'d> = container_spec_new();
     if !parse_container_spec(spec, &mut cs) {
         // Unreachable — container_facts gated the same parse above.
         error("container item: malformed spec (compiler seam regression?)");
+        return;
+    }
+    if cs.value.len() > 0 && !str_eq(cs.kind, KIND_ORDERED_MAP) {
+        error("container item: `value unbounded` applies to `kind ordered_map` only");
+        return;
+    }
+    if cs.codec.len() > 0 && !str_eq(cs.value, "unbounded") {
+        error("container item: `codec` applies to a `value unbounded` map only (its BTFL key column); other families store their key natively");
+        return;
+    }
+    if measures_sum(cs.measures) && !str_eq(cs.value, "unbounded") {
+        error("container item: `measure sum(key)` (SUM keys) applies to a `value unbounded` map only; SUM keys on the bounded families are a later ADR 0027 S14 row");
         return;
     }
 
@@ -4782,7 +5661,7 @@ fn container_item_run(name: &str, spec: &str, emit_cfg: bool, cfg: ExprBlob) {
     // count-balanced; `volume` = VLE value column, volume-balanced split.
     if str_eq(cs.kind, KIND_NODE) {
         let policy: &str = cv_split_policy(vm, name);
-        if policy.len() == 0i64 {
+        if policy.len() == 0 {
             error("container item: Canon produced no split_policy verdict for a node (Canon seam regression?)");
             return;
         }
@@ -4790,7 +5669,7 @@ fn container_item_run(name: &str, spec: &str, emit_cfg: bool, cfg: ExprBlob) {
             error("container item: Canon produced an unknown split_policy verdict for a node (Canon/handler vocabulary skew?)");
             return;
         }
-        let ce2: i64 = cs.entry.len();
+        let ce2: i64 = cs.entry.len() as i64;
         let nb0: i64 = cf_next_comma(cs.entry, 0i64, ce2);
         if nb0 == ce2 {
             error("container item: a `kind node` needs two entry columns (`entry { key: K, val: V }`)");
@@ -4830,7 +5709,7 @@ fn container_item_run(name: &str, spec: &str, emit_cfg: bool, cfg: ExprBlob) {
     // count-balanced (all-FSE), so no split_policy verdict — the single `entry
     // { key: K }` column names the separator type; sz/ptr are u64.
     if str_eq(cs.kind, KIND_BRANCH) {
-        let ceb: i64 = cs.entry.len();
+        let ceb: i64 = cs.entry.len() as i64;
         let bb0: i64 = cf_next_comma(cs.entry, 0i64, ceb);
         if bb0 != ceb {
             error("container item: a `kind branch` needs exactly one entry column (`entry { key: K }`)");
@@ -4878,7 +5757,7 @@ fn container_item_run(name: &str, spec: &str, emit_cfg: bool, cfg: ExprBlob) {
             return;
         }
         // Two entry columns (key, val) — same shape as a kind=node leaf.
-        let ce2: i64 = cs.entry.len();
+        let ce2: i64 = cs.entry.len() as i64;
         let nb0: i64 = cf_next_comma(cs.entry, 0i64, ce2);
         if nb0 == ce2 {
             error("container item: a `kind ordered_map` needs two entry columns (`entry { key: K, val: V }`)");
@@ -5005,7 +5884,7 @@ fn container_item_run(name: &str, spec: &str, emit_cfg: bool, cfg: ExprBlob) {
     // rel over a declared backing, not a store-backed container).
     if !emit_cfg {
         // The declared value type — one entry column, `name:ty:prm`.
-        let ve: i64 = cs.entry.len();
+        let ve: i64 = cs.entry.len() as i64;
         let vb: i64 = cf_next_comma(cs.entry, 0i64, ve);
         let vc1: i64 = cf_find(cs.entry, 0i64, 58u8);
         let mut vc2: i64 = vb - 1i64;

@@ -1,0 +1,4 @@
+package enum_repr_discriminant_out_of_range_fail;
+#[repr(u8)]
+enum F { A = 300, B }
+fn main() { let _f = F::B; }

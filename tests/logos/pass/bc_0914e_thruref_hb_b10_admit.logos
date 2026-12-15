@@ -8,7 +8,7 @@ fn main() -> i32 {
     let bar: &mut Option<String> = &mut foo;
     match bar {
         Option::Some(baz) => {
-            let _n: i64 = baz.len();
+            let _n: usize = baz.len();
             let _t: Option<String> = bar.take();
         }
         Option::None => { }

@@ -5,7 +5,7 @@ struct Bolt {}
 unsafe impl Zap for Bolt {
     fn zap(self: Bolt) -> i32 { return 42; }
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let b = Bolt {};
     return b.zap();
-}
+} }

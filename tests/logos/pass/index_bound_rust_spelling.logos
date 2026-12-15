@@ -1,0 +1,41 @@
+// Rust's spelling of the indexing traits: `impl Index<i64> for S { type Output = i64; }`,
+// `impl IndexMut<i64> for S` (Output from its `index_mut` signature), and bounds
+// `T: Index<i64, Output = i64>` / `T: IndexMut<..>` (a read through IndexMut uses
+// its Index supertrait), on a concrete and a generic struct, by reference and by
+// value. Logos's ops traits take Output as a parameter; the binding fills it.
+// rustc 1.98.1 exits 189.
+package index_bound_rust_spelling;
+use logos.lang.ops;
+use logos.mem.collections.vec;
+struct Slot4 { data: [i64; 4] }
+impl Index<i64> for Slot4 {
+    type Output = i64;
+    fn index(&self, idx: i64) -> &i64 { return &self.data[idx as usize]; }
+}
+impl IndexMut<i64> for Slot4 {
+    fn index_mut(&mut self, idx: i64) -> &mut i64 { return &mut self.data[idx as usize]; }
+}
+struct G<T> { a: T, b: T }
+impl<T> Index<i64> for G<T> {
+    type Output = T;
+    fn index(&self, i: i64) -> &T { if i == 0i64 { return &self.a; } return &self.b; }
+}
+impl<T> IndexMut<i64> for G<T> {
+    fn index_mut(&mut self, i: i64) -> &mut T { if i == 0i64 { return &mut self.a; } return &mut self.b; }
+}
+fn get_rs<T: Index<i64, Output = i64>>(x: &T, i: i64) -> i64 { return x[i]; }
+fn set_rs<T: IndexMut<i64, Output = i64>>(x: &mut T, i: i64, v: i64) { x[i] = v; }
+fn by_val<T: Index<i64, Output = i64>>(x: T, i: i64) -> i64 { return x[i]; }
+fn bump<C: IndexMut<i64, Output = i64>>(c: &mut C) { c[0] = c[0] + 100i64; }
+fn main() -> i32 {
+    let mut s = Slot4 { data: [10, 20, 30, 40] };
+    set_rs(&mut s, 1, 7);
+    let mut v: Vec<i64> = Vec::new(); v.push(100); v.push(200);
+    let a = get_rs(&s, 1) + get_rs(&s, 3);
+    let b = v[1];
+    let c = by_val(s, 2);
+    let mut g = G { a: 3i64, b: 4i64 };
+    g[1] = 9i64;
+    bump(&mut g);
+    return (a + b + c + g[0] + get_rs(&g, 1) - 200i64) as i32;
+}

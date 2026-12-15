@@ -1,0 +1,10 @@
+// A closure that captures a variable does not coerce to a fn pointer (rustc E0308:
+// closures can only be coerced to `fn` types if they do not capture any variables),
+// whether it is a literal's value held in a binding or written in place.
+package closure_capturing_value_to_fn_pointer_fail;
+fn apply(f: fn(i32) -> i32, x: i32) -> i32 { return f(x); }
+fn main() -> i32 {
+    let k: i32 = 5;
+    let c = |x: i32| -> i32 { x + k };
+    return apply(c, 1);
+}

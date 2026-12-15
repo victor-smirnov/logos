@@ -40,12 +40,18 @@ use logos.std.wql.params;                // MacroParams / parse_macro_params
 /// per-rel visibility the query grammar cannot express. Not a user-facing macro.
 #[token_macro]
 pub fn __mapping_item<'d>(name: &'d str, params: &'d str, pubs: &'d str, natspec: &'d str, rules: &'d str, ir: *const u8) -> ItemList {
+    // The params keep names read off the module AST: the view outlives them.
+    let view: OView = oview_module_ast();
+    return mapping_item_in(&view, name, params, pubs, natspec, rules, ir);
+}
+
+fn mapping_item_in<'d>(view: &'d OView, name: &'d str, params: &'d str, pubs: &'d str, natspec: &'d str, rules: &'d str, ir: *const u8) -> ItemList {
     let out: ItemList = item_list_new();
-    if name.len() == 0i64 {
+    if name.len() == 0 {
         error("mapping item: empty mapping name (compiler seam regression?)");
         return out;
     }
-    let mut prm0: MacroParams = macro_params_new("");
+    let mut prm0: MacroParams<'d> = macro_params_new(view, "");
     parse_macro_params(params, &mut prm0);
     if prm0.n == 0i64 {
         error("mapping item: needs at least one parameter — the source shape (e.g. `g: &Writ`)");

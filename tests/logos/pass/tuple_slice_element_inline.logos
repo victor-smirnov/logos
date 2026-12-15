@@ -12,9 +12,9 @@ fn classify(t: (&str, i64, &str)) -> i32 {
 }
 fn main() -> i32 {
     // (str, i64): str inline 16 + i64 8 = 24, align 8.
-    if sizeof::<(&str, i64)>() != 24i64 { return 90i32; }
+    if sizeof::<(&str, i64)>() != 24 { return 90i32; }
     let p: (&str, i64) = ("hello", 7i64);
-    if p.0.len() != 5i64 { return 91i32; }   // inline slice element access
+    if p.0.len() != 5 { return 91i32; }   // inline slice element access
     if p.1 != 7i64       { return 92i32; }   // trailing int at the right offset
     // string-literal tuple patterns: match + all reject paths.
     if classify(("foo", 0i64, "bar")) != 1i32 { return 1i32; }

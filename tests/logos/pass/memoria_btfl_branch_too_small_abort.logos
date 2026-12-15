@@ -1,0 +1,17 @@
+// btfl_branch_too_small_abort — a BTFL tree refuses, at creation, a branch
+// size that cannot hold three rows (a full branch of two splits into a
+// one-child half). 416 bytes hold two u64 rows, 432 hold three. SIGABRT,
+// exit 134. Before, creation succeeded and the first root growth failed deep
+// inside an insert.
+package test;
+
+use logos.mem.bt.btfl;
+use logos.mem.bt.node;   // CowProfile — the node profile
+use logos.mem.bt.memstore;
+
+fn main() -> i32 {
+    let mut snap: MemorySnapshot = MemorySnapshot::with_id(1u64);
+    let t: Btfl<2, CowProfile> = btfl_create::<2, CowProfile>(&mut snap, 4096u32, 416u32);
+    btfl_drop::<2, CowProfile>(&snap, &t);
+    return 0i32;
+}

@@ -14,10 +14,10 @@ fn dist_from_origin(p: Point) -> i32 {
     return ax + ay;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut p: Point = Point { x: 0, y: 0 };
     shift(&mut p, 10, 15);   // (10, 15)
     shift(&mut p, 5, 12);    // (15, 27)
     // dist_from_origin = 15+27 = 42
     return dist_from_origin(p);
-}
+} }

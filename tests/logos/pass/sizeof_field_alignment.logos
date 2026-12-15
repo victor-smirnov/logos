@@ -5,8 +5,8 @@ package test;
 struct Pad   { a: i32, b: i64 }        // {i32, pad4, i64} = 16, not 12
 struct Pad3  { a: i8,  b: i32, c: i8 } // i8,pad,i32,i8,pad = 12
 fn main() -> i32 {
-    let s1: i64 = sizeof::<Pad>();        // 16
-    let s2: i64 = sizeof::<Pad3>();       // 12
-    let arr: i64 = sizeof::<[Pad; 3]>();  // 3 * 16 = 48
+    let s1: usize = sizeof::<Pad>();        // 16
+    let s2: usize = sizeof::<Pad3>();       // 12
+    let arr: usize = sizeof::<[Pad; 3]>();  // 3 * 16 = 48
     return (s1 + s2 + arr) as i32;        // 16 + 12 + 48 = 76
 }

@@ -59,6 +59,7 @@ pub const KIND_MULTIMAP:    &str = "multimap"; // BTFL 8b: the multistream (BTFL
 // ── Measure functions ────────────────────────────────────────────────────
 pub const MFN_COUNT: &str = "count";
 pub const MFN_MAX:   &str = "max";
+pub const MFN_SUM:   &str = "sum";   // ADR 0027 S14: SUM keys (gaps, a prefix-sum descent)
 
 // ── Capabilities ─────────────────────────────────────────────────────────
 pub const CAP_SCAN: &str = "can_scan";

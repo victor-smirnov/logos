@@ -157,7 +157,7 @@ for f in "${DUMPS[@]}"; do
             echo "FAIL: $n_disc order tests in ${r} — a refused reorder must emit no discriminant"
             fail=1
         fi
-        n_base=$(grep -Ec '^ +let mut __i0: i64 = 0i64;$' "$f" || true)
+        n_base=$(grep -Ec '^ +let mut __i0: usize = 0;$' "$f" || true)
         if [ "$n_base" -ne 1 ]; then
             echo "FAIL: $n_base base loops in ${r} (want 1: the query's own order)"
             fail=1

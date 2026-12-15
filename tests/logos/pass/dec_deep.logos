@@ -10,7 +10,7 @@ use logos.lang.writ.decimal;
 use logos.lang.rc;
 use logos.lang.str;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(16384);
     let h: &Writ = rc.deref();
 
@@ -39,4 +39,4 @@ unsafe fn main() -> i32 {
     if hdec_cmp(hdec_from_str(h, "0.00"), hdec_from_str(h, "0")) != 0 { return 9; }
 
     return 0;
-}
+} }

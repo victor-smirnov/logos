@@ -1021,9 +1021,12 @@ private:
                 return m;
             }
             case Code::ClosureBox: {
-                uint64_t m = 0;
-                EClosureBoxView{e}.each_capture_name([&](std::string_view cap){
-                    m |= taint_of_name(std::string(cap));
+                // R0: each capture's taint is its source place's.
+                EClosureBoxView cv{e};
+                uint64_t m = 0, i = 0;
+                cv.each_capture_name([&](std::string_view cap){
+                    auto src = cv.capture_source(i++);
+                    m |= src ? taint_of(src) : taint_of_name(std::string(cap));
                 });
                 return m;
             }

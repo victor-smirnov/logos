@@ -8,6 +8,6 @@ struct B { c: [C; 2] }
 struct A { b: B }
 fn main() -> i32 {
     let a: A = A { b: B { c: [C{d:5i64}, C{d:9i64}] } };
-    if a.b.c[1i64].d != 9i64 { return 1i32; }
+    if a.b.c[1].d != 9i64 { return 1i32; }
     return 0i32;
 }

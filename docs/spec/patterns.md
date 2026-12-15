@@ -591,7 +591,7 @@ In `match scrutinee { NAME => ... }`, if `NAME` names a module-level `const`, th
 
 ### `pat.ident.module-const-value` — Bare ident resolving to a module const is a value pattern
 
-A bare identifier that names a module-level const is a value (refutable) pattern, not a binding: its initializer is ctfe-evaluated and matched. Bool/int/char consts emit a literal pattern. A non-ctfe-evaluable const initializer is an error.
+A bare identifier that names a module-level const is a value (refutable) pattern, not a binding: its initializer is ctfe-evaluated and matched. Bool/int/char consts emit a literal pattern. A struct const whose initializer is a struct literal of constants (literals, negated integers, nested struct literals, other consts) is the struct pattern of those fields; its type must implement `PartialEq` (rustc: `#[derive(PartialEq)]`). Any other non-ctfe-evaluable const initializer is an error.
 
 *Source: src/compiler/sema_stmt.cpp#L5133-L5158; src/compiler/sema_stmt.cpp#L5247-L5251*
 

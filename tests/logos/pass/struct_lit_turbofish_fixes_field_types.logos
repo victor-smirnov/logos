@@ -1,0 +1,11 @@
+package struct_lit_turbofish_fixes_field_types;
+// A literal's own turbofish names the arguments a field value is lowered
+// against, as a `let` annotation would: `PhantomData {}` takes `PhantomData<K>`.
+// rustc 1.98.1 compiles the twin and exits 0.
+struct G<T> { v: i64, _t: PhantomData<T> }
+struct K {}
+fn main() -> i32 {
+    let a = G::<K> { v: 5i64, _t: PhantomData {} };
+    let b: G<i64> = G { v: 2i64, _t: PhantomData {} };
+    return (a.v + b.v - 7i64) as i32;
+}

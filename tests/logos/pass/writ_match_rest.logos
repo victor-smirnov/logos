@@ -13,7 +13,7 @@ unsafe fn classify(d: &WritStatic) -> i32 {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: WritStatic = @[1, 7, 3, 4, 5];   // matches first arm → 7
     let b: WritStatic = @[1, 9];            // matches first arm (len≥2) → 9
     let c: WritStatic = @[2, 3, 4];         // fails first, hits @[..] → 0
@@ -25,4 +25,4 @@ unsafe fn main() -> i32 {
     //     = 7 + 9 + 0 + 0 = 16. Add 61.
     let r: i32 = classify(&a) + classify(&b) + classify(&c) + classify(&d) + 61;
     return r;
-}
+} }

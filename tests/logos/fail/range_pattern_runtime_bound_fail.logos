@@ -1,0 +1,10 @@
+// A range pattern bound must be a constant: a local is refused (rustc
+// "runtime values cannot be referenced in patterns").
+package range_pattern_runtime_bound_fail;
+fn main() -> i32 {
+    let lo: i32 = 1;
+    match 5 {
+        lo..=9 => 0,
+        _ => 1,
+    }
+}

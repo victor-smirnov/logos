@@ -8,6 +8,6 @@ fn main() -> i32 {
     let mut total = 0i64;
     while let Some(x) = v.pop() { total = total + x; }
     if total != 6i64 { return 1; }
-    if v.length() != 0i64 { return 2; }
+    if v.length() != 0 { return 2; }
     return 0;
 }

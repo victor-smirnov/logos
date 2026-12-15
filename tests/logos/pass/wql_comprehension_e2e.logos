@@ -30,11 +30,11 @@ fn main() -> i32 {
     let rows: Vec<Vec<i64>> = doubles(&drivers[..], &nums[..], 2i64).unwrap();
 
     // One driver row → one comprehension result.
-    if rows.len() != 1i64 { return 1i32; }
-    let inner: &Vec<i64> = rows.borrow(0i64);
+    if rows.len() != 1 { return 1i32; }
+    let inner: &Vec<i64> = rows.borrow(0);
     // n > 2 keeps {3, 7}; doubled → {6, 14} in source order.
-    if inner.len() != 2i64 { return 2i32; }
-    if inner.get(0i64) != 6i64  { return 3i32; }
-    if inner.get(1i64) != 14i64 { return 4i32; }
+    if inner.len() != 2 { return 2i32; }
+    if inner.get(0) != 6i64  { return 3i32; }
+    if inner.get(1) != 14i64 { return 4i32; }
     return 0i32;
 }

@@ -1,0 +1,7 @@
+// `extern "system-unwind"` is an accepted ABI string (as rustc; unwinding is moot under A7 abort).
+package extern_system_unwind_abi;
+use logos.std.fmt;
+extern "system-unwind" {
+    fn abs(x: i32) -> i32;
+}
+fn main() -> i32 { println!("{}", unsafe { abs(-4) }); return 0; }

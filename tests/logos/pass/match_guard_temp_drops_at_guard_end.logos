@@ -1,0 +1,17 @@
+// A match guard is a temporary scope: a temporary made in the guard drops when the
+// guard ends, before the next arm's guard or the chosen arm's body (rustc). It
+// dropped after the next arm ran. Stdout from rustc 1.98.1.
+package match_guard_temp_drops_at_guard_end;
+use logos.std.fmt;
+struct D { name: i64 }
+impl Drop for D { fn drop(self: &mut D) { println!("drop {}", self.name); } }
+fn guard(n: i64, ok: bool) -> bool { println!("guard {}", n); return ok; }
+fn main() {
+    let v: i64 = 5;
+    match v {
+        x if guard(D { name: x }.name, false) => { println!("arm1"); }
+        x if guard(D { name: x + 1 }.name, true) => { println!("arm2"); }
+        _ => { println!("arm3"); }
+    }
+    println!("end");
+}

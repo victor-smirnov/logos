@@ -30,22 +30,22 @@ pub struct SplitPair<T> {
     /// Pointer to the first element of the left half.
     pub left_ptr:  *const T,
     /// Element count of the left half.
-    pub left_len:  i64,
+    pub left_len:  usize,
     /// Pointer to the first element of the right half.
     pub right_ptr: *const T,
     /// Element count of the right half.
-    pub right_len: i64,
+    pub right_len: usize,
 }
 
 /// Splits `s` at `mid`, returning raw `(ptr, len)` pairs for both halves.
 /// `mid` is clamped to `s.len()` (no panic, unlike Rust). Rebuild typed `&[T]` halves
 /// with `slice_from_raw`.
-pub fn slice_split_at<T>(s: &[T], mid: i64) -> SplitPair<T> {
-    let n: i64 = s.len() as i64;
-    let m: i64 = if mid > n { n } else { mid };
+pub fn slice_split_at<T>(s: &[T], mid: usize) -> SplitPair<T> {
+    let n: usize = s.len();
+    let m: usize = if mid > n { n } else { mid };
     unsafe {
         let base: *const T = s.as_ptr() as *const T;
-        let right_p: *const T = (base as i64 + m * (sizeof::<T>() as i64)) as *const T;
+        let right_p: *const T = (base as usize + m * (sizeof::<T>())) as *const T;
         return SplitPair {
             left_ptr:  base,
             left_len:  m,
@@ -56,17 +56,17 @@ pub fn slice_split_at<T>(s: &[T], mid: i64) -> SplitPair<T> {
 }
 
 /// Returns the sub-slice `s[lo..hi]` (backs the range-indexing desugar).
-/// Bounds are clamped to `[0, len]`: open range forms pass `lo=0` / `hi=i64::MAX` and the
+/// Bounds are clamped to `[0, len]`: open range forms pass `lo=0` / `hi=i64::MAX as usize` and the
 /// clamp resolves them against the true length. Inclusive `..=hi` passes `hi+1`.
 /// Empty when `hi <= lo` after clamping.
-pub fn slice_get_range<T>(s: &[T], lo: i64, hi: i64) -> &[T] {
-    let n: i64 = s.len() as i64;
-    let l0: i64 = if lo < 0i64 { 0i64 } else { if lo > n { n } else { lo } };
-    let h0: i64 = if hi < 0i64 { 0i64 } else { if hi > n { n } else { hi } };
-    let cnt: i64 = if h0 > l0 { h0 - l0 } else { 0i64 };
+pub fn slice_get_range<T>(s: &[T], lo: usize, hi: usize) -> &[T] {
+    let n: usize = s.len();
+    let l0: usize = if lo > n { n } else { lo };
+    let h0: usize = if hi > n { n } else { hi };
+    let cnt: usize = if h0 > l0 { h0 - l0 } else { 0 };
     unsafe {
         let base: *const T = s.as_ptr() as *const T;
-        let start_p: *const T = (base as i64 + l0 * (sizeof::<T>() as i64)) as *const T;
+        let start_p: *const T = base.add(l0);
         return slice_from_raw::<T>(start_p, cnt);
     }
 }
@@ -74,14 +74,14 @@ pub fn slice_get_range<T>(s: &[T], lo: i64, hi: i64) -> &[T] {
 /// Returns the mutable sub-slice `s[lo..hi]` (the `&mut s[lo..hi]` form).
 /// Same clamping rules as `slice_get_range`; empty when `hi <= lo` after
 /// clamping. The result borrows `s` exclusively for its lifetime.
-pub fn slice_get_range_mut<T>(s: &mut [T], lo: i64, hi: i64) -> &mut [T] {
-    let n: i64 = s.len() as i64;
-    let l0: i64 = if lo < 0i64 { 0i64 } else { if lo > n { n } else { lo } };
-    let h0: i64 = if hi < 0i64 { 0i64 } else { if hi > n { n } else { hi } };
-    let cnt: i64 = if h0 > l0 { h0 - l0 } else { 0i64 };
+pub fn slice_get_range_mut<T>(s: &mut [T], lo: usize, hi: usize) -> &mut [T] {
+    let n: usize = s.len();
+    let l0: usize = if lo > n { n } else { lo };
+    let h0: usize = if hi > n { n } else { hi };
+    let cnt: usize = if h0 > l0 { h0 - l0 } else { 0 };
     unsafe {
         let base: *const T = s.as_ptr() as *const T;
-        let start_p: *const T = (base as i64 + l0 * (sizeof::<T>() as i64)) as *const T;
+        let start_p: *const T = base.add(l0);
         return slice_from_raw_mut::<T>(start_p as *mut T, cnt);
     }
 }
@@ -90,36 +90,36 @@ pub fn slice_get_range_mut<T>(s: &mut [T], lo: i64, hi: i64) -> &mut [T] {
 /// lengths differ. The borrow checker guarantees `dst` and `src` are disjoint
 /// (`&mut` vs `&`), so a plain forward copy is always correct.
 pub fn slice_copy_from<T: Copy>(dst: &mut [T], src: &[T]) {
-    let n: i64 = dst.len() as i64;
-    assert(n == src.len() as i64,
+    let n: usize = dst.len();
+    assert(n == src.len(),
            "slice_copy_from: source and destination lengths differ");
     unsafe {
         let d: *mut T = dst.as_ptr() as *mut T;
         let s: *const T = src.as_ptr() as *const T;
-        let mut i: i64 = 0i64;
-        while i < n { *d.add(i) = *s.add(i); i = i + 1i64; }
+        let mut i: usize = 0;
+        while i < n { *d.add(i) = *s.add(i); i = i + 1; }
     }
 }
 
 /// Copies `s[src_lo..src_hi]` to positions starting at `dst` within the same
 /// slice (`slice::copy_within`) — overlap-safe (copy direction picked by
 /// order). Panics when either range falls outside the slice.
-pub fn slice_copy_within<T: Copy>(s: &mut [T], src_lo: i64, src_hi: i64, dst: i64) {
-    let n: i64 = s.len() as i64;
-    assert(0i64 <= src_lo && src_lo <= src_hi && src_hi <= n,
+pub fn slice_copy_within<T: Copy>(s: &mut [T], src_lo: usize, src_hi: usize, dst: usize) {
+    let n: usize = s.len();
+    assert(src_lo <= src_hi && src_hi <= n,
            "slice_copy_within: source range out of bounds");
-    let cnt: i64 = src_hi - src_lo;
-    assert(0i64 <= dst && dst + cnt <= n,
+    let cnt: usize = src_hi - src_lo;
+    assert(dst + cnt <= n,
            "slice_copy_within: destination range out of bounds");
-    if cnt == 0i64 || dst == src_lo { return; }
+    if cnt == 0 || dst == src_lo { return; }
     unsafe {
         let base: *mut T = s.as_ptr() as *mut T;
         if dst < src_lo {
-            let mut i: i64 = 0i64;
-            while i < cnt { *base.add(dst + i) = *base.add(src_lo + i); i = i + 1i64; }
+            let mut i: usize = 0;
+            while i < cnt { *base.add(dst + i) = *base.add(src_lo + i); i = i + 1; }
         } else {
-            let mut i: i64 = cnt - 1i64;
-            while i >= 0i64 { *base.add(dst + i) = *base.add(src_lo + i); i = i - 1i64; }
+            let mut i: usize = cnt;
+            while i > 0 { i = i - 1; *base.add(dst + i) = *base.add(src_lo + i); }
         }
     }
 }
@@ -127,7 +127,7 @@ pub fn slice_copy_within<T: Copy>(s: &mut [T], src_lo: i64, src_hi: i64, dst: i6
 /// Constructs an `&[T]` fat pointer from a raw pointer and element count.
 /// Compiler intrinsic (sema intercepts the call); mirrors `str_from_raw` in `lang/str`.
 /// `ptr` must be valid for reads of `len` elements for as long as the result is used.
-pub unsafe fn slice_from_raw<'a, T>(ptr: *const T, len: i64) -> &'a [T] {
+pub unsafe fn slice_from_raw<'a, T>(ptr: *const T, len: usize) -> &'a [T] {
     // Body unreachable — sema intercepts the call. If a call path ever
     // slips past the intercept, FAIL LOUDLY instead of returning an empty
     // slice (the old placeholder was a silent miscompile).
@@ -138,7 +138,7 @@ pub unsafe fn slice_from_raw<'a, T>(ptr: *const T, len: i64) -> &'a [T] {
 /// Compiler intrinsic (sema intercepts the call), the `&mut` twin of `slice_from_raw`.
 /// `ptr` must be valid for reads and writes of `len` elements, unaliased, for as long
 /// as the result is used.
-pub unsafe fn slice_from_raw_mut<'a, T>(ptr: *mut T, len: i64) -> &'a mut [T] {
+pub unsafe fn slice_from_raw_mut<'a, T>(ptr: *mut T, len: usize) -> &'a mut [T] {
     panic("slice_from_raw_mut: intrinsic call was not intercepted (compiler bug)");
 }
 
@@ -153,23 +153,26 @@ pub struct Chunks<'a, T> {
     /// Base pointer of the underlying slice.
     pub data: *const T,
     /// Total element count of the underlying slice.
-    pub len:  i64,
+    pub len:  usize,
     /// Current element offset; advances by the yielded chunk's length.
-    pub pos:  i64,
+    pub pos:  usize,
     /// Chunk size in elements.
-    pub step: i64,
+    pub step: usize,
+    /// Mentions the parameters no other field reaches (E0392; their variance).
+    _t: PhantomData<&'a T>,
 }
 
 /// Returns an iterator over non-overlapping `size`-element chunks of `s`.
 /// The last chunk is shorter when `s.len() % size != 0`; empty input yields no chunks.
 /// `size` must be positive: non-positive `size` is unchecked, and `size == 0` makes `next`
 /// yield empty chunks forever on a non-empty slice.
-pub fn slice_chunks<'a, T: 'a>(s: &'a [T], size: i64) -> Chunks<'a, T> {
+pub fn slice_chunks<'a, T: 'a>(s: &'a [T], size: usize) -> Chunks<'a, T> {
     return Chunks {
         data: s.as_ptr() as *const T,
-        len:  s.len() as i64,
-        pos:  0i64,
+        len:  s.len(),
+        pos:  0,
         step: size,
+        _t:   PhantomData {},
     };
 }
 
@@ -177,11 +180,11 @@ impl<'a, T: 'a> Iterator for Chunks<'a, T> {
     type Item = &'a [T];
     fn next(self: &mut Chunks<'a, T>) -> Option<&'a [T]> {
         if self.pos >= self.len { return Option::None; }
-        let take: i64 = if self.pos + self.step > self.len
+        let take: usize = if self.pos + self.step > self.len
                         { self.len - self.pos }
                         else { self.step };
         unsafe {
-            let p: *const T = (self.data as i64 + self.pos * (sizeof::<T>() as i64)) as *const T;
+            let p: *const T = (self.data as usize + self.pos * (sizeof::<T>())) as *const T;
             self.pos = self.pos + take;
             return Option::Some(slice_from_raw::<T>(p, take));
         }
@@ -200,32 +203,35 @@ pub struct Windows<'a, T> {
     /// Base pointer of the underlying slice.
     pub data: *const T,
     /// Total element count of the underlying slice.
-    pub len:  i64,
+    pub len:  usize,
     /// Current window start offset; advances by 1 per step.
-    pub pos:  i64,
+    pub pos:  usize,
     /// Window size in elements.
-    pub size: i64,
+    pub size: usize,
+    /// Mentions the parameters no other field reaches (E0392; their variance).
+    _t: PhantomData<&'a T>,
 }
 
 /// Returns an iterator over overlapping `size`-element windows of `s`, advancing by 1.
-/// Yields nothing if `size <= 0` or `size > s.len()` (unlike Rust, `size == 0` does not panic).
-pub fn slice_windows<'a, T: 'a>(s: &'a [T], size: i64) -> Windows<'a, T> {
+/// Yields nothing if `size == 0` or `size > s.len()` (unlike Rust, `size == 0` does not panic).
+pub fn slice_windows<'a, T: 'a>(s: &'a [T], size: usize) -> Windows<'a, T> {
     return Windows {
         data: s.as_ptr() as *const T,
-        len:  s.len() as i64,
-        pos:  0i64,
+        len:  s.len(),
+        pos:  0,
         size: size,
+        _t:   PhantomData {},
     };
 }
 
 impl<'a, T: 'a> Iterator for Windows<'a, T> {
     type Item = &'a [T];
     fn next(self: &mut Windows<'a, T>) -> Option<&'a [T]> {
-        if self.size <= 0i64 { return Option::None; }
+        if self.size == 0 { return Option::None; }
         if self.pos + self.size > self.len { return Option::None; }
         unsafe {
-            let p: *const T = (self.data as i64 + self.pos * (sizeof::<T>() as i64)) as *const T;
-            self.pos = self.pos + 1i64;
+            let p: *const T = (self.data as usize + self.pos * (sizeof::<T>())) as *const T;
+            self.pos = self.pos + 1;
             return Option::Some(slice_from_raw::<T>(p, self.size));
         }
     }
@@ -244,18 +250,18 @@ impl<'a, T: 'a> Iterator for Windows<'a, T> {
 /// Binary-searches sorted `s` for `target`.
 /// Returns `Ok(index)` on a match (any one, if `target` is duplicated) or `Err(i)` where `i`
 /// is the insertion index that keeps `s` sorted. Unspecified result if `s` is not sorted.
-pub fn slice_binary_search<T: Ord + Copy>(s: &[T], target: T) -> Result<i64, i64> {
-    let n: i64 = s.len() as i64;
-    let mut lo: i64 = 0i64;
-    let mut hi: i64 = n;
+pub fn slice_binary_search<T: Ord + Copy>(s: &[T], target: T) -> Result<usize, usize> {
+    let n: usize = s.len();
+    let mut lo: usize = 0;
+    let mut hi: usize = n;
     unsafe {
         let base: *const T = s.as_ptr() as *const T;
-        let esz:  i64 = sizeof::<T>() as i64;
+        let esz:  usize = sizeof::<T>();
         while lo < hi {
-            let mid: i64 = lo + (hi - lo) / 2i64;
-            let elem: T = logos.lang.ptr::read((base as i64 + mid * esz) as *const T);   // #463
+            let mid: usize = lo + (hi - lo) / 2;
+            let elem: T = logos.lang.ptr::read((base as usize + mid * esz) as *const T);   // #463
             match elem.cmp(&target) {
-                Ordering::Less    => { lo = mid + 1i64; }
+                Ordering::Less    => { lo = mid + 1; }
                 Ordering::Greater => { hi = mid; }
                 Ordering::Equal   => { return Result::Ok(mid); }
             }
@@ -279,28 +285,28 @@ pub fn slice_binary_search<T: Ord + Copy>(s: &[T], target: T) -> Result<i64, i64
 
 /// Sorts the `n` elements at `base` in place, ascending (stable insertion sort, O(n^2)).
 /// `base` must be valid for reads and writes of `n` elements. Intended for small `n`.
-pub unsafe fn slice_sort<T: Ord + Copy>(base: *mut T, n: i64) {
-    let esz: i64 = sizeof::<T>() as i64;
-    let mut i: i64 = 1i64;
+pub unsafe fn slice_sort<T: Ord + Copy>(base: *mut T, n: usize) {
+    let esz: usize = sizeof::<T>();
+    let mut i: usize = 1;
     while i < n {
-        let cur: T = logos.lang.ptr::read((base as i64 + i * esz) as *const T);   // #463
-        let mut j: i64 = i;
-        while j > 0i64 {
-            let prev_p: *mut T = (base as i64 + (j - 1i64) * esz) as *mut T;
+        let cur: T = logos.lang.ptr::read((base as usize + i * esz) as *const T);   // #463
+        let mut j: usize = i;
+        while j > 0 {
+            let prev_p: *mut T = (base as usize + (j - 1) * esz) as *mut T;
             let prev: T = logos.lang.ptr::read(prev_p as *const T);   // #463
             match prev.cmp(&cur) {
                 Ordering::Greater => {
-                    let cur_p: *mut T = (base as i64 + j * esz) as *mut T;
+                    let cur_p: *mut T = (base as usize + j * esz) as *mut T;
                     *cur_p = prev;
-                    j = j - 1i64;
+                    j = j - 1;
                 }
                 Ordering::Less    => { break; }
                 Ordering::Equal   => { break; }
             }
         }
-        let slot: *mut T = (base as i64 + j * esz) as *mut T;
+        let slot: *mut T = (base as usize + j * esz) as *mut T;
         *slot = cur;
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
@@ -310,12 +316,12 @@ pub unsafe fn slice_sort<T: Ord + Copy>(base: *mut T, n: i64) {
 /// In-place element exchange on a slice.
 pub trait SliceSwap {
     /// Swaps the elements at `a` and `b`; panics when either index is out of bounds.
-    fn swap(&mut self, a: i64, b: i64);
+    fn swap(&mut self, a: usize, b: usize);
 }
 impl<T> SliceSwap for [T] {
-    fn swap(&mut self, a: i64, b: i64) {
-        let n: i64 = self.len() as i64;
-        if a < 0i64 || a >= n || b < 0i64 || b >= n { panic("slice::swap: index out of bounds"); }
+    fn swap(&mut self, a: usize, b: usize) {
+        let n: usize = self.len();
+        if a >= n || b >= n { panic("slice::swap: index out of bounds"); }
         if a == b { return; }
         unsafe {
             let p: *mut T = self.as_ptr() as *mut T;
@@ -333,8 +339,8 @@ impl<T> SliceSwap for [T] {
 /// Mutable borrowing iterator over a slice, yielding `&mut T` (Rust's `slice::IterMut`).
 pub struct SliceIterMut<'a, T> {
     data: *mut T,
-    idx: i64,
-    back_idx: i64,
+    idx: usize,
+    back_idx: usize,
     // INVARIANT in `T`, as Rust's `IterMut<'a, T>`.
     _inv: PhantomData<&'a mut T>,
 }
@@ -346,7 +352,7 @@ impl<'a, T> Iterator for SliceIterMut<'a, T> {
         unsafe {
             let q: *mut T = &mut self.data[self.idx] as *mut T;
             let r: &'a mut T = &mut *q;
-            self.idx = self.idx + 1i64;
+            self.idx = self.idx + 1;
             return Option::Some(r);
         }
     }
@@ -356,7 +362,7 @@ impl<'a, T> DoubleEndedIterator for SliceIterMut<'a, T> {
     fn next_back(self: &mut SliceIterMut<'a, T>) -> Option<&'a mut T> {
         if self.idx >= self.back_idx { return Option::None; }
         unsafe {
-            self.back_idx = self.back_idx - 1i64;
+            self.back_idx = self.back_idx - 1;
             let q: *mut T = &mut self.data[self.back_idx] as *mut T;
             let r: &'a mut T = &mut *q;
             return Option::Some(r);
@@ -365,7 +371,7 @@ impl<'a, T> DoubleEndedIterator for SliceIterMut<'a, T> {
 }
 
 impl<'a, T> ExactSizeIterator for SliceIterMut<'a, T> {
-    fn len(&self) -> i64 { return self.back_idx - self.idx; }
+    fn len(&self) -> usize { return self.back_idx - self.idx; }
 }
 
 /// The element-type-agnostic `[T]` methods.
@@ -377,9 +383,9 @@ pub trait SliceMethods<T> {
     /// Mutable iterator yielding `&mut T`.
     fn iter_mut(&mut self) -> SliceIterMut<T>;
     /// `Some(&self[i])` for an in-bounds `i`, else `None`.
-    fn get(&self, i: i64) -> Option<&T>;
+    fn get(&self, i: usize) -> Option<&T>;
     /// `Some(&mut self[i])` for an in-bounds `i`, else `None`.
-    fn get_mut(&mut self, i: i64) -> Option<&mut T>;
+    fn get_mut(&mut self, i: usize) -> Option<&mut T>;
     /// The first element, or `None` if empty.
     fn first(&self) -> Option<&T>;
     /// The last element, or `None` if empty.
@@ -389,106 +395,111 @@ pub trait SliceMethods<T> {
     /// The last element mutably, or `None` if empty.
     fn last_mut(&mut self) -> Option<&mut T>;
     /// `(&self[..mid], &self[mid..])`; panics if `mid > len`.
-    fn split_at(&self, mid: i64) -> (&[T], &[T]);
+    fn split_at(&self, mid: usize) -> (&[T], &[T]);
     /// `(&mut self[..mid], &mut self[mid..])` — two disjoint mutable halves; panics if `mid > len`.
-    fn split_at_mut(&mut self, mid: i64) -> (&mut [T], &mut [T]);
+    fn split_at_mut(&mut self, mid: usize) -> (&mut [T], &mut [T]);
     /// Overlapping windows of `size` elements; panics if `size == 0`.
-    fn windows(&self, size: i64) -> Windows<T>;
+    fn windows(&self, size: usize) -> Windows<T>;
     /// Non-overlapping chunks of `size` elements (the last may be shorter); panics if `size == 0`.
-    fn chunks(&self, size: i64) -> Chunks<T>;
+    fn chunks(&self, size: usize) -> Chunks<T>;
     /// Reverses the elements in place.
     fn reverse(&mut self);
     /// Rotates left by `k`: `self[k]` becomes the first element. Panics if `k > len`.
-    fn rotate_left(&mut self, k: i64);
+    fn rotate_left(&mut self, k: usize);
     /// Rotates right by `k`: `self[len - k]` becomes the first element. Panics if `k > len`.
-    fn rotate_right(&mut self, k: i64);
+    fn rotate_right(&mut self, k: usize);
 }
 
 impl<T> SliceMethods<T> for [T] {
-    fn is_empty(&self) -> bool { return self.len() == 0i64; }
+    fn is_empty(&self) -> bool { return self.len() == 0; }
     fn iter(&self) -> SliceIter<T> {
         unsafe { return iter_over_slice::<T>(self); }
     }
     fn iter_mut(&mut self) -> SliceIterMut<T> {
-        let n: i64 = self.len() as i64;
-        return SliceIterMut { data: self.as_ptr() as *mut T, idx: 0i64, back_idx: n,
+        let n: usize = self.len();
+        return SliceIterMut { data: self.as_ptr() as *mut T, idx: 0, back_idx: n,
                               _inv: PhantomData::<&mut T> {} };
     }
-    fn get(&self, i: i64) -> Option<&T> {
-        if i < 0i64 || i >= self.len() as i64 { return Option::None; }
+    fn get(&self, i: usize) -> Option<&T> {
+        if i >= self.len() { return Option::None; }
         unsafe {
             let p: *const T = self.as_ptr() as *const T;
             return Option::Some(&*p.add(i));
         }
     }
-    fn get_mut(&mut self, i: i64) -> Option<&mut T> {
-        if i < 0i64 || i >= self.len() as i64 { return Option::None; }
+    fn get_mut(&mut self, i: usize) -> Option<&mut T> {
+        if i >= self.len() { return Option::None; }
         unsafe {
             let p: *mut T = self.as_ptr() as *mut T;
             return Option::Some(&mut *p.add(i));
         }
     }
-    fn first(&self) -> Option<&T> { return self.get(0i64); }
-    fn last(&self) -> Option<&T> { return self.get(self.len() as i64 - 1i64); }
-    fn first_mut(&mut self) -> Option<&mut T> { return self.get_mut(0i64); }
-    fn last_mut(&mut self) -> Option<&mut T> {
-        let n: i64 = self.len() as i64;
-        return self.get_mut(n - 1i64);
+    fn first(&self) -> Option<&T> { return self.get(0); }
+    fn last(&self) -> Option<&T> {
+        let n: usize = self.len();
+        if n == 0 { return Option::None; }
+        return self.get(n - 1);
     }
-    fn split_at(&self, mid: i64) -> (&[T], &[T]) {
-        let n: i64 = self.len() as i64;
-        if mid < 0i64 || mid > n { panic("slice::split_at: mid > len"); }
+    fn first_mut(&mut self) -> Option<&mut T> { return self.get_mut(0); }
+    fn last_mut(&mut self) -> Option<&mut T> {
+        let n: usize = self.len();
+        if n == 0 { return Option::None; }
+        return self.get_mut(n - 1);
+    }
+    fn split_at(&self, mid: usize) -> (&[T], &[T]) {
+        let n: usize = self.len();
+        if mid > n { panic("slice::split_at: mid > len"); }
         unsafe {
             let p: *const T = self.as_ptr() as *const T;
             return (slice_from_raw::<T>(p, mid), slice_from_raw::<T>(p.add(mid), n - mid));
         }
     }
-    fn split_at_mut(&mut self, mid: i64) -> (&mut [T], &mut [T]) {
-        let n: i64 = self.len() as i64;
-        if mid < 0i64 || mid > n { panic("slice::split_at_mut: mid > len"); }
+    fn split_at_mut(&mut self, mid: usize) -> (&mut [T], &mut [T]) {
+        let n: usize = self.len();
+        if mid > n { panic("slice::split_at_mut: mid > len"); }
         unsafe {
             let p: *const T = self.as_ptr() as *const T;
             return (slice_from_raw_mut::<T>(p as *mut T, mid),
                     slice_from_raw_mut::<T>(p.add(mid) as *mut T, n - mid));
         }
     }
-    fn windows(&self, size: i64) -> Windows<T> {
-        if size <= 0i64 { panic("slice::windows: window size must be non-zero"); }
-        return Windows { data: self.as_ptr() as *const T, len: self.len() as i64, pos: 0i64, size: size };
+    fn windows(&self, size: usize) -> Windows<T> {
+        if size == 0 { panic("slice::windows: window size must be non-zero"); }
+        return Windows { data: self.as_ptr() as *const T, len: self.len(), pos: 0, size: size, _t: PhantomData {} };
     }
-    fn chunks(&self, size: i64) -> Chunks<T> {
-        if size <= 0i64 { panic("slice::chunks: chunk size must be non-zero"); }
-        return Chunks { data: self.as_ptr() as *const T, len: self.len() as i64, pos: 0i64, step: size };
+    fn chunks(&self, size: usize) -> Chunks<T> {
+        if size == 0 { panic("slice::chunks: chunk size must be non-zero"); }
+        return Chunks { data: self.as_ptr() as *const T, len: self.len(), pos: 0, step: size, _t: PhantomData {} };
     }
     fn reverse(&mut self) {
-        let n: i64 = self.len() as i64;
-        if n < 2i64 { return; }
+        let n: usize = self.len();
+        if n < 2 { return; }
         unsafe {
             let p: *mut T = self.as_ptr() as *mut T;
-            let mut i: i64 = 0i64;
-            let mut j: i64 = n - 1i64;
+            let mut i: usize = 0;
+            let mut j: usize = n - 1;
             while i < j {
                 let tmp: T = p[i];
                 p[i] = p[j];
                 p[j] = tmp;
-                i = i + 1i64;
-                j = j - 1i64;
+                i = i + 1;
+                j = j - 1;
             }
         }
     }
-    fn rotate_left(&mut self, k: i64) {
-        let n: i64 = self.len() as i64;
-        if k < 0i64 || k > n { panic("slice::rotate_left: mid > len"); }
-        if k == 0i64 || k == n { return; }
+    fn rotate_left(&mut self, k: usize) {
+        let n: usize = self.len();
+        if k > n { panic("slice::rotate_left: mid > len"); }
+        if k == 0 || k == n { return; }
         // Three reversals: rev(a) rev(b) rev(ab) == ba.
         let (a, b) = self.split_at_mut(k);
         a.reverse();
         b.reverse();
         self.reverse();
     }
-    fn rotate_right(&mut self, k: i64) {
-        let n: i64 = self.len() as i64;
-        if k < 0i64 || k > n { panic("slice::rotate_right: k > len"); }
+    fn rotate_right(&mut self, k: usize) {
+        let n: usize = self.len();
+        if k > n { panic("slice::rotate_right: k > len"); }
         self.rotate_left(n - k);
     }
 }
@@ -505,42 +516,42 @@ pub trait SliceEqMethods<T> {
 
 impl<T: PartialEq> SliceEqMethods<T> for [T] {
     fn contains(&self, x: &T) -> bool {
-        let n: i64 = self.len() as i64;
+        let n: usize = self.len();
         unsafe {
             let p: *const T = self.as_ptr() as *const T;
-            let mut i: i64 = 0i64;
+            let mut i: usize = 0;
             while i < n {
                 if (&*p.add(i)).eq(x) { return true; }
-                i = i + 1i64;
+                i = i + 1;
             }
         }
         return false;
     }
     fn starts_with(&self, needle: &[T]) -> bool {
-        let m: i64 = needle.len() as i64;
-        if m > self.len() as i64 { return false; }
+        let m: usize = needle.len();
+        if m > self.len() { return false; }
         unsafe {
             let p: *const T = self.as_ptr() as *const T;
             let q: *const T = needle.as_ptr() as *const T;
-            let mut i: i64 = 0i64;
+            let mut i: usize = 0;
             while i < m {
                 if !(&*p.add(i)).eq(&*q.add(i)) { return false; }
-                i = i + 1i64;
+                i = i + 1;
             }
         }
         return true;
     }
     fn ends_with(&self, needle: &[T]) -> bool {
-        let n: i64 = self.len() as i64;
-        let m: i64 = needle.len() as i64;
+        let n: usize = self.len();
+        let m: usize = needle.len();
         if m > n { return false; }
         unsafe {
             let p: *const T = self.as_ptr() as *const T;
             let q: *const T = needle.as_ptr() as *const T;
-            let mut i: i64 = 0i64;
+            let mut i: usize = 0;
             while i < m {
                 if !(&*p.add(n - m + i)).eq(&*q.add(i)) { return false; }
-                i = i + 1i64;
+                i = i + 1;
             }
         }
         return true;
@@ -550,19 +561,19 @@ impl<T: PartialEq> SliceEqMethods<T> for [T] {
 /// `[T]` methods over an ordered element type (`T: Ord`).
 pub trait SliceOrdMethods<T> {
     /// Binary search of a sorted slice: `Ok(index)` of a match, else `Err(insertion point)`.
-    fn binary_search(&self, x: &T) -> Result<i64, i64>;
+    fn binary_search(&self, x: &T) -> Result<usize, usize>;
 }
 
 impl<T: Ord> SliceOrdMethods<T> for [T] {
-    fn binary_search(&self, x: &T) -> Result<i64, i64> {
-        let mut lo: i64 = 0i64;
-        let mut hi: i64 = self.len() as i64;
+    fn binary_search(&self, x: &T) -> Result<usize, usize> {
+        let mut lo: usize = 0;
+        let mut hi: usize = self.len();
         unsafe {
             let p: *const T = self.as_ptr() as *const T;
             while lo < hi {
-                let mid: i64 = lo + (hi - lo) / 2i64;
+                let mid: usize = lo + (hi - lo) / 2;
                 match (&*p.add(mid)).cmp(x) {
-                    Ordering::Less    => { lo = mid + 1i64; }
+                    Ordering::Less    => { lo = mid + 1; }
                     Ordering::Greater => { hi = mid; }
                     Ordering::Equal   => { return Result::Ok(mid); }
                 }
@@ -582,28 +593,28 @@ pub trait SliceCloneMethods<T> {
 
 impl<T: Clone> SliceCloneMethods<T> for [T] {
     fn fill(&mut self, value: T) {
-        let n: i64 = self.len() as i64;
+        let n: usize = self.len();
         unsafe {
             let p: *mut T = self.as_ptr() as *mut T;
-            let mut i: i64 = 0i64;
+            let mut i: usize = 0;
             while i < n {
                 let _old: T = p[i];
                 p[i] = value.clone();
-                i = i + 1i64;
+                i = i + 1;
             }
         }
     }
     fn clone_from_slice(&mut self, src: &[T]) {
-        let n: i64 = self.len() as i64;
-        if n != src.len() as i64 { panic("slice::clone_from_slice: source and destination lengths differ"); }
+        let n: usize = self.len();
+        if n != src.len() { panic("slice::clone_from_slice: source and destination lengths differ"); }
         unsafe {
             let p: *mut T = self.as_ptr() as *mut T;
             let q: *const T = src.as_ptr() as *const T;
-            let mut i: i64 = 0i64;
+            let mut i: usize = 0;
             while i < n {
                 let _old: T = p[i];
                 p[i] = (&*q.add(i)).clone();
-                i = i + 1i64;
+                i = i + 1;
             }
         }
     }
@@ -629,13 +640,13 @@ impl<'a, T> IntoIterator for &'a [T] {
 }
 
 // `for x in &arr` / `&mut arr`: a borrowed array iterates its slice.
-impl<'a, T, const N: i64> IntoIterator for &'a [T; N] {
+impl<'a, T, const N: usize> IntoIterator for &'a [T; N] {
     type Item = &'a T;
     type IntoIter = SliceIter<'a, T>;
     fn into_iter(self: &'a [T; N]) -> SliceIter<'a, T> { let s: &'a [T] = self; return s.iter(); }
 }
 
-impl<'a, T, const N: i64> IntoIterator for &'a mut [T; N] {
+impl<'a, T, const N: usize> IntoIterator for &'a mut [T; N] {
     type Item = &'a mut T;
     type IntoIter = SliceIterMut<'a, T>;
     fn into_iter(self: &'a mut [T; N]) -> SliceIterMut<'a, T> { let s: &'a mut [T] = self; return s.iter_mut(); }

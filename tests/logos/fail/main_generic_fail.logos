@@ -1,0 +1,3 @@
+// The entry point has no generic parameters, type or lifetime (rustc E0131).
+package main_generic_fail;
+fn main<T>() -> i32 { return 0; }

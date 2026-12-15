@@ -42,7 +42,7 @@ unsafe fn read_k<const CFG: WritStatic>() -> i64 {
     return av.as_i64();
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Bare-alias type identity ≡ inline-literal form.
     let ta:  Type = type_of::<FooA>();
     let ta2: Type = type_of::<Foo<CfgA>>();
@@ -59,4 +59,4 @@ unsafe fn main() -> i32 {
     if read_k::<CfgA>() != 17 { return 5; }
     if read_k::<CfgB>() != 99 { return 6; }
     return 0;
-}
+} }

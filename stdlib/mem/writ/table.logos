@@ -6,7 +6,8 @@
 // a new ID (D3). The persisted form is a Writ document
 //
 //     { table: "clustered" | "heap", next_oid: <int>,
-//       columns: [ { name, type, nullable, live } ... ] }
+//       columns: [ { name, type, nullable, live } ... ],
+//       indexes: [ { col, unique, ctr } ... ] }     (absent: no indexes)
 //
 // which `blob` writes in the store's `[u64 size][bytes]` currency
 // (`MemorySnapshot::set_ctr_user_meta`) and `from_writ` reads back from any
@@ -72,6 +73,14 @@ pub struct Column {
     pub live: bool,
 }
 
+/// A secondary index of the table (ADR 0027 S12): column `col`, unique or not,
+/// kept in the container `ctr`.
+pub struct IndexDef {
+    pub col: i64,
+    pub unique: bool,
+    pub ctr: u64,
+}
+
 pub struct TableError {
     pub message: String,
 }
@@ -80,13 +89,14 @@ pub struct TableMetadata {
     pub kind: TableKind,
     columns: Vec<Column>,
     next_oid: u64,
+    indexes: Vec<IndexDef>,
 }
 
 fn terr(what: &str, arg: &str) -> TableError {
     let mut m: String = String::new();
     m.push_str("table: ");
     m.push_str(what);
-    if arg.len() > 0i64 { m.push_str(" '"); m.push_str(arg); m.push_str("'"); }
+    if arg.len() > 0 { m.push_str(" '"); m.push_str(arg); m.push_str("'"); }
     return TableError { message: m };
 }
 
@@ -101,43 +111,45 @@ fn terr_id(what: &str, id: i64) -> TableError {
 
 impl TableMetadata {
     pub fn new(kind: TableKind) -> TableMetadata {
-        return TableMetadata { kind: kind, columns: Vec::new(), next_oid: 1u64 };
+        return TableMetadata { kind: kind, columns: Vec::new(), next_oid: 1u64, indexes: Vec::new() };
     }
 
     /// The column ID space: every ID ever allocated, dead ones included.
-    pub fn id_span(self: &TableMetadata) -> i64 { return self.columns.len(); }
+    pub fn id_span(self: &TableMetadata) -> i64 { return self.columns.len() as i64; }
 
     pub fn column(self: &TableMetadata, id: i64) -> Option<&Column> {
-        if id < 0i64 || id >= self.columns.len() { return Option::None; }
-        return Option::Some(&self.columns[id]);
+        if id < 0i64 || id >= self.columns.len() as i64 { return Option::None; }
+        return Option::Some(&self.columns[id as usize]);
     }
 
     /// The live column named `name`.
     pub fn id_of(self: &TableMetadata, name: &str) -> Option<i64> {
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i < self.columns.len() {
-            if self.columns[i].live && self.columns[i].name.as_str() == name { return Option::Some(i); }
-            i = i + 1i64;
+            if self.columns[i].live && self.columns[i].name.as_str() == name { return Option::Some(i as i64); }
+            i = i + 1;
         }
         return Option::None;
     }
 
     /// Allocates the next column ID.
     pub fn add_column(self: &mut TableMetadata, name: &str, ty: ColType, nullable: bool) -> Result<i64, TableError> {
-        if name.len() == 0i64 { return Result::Err(terr("a column needs a name", "")); }
+        if name.len() == 0 { return Result::Err(terr("a column needs a name", "")); }
         if self.id_of(name).is_some() { return Result::Err(terr("duplicate live column", name)); }
-        if self.columns.len() >= 65535i64 { return Result::Err(terr("column ID space exhausted", name)); }
+        if self.columns.len() >= 65535 { return Result::Err(terr("column ID space exhausted", name)); }
         let mut n: String = String::new();
         n.push_str(name);
         self.columns.push(Column { name: n, ty: ty, nullable: nullable, live: true });
-        return Result::Ok(self.columns.len() - 1i64);
+        return Result::Ok((self.columns.len() - 1) as i64);
     }
 
     /// Marks column `id` dead; its ID is never reused and its stale row bits are ignored.
+    /// An indexed column is refused.
     pub fn drop_column(self: &mut TableMetadata, id: i64) -> Result<(), TableError> {
-        if id < 0i64 || id >= self.columns.len() { return Result::Err(terr_id("no column", id)); }
-        if !self.columns[id].live { return Result::Err(terr_id("column already dropped:", id)); }
-        self.columns[id].live = false;
+        if id < 0i64 || id >= self.columns.len() as i64 { return Result::Err(terr_id("no column", id)); }
+        if !self.columns[id as usize].live { return Result::Err(terr_id("column already dropped:", id)); }
+        if self.index_on(id) { return Result::Err(terr_id("an index is defined on column", id)); }
+        self.columns[id as usize].live = false;
         return Result::Ok(());
     }
 
@@ -145,14 +157,14 @@ impl TableMetadata {
     pub fn retype(self: &mut TableMetadata, id: i64, ty: ColType, nullable: bool) -> Result<i64, TableError> {
         self.drop_column(id)?;
         let mut n: String = String::new();
-        n.push_str(self.columns[id].name.as_str());
+        n.push_str(self.columns[id as usize].name.as_str());
         return self.add_column(n.as_str(), ty, nullable);
     }
 
     /// Column `id`'s value in `row`: null when the column is dead, unknown, or
     /// absent from the row.
     pub fn get(self: &TableMetadata, row: &WRow, id: i64) -> WAny {
-        if id < 0i64 || id >= self.columns.len() || !self.columns[id].live { return WAny::null(); }
+        if id < 0i64 || id >= self.columns.len() as i64 || !self.columns[id as usize].live { return WAny::null(); }
         return row.get(id);
     }
 
@@ -163,8 +175,8 @@ impl TableMetadata {
         let mut id: i64 = 0i64;
         while id < row.span() {
             if row.contains(id) {
-                if id >= self.columns.len() { return Result::Err(terr_id("row holds a column the table never allocated:", id)); }
-                let c: &Column = &self.columns[id];
+                if id >= self.columns.len() as i64 { return Result::Err(terr_id("row holds a column the table never allocated:", id)); }
+                let c: &Column = &self.columns[id as usize];
                 if c.live {
                     let v: WAny = row.get(id);
                     if v.is_null() {
@@ -188,10 +200,35 @@ impl TableMetadata {
         return Result::Ok(o);
     }
 
+    /// The secondary indexes, in the order they were defined.
+    pub fn indexes(self: &TableMetadata) -> &Vec<IndexDef> { return &self.indexes; }
+
+    fn index_on(self: &TableMetadata, col: i64) -> bool {
+        let mut i: usize = 0;
+        while i < self.indexes.len() { if self.indexes[i].col == col { return true; } i = i + 1; }
+        return false;
+    }
+
+    /// Defines an index on live column `col` kept in container `ctr`; a
+    /// container already holding an index is refused.
+    pub fn add_index(self: &mut TableMetadata, col: i64, unique: bool, ctr: u64) -> Result<(), TableError> {
+        match self.column(col) {
+            Option::Some(c) => { if !c.live { return Result::Err(terr_id("an index on a dropped column", col)); } }
+            Option::None => { return Result::Err(terr_id("an index on no column", col)); }
+        }
+        let mut i: usize = 0;
+        while i < self.indexes.len() {
+            if self.indexes[i].ctr == ctr { return Result::Err(terr_id("a container already holds an index:", ctr as i64)); }
+            i = i + 1;
+        }
+        self.indexes.push(IndexDef { col: col, unique: unique, ctr: ctr });
+        return Result::Ok(());
+    }
+
     /// The document, built in `h`.
     pub fn to_writ(self: &TableMetadata, h: &Writ) -> WAny {
-        let cols: &mut WArray<WAny> = h.array(self.columns.len());
-        let mut i: i64 = 0i64;
+        let cols: &mut WArray<WAny> = h.array(self.columns.len() as i64);
+        let mut i: usize = 0;
         while i < self.columns.len() {
             let c: &Column = &self.columns[i];
             let m: &mut WMap<WString, WAny> = h.map(4i64);
@@ -200,12 +237,28 @@ impl TableMetadata {
             m.set("nullable", c.nullable);
             m.set("live", c.live);
             cols.push(WAny::from(&*m));
-            i = i + 1i64;
+            i = i + 1;
         }
-        let d: &mut WMap<WString, WAny> = h.map(3i64);
+        // A table without indexes writes no `indexes` field: its document is
+        // the one written before S12.
+        let d: &mut WMap<WString, WAny> = h.map(if self.indexes.len() > 0 { 4i64 } else { 3i64 });
         d.set("table", self.kind.name());
         d.set("next_oid", self.next_oid as i64);
         d.set("columns", &*cols);
+        if self.indexes.len() > 0 {
+            let ixs: &mut WArray<WAny> = h.array(self.indexes.len() as i64);
+            i = 0;
+            while i < self.indexes.len() {
+                let x: &IndexDef = &self.indexes[i];
+                let m: &mut WMap<WString, WAny> = h.map(3i64);
+                m.set("col", x.col);
+                m.set("unique", x.unique);
+                m.set("ctr", x.ctr as i64);
+                ixs.push(WAny::from(&*m));
+                i = i + 1;
+            }
+            d.set("indexes", &*ixs);
+        }
         return WAny::from(&*d);
     }
 
@@ -290,6 +343,22 @@ pub fn from_writ(root: WAny) -> Result<TableMetadata, TableError> {
         let live: bool = need_bool(m, "live")?;
         if live && t.id_of(name.as_str()).is_some() { return Result::Err(terr("duplicate live column", name.as_str())); }
         t.columns.push(Column { name: name, ty: col_type(ts.as_str())?, nullable: need_bool(m, "nullable")?, live: live });
+        i = i + 1i64;
+    }
+    // A document written before S12 has no indexes.
+    let xv: WAny = d.get("indexes");
+    if xv.is_null() { return Result::Ok(t); }
+    if !xv.is_array() { return Result::Err(terr("not an array:", "indexes")); }
+    let xs: &WArray<WAny> = xv.as_array();
+    i = 0i64;
+    while i < xs.len() {
+        let e: WAny = xs.get(i);
+        if !e.is_map() { return Result::Err(terr_id("index is not a map:", i)); }
+        let m: &WMap<WString, WAny> = e.as_map();
+        let c: WAny = need(m, "col")?;
+        let k: WAny = need(m, "ctr")?;
+        if !c.is_int() || !k.is_int() { return Result::Err(terr_id("index col / ctr is not an int:", i)); }
+        t.add_index(c.as_i64(), need_bool(m, "unique")?, k.as_i64() as u64)?;
         i = i + 1i64;
     }
     return Result::Ok(t);

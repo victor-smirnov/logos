@@ -1,0 +1,8 @@
+// `S { A }` with A a const is `S { A: A }`, a constant sub-pattern (rustc):
+// f(S{A:5}) takes the first arm, f(S{A:1}) the second; exit 12 as rustc.
+// It bound a fresh A and took the first arm both times (exit 11).
+package struct_shorthand_const_pattern;
+struct S { A: i32 }
+const A: i32 = 5;
+fn f(s: S) -> i32 { match s { S { A } => 1, _ => 2 } }
+fn main() -> i32 { return f(S { A: 5 }) * 10 + f(S { A: 1 }); }

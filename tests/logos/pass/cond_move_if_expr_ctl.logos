@@ -40,11 +40,11 @@ fn ctlBothArmsSame(c: bool) {
     let k: Pay = if c { a } else { a };
     pr("k=%ld ", k.n);
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     ps("V+ "); ctlRvalue(true);  ps("\n");
     ps("V- "); ctlRvalue(false); ps("\n");
     ps("K "); ctlConst();        ps("\n");
     ps("S+ "); ctlBothArmsSame(true);  ps("\n");
     ps("S- "); ctlBothArmsSame(false); ps("\n");
     return 0;
-}
+} }

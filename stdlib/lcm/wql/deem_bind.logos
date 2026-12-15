@@ -54,7 +54,7 @@ use logos.std.wql.ir;                 // vocabulary into the binding path, the
 // The FIRST parameter's name in a rendered parameter list (`w: &Hs…, …`) —
 // the source the override attaches to.
 fn param_name_of(params: &str) -> &str {
-    let n: i64 = params.len();
+    let n: i64 = params.len() as i64;
     let mut i: i64 = 0i64;
     while i < n {
         let c: u8 = str_byte_at(params, i);
@@ -97,10 +97,10 @@ pub struct PlanCmp<'d> { pub col: &'d str, pub op: i32, pub why: &'d str,
 // — and through them the verdicts — are available; slice 3.1 starts reading
 // them. A leading `-` on `name` marks a non-pub query (the params.logos
 // convention).
-pub fn __deem_bind(name: &str, params: &str, query: &str, family: &str,
-                   spec: &str, decl_pkg: &str) -> ItemList {
+pub fn __deem_bind<'d>(name: &str, params: &str, query: &str, family: &str,
+                   spec: &'d str, decl_pkg: &str) -> ItemList {
     let out: ItemList = item_list_new();
-    if name.len() == 0i64 || family.len() == 0i64 {
+    if name.len() == 0 || family.len() == 0 {
         error("deem bind: empty query name or family (driver seam regression?)");
         return out;
     }
@@ -111,7 +111,7 @@ pub fn __deem_bind(name: &str, params: &str, query: &str, family: &str,
     // here rather than imported from `logos.std.wql.params`: that module is the
     // macro parameter-list parser, and the binder needs one byte of it.
     let priv0: bool = str_byte_at(name, 0i64) == 45u8;
-    let vis_name: &str = if priv0 { unsafe { cf_sub(name, 1i64, name.len()) } } else { name };
+    let vis_name: &str = if priv0 { unsafe { cf_sub(name, 1i64, name.len() as i64) } } else { name };
 
     let facts: Writ = container_facts(family, spec);
     let froot: WAny = facts.root();
@@ -121,7 +121,7 @@ pub fn __deem_bind(name: &str, params: &str, query: &str, family: &str,
     }
     let verd: Writ = canon_verdicts(&facts);
 
-    let mut cs: ContainerSpec = container_spec_new();
+    let mut cs: ContainerSpec<'d> = container_spec_new();
     if !parse_container_spec(spec, &mut cs) {
         error("deem bind: malformed class spec (driver seam regression?)");
         return out;
@@ -173,7 +173,7 @@ pub fn __deem_bind(name: &str, params: &str, query: &str, family: &str,
     };
     let mut pkgz: String = String::new();
     // The root package has no name; the class's package stands in for it.
-    pkgz.push_str(if decl_pkg.len() > 0i64 { decl_pkg } else { cs.pkg });
+    pkgz.push_str(if decl_pkg.len() > 0 { decl_pkg } else { cs.pkg });
     pkgz.push_u8(0u8);
     unsafe { logos_emit_item_blob_subst_pkg(&item, pkgz.as_ptr()); }
     return out;

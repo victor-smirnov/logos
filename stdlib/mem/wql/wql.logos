@@ -137,8 +137,21 @@ fn gp_err_str(s: &String) -> &str {
 #[token_macro]
 pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d str, tparams: &'d str,
             ir: *const u8) -> ItemList {
+    // The program and its params keep strings read off the module AST, so the
+    // view is created here and outlives both (`deem_in`'s 'd).
+    let view: OView = oview_module_ast();
+    // Our OWN arena — only for nodes the desugar/walk passes synthesise. The
+    // program itself lives in the compiler's arena; malformed input never gets
+    // this far, since the compiler's parse is what failed. Rules keep names
+    // interned here, so it outlives the program too.
+    let h: Writ = writ_new(4096i64);
+    return deem_in(&view, &h, name, params, enrich, natspec, tparams, ir);
+}
+
+fn deem_in<'d>(view: &'d OView, h: &'d Writ, name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d str, tparams: &'d str,
+            ir: *const u8) -> ItemList {
     let out: ItemList = item_list_new();
-    if name.len() == 0i64 {
+    if name.len() == 0 {
         error("deem: needs a name — write `pub deem <name>(<params>) { from … select … }`");
         return out;
     }
@@ -149,16 +162,12 @@ pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d st
     // (the query fn and its per-rel/SCC helpers) re-emits it, and every CALL
     // between them infers the args from the source param. Empty for a
     // concrete query, which is the whole of the pre-generic behaviour.
-    let mut prm: MacroParams = macro_params_new(tparams);
+    let mut prm: MacroParams = macro_params_new(view, tparams);
     parse_macro_params(params, &mut prm);
     if prm.n == 0i64 {
         error("deem: needs at least one parameter — write `pub deem <name>(<src>: &[RowTy], …) { from <src> <var> … }`");
         return out;
     }
-    // Our OWN arena — only for nodes the desugar/walk passes synthesise. The
-    // program itself lives in the compiler's arena; malformed input never gets
-    // this far, since the compiler's parse is what failed.
-    let h: Writ = writ_new(4096i64);
     let root: WAny = unsafe { WAny::ref_to(ir) };
     // ── mapping fusion (ADR 0016 M2b-2): `deem!(g: Services)` ────────────
     // The compiler prepended the mapping's rels to this program and encoded
@@ -171,17 +180,17 @@ pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d st
     let mut fu_new: Vec<&str> = Vec::<&str>::new();
     let mut fu_lo: Vec<i64> = Vec::<i64>::new();
     let mut fu_hi: Vec<i64> = Vec::<i64>::new();
-    if enrich.len() > 0i64 {
-        let en: i64 = enrich.len();
+    if enrich.len() > 0 {
+        let en: i64 = enrich.len() as i64;
         let mut i: i64 = 0i64;
         while i < en {
             let s0: i64 = i;                                       // old name
             while i < en && str_byte_at(enrich, i) != 61u8 { i = i + 1i64; }   // '='
-            let old_name: &str = unsafe { str_from_raw(((enrich.as_ptr() as i64) + s0) as *const u8, i - s0) };
+            let old_name: &str = unsafe { str_from_raw(((enrich.as_ptr() as i64) + s0) as *const u8, (i - s0) as usize) };
             i = i + 1i64;
             let s1: i64 = i;                                       // new name
             while i < en && str_byte_at(enrich, i) != 64u8 { i = i + 1i64; }   // '@'
-            let new_name: &str = unsafe { str_from_raw(((enrich.as_ptr() as i64) + s1) as *const u8, i - s1) };
+            let new_name: &str = unsafe { str_from_raw(((enrich.as_ptr() as i64) + s1) as *const u8, (i - s1) as usize) };
             i = i + 1i64;
             let mut lo: i64 = 0i64;                                // lo
             while i < en && str_byte_at(enrich, i) != 45u8 {       // '-'
@@ -200,14 +209,14 @@ pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d st
                 i = i + 1i64;
                 let m0: i64 = i;
                 while i < en && str_byte_at(enrich, i) != 47u8 { i = i + 1i64; }
-                let mask: &str = unsafe { str_from_raw(((enrich.as_ptr() as i64) + m0) as *const u8, i - m0) };
+                let mask: &str = unsafe { str_from_raw(((enrich.as_ptr() as i64) + m0) as *const u8, (i - m0) as usize) };
                 i = i + 1i64;
                 let n0: i64 = i;
                 while i < en && str_byte_at(enrich, i) != 59u8 { i = i + 1i64; }
-                let mname: &str = unsafe { str_from_raw(((enrich.as_ptr() as i64) + n0) as *const u8, i - n0) };
+                let mname: &str = unsafe { str_from_raw(((enrich.as_ptr() as i64) + n0) as *const u8, (i - n0) as usize) };
                 let mut k: i64 = 0i64;
                 while k < hi - lo {
-                    prm.set_fused(lo + k, mname, k < mask.len() && str_byte_at(mask, k) == 48u8);   // '0'
+                    prm.set_fused(lo + k, mname, k < mask.len() as i64 && str_byte_at(mask, k) == 48u8);   // '0'
                     k = k + 1i64;
                 }
             }
@@ -222,11 +231,11 @@ pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d st
     // prints it.
     let rq: RQProgram = root.view::<RQProgram>();
     if rq.entry_any().is_null() { error("wql!: missing entry query"); return out; }
-    let mut core: CProgram = lower_program(root, &h);
-    let mut fu: i64 = 0i64;
-    while fu < fu_old.len() { core_fuse(&mut core, fu_lo[fu], fu_hi[fu], fu_old[fu], fu_new[fu]); fu = fu + 1i64; }
+    let mut core: CProgram = lower_program(root, h);
+    let mut fu: usize = 0;
+    while fu < fu_old.len() { core_fuse(&mut core, fu_lo[fu], fu_hi[fu], fu_old[fu], fu_new[fu]); fu = fu + 1; }
     let mut gperr: String = String::new();
-    if !core_desugar_gpaths(&mut core, &h, &mut gperr) {
+    if !core_desugar_gpaths(&mut core, h, &mut gperr) {
         error(gp_err_str(&gperr));
         return out;
     }
@@ -236,11 +245,11 @@ pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d st
     if !core_rules_ok(&core) { return out; }
     if !core_scope_ok(&core, &prm) { return out; }
     // a dominance clause reads its two row vars, the params and the consts
-    let mut sr: i64 = 0i64;
+    let mut sr: usize = 0;
     while sr < core.rels.len() {
         let hs: bool = match &core.rels.as_slice()[sr].sub { Option::Some(_s) => true, Option::None => false };
-        if hs && !rule_scope_ok(&subsume_scope_rule(&core, sr, &h), false, &prm) { return out; }
-        sr = sr + 1i64;
+        if hs && !rule_scope_ok(&subsume_scope_rule(&core, sr as i64, h), false, &prm) { return out; }
+        sr = sr + 1;
     }
     // DEMAND (#349): the rel the entry reads with a bound column is evaluated
     // on demand (magic sets, `crewrite::core_magic`). Before the fact
@@ -249,10 +258,10 @@ pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d st
     // so the switch is for measuring it.
     // ORACLE: `LOGOS_DEEM_ORACLE=<dir>` writes the program as Soufflé text,
     // before any rewrite of ours (the oracle checks what the user wrote).
-    dl_export(&core, name, natspec, &mut prm);
-    core_desugar_eqrel(&mut core, &h);
+    dl_export(view, &core, name, natspec, &mut prm);
+    core_desugar_eqrel(&mut core, h);
     let mut suberr: String = String::new();
-    if !core_desugar_subsume(&mut core, &h, &mut suberr) { error(string_as_str(&suberr)); return out; }
+    if !core_desugar_subsume(&mut core, h, &mut suberr) { error(string_as_str(&suberr)); return out; }
     let mut msd: MsDecisions = ms_decisions_new();
     let mut nd: String = String::new();
     nd.push_str("LOGOS_DEEM_NO_DEMAND");
@@ -263,9 +272,9 @@ pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d st
     // frame's class is read off the entry as written.
     prm.plan_group_pure = plan_group_pure(&core.entry);
     let mut pc: CProgram = core;
-    if !demand_off && core_magic(&mut pc, &h, &prm, &mut msd) > 0i64 {
-        let mut di: i64 = 0i64;
-        while di < msd.n {
+    if !demand_off && core_magic(&mut pc, h, &prm, &mut msd) > 0 {
+        let mut di: usize = 0;
+        while di < msd.rule.len() {
             plan_trace("demand", ms_verdict(msd.rule[di]), string_as_str(&msd.rel[di]), ms_render(msd.rule[di]));
             if plan_trace_facts_on() {
                 let mut fl: String = String::new();
@@ -274,7 +283,7 @@ pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d st
                 fl.push_str("\n");
                 plan_trace_raw(unsafe { str_from_raw(fl.as_ptr(), fl.len()) });
             }
-            di = di + 1i64;
+            di = di + 1;
         }
     }
     // LIVE RELS: a rel no reader reaches from the entry is not evaluated
@@ -286,19 +295,19 @@ pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d st
     let mut np: String = String::new();
     np.push_str("LOGOS_DEEM_NO_PRUNE");
     np.push_u8(0u8);
-    let nrel0: i64 = pc.rels.len();
+    let nrel0: usize = pc.rels.len();
     let all: bool = unsafe { getenv(np.as_ptr()) } != 0 as *const u8;
-    prm.rel_dead = relset_new(nrel0);
-    let mut pd: i64 = 0i64;
+    prm.rel_dead = relset_new(nrel0 as i64);
+    let mut pd: usize = 0;
     while pd < nrel0 {
-        if all { live.add(pd); } else if !live.has(pd) { prm.rel_dead.add(pd); }
-        pd = pd + 1i64;
+        if all { live.add(pd as i64); } else if !live.has(pd as i64) { prm.rel_dead.add(pd as i64); }
+        pd = pd + 1;
     }
-    let mut pi: i64 = 0i64;
+    let mut pi: usize = 0;
     while pi < nrel0 {
         let rn: &str = pc.rels.as_slice()[pi].name;
-        let dead: bool = prm.rel_dead.has(pi);
-        let kept: bool = fal.has(pi);
+        let dead: bool = prm.rel_dead.has(pi as i64);
+        let kept: bool = fal.has(pi as i64);
         if dead {
             plan_trace("live rels", "not evaluated", rn, "no reader reaches the entry: neither the entry nor a rel it reads (positively, under `anti join`, or in an aggregate) reads this rel, so its rows cannot reach the answer — its bodies are checked, and `_run` does not compute it (Soufflé's RemoveRedundantRelations)");
         } else if kept {
@@ -311,7 +320,7 @@ pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d st
             fl0.push_str("\n");
             plan_trace_raw(unsafe { str_from_raw(fl0.as_ptr(), fl0.len()) });
         }
-        pi = pi + 1i64;
+        pi = pi + 1;
     }
     // FACTS: a FROM-less `select` reads the one-row `__unit` relation, which
     // registers as one more native source.
@@ -319,6 +328,6 @@ pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d st
     nat.push_str(natspec);
     if core_desugar_facts(&mut pc) { nat.push_str(UNIT_NATSPEC()); }
     let natspec2: &str = unsafe { str_from_raw(nat.as_ptr(), nat.len()) };
-    let _ok: bool = walk_program_params(root, pc, name, params, natspec2, &mut prm, &h);
+    let _ok: bool = walk_program_params(view, root, pc, name, params, natspec2, &mut prm, h);
     return out;
 }

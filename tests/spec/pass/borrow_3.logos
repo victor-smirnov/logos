@@ -182,7 +182,7 @@ fn main() -> i64 {
         let e: i64 = 8i64;
         v.push(e);                                 // e is Copy scalar — no taint
         if e != 8i64 { return 19; }
-        if v.len() != 1i64 { return 20; }
+        if v.len() != 1 { return 20; }
         if v[0] != 8i64 { return 21; }
     }
 

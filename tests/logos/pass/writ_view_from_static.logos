@@ -13,7 +13,7 @@ unsafe fn check_view(v: WView2, expected: &str, err_code: i32) -> i32 {
     return 0;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Static literal → view.
     let s1: WritStatic = @42;
     let v1: WView2 = wview2_from_ptr(s1.ptr);
@@ -33,4 +33,4 @@ unsafe fn main() -> i32 {
     if r3 != 0 { return r3; }
 
     return 0;
-}
+} }

@@ -1,0 +1,13 @@
+// Indexing an array RVALUE in place (`mk()[1]`, `wrap().unwrap()[0]`, a struct
+// element's field) spills it to a temporary. The index took the array value as its
+// GEP base and MLIR verification failed. Stdout from rustc 1.98.1.
+package array_call_result_index;
+use logos.std.fmt;
+struct P { x: i64, y: i64 }
+fn mk() -> [i64; 3] { return [10, 20, 30]; }
+fn mkp() -> [P; 2] { return [P { x: 1, y: 2 }, P { x: 3, y: 4 }]; }
+fn wrap() -> Option<[i64; 2]> { return Option::Some([7, 8]); }
+fn main() {
+    let i: usize = 2;
+    println!("{} {} {} {}", mk()[1], mk()[i], mkp()[1].y, wrap().unwrap()[0]);
+}

@@ -1,6 +1,6 @@
 # ADR 0030. A core layer between the AST and sema: one desugaring pass, one implementation per semantic rule, lossless with provenance
 
-Status: IMPLEMENTED, with named residue (checked 2026-10-11). Drafted for pair
+Status: IMPLEMENTED (checked; the last open question, Q5, decided "not now"). Drafted for pair
 review 2026-09-26; decisions taken the same day (section "Decisions taken in
 review"). The HIR pass is `src/compiler/hir_lower.{hpp,cpp}` (`hir::Lowering`).
 Closed, each by its row table: R0 4b9104b12 (2026-09-27); H0 2e916617d +
@@ -16,8 +16,8 @@ row: enums and `dst_len` by identity (29e21163e, 2ab740d66), SDrop
 (de719c3d1), `trait_method_registry_` retired into a set of collided bases with
 traits compared by identity (see the S9b section). Q1 (path resolution into the HIR) rows 1-5 landed: b8d59a6d6
  through fb1f6b81a; Q1's last item, qualified type
-paths, landed 94c4308d9 + e6f27f9ca + a265ca212 + f019dd0ae. Q3 landed with S10 row 1 (c5894e741): no `for` or `?` fast path; sema's `Origin::For` readers are diagnostics only (E0005, E0571, E0277). Open: Q5, HIR exposure to `metacall`
-reflection (#649, OPEN); R0's by-reason exclusions all landed (M2, M3, M6, M7,
+paths, landed 94c4308d9 + e6f27f9ca + a265ca212 + f019dd0ae. Q3 landed with S10 row 1 (c5894e741): no `for` or `?` fast path; sema's `Origin::For` readers are diagnostics only (E0005, E0571, E0277). Q5 decided: metaprograms see the surface AST, the HIR is
+not exposed until a consumer needs it (#649 names the trigger); R0's by-reason exclusions all landed (M2, M3, M6, M7,
 D1). The matrix re-run issues are closed: #740 by d5524c4bc, #742 by
 ae2b50a3e, #743 by 7d3158d4a. Inputs:
 `docs/audit/2026-09-26-sema-path-inventory.md` (the "path inventory"),
@@ -107,8 +107,8 @@ source → parse (AST, Writ) → macro/metacall expansion (AST)
   surface syntax, as in rustc.
 - HIR lowering runs per item, lazily or eagerly (implementation choice); it
   needs no types and no name resolution beyond lang-item identities (D4).
-- The AST is kept, not overwritten. Every HIR node points back to it by span;
-  metaprog and tooling can read either.
+- The AST is kept, not overwritten. Every HIR node points back to it by span.
+  Metaprog reads the AST only (Q5); tooling may read either.
 
 ## D2. Representation: the core AST is a subset of the AST in the same Writ format
 
@@ -325,11 +325,12 @@ at S3, S6 and S10.
   is slower than today's direct loop, accepted (Q3).
 - The AST key set changes (span, origin, aliasing): a minor version bump and a
   metaprog ABI note (numeric key readers such as
-  `stdlib/mem/compiler/metaprog/derive_branch_node.logos` move with it).
+  `stdlib/mem/compiler/metaprog/derive_shape.logos` — the file this line
+  first named, `derive_branch_node.logos`, is gone — move with it).
 - Diagnostics gain columns and secondary spans at H0; desugared constructs get
   construct-aware messages.
-- Metaprog can inspect both the surface AST and the core form with the same
-  API.
+- Metaprog inspects the surface AST; the core form is not exposed to it
+  (Q5, decided "not now": no consumer).
 
 ## HIR status (2026-09-27)
 
@@ -2114,8 +2115,20 @@ Not done in R0, by reason:
   user source at all. Generated code (deem pipeline, Logos-side emitters,
   test runner) stays textual and gets virtual `SourceMap` files at H0.
 
-- **Q5. Deferred with a ticket.** Metaprog handlers see the surface AST; HIR
-  exposure to `metacall` reflection is tracked in #649.
+- **Q5. DECIDED (User): not now.** Metaprog handlers,
+  fn-macros, token macros and metacall callees see the surface AST (D1). A
+  HIR / typed-code reflection API is designed when its first consumer exists,
+  against that consumer's needs. The census that decided it (
+  tree at 04f3b71a9): no metaprogram reads a function body — all 61
+  `#[metaprog_handler]` functions (11 stdlib, 50 tests), 16 fn- and token
+  macros and the WQL/deem metacall callees read item-level keys only (NAME,
+  ITEMS, TYPE, PARAMS, RET_TYPE, FIELDS, TYPE_PARAMS, …; never BODY, ORIGIN,
+  RES or SRC_SPAN) and no surface form the HIR desugars; the HIR of a body
+  does not exist when they run (discovery rounds skip the target bodies before
+  `hir_body_`, and the lowered document is per sema run, discarded, never
+  written back into the module AST); nothing exposes expression types, RES,
+  ORIGIN or SRC_SPAN to Logos code. Reopen when a metaprogram needs a body's
+  core form or its types — #649 stays the place that names it.
 - **Q6. DECIDED: `#[lang = "…"]` in the stdlib (rustc's mechanism), as in
   Rust.** Today the compiler keys lang items on package-path strings
   (`kCopyLangPkg = "logos.lang.clone"`, `kDropLangPkg`, `kDerefLangPkg`,

@@ -1,0 +1,8 @@
+package impl_ret_header_region_self_tied_fail;
+// The trait's `-> K` under `impl Br<&X> for W<X>` is `&'h X`, the impl header's
+// region; the impl's elided `-> &X` is the borrow of `self`. rustc: E0308
+// "`impl` item signature doesn't match `trait` item signature".
+trait Br<K> { fn first(&self) -> K; }
+struct W<X> { x: X }
+impl<X> Br<&X> for W<X> { fn first(&self) -> &X { return &self.x; } }
+fn main() -> i32 { let w = W { x: 5i64 }; return (*w.first() - 5) as i32; }

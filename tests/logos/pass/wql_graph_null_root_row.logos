@@ -162,7 +162,7 @@ pub schema Meta : code(0x0E11_0000_0000_0002) {
 // agreement, else the 1-based column ordinal that first disagreed (1 = length).
 fn rows_equal(a: &Vec<WritEdgeRow>, b: &Vec<WritEdgeRow>) -> i64 {
     if a.len() != b.len() { return 1i64; }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < a.len() {
         let x: WritEdgeRow = a.get(i);
         let y: WritEdgeRow = b.get(i);
@@ -174,18 +174,18 @@ fn rows_equal(a: &Vec<WritEdgeRow>, b: &Vec<WritEdgeRow>) -> i64 {
         if x.5 != y.5            { return 7i64; }
         if x.6 != y.6            { return 8i64; }
         if !str_eq(x.7, y.7)     { return 9i64; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return 0i64;
 }
 
 fn n_key(rs: &Vec<WritEdgeRow>, k: &str) -> i64 {
     let mut n: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < rs.len() {
         let r: WritEdgeRow = rs.get(i);
         if str_eq(r.1, k) { n = n + 1i64; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return n;
 }
@@ -193,45 +193,45 @@ fn n_key(rs: &Vec<WritEdgeRow>, k: &str) -> i64 {
 // The child id of the `nth` (0-based) row carrying key `k`; −1 if absent.
 fn nth_child_by_key(rs: &Vec<WritEdgeRow>, k: &str, nth: i64) -> i64 {
     let mut c: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < rs.len() {
         let r: WritEdgeRow = rs.get(i);
         if str_eq(r.1, k) {
             if c == nth { return r.3; }
             c = c + 1i64;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return 0i64 - 1i64;
 }
 
 fn n_kind(rs: &Vec<WritEdgeRow>, k: &str) -> i64 {
     let mut n: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < rs.len() {
         let r: WritEdgeRow = rs.get(i);
         if str_eq(r.4, k) { n = n + 1i64; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return n;
 }
 
 fn first_child_by_kind(rs: &Vec<WritEdgeRow>, k: &str) -> i64 {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < rs.len() {
         let r: WritEdgeRow = rs.get(i);
         if str_eq(r.4, k) { return r.3; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return 0i64 - 1i64;
 }
 
 fn n_under(rs: &Vec<WritEdgeRow>, p: i64) -> i64 {
     let mut n: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < rs.len() {
         if rs.get(i).0 == p { n = n + 1i64; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return n;
 }
@@ -239,14 +239,14 @@ fn n_under(rs: &Vec<WritEdgeRow>, p: i64) -> i64 {
 // `idx` of the nth (0-based, emission order) edge under parent `p`; −2 if absent.
 fn nth_idx_under(rs: &Vec<WritEdgeRow>, p: i64, nth: i64) -> i64 {
     let mut c: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < rs.len() {
         let r: WritEdgeRow = rs.get(i);
         if r.0 == p {
             if c == nth { return r.2; }
             c = c + 1i64;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return 0i64 - 2i64;
 }
@@ -254,14 +254,14 @@ fn nth_idx_under(rs: &Vec<WritEdgeRow>, p: i64, nth: i64) -> i64 {
 // `vi` of the nth (0-based, emission order) edge under parent `p`; −2 if absent.
 fn nth_vi_under(rs: &Vec<WritEdgeRow>, p: i64, nth: i64) -> i64 {
     let mut c: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < rs.len() {
         let r: WritEdgeRow = rs.get(i);
         if r.0 == p {
             if c == nth { return r.6; }
             c = c + 1i64;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return 0i64 - 2i64;
 }
@@ -270,14 +270,14 @@ fn nth_vi_under(rs: &Vec<WritEdgeRow>, p: i64, nth: i64) -> i64 {
 // The result is a CELL of a stored row, so the region is the cells' (`'a`).
 fn nth_key_under<'a>(rs: &Vec<(i64, &'a str, i64, i64, &'a str, i64, i64, &'a str)>, p: i64, nth: i64) -> &'a str {
     let mut c: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < rs.len() {
         let r: WritEdgeRow = rs.get(i);
         if r.0 == p {
             if c == nth { return r.1; }
             c = c + 1i64;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return "<absent>";       // no key below is spelled this way
 }
@@ -293,44 +293,44 @@ fn main() -> i32 {
 
     // static, doc1 ─────────────────────────────────────────────────────────
     let s0: Vec<i64> = match g_parent(&d) { Result::Ok(v) => { v } Result::Err(_a) => { return 10i32; } };
-    if s0.len() != 1i64 { return 10i32; }
-    if s0.get(0i64) != 0i64 { return 20i32; }
+    if s0.len() != 1 { return 10i32; }
+    if s0.get(0) != 0i64 { return 20i32; }
 
     let s1: Vec<&str> = match g_key(&d) { Result::Ok(v) => { v } Result::Err(_b) => { return 11i32; } };
-    if s1.len() != 1i64 { return 11i32; }
-    if !str_eq(s1.get(0i64), "") { return 21i32; }
+    if s1.len() != 1 { return 11i32; }
+    if !str_eq(s1.get(0), "") { return 21i32; }
 
     let s2: Vec<i64> = match g_idx(&d) { Result::Ok(v) => { v } Result::Err(_c) => { return 12i32; } };
-    if s2.len() != 1i64 { return 12i32; }
-    if s2.get(0i64) != 0i64 - 1i64 { return 22i32; }
+    if s2.len() != 1 { return 12i32; }
+    if s2.get(0) != 0i64 - 1i64 { return 22i32; }
 
     let s3: Vec<i64> = match g_child(&d) { Result::Ok(v) => { v } Result::Err(_d) => { return 13i32; } };
-    if s3.len() != 1i64 { return 13i32; }
-    if s3.get(0i64) != root_id { return 23i32; }
+    if s3.len() != 1 { return 13i32; }
+    if s3.get(0) != root_id { return 23i32; }
 
     let s4: Vec<&str> = match g_kind(&d) { Result::Ok(v) => { v } Result::Err(_e) => { return 14i32; } };
-    if s4.len() != 1i64 { return 14i32; }
-    if !str_eq(s4.get(0i64), "null") { return 24i32; }
+    if s4.len() != 1 { return 14i32; }
+    if !str_eq(s4.get(0), "null") { return 24i32; }
 
     let s5: Vec<i64> = match g_tag(&d) { Result::Ok(v) => { v } Result::Err(_f) => { return 15i32; } };
-    if s5.len() != 1i64 { return 15i32; }
-    if s5.get(0i64) != 0i64 { return 25i32; }
+    if s5.len() != 1 { return 15i32; }
+    if s5.get(0) != 0i64 { return 25i32; }
 
     let s6: Vec<i64> = match g_vi(&d) { Result::Ok(v) => { v } Result::Err(_g) => { return 16i32; } };
-    if s6.len() != 1i64 { return 16i32; }
-    if s6.get(0i64) != 0i64 { return 26i32; }
+    if s6.len() != 1 { return 16i32; }
+    if s6.get(0) != 0i64 { return 26i32; }
 
     let s7: Vec<&str> = match g_vs(&d) { Result::Ok(v) => { v } Result::Err(_h) => { return 17i32; } };
-    if s7.len() != 1i64 { return 17i32; }
-    if !str_eq(s7.get(0i64), "") { return 27i32; }
+    if s7.len() != 1 { return 17i32; }
+    if !str_eq(s7.get(0), "") { return 27i32; }
 
     // dynamic, doc1 ────────────────────────────────────────────────────────
     // `nul` is the value `bind_source_tree` used to receive; `&d` is the
     // arena the dotted column names intern into, exactly as under a run.
     let nul: WAny = d.root();
     let yr: Vec<WritEdgeRow> = dyn_graph_edges(nul, &d);
-    if yr.len() != 1i64 { return 30i32; }
-    let y: WritEdgeRow = yr.get(0i64);
+    if yr.len() != 1 { return 30i32; }
+    let y: WritEdgeRow = yr.get(0);
     if y.0 != 0i64                 { return 40i32; }
     if !str_eq(y.1, "")            { return 41i32; }
     if y.2 != 0i64 - 1i64          { return 42i32; }
@@ -350,41 +350,41 @@ fn main() -> i32 {
     d2.set_root(iv);
 
     let t0: Vec<i64> = match g_parent(&d2) { Result::Ok(v) => { v } Result::Err(_i) => { return 50i32; } };
-    if t0.len() != 1i64 { return 50i32; }
-    if t0.get(0i64) != 0i64 { return 60i32; }
+    if t0.len() != 1 { return 50i32; }
+    if t0.get(0) != 0i64 { return 60i32; }
 
     let t1: Vec<&str> = match g_key(&d2) { Result::Ok(v) => { v } Result::Err(_j) => { return 51i32; } };
-    if t1.len() != 1i64 { return 51i32; }
-    if !str_eq(t1.get(0i64), "") { return 61i32; }
+    if t1.len() != 1 { return 51i32; }
+    if !str_eq(t1.get(0), "") { return 61i32; }
 
     let t2: Vec<i64> = match g_idx(&d2) { Result::Ok(v) => { v } Result::Err(_k) => { return 52i32; } };
-    if t2.len() != 1i64 { return 52i32; }
-    if t2.get(0i64) != 0i64 - 1i64 { return 62i32; }
+    if t2.len() != 1 { return 52i32; }
+    if t2.get(0) != 0i64 - 1i64 { return 62i32; }
 
     let t3: Vec<i64> = match g_child(&d2) { Result::Ok(v) => { v } Result::Err(_l) => { return 53i32; } };
-    if t3.len() != 1i64 { return 53i32; }
-    if t3.get(0i64) != root_id { return 63i32; }
+    if t3.len() != 1 { return 53i32; }
+    if t3.get(0) != root_id { return 63i32; }
 
     let t4: Vec<&str> = match g_kind(&d2) { Result::Ok(v) => { v } Result::Err(_m) => { return 54i32; } };
-    if t4.len() != 1i64 { return 54i32; }
-    if !str_eq(t4.get(0i64), "i64") { return 64i32; }
+    if t4.len() != 1 { return 54i32; }
+    if !str_eq(t4.get(0), "i64") { return 64i32; }
 
     let t5: Vec<i64> = match g_tag(&d2) { Result::Ok(v) => { v } Result::Err(_n) => { return 55i32; } };
-    if t5.len() != 1i64 { return 55i32; }
-    if t5.get(0i64) != 1i64 { return 65i32; }
+    if t5.len() != 1 { return 55i32; }
+    if t5.get(0) != 1i64 { return 65i32; }
 
     let t6: Vec<i64> = match g_vi(&d2) { Result::Ok(v) => { v } Result::Err(_o) => { return 56i32; } };
-    if t6.len() != 1i64 { return 56i32; }
-    if t6.get(0i64) != 7i64 { return 66i32; }
+    if t6.len() != 1 { return 56i32; }
+    if t6.get(0) != 7i64 { return 66i32; }
 
     let t7: Vec<&str> = match g_vs(&d2) { Result::Ok(v) => { v } Result::Err(_p) => { return 57i32; } };
-    if t7.len() != 1i64 { return 57i32; }
-    if !str_eq(t7.get(0i64), "") { return 67i32; }
+    if t7.len() != 1 { return 57i32; }
+    if !str_eq(t7.get(0), "") { return 67i32; }
 
     // dynamic, doc2 ────────────────────────────────────────────────────────
     let zr: Vec<WritEdgeRow> = dyn_graph_edges(iv, &d2);
-    if zr.len() != 1i64 { return 70i32; }
-    let z: WritEdgeRow = zr.get(0i64);
+    if zr.len() != 1 { return 70i32; }
+    let z: WritEdgeRow = zr.get(0);
     if z.0 != 0i64                 { return 80i32; }
     if !str_eq(z.1, "")            { return 81i32; }
     if z.2 != 0i64 - 1i64          { return 82i32; }
@@ -448,8 +448,8 @@ fn main() -> i32 {
     // Termination (the cycle) and expansion-once (the DAG) are both in this
     // one number: a `seen` that never hits would not terminate at all, and a
     // `seen` keyed per-EDGE would give 16.
-    if dy3.len() != 15i64 { return 100i32; }
-    if st3.len() != 15i64 { return 101i32; }
+    if dy3.len() != 15 { return 100i32; }
+    if st3.len() != 15 { return 101i32; }
 
     // ROW-FOR-ROW PARITY, all eight columns, in emission order.
     let pe: i64 = rows_equal(&dy3, &st3);
@@ -529,13 +529,13 @@ fn main() -> i32 {
 
     let dy4: Vec<WritEdgeRow> = dyn_graph_edges(rv4, &d4);
     let st4: Vec<WritEdgeRow> = writ_graph_edges(&d4);
-    if dy4.len() != 4i64 { return 180i32; }             // virtual root + 3 elements
-    if st4.len() != 4i64 { return 181i32; }
+    if dy4.len() != 4 { return 180i32; }             // virtual root + 3 elements
+    if st4.len() != 4 { return 181i32; }
     let pe4: i64 = rows_equal(&dy4, &st4);
     if pe4 != 0i64 { return (182i64 + pe4) as i32; }
 
     // the root row: a CONTAINER root takes the handle, NOT the FNV fold
-    let r4: WritEdgeRow = dy4.get(0i64);
+    let r4: WritEdgeRow = dy4.get(0);
     if r4.0 != 0i64 { return 192i32; }
     if r4.3 != (rv4.raw() as i64) { return 193i32; }
     if r4.3 == root_id { return 194i32; }
@@ -552,9 +552,9 @@ fn main() -> i32 {
     if !str_eq(nth_key_under(&dy4, ah, 0i64), "") { return 203i32; }
     // ARRAY elements are salted by the parent handle too, and by DIFFERENT
     // ordinals — three distinct ids for three leaves.
-    let e0: i64 = dy4.get(1i64).3;
-    let e1: i64 = dy4.get(2i64).3;
-    let e2: i64 = dy4.get(3i64).3;
+    let e0: i64 = dy4.get(1).3;
+    let e1: i64 = dy4.get(2).3;
+    let e2: i64 = dy4.get(3).3;
     if e0 == e1 { return 204i32; }
     if e1 == e2 { return 205i32; }
     if e0 == e2 { return 206i32; }
@@ -570,13 +570,13 @@ fn main() -> i32 {
 
     let dy5: Vec<WritEdgeRow> = dyn_graph_edges(rv5, &d5);
     let st5: Vec<WritEdgeRow> = writ_graph_edges(&d5);
-    if dy5.len() != 3i64 { return 210i32; }             // virtual root + 2 fields
-    if st5.len() != 3i64 { return 211i32; }
+    if dy5.len() != 3 { return 210i32; }             // virtual root + 2 fields
+    if st5.len() != 3 { return 211i32; }
     let pe5: i64 = rows_equal(&dy5, &st5);
     if pe5 != 0i64 { return (212i64 + pe5) as i32; }
 
     let th: i64 = rv5.raw() as i64;
-    let r5: WritEdgeRow = dy5.get(0i64);
+    let r5: WritEdgeRow = dy5.get(0);
     if r5.3 != th { return 222i32; }
     if !str_eq(r5.4, "tom") { return 223i32; }
     if n_under(&dy5, th) != 2i64 { return 224i32; }

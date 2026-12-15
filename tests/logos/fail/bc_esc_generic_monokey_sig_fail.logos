@@ -41,6 +41,6 @@ pub fn ok<T: Tr>(t: &T) -> &str {
 fn main() -> i32 {
     let m: M = M { s: "abcd" };
     let r: &str = ok::<M>(&m);
-    if r.len() == 4i64 { return 0i32; }
+    if r.len() == 4 { return 0i32; }
     return 1i32;
 }

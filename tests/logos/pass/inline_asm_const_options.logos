@@ -1,0 +1,47 @@
+// `asm!` const operands (a const item, a literal, a constant expression), options
+// (nomem, nostack, preserves_flags, pure, readonly, att_syntax), a discarded
+// `out(reg) _`, reg_byte / reg_abcd with `{:l}`/`{:h}`, and a discarded explicit
+// register; as rustc 1.98.1 --edition 2024 prints.
+package inline_asm_const_options;
+use logos.std.fmt;
+
+const SHIFT: i32 = 4;
+
+fn main() {
+    let mut v: u64 = 1;
+    unsafe {
+        asm!("shl {0}, {1}", "add {0}, {2}", "add {0}, {k}",
+             inout(reg) v, const SHIFT, const 100, k = const 2 * 3,
+             options(nomem, nostack, preserves_flags));
+    }
+    println!("{}", v);
+
+    let x: u64 = 5;
+    let y: u64;
+    unsafe {
+        asm!("mov {t}, {i}", "lea {o}, [{t} + {t}*2]",
+             i = in(reg) x, o = out(reg) y, t = out(reg) _,
+             options(pure, nomem, nostack));
+    }
+    println!("{}", y);
+
+    let bb: u8;
+    let mut q: u16 = 0x1234;
+    unsafe {
+        asm!("mov {0}, 9", out(reg_byte) bb);
+        asm!("xchg {0:l}, {0:h}", inout(reg_abcd) q);
+    }
+    println!("{} {:x}", bb, q);
+
+    let r: u64;
+    unsafe {
+        asm!("movq $42, {0}", out(reg) r, options(att_syntax, readonly, nostack));
+    }
+    println!("{}", r);
+
+    let z: u64;
+    unsafe {
+        asm!("mov rcx, 1", "mov {0}, rcx", "add {0}, 1", out(reg) z, out("rcx") _);
+    }
+    println!("{}", z);
+}

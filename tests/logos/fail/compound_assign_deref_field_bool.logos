@@ -4,9 +4,9 @@ package compound_assign_deref_field_bool;
 
 struct Point { x: i32, y: i32, }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut pt: Point = Point { x: 10, y: 20 };
     let p: *mut Point = &mut pt;
     (*p).x += true;
     return pt.x;
-}
+} }

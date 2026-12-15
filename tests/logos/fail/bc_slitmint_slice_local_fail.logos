@@ -5,6 +5,6 @@ package bc_slitmint_slice_local_fail;
 struct V<'a> { xs: &'a [i64] }
 fn g<'a>(xs: &[i64]) -> &'a i64 {
   let v = V { xs: xs };
-  return &v.xs[0u64];
+  return &v.xs[0];
 }
 fn main() -> i32 { return 0i32; }

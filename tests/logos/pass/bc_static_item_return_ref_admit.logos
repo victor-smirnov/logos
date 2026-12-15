@@ -26,11 +26,11 @@ static A: [i64; 4] = [5i64, 6i64, 7i64, 8i64];
 
 fn f_field() -> &'static i64 { return &T.a; }
 fn f_nested() -> &'static i64 { return &T.i.a; }
-fn f_index() -> &'static i64 { return &A[0u64]; }
+fn f_index() -> &'static i64 { return &A[0]; }
 
 fn stomp(v: i64) -> i64 {
     let mut a: [i64; 32] = [v; 32];
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     let mut s: i64 = 0;
     while i < 32 { s = s + a[i]; i = i + 1; }
     return s;

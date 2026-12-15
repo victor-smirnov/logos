@@ -59,7 +59,7 @@ pub trait Store {}
 /// This is the PUBLIC tier of the two-tier snapshot interface (the Memoria
 /// public/internal split). It carries exactly what user/Deem code needs — the
 /// id plane and the lifecycle (`commit`/`remove`/`status`) — and is object-safe:
-/// `store_fork_arc` hands out `Arc<dyn Snapshot>`, so this vtable IS the user's
+/// `store_fork_rc` hands out `Rc<dyn Snapshot>`, so this vtable IS the user's
 /// whole surface.
 ///
 /// The PRIVILEGED tier — node placement and the directory of a cut — is
@@ -221,12 +221,12 @@ pub fn uid256_from_u64(v: u64) -> Uid256 {
 }
 
 pub fn uid256_eq(x: &Uid256, y: &Uid256) -> bool {
-    let mut i: i64 = 0i64;
-    while i < 4i64 {
+    let mut i: usize = 0;
+    while i < 4 {
         if x.b[i] != y.b[i] {
             return false;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
@@ -367,6 +367,10 @@ pub trait BtBranch<K, const N: u32> {
     /// Index of the child whose subtree may contain `key` (clamped to the last
     /// child when `key` exceeds every separator; `0` when the branch is empty).
     fn find_child(self: &Self, key: K) -> u32;
+    /// Rewrites `key` to the key as child `i` sees it: unchanged under a MAX
+    /// measure; under a SUM key (ADR 0027 S14) less the sums of the children
+    /// before `i`.
+    fn child_key(self: &Self, i: u32, key: &mut K) { }
     fn push_row(self: &mut Self, sep: K, cnt: &[u64; N], cell: u64);
     fn insert_row(self: &mut Self, pos: u32, sep: K, cnt: &[u64; N], cell: u64);
     fn update_row(self: &mut Self, i: u32, sep: K, cnt: &[u64; N]);

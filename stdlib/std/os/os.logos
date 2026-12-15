@@ -41,9 +41,9 @@ pub fn hostname() -> String {
         let mut s: String = String::new();
         if rc == 0 {
             // Find NUL terminator and push up to it.
-            let mut n: i64 = 0 as i64;
-            while n < 256 as i64 && buf[n] != 0 as u8 {
-                n = n + 1 as i64;
+            let mut n: usize = 0;
+            while n < 256 && buf[n] != 0 as u8 {
+                n = n + 1;
             }
             s.push_bytes(&buf[0] as *const u8, n);
         }

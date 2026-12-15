@@ -6,8 +6,8 @@ package slice_param_sum_b165;
 
 fn sum(xs: &[i64]) -> i64 {
     let mut s: i64 = 0i64;
-    let mut i: i64 = 0i64;
-    while i < xs.len() { s = s + xs[i]; i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < xs.len() { s = s + xs[i]; i = i + 1; }
     return s;
 }
 fn main() -> i32 {

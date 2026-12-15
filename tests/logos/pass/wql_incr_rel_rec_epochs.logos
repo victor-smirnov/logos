@@ -175,11 +175,11 @@ pub deem tc(es: &[E]) {
 // ── WITNESS (ii): a from-scratch naive closure, sharing nothing with the
 // emitter. `P := E ∪ (P ∘ E)` repeated until no growth, dedup by linear `==`.
 fn pair_uniq(p: &mut Vec<(i64, i64)>, a: i64, b: i64) -> bool {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < p.len() {
         let c: (i64, i64) = p.get(i);
         if c.0 == a && c.1 == b { return false; }
-        i = i + 1i64;
+        i = i + 1;
     }
     p.push((a, b));
     return true;
@@ -187,25 +187,25 @@ fn pair_uniq(p: &mut Vec<(i64, i64)>, a: i64, b: i64) -> bool {
 
 fn naive_closure(es: &[E]) -> Vec<(i64, i64)> {
     let mut p: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < es.len() {
         pair_uniq(&mut p, es[i].a, es[i].b);
-        i = i + 1i64;
+        i = i + 1;
     }
     let mut grew: bool = true;
     while grew {
         grew = false;
-        let mut k: i64 = 0i64;
+        let mut k: usize = 0;
         while k < p.len() {
             let pr: (i64, i64) = p.get(k);
-            let mut j: i64 = 0i64;
+            let mut j: usize = 0;
             while j < es.len() {
                 if pr.1 == es[j].a {
                     if pair_uniq(&mut p, pr.0, es[j].b) { grew = true; }
                 }
-                j = j + 1i64;
+                j = j + 1;
             }
-            k = k + 1i64;
+            k = k + 1;
         }
     }
     return p;
@@ -214,10 +214,10 @@ fn naive_closure(es: &[E]) -> Vec<(i64, i64)> {
 fn naive_count(es: &[E], key: i64) -> i64 {
     let p: Vec<(i64, i64)> = naive_closure(es);
     let mut n: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < p.len() {
         if p.get(i).0 == key { n = n + 1i64; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return n;
 }
@@ -228,11 +228,11 @@ fn naive_count(es: &[E], key: i64) -> i64 {
 // the reverse). `-1` = the group is absent, which is a distinct and assertable
 // answer from "present with count 0".
 fn cnt_of(out: &Vec<(i64, i64)>, key: i64) -> i64 {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < out.len() {
         let r: (i64, i64) = out.get(i);
         if r.0 == key { return r.1; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return -1i64;
 }
@@ -263,8 +263,8 @@ fn edge(a: i64, b: i64) -> Vec<E> {
 // One tick's input: every row of `d` at weight +1 (a row twice in `d` sums).
 fn delta_of(d: &Vec<E>) -> TcDeltaIn {
     let mut x: TcDeltaIn = TcDeltaIn::new();
-    let mut i: i64 = 0i64;
-    while i < d.len() { x.es.insert(tc_row_es(&d.get(i)), 1i64); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < d.len() { x.es.insert(tc_row_es(&d.get(i)), 1i64); i = i + 1; }
     return x;
 }
 
@@ -277,8 +277,8 @@ fn step(c: &mut TcCircuit, acc: &mut Vec<E>, d: &Vec<E>,
     match c.step(&delta_of(d)) {
         Result::Ok(_o) => { } Result::Err(_e) => { return 1i32; }
     }
-    let mut i: i64 = 0i64;
-    while i < d.len() { acc.push(d.get(i)); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < d.len() { acc.push(d.get(i)); i = i + 1; }
 
     let out: &ZSet<(i64, i64)> = c.snapshot();
     // (i) THE HAND TABLE.
@@ -289,10 +289,10 @@ fn step(c: &mut TcCircuit, acc: &mut Vec<E>, d: &Vec<E>,
     // eighth group nobody asked about would pass every lookup above. `-1` in the
     // table means "absent", so the expected size is the number of non-`-1`
     // entries and it is DERIVED here rather than passed in.
-    let mut want_n: i64 = 0i64;
-    if w1 >= 0i64 { want_n = want_n + 1i64; }
-    if w2 >= 0i64 { want_n = want_n + 1i64; }
-    if w3 >= 0i64 { want_n = want_n + 1i64; }
+    let mut want_n: usize = 0;
+    if w1 >= 0i64 { want_n = want_n + 1; }
+    if w2 >= 0i64 { want_n = want_n + 1; }
+    if w3 >= 0i64 { want_n = want_n + 1; }
     if out.len() != want_n { return 6i32; }
 
     // (ii) THE INDEPENDENT NAIVE CLOSURE over the accumulated input.
@@ -354,7 +354,7 @@ fn main() -> i32 {
         Result::Ok(_o) => { } Result::Err(_e) => { return 150i32; }
     }
     let o2: &ZSet<(i64, i64)> = h2.snapshot();
-    if o2.len() != 3i64           { return 152i32; }
+    if o2.len() != 3           { return 152i32; }
     if zcnt_of(o2, 1i64) != 4i64 { return 153i32; }
     if zcnt_of(o2, 2i64) != 4i64 { return 154i32; }
     if zcnt_of(o2, 3i64) != 4i64 { return 155i32; }
@@ -364,11 +364,11 @@ fn main() -> i32 {
     // whole closure (rather than over the new rows) doubles every count here,
     // and a weight crossing the rel's `Distinct` does the same.
     match h2.step(&delta_of(&acc)) {
-        Result::Ok(o) => { if o.len() != 0i64 { return 156i32; } }
+        Result::Ok(o) => { if o.len() != 0 { return 156i32; } }
         Result::Err(_e) => { return 157i32; }
     }
     let o3: &ZSet<(i64, i64)> = h2.snapshot();
-    if o3.len() != 3i64           { return 159i32; }
+    if o3.len() != 3           { return 159i32; }
     if zcnt_of(o3, 1i64) != 4i64 { return 160i32; }
     if zcnt_of(o3, 2i64) != 4i64 { return 161i32; }
     if zcnt_of(o3, 3i64) != 4i64 { return 162i32; }
@@ -398,7 +398,7 @@ fn main() -> i32 {
     }
     let o4: &ZSet<(i64, i64)> = h4.snapshot();
     // 12 sources, 1..12; node 13 starts no edge so it is no group.
-    if o4.len() != 12i64            { return 172i32; }
+    if o4.len() != 12            { return 172i32; }
     if zcnt_of(o4, 1i64) != 12i64  { return 173i32; }   // ← the depth cell
     if zcnt_of(o4, 2i64) != 11i64  { return 174i32; }
     if zcnt_of(o4, 7i64) != 6i64   { return 175i32; }

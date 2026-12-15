@@ -81,6 +81,7 @@ use logos.lang.panic;            // panic — a wrong-type resolve is a type vio
 use logos.lang.writ.objdata;     // wod_serialize / materialize — the assembly path (S3)
 use logos.lang.writ.compactify;  // CloneRefusal — named in to_buf's signature
 use logos.lang.result;           // Result
+use logos.lang.option;           // Option — from_obj
 
 // Atom 0's low 48 bits are the presence bitmap; bits[48:63] are the span.
 const WROW_BITMAP0_MASK: u64 = 0x0000FFFFFFFFFFFFu64;
@@ -244,7 +245,7 @@ impl Writ {
             let atoms: *mut u64 = allocator_alloc(a, na * 8i64, 8i64) as *mut u64;
             let vals: *mut WAny = allocator_alloc(a, max_span * (sizeof::<WAny>() as i64), 8i64) as *mut WAny;
             let mut k: i64 = 0i64;
-            while k < na { *(atoms.add(k)) = 0u64; k = k + 1i64; }
+            while k < na { *(atoms.add(k as usize)) = 0u64; k = k + 1i64; }
             return WRowBuilder { atoms: atoms, vals: vals, max_span: max_span, span: 0i64, alloc: a };
         }
     }
@@ -258,13 +259,13 @@ impl Writ {
             // Count before allocating: the object's size IS a function of the bitmap.
             let mut n: i64 = 0i64;
             let mut k: i64 = 0i64;
-            while k < m { n = n + (popcount_u64(*(b.atoms.add(k))) as i64); k = k + 1i64; }
+            while k < m { n = n + (popcount_u64(*(b.atoms.add(k as usize))) as i64); k = k + 1i64; }
             let r: *mut WRow =
                 alloc_tagged(self.allocator.get(), 8i64 * (m + n), W_ROW) as *mut WRow;
             // Atoms, with the span folded into atom 0's high 16 bits.
             k = 0i64;
             while k < m {
-                let w: u64 = *(b.atoms.add(k));
+                let w: u64 = *(b.atoms.add(k as usize));
                 *(((r as i64) + k * 8i64) as *mut u64) =
                     if k == 0i64 { (w & WROW_BITMAP0_MASK) | ((b.span as u64) << 48u64) } else { w };
                 k = k + 1i64;
@@ -275,8 +276,8 @@ impl Writ {
             let mut pos: i64 = 0i64;
             let mut col: i64 = 0i64;
             while col < b.span {
-                if (*(b.atoms.add(row_atom_of(col))) & row_bit_of(col)) != 0u64 {
-                    *(row_slot(r as *const WRow, pos)) = *(b.vals.add(col));
+                if (*(b.atoms.add(row_atom_of(col) as usize)) & row_bit_of(col)) != 0u64 {
+                    *(row_slot(r as *const WRow, pos)) = *(b.vals.add(col as usize));
                     pos = pos + 1i64;
                 }
                 col = col + 1i64;
@@ -315,8 +316,8 @@ impl WRowBuilder {
         if col < 0i64 || col >= self.max_span { panic("WRowBuilder::set: column ID outside the builder's declared max_span"); }
         unsafe {
             let k: i64 = row_atom_of(col);
-            *(self.atoms.add(k)) = *(self.atoms.add(k)) | row_bit_of(col);
-            *(self.vals.add(col)) = v;
+            *(self.atoms.add(k as usize)) = *(self.atoms.add(k as usize)) | row_bit_of(col);
+            *(self.vals.add(col as usize)) = v;
         }
         if col + 1i64 > self.span { self.span = col + 1i64; }
     }
@@ -489,4 +490,13 @@ impl RowBuf {
     /// Borrows this owned row back as a `RowRef` — the direction that costs
     /// nothing, and the reason the two types share every accessor name.
     pub fn as_ref(self: &RowBuf) -> RowRef { return RowRef { r: self.row() }; }
+
+    /// The owning form of a row read out of a container (ADR 0027 S6/S7): the
+    /// object's arena becomes this buffer's, no copy. None when the object is
+    /// not a row.
+    pub static fn from_obj(od: WritObjectData) -> Option<RowBuf> {
+        if od.tag() != W_ROW { return Option::None; }
+        let (d, off) = od.into_arena();
+        return Option::Some(RowBuf { doc: d, off: off });
+    }
 }

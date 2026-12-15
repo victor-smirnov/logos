@@ -56,7 +56,7 @@ fn main() -> i32 {
 
     // Control must still evaluate cleanly and match the single row (5 < MAX-1).
     match q_ok(&orders[..]) {
-        Result::Ok(v)   => { if v.len() != 1i64 { return 13i32; } }
+        Result::Ok(v)   => { if v.len() != 1 { return 13i32; } }
         Result::Err(_e) => { return 14i32; }
     }
 

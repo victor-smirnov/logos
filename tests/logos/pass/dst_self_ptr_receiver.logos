@@ -45,7 +45,7 @@ pub fn via_ref(p: *const Hdr) -> i64 { return unsafe { (*p).ref_n() }; }
 
 fn main() -> i32 {
     unsafe {
-        let m: *mut u8 = alloc(64i64);
+        let m: *mut u8 = alloc(64);
         let h: *mut Hdr = m as *mut Hdr;
         (*h).n = 7i64;
         if via_raw(h as *const Hdr) != 70i64 { dealloc(m); return 1i32; }

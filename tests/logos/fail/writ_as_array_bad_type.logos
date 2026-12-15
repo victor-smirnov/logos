@@ -5,9 +5,9 @@ use logos.lang.writ.tmpl;
 use logos.lang.writ.container;
 use logos.lang.rc;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let arr: [i32; 2] = [1, 2];
     let s: &[i32] = &arr;
     let ctr: Rc<Writ> = s as <Bool>[];
     return 0;
-}
+} }

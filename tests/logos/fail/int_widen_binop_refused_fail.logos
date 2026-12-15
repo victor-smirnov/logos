@@ -1,0 +1,8 @@
+// No mixed-width integer operator (outside DIVERGENCES A18's sites): `u8 + u32` is rustc's E0277.
+package int_widen_binop_refused_fail;
+fn main() -> i32 {
+    let c: u8 = 4;
+    let d: u32 = 4;
+    let e = c + d;
+    return e as i32;
+}

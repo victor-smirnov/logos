@@ -38,4 +38,4 @@
 package k_WritStatic;
 struct WritStatic { pub zz: i64 }
 pub const SHAPE: WritStatic = @{"x": 1};
-unsafe fn main() -> i32 { let s: WritStatic = SHAPE; if s.zz != 0i64 { return 2; } return 0; }
+fn main() -> i32 { unsafe { let s: WritStatic = SHAPE; if s.zz != 0i64 { return 2; } return 0; } }

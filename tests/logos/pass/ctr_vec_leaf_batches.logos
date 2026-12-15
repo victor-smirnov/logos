@@ -75,7 +75,7 @@ const LEAVES: u64 = 12u64;
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     let mut c = create_ctr::<typeof(Vled)>(&snap, 1u64);
     let mut i: u64 = 0u64;
     while i < N { c.append(i * 10u64); i = i + 1u64; }

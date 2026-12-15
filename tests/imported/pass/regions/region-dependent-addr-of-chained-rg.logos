@@ -10,12 +10,12 @@ fn get_v1(a: &A) -> &i64 {
     let foo: &B = &(*a).value;
     return &(*foo).v1;
 }
-fn get_v2(a: &A, i: u64) -> &i64 {
+fn get_v2(a: &A, i: usize) -> &i64 {
     let foo: &B = &(*a).value;
     return &(*foo).v2[i];
 }
 fn main() -> i32 {
     let a: A = A { value: B { v1: 7i64, v2: [10i64, 20i64, 30i64] } };
-    if *get_v1(&a) == 7i64 && *get_v2(&a, 1u64) == 20i64 { return 0i32; }
+    if *get_v1(&a) == 7i64 && *get_v2(&a, 1) == 20i64 { return 0i32; }
     return 1i32;
 }

@@ -16,7 +16,7 @@ package mono_diag_1_struct_spec_ambiguous;
     pub b: u64,
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p: Pair<i32, i32> = Pair::<i32, i32> { b: 0 as u64 };
     return 0;
-}
+} }

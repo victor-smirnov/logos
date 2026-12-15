@@ -44,6 +44,9 @@
 //    the trait's `Self` substituted first. CEILING 5 (these five rows, by name,
 //    over the whole 115-row admit shelf) / COST 0 on all three populations /
 //    stdlib 4-of-4. PROBES.md 2026-09-07b.
+//: rustc 1.x --edition 2024 on this exact shape: E0310 (`K`/`V` may not live long enough) — the impl's
+// `Subject<'static, Keys<K, V>, ..>` needs `Keys<K, V>: 'static`, an implied bound the trait's signature lacks.
+// Logos refuses at the signature compare: an impl `'static` return is a subtype only when it names no type parameter.
 package impl_trait_lifetime_conflict_hashmap_keys_sig_only;
 struct Keys<K, V> { k: K, v: V }
 struct MyMap<K, V> { k: K, v: V }

@@ -5,8 +5,8 @@ use logos.lang.writ.wstatic;
 
 #[annotation]
 #[datatype] struct Deprecated {
-    msg: str,
-    since: str,
+    msg: &'static str,
+    since: &'static str,
 }
 
 #[Deprecated(msg="use v2", since="0.3")]
@@ -15,7 +15,7 @@ use logos.lang.writ.wstatic;
     y: i32,
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let info: TypeInfo = TypeInfo::<MyPoint>::make();
 
     // kind == 2 (datatype)
@@ -52,4 +52,4 @@ unsafe fn main() -> i32 {
     if msg.len == 0 { return 8; }
 
     return 42;
-}
+} }

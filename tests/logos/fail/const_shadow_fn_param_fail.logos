@@ -1,0 +1,6 @@
+// A parameter named like a const is a constant pattern: rustc E0005
+// "refutable pattern in function argument".
+package const_shadow_fn_param_fail;
+const ZERO: i32 = 0;
+fn g(ZERO: i32) -> i32 { return 1; }
+fn main() -> i32 { return g(4); }

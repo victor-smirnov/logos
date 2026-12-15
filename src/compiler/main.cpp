@@ -3089,10 +3089,13 @@ extern "C" void logos_qib_free_cursors(const uint8_t* blob) {
 // and an impl never disappears. Blanket and negative impls are not facts here —
 // a type they alone cover answers false (deny is the conservative answer).
 static std::set<std::pair<std::string, std::string>> g_metaprog_impl_facts;
-// (trait, head) of a GENERIC impl (`impl<T: Tr> Tr for Option<T>`): an instance
-// `Head<A, ..>` holds it when every argument holds the same trait (derive-shaped
-// impls; an impl with weaker bounds can only answer false here, never a wrong true).
-static std::set<std::pair<std::string, std::string>> g_metaprog_generic_impl_heads;
+// (trait, head) of a GENERIC impl (`impl<T: Tr> Tr for Option<T>`) → one entry
+// per impl: for each type argument of its target (lifetimes left out), whether
+// an instance's argument there must hold the same trait. An unbounded parameter
+// (`impl<'a, M> Copy for Row<'a, M>`) asks nothing; any other argument asks the
+// trait (derive-shaped; a weaker bound can only answer false, never a wrong true).
+static std::map<std::pair<std::string, std::string>, std::vector<std::vector<bool>>> g_metaprog_generic_impl_heads;
+static std::vector<std::string> metaprog_split_top_(std::string_view s);
 // Name-keyed VALUE query for metaprog code (#729): the simple names of every
 // const and static the discovery loop has lowered so far, whatever package or
 // module declared them. A query handler asks it about a bare name its own
@@ -3156,8 +3159,21 @@ static void note_metaprog_impl_facts(const logos::compiler::lir::LProgram& prog)
     for (auto& impl : prog.impls)
         if (!impl.is_blanket() && !impl.is_negative() && !impl.identity_trait().empty()) {
             g_metaprog_impl_facts.emplace(std::string(impl.identity_trait()), std::string(impl.target_type()));
-            if (!impl.impl_type_params_empty())
-                g_metaprog_generic_impl_heads.emplace(std::string(impl.identity_trait()), std::string(impl.target_type()));
+            if (impl.impl_type_params_empty()) continue;
+            auto tr = impl.target_typeref(prog.type_pool.impl());
+            std::string spelled = tr ? logos::compiler::type_str(tr, true) : std::string();
+            std::string_view tt = spelled;
+            size_t lt = tt.find('<');
+            if (lt == std::string_view::npos || tt.back() != '>') continue;
+            std::set<std::string_view> free;
+            impl.each_impl_type_param([&](logos::compiler::lir_view::FnTParamView tp) {
+                if (tp.bounds_empty() && !tp.is_const()) free.insert(tp.name());
+            });
+            std::vector<bool> needs;
+            for (auto& a : metaprog_split_top_(tt.substr(lt + 1, tt.size() - lt - 2)))
+                if (a.front() != '\'') needs.push_back(!free.count(a));
+            g_metaprog_generic_impl_heads[{std::string(impl.identity_trait()), std::string(impl.target_type())}]
+                .push_back(std::move(needs));
         }
     // An impl a derive handler is synthesizing this round (#723).
     for (const auto& f : prog.pending_trait_facts) g_metaprog_impl_facts.insert(f);
@@ -3236,15 +3252,25 @@ static bool metaprog_holds_(const std::string& trait, std::string_view ty, int d
     size_t lt = ty.find('<');
     if (lt == std::string_view::npos || ty.back() != '>') return false;
     std::string head(ty.substr(0, lt));
-    if (!g_metaprog_generic_impl_heads.count({trait, head})) {
+    auto it = g_metaprog_generic_impl_heads.find({trait, head});
+    if (it == g_metaprog_generic_impl_heads.end()) {
         size_t cut = head.find_last_of(".:");
-        if (cut == std::string::npos || !g_metaprog_generic_impl_heads.count({trait, head.substr(cut + 1)}))
-            return false;
+        if (cut == std::string::npos) return false;
+        it = g_metaprog_generic_impl_heads.find({trait, head.substr(cut + 1)});
+        if (it == g_metaprog_generic_impl_heads.end()) return false;
     }
-    auto args = metaprog_split_top_(ty.substr(lt + 1, ty.size() - lt - 2));
+    std::vector<std::string> args;
+    for (auto& a : metaprog_split_top_(ty.substr(lt + 1, ty.size() - lt - 2)))
+        if (a.front() != '\'') args.push_back(std::move(a));
     if (args.empty()) return false;
-    for (auto& a : args) if (!metaprog_holds_(trait, a, depth + 1)) return false;
-    return true;
+    for (auto& needs : it->second) {
+        if (needs.size() != args.size()) continue;
+        bool ok = true;
+        for (size_t i = 0; ok && i < args.size(); ++i)
+            if (needs[i] && !metaprog_holds_(trait, args[i], depth + 1)) ok = false;
+        if (ok) return true;
+    }
+    return false;
 }
 extern "C" int32_t logos_metaprog_has_impl(const uint8_t* trait, uint64_t trait_len,
                                            const uint8_t* ty, uint64_t ty_len) {
@@ -3726,13 +3752,7 @@ extern "C" const uint8_t* logos_quote_expr_subst(
                 AnyVal::from_value<int32_t>(la::VAR_REF.code));
             (void)dst_tom().put(la::NAME.code,
                 AnyVal::from_offset(WritAccess::base(dst_doc), arena_offset_t(name_off)));
-            // Copy the position (SRC_LINE, SRC_SPAN) so diagnostics keep it.
-            for (uint8_t pk : {la::SRC_LINE.code, la::SRC_SPAN.code}) {
-                if (!src_tom.has_key(pk)) continue;
-                AnyVal lav = src_tom.get(pk);
-                if (!lav.is_null() && !lav.is_pointer())
-                    (void)dst_tom().put(pk, lav);
-            }
+            // No position: see the template-node copy below.
             return dst_off;
         }
 
@@ -3745,6 +3765,12 @@ extern "C" const uint8_t* logos_quote_expr_subst(
         bool callee_set = false;
         for (uint8_t k = 0; k < TinyObjectMap::MAX_KEYS; ++k) {
             if (!src_tom.has_key(k)) continue;
+            // A TEMPLATE node's position is a line of the macro's own file,
+            // which the expansion is not in; it takes the invocation's (sema
+            // inherits the enclosing line inside a fragment), as rustc points
+            // an error in a macro's tokens at the call. A spliced argument
+            // (`#a`, copy_node_raw) keeps the caller's own position.
+            if (k == la::SRC_LINE.code || k == la::SRC_SPAN.code) continue;
             AnyVal av = src_tom.get(k);
             // NAME_VAR(int idx) on any non-VAR_REF node (e.g. FIELD_INIT
             // for `#(field):val` antiquot) → resolve and emit NAME(string).
@@ -5050,6 +5076,7 @@ int run_metaprog_dispatch(
         logos::compat::set_default_target_triple(*meta_llvm);
         llvm::InitializeNativeTarget();
         llvm::InitializeNativeTargetAsmPrinter();
+        llvm::InitializeNativeTargetAsmParser();   // inline asm (asm!) is parsed by the object streamer
 
         // M6.3: build JIT on first iter (bind externs + add module), reuse
         // on subsequent iters (just add module). The delta module's forward-
@@ -6917,6 +6944,7 @@ int main(int argc, char** argv) {
     // across the remaining sema_lower call sites in main().
     logos::compiler::SemaOptions default_opts;
     default_opts.cfg_flags      = cfg_flags;
+    default_opts.test_harness   = test_mode;
     default_opts.cache          = &sema_cache;  // M5
     default_opts.binary_symbols = binary_symbols;  // skeleton-skip gate
     default_opts.implicit_prelude = implicit_prelude_pkg;  // default-on prelude
@@ -7125,6 +7153,7 @@ int main(int argc, char** argv) {
             logos::compat::set_default_target_triple(*mc_llvm);
             llvm::InitializeNativeTarget();
             llvm::InitializeNativeTargetAsmPrinter();
+            llvm::InitializeNativeTargetAsmParser();   // inline asm (asm!) is parsed by the object streamer
 
             // Trim the meta-jit module to thunks + transitive deps. Without
             // this, ORC tries to materialize user main (and its stdlib
@@ -7459,15 +7488,15 @@ int main(int argc, char** argv) {
         std::string s;
         s  = "package " + entry_pkg + ";\n";
         s += "extern fn logos_run_with_recovery(fn_ptr: fn()) -> i32;\n";
-        s += "extern fn logos_test_print_start(name: *const u8, n: i64);\n";
+        s += "extern fn logos_test_print_start(name: *const u8, n: usize);\n";
         s += "extern fn logos_test_print_ok();\n";
         s += "extern fn logos_test_print_failed();\n";
         s += "extern fn logos_test_print_failed_no_panic();\n";
-        s += "extern fn logos_test_print_failed_expected_mismatch(p: *const u8, n: i64);\n";
-        s += "extern fn logos_panic_msg_contains(p: *const u8, n: i64) -> i32;\n";
+        s += "extern fn logos_test_print_failed_expected_mismatch(p: *const u8, n: usize);\n";
+        s += "extern fn logos_panic_msg_contains(p: *const u8, n: usize) -> i32;\n";
         s += "extern fn logos_test_print_ignored();\n";
         s += "extern fn logos_test_print_summary(p: i32, f: i32, i: i32) -> i32;\n";
-        s += "pub unsafe fn main() -> i32 {\n";
+        s += "pub fn main() -> i32 { unsafe {\n";
         s += "    let mut passed: i32 = 0 as i32;\n";
         s += "    let mut failed: i32 = 0 as i32;\n";
         s += "    let mut ignored: i32 = 0 as i32;\n";
@@ -7526,7 +7555,7 @@ int main(int argc, char** argv) {
             s += "    }\n";
         }
         s += "    return logos_test_print_summary(passed, failed, ignored);\n";
-        s += "}\n";
+        s += "} }\n";
 
         logos::compiler::LogosParser parser(s);
         auto runner_ast = parser.parse_module();
@@ -7554,6 +7583,7 @@ int main(int argc, char** argv) {
         g_user_root_idx = asts.size() - 1;
         logos::compiler::SemaOptions runner_opts;
         runner_opts.cfg_flags = cfg_flags;
+        runner_opts.test_harness = test_mode;
         // Cache-less, but NOT scope-less: a name still resolves in the prelude
         // and the modules it was written against (#438).
         runner_opts.implicit_prelude = implicit_prelude_pkg;

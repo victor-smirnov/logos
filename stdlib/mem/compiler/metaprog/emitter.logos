@@ -317,7 +317,7 @@ impl Emitter {
     // ceremony that hooks otherwise repeat per AST-name reference.
     /// Appends the bytes of `v` verbatim.
     pub fn push_view(&mut self, v: SView) {
-        unsafe { self.buf.push_bytes(v.ptr, v.len as i64); }
+        unsafe { self.buf.push_bytes(v.ptr, v.len as usize); }
     }
 
     // Push a u64 in decimal — direct shortcut over self.buf.push_u64.
@@ -398,11 +398,11 @@ fn str_empty() -> &'static str {
     return "";
 }
 
-unsafe fn bytes_eq(a: *const u8, b: *const u8, n: i64) -> bool {
-    let mut i: i64 = 0;
+unsafe fn bytes_eq(a: *const u8, b: *const u8, n: usize) -> bool {
+    let mut i: usize = 0;
     while i < n {
-        let ca: u8 = *((a as i64 + i) as *const u8);
-        let cb: u8 = *((b as i64 + i) as *const u8);
+        let ca: u8 = *a.byte_add(i);
+        let cb: u8 = *b.byte_add(i);
         if ca != cb { return false; }
         i = i + 1;
     }
@@ -422,13 +422,13 @@ fn is_ident_cont(c: u8) -> bool {
     return false;
 }
 
-unsafe fn match_key(p: *const u8, n: i64, k: &str, v: SView,
+unsafe fn match_key(p: *const u8, n: usize, k: &str, v: SView,
                     out_buf: &mut String) -> bool {
-    let kn: i64 = k.len();
+    let kn: usize = k.len();
     if kn != n { return false; }
     if kn == 0 { return false; }
     if !bytes_eq(p, k.as_ptr(), n) { return false; }
-    out_buf.push_bytes(v.ptr, v.len as i64);
+    out_buf.push_bytes(v.ptr, v.len as usize);
     return true;
 }
 
@@ -439,11 +439,11 @@ unsafe fn tpl_render_into(out: &mut String, tmpl: &str,
                           k2: &str, v2: SView,
                           k3: &str, v3: SView) {
     let p: *const u8 = tmpl.as_ptr();
-    let len: i64 = tmpl.len();
+    let len: usize = tmpl.len();
     let dollar: u8 = 36u8;   // '$'
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < len {
-        let c: u8 = *((p as i64 + i) as *const u8);
+        let c: u8 = *p.byte_add(i);
         if c != dollar {
             out.push_u8(c);
             i = i + 1;
@@ -455,7 +455,7 @@ unsafe fn tpl_render_into(out: &mut String, tmpl: &str,
             i = i + 1;
             continue;
         }
-        let c2: u8 = *((p as i64 + i + 1) as *const u8);
+        let c2: u8 = *p.byte_add(i + 1);
         if c2 == dollar {
             out.push_u8(dollar);
             i = i + 2;
@@ -467,14 +467,14 @@ unsafe fn tpl_render_into(out: &mut String, tmpl: &str,
             continue;
         }
         // collect ident [i+1, j)
-        let mut j: i64 = i + 1;
+        let mut j: usize = i + 1;
         while j < len {
-            let cj: u8 = *((p as i64 + j) as *const u8);
+            let cj: u8 = *p.byte_add(j);
             if !is_ident_cont(cj) { break; }
             j = j + 1;
         }
-        let id_ptr: *const u8 = (p as i64 + i + 1) as *const u8;
-        let id_len: i64 = j - (i + 1);
+        let id_ptr: *const u8 = p.byte_add(i + 1);
+        let id_len: usize = j - (i + 1);
         let matched: bool =
             match_key(id_ptr, id_len, k1, v1, out) ||
             match_key(id_ptr, id_len, k2, v2, out) ||

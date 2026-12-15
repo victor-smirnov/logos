@@ -29,6 +29,7 @@
 // place of `impl Speak for B`; for the kind half it is `FnMut` in place of
 // `Fn`, which is pinned at the RETURN spelling as
 // tests/logos/pass/bc_rpitbound_kind_mut_admit.
+// (User: open questions as Rust): the binding position is refused, rustc's E0562.
 package let_impl_trait_annotation_unchecked;
 trait Speak { fn speak(&self) -> i64; }
 struct A { v: i64 }

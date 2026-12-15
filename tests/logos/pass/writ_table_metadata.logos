@@ -58,7 +58,7 @@ fn read(doc: &str) {
     match from_writ(h.root()) { Result::Ok(t) => { show(&t); } Result::Err(e) => { println!("refused: {}", e.message); } }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let src: Rc<Writ> = writ_rc(8192);
     let h: &Writ = src.deref();
 
@@ -122,10 +122,10 @@ unsafe fn main() -> i32 {
 
     println!("store");
     let mut store: Arc<MemoryStore> = store_new();
-    let s1: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     let _ = create_ctr::<typeof(Ledger)>(&s1, 1u64);
     s1.commit();
-    let s2: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let s2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     let ms2: &MemorySnapshot = memory_snapshot_of(&*s2);
     let blob: Vec<u8> = t.blob().ok().unwrap();
     ms2.set_ctr_user_meta(1u64, ((blob.as_ptr() as i64) + 8i64) as *const u8);
@@ -143,4 +143,4 @@ unsafe fn main() -> i32 {
     read("{ table: \"heap\", next_oid: 1, columns: [ { name: \"a\", type: \"int\", nullable: false, live: false }, { name: \"a\", type: \"bool\", nullable: false, live: true } ] }");
     read("[1]");
     return 0;
-}
+} }

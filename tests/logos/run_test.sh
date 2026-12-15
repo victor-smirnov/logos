@@ -97,6 +97,8 @@ fi
 #   line2          (multi-line: everything after a bare "stdout:" to EOF)
 #   <bare body>    (no `exit:`/`stdout:` line anywhere → the WHOLE FILE is the
 #                   expected stdout, like fail mode's `.expected`)
+#   # comment      (keyed form only, outside the stdout body; any other line
+#                   there is an error)
 #
 # ⚠ AND WHY THE BARE-BODY FORM IS NOT OPTIONAL. This parser used to recognise
 # ONLY the two keys, and silently discarded anything else: a `.expected` holding
@@ -160,6 +162,19 @@ while IFS= read -r raw_line || [[ -n "$raw_line" ]]; do
                 IN_STDOUT=1   # multi-line mode
             else
                 WANT_STDOUT="$val"
+            fi
+            ;;
+        *)
+            # A line that is not a key, outside the stdout body, used to be
+            # dropped: a body whose last line read `exit: 0` turned the file
+            # keyed and its other lines asserted nothing (memoria_btfl_spanning,
+            # memoria_ctr_writ_unbounded). `#` lines are comments.
+            if [ -n "${raw_line//[[:space:]]/}" ] && [ "${raw_line:0:1}" != "#" ]; then
+                echo "FAIL: $EXPECTED: \`$raw_line\` is neither a key (\`exit:\`,"
+                echo "      \`stdout:\`) nor a \`#\` comment, and it is outside a \`stdout:\`"
+                echo "      body, so it would assert nothing. Put expected output under"
+                echo "      a bare \`stdout:\` line."
+                exit 1
             fi
             ;;
     esac

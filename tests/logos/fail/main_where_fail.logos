@@ -1,0 +1,3 @@
+// The entry point has no `where` clause (rustc E0646).
+package main_where_fail;
+fn main() -> i32 where i32: Copy { return 0; }

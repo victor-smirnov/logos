@@ -1,0 +1,13 @@
+// `#![no_std]` (Rust): the file sees the core prelude (logos.lang's) — Option, slices, char, iterators over
+// ranges — and not std's (`Vec` is unresolved, fail/no_std_vec_unresolved_fail).
+#![no_std]
+package no_std_core_prelude;
+fn first_even(xs: &[i64]) -> Option<i64> {
+    for x in xs { if *x % 2 == 0 { return Some(*x); } }
+    return None;
+}
+fn main() -> i32 {
+    let a = [3i64, 5, 8, 9];
+    let s: i64 = (1..4).sum();
+    match first_even(&a[..]) { Some(v) => (v + s) as i32 - 14, None => 1 }
+}

@@ -17,10 +17,10 @@ fn main() -> i32 {
     v.push(Shape::Pt);
     v.push(Shape::Sq { side: 4i64 });
     let mut total: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < v.length() {
         total += area(v.get(i));
-        i += 1i64;
+        i += 1;
     }
     if total == 25i64 { return 0i32; }
     return 1i32;

@@ -6,7 +6,7 @@ fn printi(fmt: &str, v: i32) { unsafe { printf(fmt.as_ptr(), v); } }
 
 enum Opt { Some(i32), None }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let s = Opt::Some(42);
     let n = Opt::None;
 
@@ -25,4 +25,4 @@ unsafe fn main() -> i32 {
     }
 
     return 0;
-}
+} }

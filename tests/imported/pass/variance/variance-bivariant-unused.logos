@@ -1,11 +1,11 @@
-// B76: unused lifetime param is bivariant — any inst accepted.
-// We don't reference 'a in the body, only in PhantomData-equivalent — use
-// a raw pointer typed by an unrelated marker; since Logos doesn't error on
-// unused lt params we accept it.
+// B76, as Rust since E0392: the lifetime rides PhantomData<&'a ()>,
+// so Marker is COVARIANT in 'a and 'long shrinks to 'short only under
+// `'long: 'short` (an unused, bivariant parameter is E0392 now; rustc agrees).
+// The name is historical.
 package variance_bivariant_unused;
 
-struct Marker<'a> { p: i64 }
+struct Marker<'a> { p: i64, _t: PhantomData<&'a ()> }
 
-fn pass_through<'short, 'long>(v: Marker<'long>) -> Marker<'short> { return v; }
+fn pass_through<'short, 'long>(v: Marker<'long>) -> Marker<'short> where 'long: 'short { return v; }
 
 fn main() -> i32 { return 0i32; }

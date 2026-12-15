@@ -1,0 +1,15 @@
+// A let-else's else block must diverge (rustc E0308: "`else` clause of
+// `let...else` does not diverge"). Its tail was read as the fn's implicit
+// return: `else { 1 }` returned 1.
+package let_else_nondiverging_else_fail;
+
+fn maybe() -> Option<i32> {
+    return Option::None;
+}
+
+fn main() -> i32 {
+    let Some(value) = maybe() else {
+        1
+    };
+    return value;
+}

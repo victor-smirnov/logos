@@ -24,7 +24,7 @@ container Dyn {
 }
 fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let s1: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
         let mut m = create_ctr::<typeof(Dyn)>(&s1, 1u64);
         let v1: u64 = 10u64; m.dv_insert(DView::from_str("banana"), DView::from(&v1));
@@ -36,7 +36,7 @@ fn run_all() -> i32 {
         match m.try_insert(DView::from(&bad), DView::from(&v1)) { Result::Ok(_) => { return 13i32; } Result::Err(e) => { match e { InsertError::KeyType => {} _ => { return 14i32; } } } }
     }
     s1.commit();
-    let s2: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let s2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
         let m = open_ctr::<typeof(Dyn)>(&s2, 1u64);
         if m.len() != 3u64 { return 20i32; }
@@ -50,7 +50,7 @@ fn run_all() -> i32 {
         match m.get(DView::from_str("durian")) { Option::Some(_) => { return 25i32; } Option::None => {} }
     }
     // signed integer keys order as numbers
-    let s3: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let s3: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
         let mut n = create_ctr::<typeof(Dyn)>(&s3, 2u64);
         let mut i: i64 = -50i64;

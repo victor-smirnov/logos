@@ -39,8 +39,8 @@ impl Lcg {
 
 fn zs(v: &Vec<i64>) -> ZSet<i64> {
     let mut z: ZSet<i64> = ZSet::new();
-    let mut i: i64 = 0i64;
-    while i < v.len() { z.insert(v[i], 1i64); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v[i], 1i64); i = i + 1; }
     return z;
 }
 
@@ -82,14 +82,14 @@ fn run_all() -> i32 {
             if pick == 0u64 {
                 let mut r: R = R { k: (rng.next() % 4u64) as i64, v: (rng.next() % 5u64) as i64 - 1i64 };
                 let mut w: i64 = 1i64;
-                if del && rs.len() > 0i64 { r = rs.remove((rng.next() % (rs.len() as u64)) as i64); w = -1i64; }
+                if del && rs.len() > 0 { r = rs.remove((rng.next() % (rs.len() as u64)) as usize); w = -1i64; }
                 e1.rs.insert(o1_row_rs(&r), w); e2.rs.insert(o2_row_rs(&r), w); e3.rs.insert(o3_row_rs(&r), w);
                 e4.rs.insert(o4_row_rs(&r), w); e5.rs.insert(o5_row_rs(&r), w); e6.rs.insert(o6_row_rs(&r), w);
                 if w > 0i64 { rs.push(r); }
             } else {
                 let mut s: S = S { k: (rng.next() % 4u64) as i64, w: (rng.next() % 4u64) as i64 };
                 let mut w: i64 = 1i64;
-                if del && ss.len() > 0i64 { s = ss.remove((rng.next() % (ss.len() as u64)) as i64); w = -1i64; }
+                if del && ss.len() > 0 { s = ss.remove((rng.next() % (ss.len() as u64)) as usize); w = -1i64; }
                 e1.ss.insert(o1_row_ss(&s), w); e2.ss.insert(o2_row_ss(&s), w); e3.ss.insert(o3_row_ss(&s), w);
                 e4.ss.insert(o4_row_ss(&s), w); e5.ss.insert(o5_row_ss(&s), w); e6.ss.insert(o6_row_ss(&s), w);
                 if w > 0i64 { ss.push(s); }
@@ -130,20 +130,20 @@ fn run_all() -> i32 {
     let mut g1: O1DeltaIn = O1DeltaIn::new();
     g1.rs.insert(o1_row_rs(&R { k: 1, v: 5 }), 1i64);
     match o.step(&g1) { Result::Ok(_o) => {} Result::Err(_) => { return 30i32; } }
-    if o.snapshot().len() != 1i64 || o.snapshot().weight(&509i64) != 1i64 { return 31i32; }
+    if o.snapshot().len() != 1 || o.snapshot().weight(&509i64) != 1i64 { return 31i32; }
     let mut g2: O1DeltaIn = O1DeltaIn::new();
     g2.ss.insert(o1_row_ss(&S { k: 1, w: 2 }), 1i64);
     match o.step(&g2) { Result::Ok(_o) => {} Result::Err(_) => { return 32i32; } }
-    if o.snapshot().len() != 1i64 || o.snapshot().weight(&502i64) != 1i64 { return 33i32; }
+    if o.snapshot().len() != 1 || o.snapshot().weight(&502i64) != 1i64 { return 33i32; }
     let mut g3: O1DeltaIn = O1DeltaIn::new();
     g3.ss.insert(o1_row_ss(&S { k: 1, w: 3 }), 1i64);
     match o.step(&g3) { Result::Ok(_o) => {} Result::Err(_) => { return 34i32; } }
-    if o.snapshot().len() != 2i64 || o.snapshot().weight(&503i64) != 1i64 || o.snapshot().weight(&509i64) != 0i64 { return 35i32; }
+    if o.snapshot().len() != 2 || o.snapshot().weight(&503i64) != 1i64 || o.snapshot().weight(&509i64) != 0i64 { return 35i32; }
     let mut g4: O1DeltaIn = O1DeltaIn::new();
     g4.ss.insert(o1_row_ss(&S { k: 1, w: 2 }), -1i64);
     g4.ss.insert(o1_row_ss(&S { k: 1, w: 3 }), -1i64);
     match o.step(&g4) { Result::Ok(_o) => {} Result::Err(_) => { return 36i32; } }
-    if o.snapshot().len() != 1i64 || o.snapshot().weight(&509i64) != 1i64 { return 37i32; }
+    if o.snapshot().len() != 1 || o.snapshot().weight(&509i64) != 1i64 { return 37i32; }
     return 0i32;
 }
 

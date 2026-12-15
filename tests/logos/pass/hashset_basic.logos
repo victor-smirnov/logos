@@ -17,7 +17,7 @@ fn main() -> i32 {
         if !s.insert(20) { return 3; }
         if !s.insert(30) { return 4; }
         if s.insert(20) { return 5; }   // already present
-        if s.len() != 3 as i64 { return 6; }
+        if s.len() != 3 { return 6; }
 
         // contains
         if !s.contains(&10) { return 7; }
@@ -28,12 +28,12 @@ fn main() -> i32 {
         // remove
         if !s.remove(&20) { return 11; }
         if s.remove(&20) { return 12; }   // already gone
-        if s.len() != 2 as i64 { return 13; }
+        if s.len() != 2 { return 13; }
         if s.contains(&20) { return 14; }
 
         // insert through former slot
         if !s.insert(20) { return 15; }
-        if s.len() != 3 as i64 { return 16; }
+        if s.len() != 3 { return 16; }
 
         // clear
         s.clear();
@@ -45,7 +45,7 @@ fn main() -> i32 {
             s.insert(i);
             i = i + 1;
         }
-        if s.len() != 20 as i64 { return 18; }
+        if s.len() != 20 { return 18; }
         let mut j: i32 = 0;
         while j < 20 {
             if !s.contains(&j) { return 19; }

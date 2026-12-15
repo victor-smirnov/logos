@@ -13,7 +13,7 @@ use logos.mem.writ.equal;
 use logos.lang.rc;
 use logos.lang.str;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // 1. Source document with a nested array.
     let rc1: Rc<Writ> = writ_rc(16384);
     let src_h: &Writ = rc1.deref();
@@ -51,4 +51,4 @@ unsafe fn main() -> i32 {
     if sm.get("x").as_i64() != 10i64 { return 12; }
 
     return 0;
-}
+} }

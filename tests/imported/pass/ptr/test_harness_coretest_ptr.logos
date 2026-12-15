@@ -96,7 +96,7 @@ fn test_copy_nonoverlapping() {
     let mut dst: [i32; 4] = [0i32, 0i32, 0i32, 0i32];
     let sp: *const i32 = &src[0] as *const i32;
     let dp: *mut i32   = &mut dst[0] as *mut i32;
-    unsafe { copy_nonoverlapping::<i32>(sp, dp, 4i64); }
+    unsafe { copy_nonoverlapping::<i32>(sp, dp, 4); }
     assert!(dst[0] == 10i32 && dst[1] == 20i32 && dst[2] == 30i32 && dst[3] == 40i32);
 }
 
@@ -119,9 +119,9 @@ fn test_nonnull() {
     // as_ref reads the pointee.
     unsafe { assert!(*nn.as_ref() == 5i32); }
     // add / sub walk by element.
-    let nn2: NonNull<i32> = unsafe { nn.add(2i64) };
+    let nn2: NonNull<i32> = unsafe { nn.add(2) };
     unsafe { assert!(*nn2.as_ref() == 7i32); }
-    let back: NonNull<i32> = unsafe { nn2.sub(1i64) };
+    let back: NonNull<i32> = unsafe { nn2.sub(1) };
     unsafe { assert!(*back.as_ref() == 6i32); }
     // cast reinterprets the element type (same address).
     let nnu: NonNull<u32> = nn.cast::<u32>();

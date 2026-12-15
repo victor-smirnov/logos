@@ -84,21 +84,21 @@ use logos.mem.string;
 /// The longest common PREFIX of two `str`s, in bytes. Bytewise on purpose: the
 /// property under test is that two literals were edited together, and a byte is
 /// the unit an edit moves.
-fn lcp(a: &str, b: &str) -> i64 {
-    let mut n: i64 = 0i64;
+fn lcp(a: &str, b: &str) -> usize {
+    let mut n: usize = 0;
     while n < a.len() && n < b.len() {
-        if str_byte_at(a, n) != str_byte_at(b, n) { return n; }
-        n = n + 1i64;
+        if str_byte_at(a, n as i64) != str_byte_at(b, n as i64) { return n; }
+        n = n + 1;
     }
     return n;
 }
 
 /// The longest common SUFFIX of two `str`s, in bytes.
-fn lcs(a: &str, b: &str) -> i64 {
-    let mut n: i64 = 0i64;
+fn lcs(a: &str, b: &str) -> usize {
+    let mut n: usize = 0;
     while n < a.len() && n < b.len() {
-        if str_byte_at(a, a.len() - 1i64 - n) != str_byte_at(b, b.len() - 1i64 - n) { return n; }
-        n = n + 1i64;
+        if str_byte_at(a, (a.len() - 1 - n) as i64) != str_byte_at(b, (b.len() - 1 - n) as i64) { return n; }
+        n = n + 1;
     }
     return n;
 }
@@ -110,8 +110,8 @@ fn main() -> i32 {
     if str_eq(ws, wn)                  { return 10i32; }   // the split exists
     if !str_contains(ws, "order by")   { return 11i32; }   // the sort's cost, kept
     if str_contains(wn, "order by")    { return 12i32; }   // and NOT claimed here
-    if lcp(ws, wn) != 230i64           { return 13i32; }   // the shared fact
-    if lcs(ws, wn) != 106i64           { return 14i32; }   // the shared remedy
+    if lcp(ws, wn) != 230           { return 13i32; }   // the shared fact
+    if lcs(ws, wn) != 106           { return 14i32; }   // the shared remedy
     // and the fact really is the head of both, not an accident of two strings
     // that happen to start alike: the divergence is strictly inside them.
     if lcp(ws, wn) + lcs(ws, wn) >= ws.len() { return 15i32; }
@@ -123,8 +123,8 @@ fn main() -> i32 {
     if str_eq(ts, tn)                  { return 20i32; }
     if !str_contains(ts, "order by")   { return 21i32; }
     if str_contains(tn, "order by")    { return 22i32; }
-    if lcp(ts, tn) != 160i64           { return 23i32; }
-    if lcs(ts, tn) != 37i64            { return 24i32; }
+    if lcp(ts, tn) != 160           { return 23i32; }
+    if lcs(ts, tn) != 37            { return 24i32; }
     if lcp(ts, tn) + lcs(ts, tn) >= ts.len() { return 25i32; }
     if lcp(ts, tn) + lcs(ts, tn) >= tn.len() { return 26i32; }
 
@@ -139,8 +139,8 @@ fn main() -> i32 {
                el_ord_why_code(EL_ORD_NO_CMP(), EL_WHY_NORM()))  { return 32i32; }
 
     // ── A FAITHFUL TYPE HAS NO GROUND, FROM EITHER QUESTION. Codes 40-41.
-    if el_ord_why_code(EL_ORD_OK(), EL_WHY_SORT()).len() != 0i64 { return 40i32; }
-    if el_ord_why_code(EL_ORD_OK(), EL_WHY_NORM()).len() != 0i64 { return 41i32; }
+    if el_ord_why_code(EL_ORD_OK(), EL_WHY_SORT()).len() != 0 { return 40i32; }
+    if el_ord_why_code(EL_ORD_OK(), EL_WHY_NORM()).len() != 0 { return 41i32; }
 
     // ── AND THE TWO WRAPPERS ASK THE QUESTION THEY BELONG TO. Codes 50-51.
     //    `el_order_why` is the normalization question — it is what

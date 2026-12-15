@@ -9,7 +9,7 @@ use logos.mem.writ.tag_system;
 extern fn malloc(size: i64) -> *mut u8;
 extern fn free(ptr: *mut u8);
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let buf: *mut u8 = malloc(64);
 
     // Zero the buffer.
@@ -50,4 +50,4 @@ unsafe fn main() -> i32 {
 
     free(buf);
     return 0;
-}
+} }

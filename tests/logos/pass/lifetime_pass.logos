@@ -3,8 +3,8 @@ package lifetime_pass;
 fn identity<'a>(x: &'a i32) -> &'a i32 {
     return x;
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let val: i32 = 42;
     let r = identity(&val);
     return 42;
-}
+} }

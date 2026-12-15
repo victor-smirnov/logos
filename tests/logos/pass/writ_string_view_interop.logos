@@ -11,7 +11,7 @@ use logos.lang.str;
 
 unsafe fn views_eq(a: &str, b: &str) -> bool { return str_eq(a, b); }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(16384);
     let h: &Writ = rc.deref();
     let root: WAny = parse(h, "[\"hello\", \"\", \"world!\"]");
@@ -32,4 +32,4 @@ unsafe fn main() -> i32 {
     if *p != 104 as u8 { return 7; }    // 'h'
 
     return 0;
-}
+} }

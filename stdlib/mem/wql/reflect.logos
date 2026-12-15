@@ -28,12 +28,13 @@ use logos.mem.string;              // String — the overflow diagnostic's buffe
 // Byte-equality of an `SView` (borrowed AST bytes) against a `str`.
 fn sview_eq_str(sv: SView, name: &str) -> bool {
     if sv.len != (name.len() as u64) { return false; }
-    let n: i64 = name.len();
-    let mut i: i64 = 0i64;
+    let nb: &[u8] = name.as_bytes();
+    let n: usize = name.len();
+    let mut i: usize = 0;
     while i < n {
-        let a: u8 = unsafe { *((sv.ptr as i64 + i) as *const u8) };
-        if a != str_byte_at(name, i) { return false; }
-        i = i + 1i64;
+        let a: u8 = unsafe { *sv.ptr.add(i) };
+        if a != nb[i] { return false; }
+        i = i + 1;
     }
     return true;
 }
@@ -42,7 +43,7 @@ fn sview_eq_str(sv: SView, name: &str) -> bool {
 // valid for the OView's lifetime). Empty `str` for a null view.
 fn sview_str<'a>(sv: SView) -> &'a str {
     if sv.ptr == (0 as *const u8) || sv.len == (0 as u64) { return ""; }
-    return unsafe { str_from_raw(sv.ptr, sv.len as i64) };
+    return unsafe { str_from_raw(sv.ptr, sv.len as usize) };
 }
 
 /// A struct field node's NAME (for readers outside the type stamping, e.g. the
@@ -184,7 +185,7 @@ fn names_own_param(view: &OView, decl: WAny, nm: &str) -> bool {
 //     it had. Neither name is in the lattice and neither should be.
 pub fn resolve_alias_name<'a>(view: &'a OView, name: &'a str) -> &'a str {
     if view.holder == (0 as *mut u8) { return name; }
-    if name.len() == 0i64 { return name; }
+    if name.len() == 0 { return name; }
     if el_class_lookup(name) >= 0i32 { return name; }
     let mut cur: &str = name;
     let mut hops: i64 = 0i64;
@@ -195,7 +196,7 @@ pub fn resolve_alias_name<'a>(view: &'a OView, name: &'a str) -> &'a str {
         let tgt: WAny = view.ast_type_child(decl);
         if tgt.is_null() { return cur; }
         let nm: &str = sview_str(view.ast_node_name(tgt));
-        if nm.len() == 0i64 { return cur; }
+        if nm.len() == 0 { return cur; }
         if str_eq(nm, cur) { return cur; }
         if names_own_param(view, decl, nm) { return cur; }
         cur = nm;
@@ -222,10 +223,10 @@ fn is_module_type_alias(view: &OView, name: &str) -> bool {
 pub fn host_field_type(view: &OView, struct_name: &str, field: &str) -> &'static str {
     let mut q: String = String::new();
     view.module_package_append(&mut q);
-    if q.len() > 0i64 {
+    if q.len() > 0 {
         q.push_str("::"); q.push_str(struct_name);
         let a: &str = logos.std.compiler.metaprog::field_type_name(string_as_str(&q), field);
-        if a.len() > 0i64 { return unsafe { str_from_raw(a.as_ptr(), a.len()) }; }
+        if a.len() > 0 { return unsafe { str_from_raw(a.as_ptr(), a.len()) }; }
     }
     let b: &str = logos.std.compiler.metaprog::field_type_name(struct_name, field);
     return unsafe { str_from_raw(b.as_ptr(), b.len()) };
@@ -256,12 +257,12 @@ pub fn field_type_spelling<'a>(view: &'a OView, struct_name: &str, fld: WAny) ->
     // A borrowed `str` field went unstamped without this (a REF_TYPE node has
     // no name) and dropped out of every field enumeration: a row identity lost
     // the column. See `type_node_name`.
-    if nm.len() == 0i64 && !tn.is_null() { return type_node_name(view, tn); }
+    if nm.len() == 0 && !tn.is_null() { return type_node_name(view, tn); }
     if !tn.is_null() && (view.ast_node_code(tn) & (0xFFFF as u64)) == LA_GENERIC_INST() && !str_eq(nm, "Vec")
        && !is_module_type_alias(view, nm) {
         let fnm: &str = sview_str(view.ast_field_name(fld));
         let full: &str = host_field_type(view, struct_name, fnm);
-        if full.len() > 0i64 { return unsafe { str_from_raw(full.as_ptr(), full.len()) }; }
+        if full.len() > 0 { return unsafe { str_from_raw(full.as_ptr(), full.len()) }; }
     }
     return resolve_alias_name(view, nm);
 }
@@ -271,7 +272,7 @@ pub fn field_type_spelling<'a>(view: &'a OView, struct_name: &str, fld: WAny) ->
 /// False when `name` is not such an alias — `resolve_alias_name` already
 /// answers for an alias of a plain name, and it drops type arguments.
 pub fn resolve_alias_spelling(view: &OView, name: &str, out: &mut String) -> bool {
-    if view.holder == (0 as *mut u8) || name.len() == 0i64 { return false; }
+    if view.holder == (0 as *mut u8) || name.len() == 0 { return false; }
     if el_class_lookup(name) >= 0i32 { return false; }
     let decl: WAny = find_decl_by_name(view, name);
     if decl.is_null() { return false; }
@@ -287,7 +288,7 @@ pub fn resolve_alias_spelling(view: &OView, name: &str, out: &mut String) -> boo
 // A type node's spelling: NAME, then `<…>` over GENERIC_INST's ITEMS.
 fn render_type_node(view: &OView, t: WAny, out: &mut String) -> bool {
     let nm: &str = sview_str(view.ast_node_name(t));
-    if nm.len() == 0i64 { return false; }
+    if nm.len() == 0 { return false; }
     out.push_str(resolve_alias_name(view, nm));
     let items: WAny = view.tiny_map_get(t, 2 as u8);
     if items.is_null() { return true; }
@@ -318,11 +319,11 @@ pub fn field_type_name<'a>(view: &'a OView, decl: WAny, field_name: &str) -> &'a
             // a generic instantiation in its full spelling (#744)
             let tn: WAny = view.ast_type_child(fld);
             let nm: &str = sview_str(view.ast_field_type_name(fld));
-            if nm.len() == 0i64 && !tn.is_null() { return type_node_name(view, tn); }
+            if nm.len() == 0 && !tn.is_null() { return type_node_name(view, tn); }
             if !tn.is_null() && (view.ast_node_code(tn) & (0xFFFF as u64)) == LA_GENERIC_INST() && !str_eq(nm, "Vec")
                && !is_module_type_alias(view, nm) {
                 let full: &str = host_field_type(view, sview_str(view.ast_node_name(decl)), field_name);
-                if full.len() > 0i64 { return unsafe { str_from_raw(full.as_ptr(), full.len()) }; }
+                if full.len() > 0 { return unsafe { str_from_raw(full.as_ptr(), full.len()) }; }
             }
             return nm;
         }
@@ -372,7 +373,7 @@ pub fn field_element_type_name<'a>(view: &'a OView, decl: WAny, field_name: &str
             let elem: WAny = view.ast_type_child(tynode);
             if elem.is_null() { return "Delemnull"; }
             let en: &str = type_node_name(view, elem);
-            if en.len() == 0i64 { return "Dennull"; }
+            if en.len() == 0 { return "Dennull"; }
             return en;
         }
         i = i + (1 as u64);
@@ -596,7 +597,7 @@ pub fn column_decl_admit(view: &OView, fld: WAny) -> i32 {
     let base: &str = sview_str(view.ast_node_name(tynode));
     // `&T`, a fn pointer, a bare `[T; N]` behind an alias — no name, no code
     // this check knows. Nothing was seen, so nothing is claimed.
-    if base.len() == 0i64 { return CD_OK(); }
+    if base.len() == 0 { return CD_OK(); }
     let generic: bool = code == LA_GENERIC_INST();
     if generic && str_eq(base, "Vec") { return CD_OK(); }  // the other edge form
     let r: &str = resolve_alias_name(view, base);
@@ -629,7 +630,7 @@ pub fn column_decl_admit(view: &OView, fld: WAny) -> i32 {
 fn type_leaf_text(view: &OView, ty: WAny) -> &str {
     if ty.is_null() { return "?"; }
     let n: &str = sview_str(view.ast_node_name(ty));
-    if n.len() > 0i64 { return n; }
+    if n.len() > 0 { return n; }
     let c: u64 = view.ast_node_code(ty) & (0xFFFF as u64);
     if c == LA_REF_TYPE() && str_eq(type_node_name(view, ty), "str") { return "&str"; }
     if c == LA_TUPLE_TYPE()          { return "(...)"; }
@@ -698,7 +699,7 @@ fn report_column_refusal(view: &OView, struct_name: &str, row_var: &str, fnm: &s
     m.push_str("wql!: source `");
     m.push_str(struct_name);
     m.push_str("`");
-    if row_var.len() > 0i64 {
+    if row_var.len() > 0 {
         m.push_str(" bound as `");
         m.push_str(row_var);
         m.push_str("`");
@@ -779,13 +780,13 @@ pub fn udf_oracle_kinds(view: &OView, name: &str, out: &mut String) -> bool {
         let inner: WAny = view.tiny_map_get(params, 2 as u8);   // ITEMS = 2
         let p: WAny = view.array_get(inner, i as u64);
         let pn: &str = sview_str(view.ast_field_type_name(p));
-        let k: &str = udf_oracle_kind(resolve_alias_name(view, if pn.len() > 0i64 { pn } else { type_node_name(view, view.ast_type_child(p)) }));
-        if k.len() == 0i64 || str_eq(k, "S") { return false; }
+        let k: &str = udf_oracle_kind(resolve_alias_name(view, if pn.len() > 0 { pn } else { type_node_name(view, view.ast_type_child(p)) }));
+        if k.len() == 0 || str_eq(k, "S") { return false; }
         out.push_str(k);
         i = i + 1i64;
     }
     let rk: &str = udf_oracle_kind(resolve_alias_name(view, fn_ret_type_name(view, decl)));
-    if rk.len() == 0i64 { return false; }
+    if rk.len() == 0 { return false; }
     out.push_str(rk);
     return true;
 }
@@ -806,7 +807,7 @@ fn udf_oracle_kind(tn: &str) -> &str {
 // non-builtin call names. Eager module-wide registration keeps the emit paths
 // signature-stable (they already thread &ElTypes); builtins shadow same-named
 // entries at LOOKUP time (emit_call checks the builtin registry first).
-pub fn stamp_udfs_from_module(view: &OView, t: &mut ElTypes) {
+pub fn stamp_udfs_from_module<'d>(view: &'d OView, t: &mut ElTypes<'d>) {
     if view.holder == (0 as *mut u8) { return; }
     let root: WAny = view.root();
     let items: WAny = view.tiny_map_get(root, 2 as u8);    // ITEMS = 2
@@ -817,7 +818,7 @@ pub fn stamp_udfs_from_module(view: &OView, t: &mut ElTypes) {
         let item: WAny = view.array_get(items, i);
         if (view.ast_node_code(item) & (0xFFFF as u64)) == LA_FN() {
             let nm: &str = sview_str(view.ast_node_name(item));
-            if nm.len() > 0i64 {
+            if nm.len() > 0 {
                 // Through the alias table first: a UDF declared `-> Score` returns
                 // an i64, and `el_ret_class` on the spelling would have reported an
                 // out-of-lattice return and refused the call at its use site.
@@ -831,7 +832,7 @@ pub fn stamp_udfs_from_module(view: &OView, t: &mut ElTypes) {
         if (code == LA_STRUCT() || code == LA_ENUM())
            && view.ast_type_param_count(item) == (0 as u64) {
             let snm: &str = sview_str(view.ast_node_name(item));
-            if snm.len() > 0i64 { t.note_named(snm); }
+            if snm.len() > 0 { t.note_named(snm); }
         }
         i = i + (1 as u64);
     }
@@ -844,27 +845,28 @@ pub fn stamp_udfs_from_module(view: &OView, t: &mut ElTypes) {
 // A borrowed field (`&'d str`) is read as its referent, as the AST path reads
 // the type node's NAME: the suffix after `&`, a lifetime and `mut`.
 fn peel_ref(ft: &str) -> &str {
-    let n: i64 = ft.len();
-    if n == 0i64 || str_byte_at(ft, 0i64) != 38u8 { return ft; }          // '&'
-    let mut i: i64 = 1i64;
-    if i < n && str_byte_at(ft, i) == 39u8 {                               // '\''
-        while i < n && str_byte_at(ft, i) != 32u8 { i = i + 1i64; }
-        i = i + 1i64;
+    let fb: &[u8] = ft.as_bytes();
+    let n: usize = ft.len();
+    if n == 0 || fb[0] != 38u8 { return ft; }          // '&'
+    let mut i: usize = 1;
+    if i < n && fb[i] == 39u8 {                               // '\''
+        while i < n && fb[i] != 32u8 { i = i + 1; }
+        i = i + 1;
     }
-    if i + 4i64 <= n && str_byte_at(ft, i) == 109u8 && str_byte_at(ft, i + 1i64) == 117u8
-       && str_byte_at(ft, i + 2i64) == 116u8 && str_byte_at(ft, i + 3i64) == 32u8 { i = i + 4i64; }   // "mut "
+    if i + 4 <= n && fb[i] == 109u8 && fb[i + 1] == 117u8
+       && fb[i + 2] == 116u8 && fb[i + 3] == 32u8 { i = i + 4; }   // "mut "
     if i >= n { return ft; }
-    return unsafe { str_from_raw((ft.as_ptr() as i64 + i) as *const u8, n - i) };
+    return unsafe { str_from_raw(ft.as_ptr().add(i), n - i) };
 }
 
-fn stamp_imported_fields(t: &mut ElTypes, struct_name: &str, row_var: &str) {
+fn stamp_imported_fields<'d>(t: &mut ElTypes<'d>, struct_name: &'d str, row_var: &'d str) {
     let n: i64 = struct_field_count(struct_name);
     let mut i: i64 = 0i64;
     while i < n {
         let f: &str = struct_field_name(struct_name, i);
         let ft: &str = peel_ref(logos.std.compiler.metaprog::field_type_name(struct_name, f));
-        if f.len() > 0i64 && ft.len() > 0i64 {
-            if row_var.len() > 0i64 { t.field_bind_named(row_var, f, ft); }
+        if f.len() > 0 && ft.len() > 0 {
+            if row_var.len() > 0 { t.field_bind_named(row_var, f, ft); }
             t.set_ty_named(f, ft);
         }
         i = i + 1i64;
@@ -881,8 +883,8 @@ fn stamp_imported_fields(t: &mut ElTypes, struct_name: &str, row_var: &str) {
 //
 // `view` is a fresh module-AST view; `t` the type dictionary the handler passes
 // to the codegen.
-pub fn stamp_types_from_schema(view: &OView, t: &mut ElTypes, struct_name: &str,
-                               row_var: &str) {
+pub fn stamp_types_from_schema<'d>(view: &'d OView, t: &mut ElTypes<'d>, struct_name: &'d str,
+                               row_var: &'d str) {
     if view.holder == (0 as *mut u8) { return; }
     // ⚠ THROUGH THE ALIAS TABLE, exactly as the field type below is. `struct_name` is
     // an ELEMENT TYPE SPELLING — `&[Prec]` reaches here as `Prec` — and the raw item
@@ -902,7 +904,7 @@ pub fn stamp_types_from_schema(view: &OView, t: &mut ElTypes, struct_name: &str,
         // available (only a name is there), and a name-keyed version of THIS
         // check is blind to a tuple column, which has no type name at all.
         let adm: i32 = column_decl_admit(view, fld);
-        if adm != CD_OK() && fnm.len() > 0i64 {
+        if adm != CD_OK() && fnm.len() > 0 {
             report_column_refusal(view, struct_name, row_var, fnm,
                                   view.ast_type_child(fld), adm);
         }
@@ -911,13 +913,13 @@ pub fn stamp_types_from_schema(view: &OView, t: &mut ElTypes, struct_name: &str,
         // `Score` field must not be a type nothing is known about when `Score` IS
         // i64 (see `resolve_alias_name`).
         let tyname: &str = field_type_spelling(view, struct_name, fld);
-        if fnm.len() > 0i64 && tyname.len() > 0i64 {
+        if fnm.len() > 0 && tyname.len() > 0 {
             // KEYED ON THE BINDING. `row_var` is the row variable this schema
             // was bound to at the scan (`from as a` → "a"); the pair (a, n) is
             // what a field step asks about, and it is unique where the bare
             // name "n" is not: a second joined source declaring `n` used to
             // overwrite the first's type in the flat dict and re-type BOTH.
-            if row_var.len() > 0i64 { t.field_bind_named(row_var, fnm, tyname); }
+            if row_var.len() > 0 { t.field_bind_named(row_var, fnm, tyname); }
             // The flat entry is what a name with NO owner resolves through — a
             // scalar param, the group key, an aggregate output. A column lands
             // here too, but only as the answer of last resort: it is ambiguous
@@ -959,14 +961,14 @@ pub fn stamp_types_from_schema(view: &OView, t: &mut ElTypes, struct_name: &str,
 /// pay for it with flat `name → type` entries that every expression in that
 /// query then resolves through. The full stamper stays the right call wherever a
 /// row VARIABLE is bound to the struct; this one is for the other case.
-pub fn stamp_type_fields(view: &OView, t: &mut ElTypes, sname: &str) {
+pub fn stamp_type_fields<'d>(view: &'d OView, t: &mut ElTypes<'d>, sname: &'d str) {
     if view.holder == (0 as *mut u8) { return; }
     stamp_schema_by_type(view, t, sname);
 }
 
-fn stamp_schema_by_type(view: &OView, t: &mut ElTypes, sname: &str) {
+fn stamp_schema_by_type<'d>(view: &'d OView, t: &mut ElTypes<'d>, sname: &'d str) {
     let ty_of: &str = resolve_alias_name(view, sname);
-    if ty_of.len() == 0i64 { return; }
+    if ty_of.len() == 0 { return; }
     if t.type_stamped(ty_of) { return; }
     let decl: WAny = find_struct_decl(view, ty_of);
     if decl.is_null() { return; }
@@ -976,14 +978,14 @@ fn stamp_schema_by_type(view: &OView, t: &mut ElTypes, sname: &str) {
         let fld: WAny = view.ast_struct_field(decl, i);
         let fnm: &str = sview_str(view.ast_field_name(fld));
         let tyname: &str = field_type_spelling(view, ty_of, fld);
-        if fnm.len() > 0i64 && tyname.len() > 0i64 { t.type_bind_named(ty_of, fnm, tyname); }
+        if fnm.len() > 0 && tyname.len() > 0 { t.type_bind_named(ty_of, fnm, tyname); }
         i = i + (1 as u64);
     }
     let mut k: u64 = 0 as u64;
     while k < nf {
         let fld2: WAny = view.ast_struct_field(decl, k);
         let tn2: &str = resolve_alias_name(view, sview_str(view.ast_field_type_name(fld2)));
-        if tn2.len() > 0i64 && el_class_lookup(tn2) < 0i32 {
+        if tn2.len() > 0 && el_class_lookup(tn2) < 0i32 {
             stamp_schema_by_type(view, t, tn2);
         }
         k = k + (1 as u64);

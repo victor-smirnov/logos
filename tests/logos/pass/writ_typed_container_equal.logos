@@ -15,7 +15,7 @@ unsafe fn root_of(hs: &WritStatic) -> WAny {
     return unsafe { WAny::ref_to((base as i64 + w) as *const u8) };
 }
 
-pub unsafe fn main() -> i32 {
+pub fn main() -> i32 { unsafe {
     // 1. Array<i32>: identical docs are equal.
     let a1: WritStatic = @<I32>[1, 2, 3];
     let b1: WritStatic = @<I32>[1, 2, 3];
@@ -56,4 +56,4 @@ pub unsafe fn main() -> i32 {
     if writ_equal(root_of(&a8), root_of(&b9)) { return 27; }
 
     return 0;
-}
+} }

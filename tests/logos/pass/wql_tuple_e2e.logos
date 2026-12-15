@@ -39,35 +39,35 @@ fn main() -> i32 {
 
     // (id, name) — all rows, source order.
     let rows: Vec<(i64, &str)> = id_names(&emps[..]).unwrap();
-    if rows.len() != 3i64 { return 1i32; }
-    let r0: (i64, &str) = rows.get(0i64);
+    if rows.len() != 3 { return 1i32; }
+    let r0: (i64, &str) = rows.get(0);
     if r0.0 != 1i64 { return 2i32; }
     if !str_eq(r0.1, "ann") { return 3i32; }
-    let r2: (i64, &str) = rows.get(2i64);
+    let r2: (i64, &str) = rows.get(2);
     if r2.0 != 3i64 { return 4i32; }
     if !str_eq(r2.1, "cyd") { return 5i32; }
 
     // (id, name, score) — filtered, exact values incl. the f64 column.
     let top: Vec<(i64, &str, f64)> = top_rows(&emps[..]).unwrap();
-    if top.len() != 2i64 { return 6i32; }
-    let t0: (i64, &str, f64) = top.get(0i64);
+    if top.len() != 2 { return 6i32; }
+    let t0: (i64, &str, f64) = top.get(0);
     if t0.0 != 2i64 { return 7i32; }
     if !str_eq(t0.1, "bob") { return 8i32; }
     if t0.2 != 2.5f64 { return 9i32; }
-    let t1: (i64, &str, f64) = top.get(1i64);
+    let t1: (i64, &str, f64) = top.get(1);
     if t1.2 != 3.5f64 { return 10i32; }
 
     // Component expressions: (5*id, len(name)).
     let calc: Vec<(i64, i64)> = calc_rows(&emps[..]).unwrap();
-    if calc.len() != 3i64 { return 11i32; }
-    let c1: (i64, i64) = calc.get(1i64);
+    if calc.len() != 3 { return 11i32; }
+    let c1: (i64, i64) = calc.get(1);
     if c1.0 != 10i64 { return 12i32; }
     if c1.1 != 3i64 { return 13i32; }
 
     // Grouping stays scalar.
     let g: Vec<i64> = grouped(&emps[..]).unwrap();
-    if g.len() != 3i64 { return 14i32; }
-    if g.get(1i64) != 2i64 { return 15i32; }
+    if g.len() != 3 { return 14i32; }
+    if g.get(1) != 2i64 { return 15i32; }
 
     return 0i32;
 }

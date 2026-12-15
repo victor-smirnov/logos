@@ -19,10 +19,10 @@ trait Copy { fn dup(&self) -> i32; }
 
 fn pick<T: Copy>(t: T) -> T { return t; }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let n: i32 = 7i32;
     let r: &i32 = &n;
     let s: &i32 = pick::<&i32>(r);
     printf("s=%d\n".as_ptr(), *s);
     return *s - 7i32;
-}
+} }

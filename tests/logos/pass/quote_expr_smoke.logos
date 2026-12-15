@@ -13,7 +13,7 @@ fn build_expr() -> ExprBlob {
     return quote_expr! { 1 + 2 };
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let x: i64 = metacall build_expr();
     return x as i32;
-}
+} }

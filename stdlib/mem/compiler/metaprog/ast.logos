@@ -16,6 +16,7 @@ use logos.lang.writ.anyval;     // WAny
 use logos.lang.writ.wmap;       // WMap<Wu6,WAny> (for schema_type_code on type_from_anyval)
 use logos.lang.writ.wstring;
 use logos.mem.string;
+use logos.mem.collections.vec;
 use logos.lang.str;
 
 // ── AST handle types ──────────────────────────────────────────────
@@ -184,9 +185,37 @@ pub extern fn logos_metaprog_has_impl(trait_ptr: *const u8, trait_len: u64,
 /// `"str"`), not a spelled type. `trait_q` is the trait's qualified identity
 /// (`"logos.lang.hash::Hash"`). Only concrete impls of the programs lowered so far are facts: a type
 /// covered by a blanket impl alone answers false.
+///
+/// Lifetime arguments are dropped before the question (`V<'a>` → `V`): an impl
+/// does not depend on them here, and the compiler reads the name with no
+/// region in scope (a source's value handle, `{Fam}Value<'a>`, ADR 0027 S5(d2)).
 pub fn has_trait_named(trait_q: &str, type_name: &str) -> bool {
+    let mut nm: Vec<u8> = Vec::new();
+    let n: usize = type_name.len();
+    let p: *const u8 = type_name.as_ptr();
+    let mut i: usize = 0;
+    while i < n {
+        let c: u8 = unsafe { *p.byte_add(i) };
+        if c == 39u8 {
+            i = i + 1;
+            while i < n && lt_name_byte(unsafe { *p.byte_add(i) }) { i = i + 1; }
+            while i < n && (unsafe { *p.byte_add(i) } == 32u8 || unsafe { *p.byte_add(i) } == 44u8) { i = i + 1; }
+            continue;
+        }
+        // `<>` left empty, or `, >` left trailing, by a dropped argument.
+        if c == 62u8 {
+            while nm.len() > 0 && (nm.get(nm.len() - 1) == 32u8 || nm.get(nm.len() - 1) == 44u8) { nm.pop(); }
+            if nm.len() > 0 && nm.get(nm.len() - 1) == 60u8 { nm.pop(); i = i + 1; continue; }
+        }
+        nm.push(c);
+        i = i + 1;
+    }
     return unsafe { logos_metaprog_has_impl(trait_q.as_ptr(), trait_q.len() as u64,
-                                            type_name.as_ptr(), type_name.len() as u64) } != 0i32;
+                                            nm.as_ptr(), nm.len() as u64) } != 0i32;
+}
+
+fn lt_name_byte(c: u8) -> bool {
+    return (c >= 97u8 && c <= 122u8) || (c >= 65u8 && c <= 90u8) || (c >= 48u8 && c <= 57u8) || c == 95u8;
 }
 
 pub extern fn logos_metaprog_value_known(name_ptr: *const u8, name_len: u64) -> i32;
@@ -210,7 +239,7 @@ pub extern fn logos_metaprog_value_type(name_ptr: *const u8, name_len: u64, out_
 pub fn value_type_name(name: &str) -> &str {
     let mut len: u64 = 0u64;
     let p: *const u8 = unsafe { logos_metaprog_value_type(name.as_ptr(), name.len() as u64, &mut len as *mut u64) };
-    return unsafe { str_from_raw(p, len as i64) };
+    return unsafe { str_from_raw(p, len as usize) };
 }
 
 pub extern fn logos_metaprog_field_type(ty_ptr: *const u8, ty_len: u64, field_ptr: *const u8, field_len: u64,
@@ -226,7 +255,7 @@ pub fn field_type_name(type_name: &str, field: &str) -> &'static str {
     let mut len: u64 = 0u64;
     let p: *const u8 = unsafe { logos_metaprog_field_type(type_name.as_ptr(), type_name.len() as u64,
                                                           field.as_ptr(), field.len() as u64, &mut len as *mut u64) };
-    return unsafe { str_from_raw(p, len as i64) };
+    return unsafe { str_from_raw(p, len as usize) };
 }
 
 /// The number of fields of struct `type_name` (resolved as `field_type_name`), 0 if unknown.
@@ -239,7 +268,7 @@ pub fn struct_field_name(type_name: &str, i: i64) -> &str {
     let mut len: u64 = 0u64;
     let p: *const u8 = unsafe { logos_metaprog_struct_field_name(type_name.as_ptr(), type_name.len() as u64,
                                                                  i, &mut len as *mut u64) };
-    return unsafe { str_from_raw(p, len as i64) };
+    return unsafe { str_from_raw(p, len as usize) };
 }
 
 /// Returns a fresh hygienic identifier `<prefix>__hyg_<N>`, unique across the whole compile.
@@ -499,20 +528,20 @@ impl OView {
         let items: WAny = self.tiny_map_get(root, 2 as u8);  // ITEMS
         if items.is_null() { return WAny::null(); }
         let n: u64 = self.array_len(items);
-        let nlen: i64 = name.len();
+        let nlen: usize = name.len();
         let mut i: u64 = 0 as u64;
         while i < n {
             let item: WAny = self.array_get(items, i);
             let nm: SView = self.ast_node_name(item);
             if nm.len == (nlen as u64) {
-                let mut j: i64 = 0;
+                let mut j: usize = 0;
                 let mut eq: bool = true;
                 while j < nlen {
                     unsafe {
-                        let a: u8 = *((nm.ptr as i64 + j) as *const u8);
+                        let a: u8 = *(nm.ptr.byte_add(j));
                         if a != name[j] { eq = false; }
                     }
-                    j = j + (1 as i64);
+                    j = j + 1;
                 }
                 if eq { return item; }
             }
@@ -542,7 +571,7 @@ impl OView {
         let root: WAny = self.root();
         let head: SView = self.ast_node_name(root);
         if head.len == (0 as u64) { return; }
-        unsafe { buf.push_bytes(head.ptr, head.len as i64); }
+        unsafe { buf.push_bytes(head.ptr, head.len as usize); }
         let parts: WAny = self.tiny_map_get(root, 16 as u8);
         if parts.is_null() { return; }
         let n: u64 = self.array_len(parts);
@@ -551,7 +580,7 @@ impl OView {
             let part: WAny = self.array_get(parts, i);
             let pn: SView = self.ast_node_name(part);
             buf.push_u8(46 as u8);  // '.'
-            unsafe { buf.push_bytes(pn.ptr, pn.len as i64); }
+            unsafe { buf.push_bytes(pn.ptr, pn.len as usize); }
             i = i + (1 as u64);
         }
     }

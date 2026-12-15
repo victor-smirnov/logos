@@ -14,7 +14,7 @@ use logos.lang.fabric;
 
 impl PodRef for Vec3 {}
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut b: Buffer<ByRef<Vec3>> = Buffer::<ByRef<Vec3>>::new();
     let a: Vec3 = Vec3 { x: 1 as i64, y: 2 as i64, z: 3 as i64 };
     let c: Vec3 = Vec3 { x: 10 as i64, y: 20 as i64, z: 30 as i64 };
@@ -32,4 +32,4 @@ unsafe fn main() -> i32 {
     if r1.y != 20 as i64 { return 6; }
     if r1.z != 30 as i64 { return 7; }
     return 0;
-}
+} }

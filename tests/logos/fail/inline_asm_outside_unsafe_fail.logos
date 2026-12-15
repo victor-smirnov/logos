@@ -1,0 +1,6 @@
+package inline_asm_outside_unsafe_fail;
+// E0133: `asm!` outside an `unsafe` block (rustc 1.98.1: "use of inline assembly is unsafe and requires unsafe block").
+fn main() {
+    let mut x: i64 = 1;
+    asm!("add {0}, {0}", inout(reg) x);
+}

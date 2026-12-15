@@ -8,19 +8,19 @@ struct Mm3;
 impl BtCfg for Mm3 { const STREAMS: u32 = 3u32; }
 
 // C::STREAMS as a struct field length — the config-trait pattern
-struct Ret<C: BtCfg> { cnt: [u64; C::STREAMS] }
+struct Ret<C: BtCfg> { cnt: [u64; C::STREAMS], _t: PhantomData<C> }
 
 fn make<C: BtCfg>() -> Ret<C> {
-    let mut r: Ret<C> = Ret::<C> { cnt: [0u64; C::STREAMS] };  // fill-literal length
+    let mut r: Ret<C> = Ret::<C> { cnt: [0u64; C::STREAMS], _t: PhantomData {} };  // fill-literal length
     let mut i: u32 = 0u32;
-    while i < C::STREAMS { r.cnt[i as i64] = (i as u64) + 1u64; i = i + 1u32; }
+    while i < C::STREAMS { r.cnt[i as usize] = (i as u64) + 1u64; i = i + 1u32; }
     return r;
 }
 
 // C::STREAMS combined with arithmetic in a length
 fn plus1<C: BtCfg>() -> u64 {
     let a: [u64; C::STREAMS + 1u32] = [7u64; C::STREAMS + 1u32];
-    return a[C::STREAMS as i64];   // last slot
+    return a[C::STREAMS as usize];   // last slot
 }
 
 fn main() -> i32 {

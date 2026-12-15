@@ -37,30 +37,30 @@ use logos.std.wql.dplan;          // clause_group_pure
 // clauses read imported consts (`o.verb != OP_SEEK`), which this handler's
 // reflection (one module's AST) cannot see.
 struct NameScope<'d> {
-    pub vars: Vec<&'d str>, pub anti: Vec<bool>, pub nv: i64,   // the chain, in binding order
-    pub upto: i64,     // vars[0..upto) are bound at this clause
-    pub own: i64,      // the step whose `on` this is (-1 outside one)
+    pub vars: Vec<&'d str>, pub anti: Vec<bool>, pub nv: usize,   // the chain, in binding order
+    pub upto: usize,   // vars[0..upto) are bound at this clause
+    pub own: Option<usize>, // the step whose `on` this is (None outside one)
     pub grouped: bool, // after `group by` in the entry
     pub comp: &'d str,     // a comprehension head's loop var ("" outside one)
     pub known: Vec<&'d str>, // names bound outside the chain: `key`, aggregate outputs
 }
 
 fn ns_new<'a>() -> NameScope<'a> {
-    return NameScope { vars: Vec::<&str>::new(), anti: Vec::<bool>::new(), nv: 0i64,
-                       upto: 0i64, own: -1i64, grouped: false, comp: "",
+    return NameScope { vars: Vec::<&str>::new(), anti: Vec::<bool>::new(), nv: 0,
+                       upto: 0, own: Option::None, grouped: false, comp: "",
                        known: Vec::<&str>::new() };
 }
 
 // The scope of a chain's base alone.
 fn ns_name_ok(nm: &str, sc: &NameScope, prm: &MacroParams, clause: &str) -> bool {
-    if sc.comp.len() > 0i64 && name_refs(nm, sc.comp) { return true; }
-    let mut k: i64 = -1i64;
-    let mut i: i64 = 0i64;
-    while i < sc.nv && k < 0i64 {
-        if name_refs(nm, sc.vars[i]) { k = i; }
-        i = i + 1i64;
+    if sc.comp.len() > 0 && name_refs(nm, sc.comp) { return true; }
+    let mut found: Option<usize> = Option::None;
+    let mut i: usize = 0;
+    while i < sc.nv && found.is_none() {
+        if name_refs(nm, sc.vars[i]) { found = Option::Some(i); }
+        i = i + 1;
     }
-    if k < 0i64 {
+    let k: usize = match found { Option::Some(x) => x, Option::None => {
         // Not a row var of the chain: a scalar parameter, `key` or an
         // aggregate output, or a const/static some module declares (an
         // imported one included — this handler's AST view is one module, so
@@ -68,8 +68,8 @@ fn ns_name_ok(nm: &str, sc: &NameScope, prm: &MacroParams, clause: &str) -> bool
         // misspelling, reported HERE rather than as an undefined variable
         // inside the generated fn.
         if prm.is_scalar(nm) { return true; }
-        let mut q: i64 = 0i64;
-        while q < sc.known.len() { if str_eq(sc.known[q], nm) { return true; } q = q + 1i64; }
+        let mut q: usize = 0;
+        while q < sc.known.len() { if str_eq(sc.known[q], nm) { return true; } q = q + 1; }
         if value_name_known(nm) { return true; }
         let mut mu: String = String::new();
         mu.push_str("wql!: `");
@@ -79,23 +79,23 @@ fn ns_name_ok(nm: &str, sc: &NameScope, prm: &MacroParams, clause: &str) -> bool
         mu.push_str("` clause is not a row variable of the query, a parameter, or a const or static of any module");
         error(string_as_str(&mu));
         return false;
-    }
+    } };
     let v: &str = sc.vars[k];
     let mut m: String = String::new();
     if sc.grouped {
-        if k == 0i64 { return true; }
+        if k == 0 { return true; }
         m.push_str("wql!: `");
         m.push_str(v);
         m.push_str("` in the `");
         m.push_str(clause);
         m.push_str("` clause after `group by` — a join step's var has no representative row in a group; read the grouped expression as `key`, or the var through an aggregate");
-    } else if sc.anti[k] && k != sc.own {
+    } else if sc.anti[k] && match sc.own { Option::Some(o) => k != o, Option::None => true } {
         m.push_str("wql!: `");
         m.push_str(v);
         m.push_str("` is an anti-join variable — it binds only inside its own `on` predicate, and no row of it reaches a later step or clause");
     } else if k >= sc.upto {
         m.push_str("wql!: the `on` of the step binding `");
-        m.push_str(sc.vars[sc.own]);
+        m.push_str(sc.vars[sc.own.unwrap()]);
         m.push_str("` reads `");
         m.push_str(v);
         m.push_str("`, which a later step binds — a step's `on` reads only the row vars bound at or before it");
@@ -155,20 +155,20 @@ fn ns_expr_ok(e: SExpr, sc: &mut NameScope, prm: &MacroParams, clause: &str) -> 
 
 // The row vars of a clause, in binding order: every atom and traversal, a
 // negated one marked (it binds only inside its own conditions).
-fn ns_clause(sc: &mut NameScope, cl: &CClause) {
-    sc.vars.clear(); sc.anti.clear(); sc.nv = 0i64;
+fn ns_clause<'d>(sc: &mut NameScope<'d>, cl: &CClause<'d>) {
+    sc.vars.clear(); sc.anti.clear(); sc.nv = 0;
     let bs: &[CLit] = cl.body.as_slice();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < cl.body.len() {
         match &bs[i] {
-            CLit::Atom(a) => { sc.vars.push(a.var); sc.anti.push(a.neg); sc.nv = sc.nv + 1i64; }
-            CLit::Trav(t) => { sc.vars.push(t.var); sc.anti.push(t.neg); sc.nv = sc.nv + 1i64; }
+            CLit::Atom(a) => { sc.vars.push(a.var); sc.anti.push(a.neg); sc.nv = sc.nv + 1; }
+            CLit::Trav(t) => { sc.vars.push(t.var); sc.anti.push(t.neg); sc.nv = sc.nv + 1; }
             CLit::Cond(_c) => { }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     sc.upto = sc.nv;
-    sc.own = -1i64;
+    sc.own = Option::None;
 }
 
 // Every `on` of the chain, in step order: a positive step's conditions follow
@@ -176,42 +176,42 @@ fn ns_clause(sc: &mut NameScope, cl: &CClause) {
 // before its step (`own` = that step).
 fn ns_ons_ok(sc: &mut NameScope, cl: &CClause, prm: &MacroParams) -> bool {
     let bs: &[CLit] = cl.body.as_slice();
-    let mut j: i64 = -1i64;
-    let mut i: i64 = 0i64;
+    let mut steps: usize = 0;
+    let mut i: usize = 0;
     while i < cl.body.len() {
         match &bs[i] {
             CLit::Atom(a) => {
-                j = j + 1i64;
-                let mut k: i64 = 0i64;
+                steps = steps + 1;
+                let mut k: usize = 0;
                 while k < a.conds.len() {
-                    sc.upto = j + 1i64; sc.own = j;
+                    sc.upto = steps; sc.own = Option::Some(steps - 1);
                     if !ns_expr_ok(a.conds.get(k).view::<SExpr>(), sc, prm, "on") { return false; }
-                    k = k + 1i64;
+                    k = k + 1;
                 }
             }
             CLit::Trav(t) => {
-                j = j + 1i64;
-                let mut k: i64 = 0i64;
+                steps = steps + 1;
+                let mut k: usize = 0;
                 while k < t.conds.len() {
-                    sc.upto = j + 1i64; sc.own = j;
+                    sc.upto = steps; sc.own = Option::Some(steps - 1);
                     if !ns_expr_ok(t.conds.get(k).view::<SExpr>(), sc, prm, "on") { return false; }
-                    k = k + 1i64;
+                    k = k + 1;
                 }
             }
             CLit::Cond(c) => {
                 match &c.site {
                     CSite::On => {
-                        sc.upto = j + 1i64; sc.own = j;
+                        sc.upto = steps; sc.own = if steps > 0 { Option::Some(steps - 1) } else { Option::None };
                         if !ns_expr_ok(c.e.view::<SExpr>(), sc, prm, "on") { return false; }
                     }
                     CSite::Where => { }
                 }
             }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     sc.upto = sc.nv;
-    sc.own = -1i64;
+    sc.own = Option::None;
     return true;
 }
 
@@ -219,7 +219,7 @@ fn ns_ons_ok(sc: &mut NameScope, cl: &CClause, prm: &MacroParams) -> bool {
 // predicate reads as `where`).
 fn ns_wheres_ok(sc: &mut NameScope, cl: &CClause, prm: &MacroParams, label: &str) -> bool {
     let bs: &[CLit] = cl.body.as_slice();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < cl.body.len() {
         match &bs[i] {
             CLit::Cond(c) => {
@@ -231,7 +231,7 @@ fn ns_wheres_ok(sc: &mut NameScope, cl: &CClause, prm: &MacroParams, label: &str
             CLit::Atom(_a) => { }
             CLit::Trav(_t) => { }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
@@ -256,15 +256,15 @@ pub fn rule_scope_ok(ru: &CRule, entry: bool, prm: &MacroParams) -> bool {
             if !ns_expr_ok(g.key.view::<SExpr>(), &mut sc, prm, "group by") { return false; }
             sc.known.push("key");
             let ags: &[CAgg] = g.aggs.as_slice();
-            let mut k: i64 = 0i64;
-            while k < g.aggs.len() { sc.known.push(ags[k].name); k = k + 1i64; }
-            k = 0i64;
+            let mut k: usize = 0;
+            while k < g.aggs.len() { sc.known.push(ags[k].name); k = k + 1; }
+            k = 0;
             while k < g.aggs.len() {
                 match &ags[k].arg {
                     Option::Some(x) => { if !ns_expr_ok((*x).view::<SExpr>(), &mut sc, prm, "aggregate") { return false; } }
                     Option::None => { }
                 }
-                k = k + 1i64;
+                k = k + 1;
             }
             sc.grouped = entry;
             if !ns_expr_ok(cl.head.view::<SExpr>(), &mut sc, prm, "select") { return false; }
@@ -290,15 +290,15 @@ pub fn rule_scope_ok(ru: &CRule, entry: bool, prm: &MacroParams) -> bool {
 /// static; a bound name must be readable at its clause.
 pub fn core_scope_ok(p: &CProgram, prm: &MacroParams) -> bool {
     let rels: &[CRel] = p.rels.as_slice();
-    let mut r: i64 = 0i64;
+    let mut r: usize = 0;
     while r < p.rels.len() {
         let rs: &[CRule] = rels[r].rules.as_slice();
-        let mut b: i64 = 0i64;
+        let mut b: usize = 0;
         while b < rels[r].rules.len() {
             if !rule_scope_ok(&rs[b], false, prm) { return false; }
-            b = b + 1i64;
+            b = b + 1;
         }
-        r = r + 1i64;
+        r = r + 1;
     }
     return rule_scope_ok(&p.entry, true, prm);
 }
@@ -324,7 +324,7 @@ fn rel_rule_ok(rel: &str, ru: &CRule) -> bool {
     if ru.env.distinct { return rel_err(rel, "`distinct` is not allowed in a rel body — rels are SETS, deduplication is implicit"); }
     match &ru.env.order { Option::Some(_o) => { return rel_err(rel, "`order by` is not allowed in a rel body — rels are unordered sets (order in the entry query)"); } Option::None => { } }
     match &ru.env.limit { CLimit::None => { } CLimit::N(_n) => { return rel_err(rel, "`limit` is not allowed in a rel body (an entry-query concern)"); } CLimit::Param(_q) => { return rel_err(rel, "`limit` is not allowed in a rel body (an entry-query concern)"); } }
-    if ru.env.result_ty.len() > 0i64 { return rel_err(rel, "a `: ResultTy` annotation is not allowed in a rel body — the row type is the declared column list"); }
+    if ru.env.result_ty.len() > 0 { return rel_err(rel, "a `: ResultTy` annotation is not allowed in a rel body — the row type is the declared column list"); }
     return true;
 }
 
@@ -333,11 +333,11 @@ fn rel_rule_ok(rel: &str, ru: &CRule) -> bool {
 fn chain_vars_ok(cl: &CClause) -> bool {
     let mut seen: Vec<&str> = Vec::<&str>::new();
     let bs: &[CLit] = cl.body.as_slice();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < cl.body.len() {
         let v: &str = match &bs[i] { CLit::Atom(a) => { a.var } CLit::Trav(t) => { t.var } CLit::Cond(_c) => { "" } };
-        if v.len() > 0i64 {
-            let mut k: i64 = 0i64;
+        if v.len() > 0 {
+            let mut k: usize = 0;
             while k < seen.len() {
                 if str_eq(seen.get(k), v) {
                     let mut m: String = String::new();
@@ -347,11 +347,11 @@ fn chain_vars_ok(cl: &CClause) -> bool {
                     error(string_as_str(&m));
                     return false;
                 }
-                k = k + 1i64;
+                k = k + 1;
             }
             seen.push(v);
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
@@ -360,7 +360,7 @@ fn chain_vars_ok(cl: &CClause) -> bool {
 /// unique row vars in every chain.
 pub fn core_rules_ok(p: &CProgram) -> bool {
     let rels: &[CRel] = p.rels.as_slice();
-    let mut r: i64 = 0i64;
+    let mut r: usize = 0;
     while r < p.rels.len() {
         let has_sub: bool = match &rels[r].sub { Option::Some(_s) => true, Option::None => false };
         if has_sub && rels[r].eqrel {
@@ -369,7 +369,7 @@ pub fn core_rules_ok(p: &CProgram) -> bool {
         if rels[r].eqrel {
             // Soufflé's `eqrel`: a binary relation over ONE domain
             let ec: &[CCol] = rels[r].cols.as_slice();
-            if rels[r].cols.len() != 2i64 {
+            if rels[r].cols.len() != 2 {
                 return rel_err(rels[r].name, "an `eqrel` has exactly two columns (`rel r(a: T, b: T) eqrel`) — it is an equivalence relation over one domain");
             }
             if !str_eq(ec[0].ty, ec[1].ty) {
@@ -377,46 +377,46 @@ pub fn core_rules_ok(p: &CProgram) -> bool {
             }
         }
         let rs: &[CRule] = rels[r].rules.as_slice();
-        let mut b: i64 = 0i64;
+        let mut b: usize = 0;
         while b < rels[r].rules.len() {
             if !rel_rule_ok(rels[r].name, &rs[b]) { return false; }
             if !chain_vars_ok(&rs[b].clause) { return false; }
-            if clause_full_count(&rs[b].clause) > 0i64 {
+            if clause_full_count(&rs[b].clause) > 0 {
                 // as in the entry: two sources, a group reads only itself (`entry_outer_ok`)
                 let grouped: bool = match &rs[b].clause.group { Option::Some(_g) => true, Option::None => false };
                 if grouped && !clause_group_pure(&rs[b].clause) {
                     return rel_err(rels[r].name, "a `group by` over a `full join` reads only `key` and the aggregates — either side may be absent, so a group has no representative row to name");
                 }
-                if clause_src_count(&rs[b].clause) != 2i64 {
+                if clause_src_count(&rs[b].clause) != 2 {
                     return rel_err(rels[r].name, "a `full join` joins exactly two sources (`from a x full join b y on P`) — with more steps the unmatched rows of one side would need every other side absent at once; join the rest in another rel first");
                 }
             }
-            b = b + 1i64;
+            b = b + 1;
         }
-        r = r + 1i64;
+        r = r + 1;
     }
     if !chain_vars_ok(&p.entry.clause) { return false; }
     return entry_outer_ok(&p.entry);
 }
 
-fn clause_src_count(cl: &CClause) -> i64 {
+fn clause_src_count(cl: &CClause) -> usize {
     let bs: &[CLit] = cl.body.as_slice();
-    let mut n: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut n: usize = 0;
+    let mut i: usize = 0;
     while i < cl.body.len() {
-        match &bs[i] { CLit::Cond(_c) => { } _ => { n = n + 1i64; } }
-        i = i + 1i64;
+        match &bs[i] { CLit::Cond(_c) => { } _ => { n = n + 1; } }
+        i = i + 1;
     }
     return n;
 }
 
-fn clause_full_count(cl: &CClause) -> i64 {
+fn clause_full_count(cl: &CClause) -> usize {
     let bs: &[CLit] = cl.body.as_slice();
-    let mut n: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut n: usize = 0;
+    let mut i: usize = 0;
     while i < cl.body.len() {
-        match &bs[i] { CLit::Atom(a) => { if a.outer == OUTER_FULL() { n = n + 1i64; } } _ => { } }
-        i = i + 1i64;
+        match &bs[i] { CLit::Atom(a) => { if a.outer == OUTER_FULL() { n = n + 1; } } _ => { } }
+        i = i + 1;
     }
     return n;
 }
@@ -428,30 +428,30 @@ fn clause_full_count(cl: &CClause) -> i64 {
 // itself (no representative row: either side may be absent).
 fn entry_outer_ok(ru: &CRule) -> bool {
     let cl: &CClause = &ru.clause;
-    if clause_outer_count(cl) == 0i64 { return true; }
+    if clause_outer_count(cl) == 0 { return true; }
     match &ru.env.mode {
         CMode::Find => { error("wql!: `find` over an outer join is not supported — `find` borrows one matching row, and an outer join's absent side has none"); return false; }
         CMode::All => { }
         CMode::First => { }
     }
     let bs: &[CLit] = cl.body.as_slice();
-    let mut nsrc: i64 = 0i64;
+    let mut nsrc: usize = 0;
     let mut full: bool = false;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < cl.body.len() {
         match &bs[i] {
-            CLit::Atom(a) => { nsrc = nsrc + 1i64; if a.outer == OUTER_FULL() { full = true; } }
-            CLit::Trav(_t) => { nsrc = nsrc + 1i64; }
+            CLit::Atom(a) => { nsrc = nsrc + 1; if a.outer == OUTER_FULL() { full = true; } }
+            CLit::Trav(_t) => { nsrc = nsrc + 1; }
             CLit::Cond(_c) => { }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     let grouped: bool = match &cl.group { Option::Some(_g) => true, Option::None => false };
     if full && grouped && !clause_group_pure(cl) {
         error("wql!: a `group by` over a `full join` reads only `key` and the aggregates — either side may be absent, so a group has no representative row to name");
         return false;
     }
-    if full && nsrc != 2i64 {
+    if full && nsrc != 2 {
         error("wql!: a `full join` joins exactly two sources (`from a x full join b y on P`) — with more steps the unmatched rows of one side would need every other side absent at once; join the rest in a rel first");
         return false;
     }

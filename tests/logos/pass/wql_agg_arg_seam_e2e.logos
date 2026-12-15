@@ -110,37 +110,37 @@ fn main() -> i32 {
 
     // 10 + 20 + 40 = 70, in every width the lattice admits below 64 bits.
     let v1: Vec<i64> = s_a8(&rs[..]).unwrap();
-    if v1.len() != 1i64 || v1.get(0i64) != 70i64 { return 10i32; }
+    if v1.len() != 1 || v1.get(0) != 70i64 { return 10i32; }
     let v2: Vec<i64> = s_a16(&rs[..]).unwrap();
-    if v2.len() != 1i64 || v2.get(0i64) != 70i64 { return 11i32; }
+    if v2.len() != 1 || v2.get(0) != 70i64 { return 11i32; }
     let v3: Vec<i64> = s_b8(&rs[..]).unwrap();
-    if v3.len() != 1i64 || v3.get(0i64) != 70i64 { return 12i32; }
+    if v3.len() != 1 || v3.get(0) != 70i64 { return 12i32; }
     let v4: Vec<i64> = s_b16(&rs[..]).unwrap();
-    if v4.len() != 1i64 || v4.get(0i64) != 70i64 { return 13i32; }
+    if v4.len() != 1 || v4.get(0) != 70i64 { return 13i32; }
     let v5: Vec<i64> = s_b32(&rs[..]).unwrap();
-    if v5.len() != 1i64 || v5.get(0i64) != 70i64 { return 14i32; }
+    if v5.len() != 1 || v5.get(0) != 70i64 { return 14i32; }
     let v6: Vec<i64> = s_c24(&rs[..]).unwrap();
-    if v6.len() != 1i64 || v6.get(0i64) != 70i64 { return 15i32; }
+    if v6.len() != 1 || v6.get(0) != 70i64 { return 15i32; }
     let v7: Vec<i64> = s_d24(&rs[..]).unwrap();
-    if v7.len() != 1i64 || v7.get(0i64) != 70i64 { return 16i32; }
+    if v7.len() != 1 || v7.get(0) != 70i64 { return 16i32; }
     let v8: Vec<i64> = s_c56(&rs[..]).unwrap();
-    if v8.len() != 1i64 || v8.get(0i64) != 70i64 { return 17i32; }
+    if v8.len() != 1 || v8.get(0) != 70i64 { return 17i32; }
     let v9: Vec<i64> = s_d56(&rs[..]).unwrap();
-    if v9.len() != 1i64 || v9.get(0i64) != 70i64 { return 18i32; }
+    if v9.len() != 1 || v9.get(0) != 70i64 { return 18i32; }
     let v10: Vec<i64> = s_e64(&rs[..]).unwrap();
-    if v10.len() != 1i64 || v10.get(0i64) != 70i64 { return 19i32; }
+    if v10.len() != 1 || v10.get(0) != 70i64 { return 19i32; }
 
     // sum 70, min 10, max 40 → 70*10000 + 10*100 + 40 = 701040
     let v11: Vec<i64> = m_a32(&rs[..]).unwrap();
-    if v11.len() != 1i64 || v11.get(0i64) != 701040i64 { return 20i32; }
+    if v11.len() != 1 || v11.get(0) != 701040i64 { return 20i32; }
 
     // 1.5 + 2.5 + 4.0 = 8.0, exactly, in both widths.
     let v12: Vec<f64> = s_f64(&rs[..]).unwrap();
-    if v12.len() != 1i64 || v12.get(0i64) != 8.0f64 { return 21i32; }
+    if v12.len() != 1 || v12.get(0) != 8.0f64 { return 21i32; }
     let v13: Vec<f64> = s_g32(&rs[..]).unwrap();
-    if v13.len() != 1i64 || v13.get(0i64) != 8.0f64 { return 22i32; }
+    if v13.len() != 1 || v13.get(0) != 8.0f64 { return 22i32; }
     let v14: Vec<f64> = n_g32(&rs[..]).unwrap();
-    if v14.len() != 1i64 || v14.get(0i64) != 1.5f64 { return 23i32; }
+    if v14.len() != 1 || v14.get(0) != 1.5f64 { return 23i32; }
 
     return 0i32;
 }

@@ -3,7 +3,7 @@ use logos.lang.cmp;
 fn main() -> i32 {
     let s: &str = "  hello  ";
     let t: &str = s.trim();
-    if t.len() != 5i64 { return 1i32; }
+    if t.len() != 5 { return 1i32; }
     if !"hello world".starts_with("hello") { return 2i32; }
     if !"hello world".ends_with("world") { return 3i32; }
     if !"hello world".contains("lo wo") { return 4i32; }

@@ -1,0 +1,54 @@
+// `asm!` operand kinds: in/out, template strings joined by newlines, lateout with
+// named operands, a split inout, explicit registers (inlateout "rax", lateout "rdx"),
+// a `{0:e}` modifier, a pointer input, several outputs; as rustc 1.98.1 --edition 2024 prints.
+package inline_asm_operands;
+use logos.std.fmt;
+
+fn main() {
+    let a: u64 = 40;
+    let b: u64;
+    unsafe {
+        asm!("mov {0}, {1}", "add {0}, 2", out(reg) b, in(reg) a);
+    }
+    println!("{}", b);
+
+    let c: u64;
+    unsafe {
+        asm!("lea {r}, [{x} + {y}]", x = in(reg) 3u64, y = in(reg) 4u64, r = lateout(reg) c);
+    }
+    println!("{}", c);
+
+    let src: i64 = 10;
+    let dst: i64;
+    unsafe {
+        asm!("imul {0}, {0}", inout(reg) src => dst);
+    }
+    println!("{} {}", src, dst);
+
+    let lo: u64;
+    let hi: u64;
+    unsafe {
+        asm!("mul {f}", f = in(reg) 0x1_0000_0000u64, inlateout("rax") 0x3_0000_0005u64 => lo, lateout("rdx") hi);
+    }
+    println!("{} {}", lo, hi);
+
+    let mut w: u32 = 7;
+    unsafe {
+        asm!("shl {0:e}, 3", inlateout(reg) w);
+    }
+    println!("{}", w);
+
+    let mut cell: u64 = 0;
+    let p: *mut u64 = &mut cell;
+    unsafe {
+        asm!("mov qword ptr [{0}], 77", in(reg) p);
+    }
+    println!("{}", cell);
+
+    let s: u64;
+    let t: u64;
+    unsafe {
+        asm!("mov {0}, 11", "mov {1}, 22", out(reg) s, out(reg) t);
+    }
+    println!("{} {}", s, t);
+}

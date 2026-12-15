@@ -22,10 +22,10 @@ pub trait PkdElem {
 struct Pod { a: i64, b: i64 }
 
 impl<T> PkdElem for T {                     // implicit T: Sized — the partition
-    fn stride(self: *const T) -> i64 { return sizeof::<T>(); }
+    fn stride(self: *const T) -> i64 { return sizeof::<T>() as i64; }
 }
 impl<E> PkdElem for [E] {
-    fn stride(self: *const [E]) -> i64 { return 0i64 - sizeof::<E>(); }
+    fn stride(self: *const [E]) -> i64 { return 0i64 - sizeof::<E>() as i64; }
 }
 
 fn stride_of<T: PkdElem + ?Sized>() -> i64 {

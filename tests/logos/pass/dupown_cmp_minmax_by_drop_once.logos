@@ -36,7 +36,7 @@ fn by_n_i32(a: &Inner, b: &Inner) -> i32 {
     return 0i32;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     println!("-- cmp_min_by");
     { let r: Inner = cmp_min_by::<Inner>(mk(1i64), mk(2i64), by_n); println!("min={}", r.n); }
     println!("-- cmp_max_by");
@@ -57,4 +57,4 @@ unsafe fn main() -> i32 {
     }
     println!("-- end");
     return 0i32;
-}
+} }

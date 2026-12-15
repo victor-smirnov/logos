@@ -42,7 +42,7 @@ fn present_below(r: &WRow, col: i64) -> i64 {
     return n;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let src: Rc<Writ> = writ_rc(8192);
     let h: &Writ = src.deref();
 
@@ -236,4 +236,4 @@ unsafe fn main() -> i32 {
     if (r6 as *const WRow as i64) == (r1 as *const WRow as i64) { return 99; }
 
     return 0;
-}
+} }

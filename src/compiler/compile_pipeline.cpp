@@ -309,6 +309,7 @@ int lower_and_emit_object(lir::LProgram& prog,
     // ── LLVM IR → object file ──────────────────────────────────
     llvm::InitializeNativeTarget();
     llvm::InitializeNativeTargetAsmPrinter();
+    llvm::InitializeNativeTargetAsmParser();   // inline asm (asm!) is parsed by the object streamer
 
     std::string err;
     auto* target = llvm::TargetRegistry::lookupTarget(

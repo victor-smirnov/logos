@@ -1,0 +1,8 @@
+// An attribute with meaning (`#[cfg]`) on an impl item is refused rather than silently dropped.
+package impl_item_unsupported_attr_fail;
+struct S { a: i32 }
+impl S {
+    #[cfg(test)]
+    fn f(&self) -> i32 { return self.a; }
+}
+fn main() -> i32 { return 0; }

@@ -93,9 +93,9 @@ impl MemStream {
         let mut nc: i64 = if self.cap == 0i64 { 4096i64 } else { self.cap * 2i64 };
         while nc < self.len + need { nc = nc * 2i64; }
         unsafe {
-            let nm: *mut u8 = alloc(nc);
+            let nm: *mut u8 = alloc(nc as usize);
             if self.mem != (0 as *mut u8) && self.len > 0i64 {
-                copy_bytes(nm, self.mem as *const u8, self.len);
+                copy_bytes(nm, self.mem as *const u8, self.len as usize);
             }
             if self.mem != (0 as *mut u8) && self.cap > 0i64 { dealloc(self.mem); }
             self.mem = nm;
@@ -108,7 +108,7 @@ impl OutStream for MemStream {
     fn write_all(self: &mut MemStream, buf: *const u8, len: i64) -> bool {
         if len <= 0i64 { return true; }
         self.grow(len);
-        unsafe { copy_bytes(self.mem.byte_add(self.len), buf, len); }
+        unsafe { copy_bytes(self.mem.byte_add(self.len as usize), buf, len as usize); }
         self.len = self.len + len;
         return true;
     }
@@ -118,7 +118,7 @@ impl InStream for MemStream {
     fn read_all(self: &mut MemStream, buf: *mut u8, len: i64) -> bool {
         if len <= 0i64 { return true; }
         if self.pos + len > self.len { return false; }
-        unsafe { copy_bytes(buf, self.mem.byte_add(self.pos) as *const u8, len); }
+        unsafe { copy_bytes(buf, self.mem.byte_add(self.pos as usize) as *const u8, len as usize); }
         self.pos = self.pos + len;
         return true;
     }

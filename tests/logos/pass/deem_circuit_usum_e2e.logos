@@ -36,20 +36,20 @@ impl Lcg {
 
 fn zs1(v: &Vec<(i64, u64)>) -> ZSet<(i64, u64)> {
     let mut z: ZSet<(i64, u64)> = ZSet::new();
-    let mut i: i64 = 0i64;
-    while i < v.len() { z.insert(v[i], 1i64); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v[i], 1i64); i = i + 1; }
     return z;
 }
 fn zs2(v: &Vec<(i64, i64, u64)>) -> ZSet<(i64, i64, u64)> {
     let mut z: ZSet<(i64, i64, u64)> = ZSet::new();
-    let mut i: i64 = 0i64;
-    while i < v.len() { z.insert(v[i], 1i64); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v[i], 1i64); i = i + 1; }
     return z;
 }
 fn zs3(v: &Vec<i64>) -> ZSet<i64> {
     let mut z: ZSet<i64> = ZSet::new();
-    let mut i: i64 = 0i64;
-    while i < v.len() { z.insert(v[i], 1i64); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v[i], 1i64); i = i + 1; }
     return z;
 }
 fn same1(a: &ZSet<(i64, u64)>, b: &ZSet<(i64, u64)>) -> bool {
@@ -93,12 +93,12 @@ fn run_all() -> i32 {
             let del: bool = rng.next() % 3u64 == 0u64;
             let mut u: U = U { k: (rng.next() % 2u64) as i64, v: (rng.next() % 4u64) * 2305843009213693952u64 };
             let mut w: i64 = 1i64;
-            if del && nus.len() > 0i64 { u = nus.remove((rng.next() % (nus.len() as u64)) as i64); w = -1i64; }
+            if del && nus.len() > 0 { u = nus.remove((rng.next() % (nus.len() as u64)) as usize); w = -1i64; }
             e1.us.insert(u1_row_us(&u), w); e3.us.insert(u3_row_us(&u), w);
             if w > 0i64 { nus.push(u); }
             let mut z: Z = Z { k: (rng.next() % 2u64) as i64, n: ((rng.next() % 4u64) * 2305843009213693952u64) as usize };
             let mut wz: i64 = 1i64;
-            if del && nzz.len() > 0i64 { z = nzz.remove((rng.next() % (nzz.len() as u64)) as i64); wz = -1i64; }
+            if del && nzz.len() > 0 { z = nzz.remove((rng.next() % (nzz.len() as u64)) as usize); wz = -1i64; }
             e2.zs.insert(u2_row_zs(&z), wz);
             if wz > 0i64 { nzz.push(z); }
             i = i + 1u64;
@@ -162,12 +162,12 @@ fn run_all() -> i32 {
     match h.step(&g2) { Result::Ok(_o) => {} Result::Err(_) => { return 42i32; } }
     if h.snapshot().weight(&(1i64, 18446744073709551613u64)) != 1i64 { return 43i32; }
     if h.snapshot().weight(&(2i64, 9223372036854775808u64)) != 1i64 { return 44i32; }
-    if h.snapshot().len() != 2i64 { return 45i32; }
+    if h.snapshot().len() != 2 { return 45i32; }
     // a retraction below zero is Err, and the state is unchanged
     let mut g3: U1DeltaIn = U1DeltaIn::new();
     g3.us.insert(u1_row_us(&U { k: 2, v: 9223372036854775809u64 }), -1i64);
     match h.step(&g3) { Result::Ok(_o) => { return 46i32; } Result::Err(_) => {} }
-    if h.snapshot().weight(&(2i64, 9223372036854775808u64)) != 1i64 || h.snapshot().len() != 2i64 { return 47i32; }
+    if h.snapshot().weight(&(2i64, 9223372036854775808u64)) != 1i64 || h.snapshot().len() != 2 { return 47i32; }
     return 0i32;
 }
 

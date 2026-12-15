@@ -17,10 +17,10 @@ fn calc(a: i32, b: i32, c: i32) -> Result<i32, i32> {
     return Result::Ok(y);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let r: Result<i32, i32> = calc(84, 2, 1);
     match r {
         Result::Ok(v)  => { return v; }
         Result::Err(e) => { return 0; }
     }
-}
+} }

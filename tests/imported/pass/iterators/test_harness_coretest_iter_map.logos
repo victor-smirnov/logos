@@ -27,16 +27,16 @@ fn test_iterator_map() {
     let want: [i32; 6] = [-1i32, -2i32, -3i32, -4i32, -5i32, -6i32];
     unsafe {
         let mut it = iter_map(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), negate);
-        let mut i: i32 = 0i32;
+        let mut i: usize = 0;
         loop {
             match it.next() {
                 Option::None    => { break; }
                 Option::Some(x) => {
                     assert_eq!(x, want[i]);
-                    i = i + 1i32;
+                    i = i + 1;
                 }
             }
         }
-        assert_eq!(i, 6i32);
+        assert_eq!(i, 6);
     }
 }

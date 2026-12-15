@@ -29,12 +29,12 @@ use logos.std.wql.optimize;       // simplify_sexpr
 // module view. Every name recorded on an `ElTypes` goes through
 // `reflect::resolve_alias_name` at the point it is read, so a rel column declared
 // `Score` is an i64 to the licence, the width check and the lattice alike.
-pub fn stamp_rel_columns(ty: &mut ElTypes, view: &OView, prm: &MacroParams,
-                         ri: i64, var_name: &str) -> bool {
+pub fn stamp_rel_columns<'d>(ty: &mut ElTypes<'d>, view: &'d OView, prm: &MacroParams<'d>,
+                         ri: i64, var_name: &'d str) -> bool {
     if ri < 0i64 { return false; }
-    let off: i64 = prm.rel_coff[ri];
-    let nc: i64  = prm.rel_ccnt[ri];
-    if nc == 1i64 {
+    let off: usize = prm.rel_coff[ri as usize] as usize;
+    let nc: usize  = prm.rel_ccnt[ri as usize] as usize;
+    if nc == 1 {
         // 1-column rel: SCALAR rows (`Vec<i64>` etc. — no 1-tuple exists), so
         // the column binds the WHOLE row (idx -1 → the codegen emits `(*var)`).
         let cn0: &str = prm.relc_name[off];
@@ -45,13 +45,13 @@ pub fn stamp_rel_columns(ty: &mut ElTypes, view: &OView, prm: &MacroParams,
         ty.rel_bind_named(var_name, cn0, COL_WHOLE(), tn0);
         return true;
     }
-    let mut k: i64 = 0i64;
+    let mut k: usize = 0;
     while k < nc {
         let cn: &str = prm.relc_name[off + k];
         let tnk: &str = resolve_alias_name(view, prm.relc_ty[off + k]);
         ty.set_ty_named(cn, tnk);
-        ty.rel_bind_named(var_name, cn, k, tnk);
-        k = k + 1i64;
+        ty.rel_bind_named(var_name, cn, k as i64, tnk);
+        k = k + 1;
     }
     return true;
 }
@@ -62,13 +62,14 @@ pub fn stamp_rel_columns(ty: &mut ElTypes, view: &OView, prm: &MacroParams,
 // scalar param referenced BARE in EL (`e.salary > min_sal`, `limit n`) types
 // through this seeding — resolved through the module's aliases first, for the
 // reason stated on `stamp_rel_columns`.
-pub fn apply_scalar_params(ty: &mut ElTypes, view: &OView, prm: &MacroParams) {
-    let mut i: i64 = 0i64;
-    while i < prm.n {
+pub fn apply_scalar_params<'d>(ty: &mut ElTypes<'d>, view: &OView, prm: &MacroParams<'d>) {
+    let np: usize = prm.n as usize;
+    let mut i: usize = 0;
+    while i < np {
         if !prm.is_slice[i] {
             ty.set_ty_named(prm.names[i], resolve_alias_name(view, prm.tys[i]));
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
@@ -92,7 +93,7 @@ pub fn stamp_comp_vars(e: SExpr, ty: &mut ElTypes, prm: &MacroParams) {
                 _ => { }
             }
             let pi: i64 = prm.index_of(src);
-            if pi >= 0i64 && prm.is_slice[pi] { ty.set_ty_named(cp.var, prm.tys[pi]); }
+            if pi >= 0i64 && prm.is_slice[pi as usize] { ty.set_ty_named(cp.var, prm.tys[pi as usize]); }
             stamp_comp_vars(cp.head_expr(), ty, prm);
         }
         _ => { }
@@ -102,13 +103,13 @@ pub fn stamp_comp_vars(e: SExpr, ty: &mut ElTypes, prm: &MacroParams) {
 
 /// One bound variable: its row type's schema, a rel's columns (`reg` >= 0),
 /// and a by-value element's own type.
-fn type_source(ty: &mut ElTypes, view: &OView, prm: &MacroParams, reg: i64, row_ty: &str, var: &str, byval: bool) {
+fn type_source<'d>(ty: &mut ElTypes<'d>, view: &'d OView, prm: &MacroParams<'d>, reg: i64, row_ty: &'d str, var: &'d str, byval: bool) {
     stamp_types_from_schema(view, ty, row_ty, var);
     if reg >= 0i64 { let _b: bool = stamp_rel_columns(ty, view, prm, reg, var); }
     if byval { ty.set_ty_named(var, resolve_alias_name(view, row_ty)); }
 }
 
-fn type_finish(ty: &mut ElTypes, view: &OView, prm: &MacroParams, comp_sel: WAny) {
+fn type_finish<'d>(ty: &mut ElTypes<'d>, view: &'d OView, prm: &MacroParams<'d>, comp_sel: WAny) {
     apply_scalar_params(ty, view, prm);
     if !comp_sel.is_null() { stamp_comp_vars(comp_sel.view::<SExpr>(), ty, prm); }
     stamp_udfs_from_module(view, ty);
@@ -116,10 +117,10 @@ fn type_finish(ty: &mut ElTypes, view: &OView, prm: &MacroParams, comp_sel: WAny
 
 /// The variables of a core clause, typed from its resolved atoms. `to_trav`:
 /// stop at the first traversal (the planner's view — see `plan_decide_chain`).
-pub fn type_clause<'d>(view: &OView, prm: &MacroParams<'d>, cl: &CClause<'d>, to_trav: bool) -> ElTypes<'d> {
+pub fn type_clause<'d>(view: &'d OView, prm: &MacroParams<'d>, cl: &CClause<'d>, to_trav: bool) -> ElTypes<'d> {
     let mut ty: ElTypes = el_types_new();
     let bs: &[CLit] = cl.body.as_slice();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     let mut stop: bool = false;
     while i < cl.body.len() && !stop {
         match &bs[i] {
@@ -130,7 +131,7 @@ pub fn type_clause<'d>(view: &OView, prm: &MacroParams<'d>, cl: &CClause<'d>, to
             }
             CLit::Cond(_c) => { }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     type_finish(&mut ty, view, prm, WAny::null());
     type_outer(&mut ty, cl, WAny::null());
@@ -146,49 +147,49 @@ pub fn type_outer(ty: &mut ElTypes, cl: &CClause, extra: WAny) {
     let mut base: &str = "";
     let mut full: bool = false;
     let mut any: bool = false;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < cl.body.len() {
         match &bs[i] {
             CLit::Atom(a) => {
-                if base.len() == 0i64 { base = a.var; }
+                if base.len() == 0 { base = a.var; }
                 if a.outer != 0i32 { ty.opt_add(a.var); any = true; if a.outer == OUTER_FULL() { full = true; } }
             }
             CLit::Trav(t) => { if t.outer != 0i32 { ty.opt_add(t.var); any = true; } }
             CLit::Cond(_c) => { }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     if !any { return; }
     if full { ty.opt_add(base); }
     // field types are read with every optional var present
-    let mut k: i64 = 0i64;
-    while k < ty.opt_vars.len() { ty.opt_live[k] = false; k = k + 1i64; }
+    let mut k: usize = 0;
+    while k < ty.opt_vars.len() { ty.opt_live[k] = false; k = k + 1; }
     if !cl.head.is_null() { collect_opt(ty, cl.head.view::<SExpr>()); }
-    i = 0i64;
+    i = 0;
     while i < cl.body.len() {
         match &bs[i] {
             CLit::Cond(c) => { collect_opt(ty, c.e.view::<SExpr>()); }
-            CLit::Atom(a) => { let mut j: i64 = 0i64; while j < a.conds.len() { collect_opt(ty, a.conds.get(j).view::<SExpr>()); j = j + 1i64; } }
-            CLit::Trav(t) => { let mut j: i64 = 0i64; while j < t.conds.len() { collect_opt(ty, t.conds.get(j).view::<SExpr>()); j = j + 1i64; } }
+            CLit::Atom(a) => { let mut j: usize = 0; while j < a.conds.len() { collect_opt(ty, a.conds.get(j).view::<SExpr>()); j = j + 1; } }
+            CLit::Trav(t) => { let mut j: usize = 0; while j < t.conds.len() { collect_opt(ty, t.conds.get(j).view::<SExpr>()); j = j + 1; } }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     match &cl.group {
         Option::Some(g) => {
             collect_opt(ty, g.key.view::<SExpr>());
             let ags: &[CAgg] = g.aggs.as_slice();
-            let mut a: i64 = 0i64;
+            let mut a: usize = 0;
             while a < g.aggs.len() {
                 match &ags[a].arg { Option::Some(x) => { collect_opt(ty, (*x).view::<SExpr>()); } Option::None => { } }
-                a = a + 1i64;
+                a = a + 1;
             }
             match &g.having { Option::Some(h) => { collect_opt(ty, (*h).view::<SExpr>()); } Option::None => { } }
         }
         Option::None => { }
     }
     if !extra.is_null() { collect_opt(ty, extra.view::<SExpr>()); }
-    k = 0i64;
-    while k < ty.opt_vars.len() { ty.opt_live[k] = true; k = k + 1i64; }
+    k = 0;
+    while k < ty.opt_vars.len() { ty.opt_live[k] = true; k = k + 1; }
 }
 
 // Record each `v.f` over an optional var `v` in `e`.
@@ -199,10 +200,10 @@ fn collect_opt(ty: &mut ElTypes, e: SExpr) {
             if br.any().is_null() { return; }
             let be: SExpr = f.base_expr();
             let rn: &str = root_ident_name(be);
-            if rn.len() > 0i64 && ty.opt_is_var(rn) {
+            if rn.len() > 0 && ty.opt_is_var(rn) {
                 let mut inner: String = String::new();
                 inner.push_str(field_ty_name(f, ty));
-                if inner.len() > 0i64 { ty.ov_add(rn, f.name, string_as_str(&inner)); }
+                if inner.len() > 0 { ty.ov_add(rn, f.name, string_as_str(&inner)); }
                 return;
             }
             collect_opt(ty, be);
@@ -237,13 +238,13 @@ fn collect_opt(ty: &mut ElTypes, e: SExpr) {
 
 /// One atom: a slice parameter takes its element type; a rel (a program rel
 /// or a native source) takes its registry index and row type.
-fn resolve_atom(a: &mut CAtom, nrels: i64, prm: &MacroParams) {
+fn resolve_atom<'d>(a: &mut CAtom<'d>, nrels: usize, prm: &MacroParams<'d>, strs: &mut Vec<String>) {
     let n: &str = a.name;
-    if n.len() == 0i64 { return; }
+    if n.len() == 0 { return; }
     let pi: i64 = prm.index_of(n);
-    if pi >= 0i64 && prm.is_slice[pi] {
+    if pi >= 0i64 && prm.is_slice[pi as usize] {
         a.reg = -1i64;
-        a.row_ty = prm.tys[pi];
+        a.row_ty = prm.tys[pi as usize];
         return;
     }
     let ri: i64 = prm.rel_find_name(n);
@@ -252,63 +253,69 @@ fn resolve_atom(a: &mut CAtom, nrels: i64, prm: &MacroParams) {
     // the plan's (a streamed native rel binds `__rel_<r>`, not `__rel_<r>_sl`,
     // and the access plan decides that after this runs) — `core_bind_sources` binds it.
     a.reg = ri;
-    a.row_ty = string_as_str(&prm.rel_rowty[ri]);
-    a.src = if ri < nrels { CSrc::Rel(ri) } else { CSrc::Param(n) };
+    // A copy owned by the program (`strs`, as `resolve_trav`): `prm` is mutated
+    // after this and must not stay borrowed by the core.
+    let rt: String = prm.rel_rowty[ri as usize].clone();
+    let rp: *const u8 = rt.as_ptr();
+    let rn: usize = rt.len();
+    strs.push(rt);
+    a.row_ty = unsafe { str_from_raw(rp, rn) };
+    a.src = if (ri as usize) < nrels { CSrc::Rel(ri) } else { CSrc::Param(n) };
 }
 
 /// One traversal: the element type along the path from the base variable's
 /// row type, and the source expression the emitters scan (`d.emps`, a Vec
 /// field through `.as_slice()`). `bvars`/`btys` — the variables bound before
 /// it and their row types.
-fn resolve_trav(t: &mut CTrav, bvars: &Vec<&str>, btys: &Vec<&str>, view: &OView, strs: &mut Vec<String>) {
+fn resolve_trav<'d>(t: &mut CTrav<'d>, bvars: &Vec<&str>, btys: &Vec<&str>, view: &'d OView, strs: &mut Vec<String>) {
     let mut cur: &str = "";
     let mut found: bool = false;
-    let mut k: i64 = 0i64;
+    let mut k: usize = 0;
     while k < bvars.len() {
         if str_eq(bvars.get(k), t.base) { cur = btys.get(k); found = true; }
-        k = k + 1i64;
+        k = k + 1;
     }
-    let np: i64 = t.path.len();
-    if !found || np < 1i64 { return; }
+    let np: usize = t.path.len();
+    if !found || np < 1 { return; }
     let mut kind: i32 = 0i32;
     let mut elem: &str = "";
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < np {
         let seg: &str = t.path.get(i);
         let decl: WAny = find_struct_decl(view, cur);
         if decl.is_null() || !has_field(view, decl, seg) { return; }
-        if i < np - 1i64 {
+        if i < np - 1 {
             cur = field_type_name(view, decl, seg);
-            if cur.len() == 0i64 { return; }
+            if cur.len() == 0 { return; }
         } else {
             elem = field_traversal_elem(view, decl, seg);
-            if elem.len() == 0i64 { return; }
+            if elem.len() == 0 { return; }
             kind = field_traversal_kind(view, decl, seg);
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     let mut buf: String = String::new();
     buf.push_str(t.base);
-    let mut j: i64 = 0i64;
-    while j < np { buf.push_str("."); buf.push_str(t.path.get(j)); j = j + 1i64; }
+    let mut j: usize = 0;
+    while j < np { buf.push_str("."); buf.push_str(t.path.get(j)); j = j + 1; }
     if kind == 1i32 { buf.push_str(".as_slice()"); }
     // The String's heap buffer does not move when `strs` grows, so the view
     // stays valid for the program's life; built raw so it does not hold `strs`.
     let bp: *const u8 = buf.as_ptr();
-    let bn: i64 = buf.len();
+    let bn: usize = buf.len();
     strs.push(buf);
     t.name = unsafe { str_from_raw(bp, bn) };
     t.row_ty = elem;
 }
 
-fn resolve_clause(cl: &mut CClause, nrels: i64, view: &OView, prm: &MacroParams, strs: &mut Vec<String>) {
+fn resolve_clause<'d>(cl: &mut CClause<'d>, nrels: usize, view: &'d OView, prm: &MacroParams<'d>, strs: &mut Vec<String>) {
     let mut bvars: Vec<&str> = Vec::<&str>::new();
     let mut btys: Vec<&str> = Vec::<&str>::new();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < cl.body.len() {
         match &mut cl.body[i] {
             CLit::Atom(a) => {
-                resolve_atom(a, nrels, prm);
+                resolve_atom(a, nrels, prm, strs);
                 if !a.neg { bvars.push(a.var); btys.push(a.row_ty); }
             }
             CLit::Trav(t) => {
@@ -317,25 +324,25 @@ fn resolve_clause(cl: &mut CClause, nrels: i64, view: &OView, prm: &MacroParams,
             }
             CLit::Cond(_c) => { }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
 /// Resolve and type every atom and traversal of `p` from the declarations.
-pub fn core_resolve(p: &mut CProgram, view: &OView, prm: &MacroParams) {
-    let nrels: i64 = p.rels.len();
+pub fn core_resolve<'d>(p: &mut CProgram<'d>, view: &'d OView, prm: &MacroParams<'d>) {
+    let nrels: usize = p.rels.len();
     let mut strs: Vec<String> = Vec::<String>::new();
-    let mut r: i64 = 0i64;
+    let mut r: usize = 0;
     while r < nrels {
-        let mut b: i64 = 0i64;
+        let mut b: usize = 0;
         while b < p.rels[r].rules.len() {
             resolve_clause(&mut p.rels[r].rules[b].clause, nrels, view, prm, &mut strs);
-            b = b + 1i64;
+            b = b + 1;
         }
-        r = r + 1i64;
+        r = r + 1;
     }
     resolve_clause(&mut p.entry.clause, nrels, view, prm, &mut strs);
-    while strs.len() > 0i64 { p.strs.push(strs.remove(0i64)); }
+    while strs.len() > 0 { p.strs.push(strs.remove(0)); }
 }
 
 /// Bind each rel atom to the source the PLAN scans: the registry's emitted
@@ -343,35 +350,35 @@ pub fn core_resolve(p: &mut CProgram, view: &OView, prm: &MacroParams) {
 /// `__rel_<r>`, otherwise `__rel_<r>_sl`). After this the core's `name` is
 /// the plan's spelling, as every emitter reads it.
 pub fn core_bind_sources(p: &mut CProgram, prm: &MacroParams) {
-    let mut r: i64 = 0i64;
+    let mut r: usize = 0;
     while r < p.rels.len() {
-        let mut b: i64 = 0i64;
+        let mut b: usize = 0;
         while b < p.rels[r].rules.len() {
             bind_clause(&mut p.rels[r].rules[b].clause, prm);
-            b = b + 1i64;
+            b = b + 1;
         }
-        r = r + 1i64;
+        r = r + 1;
     }
     bind_clause(&mut p.entry.clause, prm);
 }
 
 fn bind_clause(cl: &mut CClause, prm: &MacroParams) {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < cl.body.len() {
         match &mut cl.body[i] {
             CLit::Atom(a) => {
                 if a.reg >= 0i64 {
                     // The registry's Strings live as long as the params the
                     // planned core is stored in; a raw view does not borrow them.
-                    let sp: *const u8 = prm.rel_srcs[a.reg].as_ptr();
-                    let sn: i64 = prm.rel_srcs[a.reg].len();
+                    let sp: *const u8 = prm.rel_srcs[a.reg as usize].as_ptr();
+                    let sn: usize = prm.rel_srcs[a.reg as usize].len();
                     a.name = unsafe { str_from_raw(sp, sn) };
                 }
             }
             CLit::Trav(_t) => { }
             CLit::Cond(_c) => { }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
@@ -416,32 +423,32 @@ pub fn stamp_free_names(e: SExpr, ty: &mut ElTypes, vars: &Vec<&str>, tys: &Vec<
     }
 }
 
-fn stamp_free_name(n: &str, ty: &mut ElTypes, vars: &Vec<&str>, tys: &Vec<&str>) {
-    if n.len() == 0i64 || ty.knows(n) { return; }
-    let mut k: i64 = 0i64;
+fn stamp_free_name<'d>(n: &'d str, ty: &mut ElTypes<'d>, vars: &Vec<&str>, tys: &Vec<&str>) {
+    if n.len() == 0 || ty.knows(n) { return; }
+    let mut k: usize = 0;
     while k < vars.len() {
         if str_eq(vars.get(k), n) {
-            if tys.get(k).len() > 0i64 { ty.set_ty_named(n, tys.get(k)); }
+            if tys.get(k).len() > 0 { ty.set_ty_named(n, tys.get(k)); }
             return;
         }
-        k = k + 1i64;
+        k = k + 1;
     }
     if !value_name_known(n) { return; }
     let vt: &str = value_type_name(n);
-    if vt.len() > 0i64 { ty.set_ty_named(n, vt); }
+    if vt.len() > 0 { ty.set_ty_named(n, vt); }
 }
 
 /// The row variables a clause binds and their row types, in body order.
-pub fn clause_vars(cl: &CClause, vars: &mut Vec<&str>, tys: &mut Vec<&str>) {
+pub fn clause_vars<'d>(cl: &CClause<'d>, vars: &mut Vec<&'d str>, tys: &mut Vec<&'d str>) {
     let bs: &[CLit] = cl.body.as_slice();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < cl.body.len() {
         match &bs[i] {
             CLit::Atom(a) => { if !a.neg { vars.push(a.var); tys.push(a.row_ty); } }
             CLit::Trav(t) => { if !t.neg { vars.push(t.var); tys.push(t.row_ty); } }
             CLit::Cond(_c) => { }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
@@ -466,8 +473,8 @@ pub struct GroupTy<'d> {
 /// Type the aggregates of a group over `t`, and record each output name's
 /// type in `t` (read by `select` / `having` / `order by`). False when a user
 /// aggregate does not resolve (diagnosed).
-pub fn type_aggs(view: &OView, aggs: &Vec<CAgg>, t: &mut ElTypes, h: &Writ, out: &mut GroupTy) -> bool {
-    let n: i64 = aggs.len();
+pub fn type_aggs<'d>(view: &'d OView, aggs: &Vec<CAgg<'d>>, t: &mut ElTypes<'d>, h: &Writ, out: &mut GroupTy) -> bool {
+    let n: usize = aggs.len();
     out.flt = vec![false; n];
     out.cast = vec![false; n];
     out.uda = vec![false; n];
@@ -478,7 +485,7 @@ pub fn type_aggs(view: &OView, aggs: &Vec<CAgg>, t: &mut ElTypes, h: &Writ, out:
     out.act = str_vec_n(n);
     agg_reprs(aggs, t, &mut out.flt, &mut out.cast);
     if !resolve_aggs(view, aggs, &mut out.uda, &mut out.uda_fin, &mut out.uda_acc, &mut out.uda_ret) { return false; }
-    acc_tys(aggs, t, h, &out.uda, &out.flt, &mut out.acc);
+    acc_tys(aggs, t, h, &out.uda, &out.flt, &out.cast, &mut out.acc);
     stamp_agg_out_types(aggs, &out.flt, &out.uda, &out.uda_ret, &out.acc, t);
     agg_col_tys(&out.flt, &out.uda, &out.uda_ret, &out.acc, &mut out.act);
     return true;
@@ -499,7 +506,7 @@ pub fn group_key_ty(key_opt: SExpr, t: &ElTypes) -> String {
 /// The names a `group by` binds for what follows it — `key` (the key's own
 /// type) and each aggregate's output — recorded in `t`. False when a user
 /// aggregate does not resolve (diagnosed).
-pub fn type_group_outputs(view: &OView, g: &CGroup, t: &mut ElTypes, h: &Writ) -> bool {
+pub fn type_group_outputs<'d>(view: &'d OView, g: &CGroup<'d>, t: &mut ElTypes<'d>, h: &Writ) -> bool {
     let key_opt: SExpr = simplify_sexpr(g.key.view::<SExpr>(), h).any().view::<SExpr>();
     let kt: String = group_key_ty(key_opt, t);
     t.set_ty_named("key", kt.as_str());
@@ -513,10 +520,10 @@ pub fn group_ty_new<'a>() -> GroupTy<'a> {
                      acc: Vec::<&str>::new(), act: Vec::<&str>::new() };
 }
 
-fn str_vec_n(n: i64) -> Vec<&'static str> {
+fn str_vec_n(n: usize) -> Vec<&'static str> {
     let mut v: Vec<&str> = Vec::<&str>::new();
-    let mut i: i64 = 0i64;
-    while i < n { v.push(""); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < n { v.push(""); i = i + 1; }
     return v;
 }
 
@@ -563,7 +570,7 @@ fn agg_arg(a: &CAgg) -> SExpr {
 // arguments the table refuses — which is the whole of the hole.
 fn agg_reprs(aggs: &Vec<CAgg>, t: &ElTypes, agg_flt: &mut Vec<bool>, agg_cast: &mut Vec<bool>) {
     let ags: &[CAgg] = aggs.as_slice();
-    let mut ki: i64 = 0i64;
+    let mut ki: usize = 0;
     while ki < aggs.len() {
         let ka: &CAgg = &ags[ki];
         let kfn: i32 = agg_of_name(ka.func);
@@ -575,7 +582,7 @@ fn agg_reprs(aggs: &Vec<CAgg>, t: &ElTypes, agg_flt: &mut Vec<bool>, agg_cast: &
                          else { agg_result_ty(ka.func, EL_TY_INT()) == EL_TY_FLT() };
         agg_flt[ki]  = is_f;
         agg_cast[ki] = admitted && is_f && !arg_is_flt && kfn != AGG_COUNT();
-        ki = ki + 1i64;
+        ki = ki + 1;
     }
 }
 
@@ -593,11 +600,11 @@ fn agg_reprs(aggs: &Vec<CAgg>, t: &ElTypes, agg_flt: &mut Vec<bool>, agg_cast: &
 // (`ty.set_ty_named("key", key_ty)`), and this is the same move for the
 // aggregate outputs. A UDA and a float still go by class: `aret` is a reflected
 // CLASS with no name to carry, and `f64` IS the float representative.
-fn stamp_agg_out_types(aggs: &Vec<CAgg>, agg_flt: &Vec<bool>,
+fn stamp_agg_out_types<'d>(aggs: &Vec<CAgg<'d>>, agg_flt: &Vec<bool>,
                        uda: &Vec<bool>, uda_ret: &Vec<&str>, acc: &Vec<&str>,
-                       ty: &mut ElTypes) {
+                       ty: &mut ElTypes<'d>) {
     let ags: &[CAgg] = aggs.as_slice();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < aggs.len() {
         if uda[i] {
             ty.set_ty_named(ags[i].name, uda_ret[i]);
@@ -606,7 +613,7 @@ fn stamp_agg_out_types(aggs: &Vec<CAgg>, agg_flt: &Vec<bool>,
         } else {
             ty.set_ty_named(ags[i].name, acc[i]);
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
@@ -643,13 +650,20 @@ fn stamp_agg_out_types(aggs: &Vec<CAgg>, agg_flt: &Vec<bool>,
 // Asking `infer_ty_name` instead would be a second inference over the same node
 // and a `u64` column could arrive spelled two ways at the check and at the
 // accumulator; they read one answer.
-fn acc_tys(aggs: &Vec<CAgg>, t: &ElTypes, h: &Writ,
-           uda: &Vec<bool>, agg_flt: &Vec<bool>, acc: &mut Vec<&str>) {
+fn acc_tys<'d>(aggs: &Vec<CAgg>, t: &ElTypes, h: &Writ,
+           uda: &Vec<bool>, agg_flt: &Vec<bool>, cast: &Vec<bool>, acc: &mut Vec<&'d str>) {
     let ags: &[CAgg] = aggs.as_slice();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < aggs.len() {
         if uda[i] {
             acc[i] = "";
+        } else if cast[i] {
+            // `avg` over an integer / bool column is EXACT (ADR 0033 I5): an
+            // i128 or u128 running sum, rounded to f64 once (`el_avg_q[u]`)
+            let ae: SExpr = simplify_sexpr(agg_arg(&ags[i]), h).any().view::<SExpr>();
+            let et: &str = infer_emit_ty(ae, t);
+            acc[i] = if str_eq(et, "u8") || str_eq(et, "u16") || str_eq(et, "u32") || str_eq(et, "u64")
+                        || str_eq(et, "u128") || str_eq(et, "usize") { "u128" } else { "i128" };
         } else if agg_flt[i] {
             acc[i] = "f64";
         } else if !agg_has_arg(&ags[i]) {
@@ -658,7 +672,7 @@ fn acc_tys(aggs: &Vec<CAgg>, t: &ElTypes, h: &Writ,
             let ae: SExpr = simplify_sexpr(agg_arg(&ags[i]), h).any().view::<SExpr>();
             acc[i] = agg_acc_ty(infer_emit_ty(ae, t));
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
@@ -679,16 +693,16 @@ fn acc_tys(aggs: &Vec<CAgg>, t: &ElTypes, h: &Writ,
 // Outputs (parallel to the spec list): `uda` (is-UDA), `uda_fin` (has _fin),
 // `uda_acc` (A, verbatim), `uda_ret` (R, verbatim — the output's type).
 // False (error surfaced) on a convention violation.
-fn resolve_aggs(view: &OView, aggs: &Vec<CAgg>,
+fn resolve_aggs<'d>(view: &'d OView, aggs: &Vec<CAgg>,
                 uda: &mut Vec<bool>, uda_fin: &mut Vec<bool>,
-                uda_acc: &mut Vec<&str>, uda_ret: &mut Vec<&str>) -> bool {
+                uda_acc: &mut Vec<&'d str>, uda_ret: &mut Vec<&'d str>) -> bool {
     let ags: &[CAgg] = aggs.as_slice();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < aggs.len() {
         let name: &str = ags[i].func;
         if agg_of_name(name) != 0i32 {
             // Builtin aggregates SHADOW a same-named UDA triple.
-            i = i + 1i64;
+            i = i + 1;
         } else {
             let mut nm_init: String = String::new();
             nm_init.push_str(name);
@@ -735,7 +749,7 @@ fn resolve_aggs(view: &OView, aggs: &Vec<CAgg>,
                 return false;
             }
             let acc_ty: &str = fn_ret_type_name(view, d_init);
-            if acc_ty.len() == 0i64 {
+            if acc_ty.len() == 0 {
                 let mut m2: String = String::new();
                 m2.push_str("wql!: user aggregate '");
                 m2.push_str(name);
@@ -794,7 +808,7 @@ fn resolve_aggs(view: &OView, aggs: &Vec<CAgg>,
             uda_fin[i] = has_fin;
             uda_acc[i] = acc_ty;
             uda_ret[i] = ret_ty;
-            i = i + 1i64;
+            i = i + 1;
         }
     }
     return true;
@@ -812,14 +826,14 @@ fn resolve_aggs(view: &OView, aggs: &Vec<CAgg>,
 // CAST: `2^63 as i64` is negative, so casting the read instead of retyping the
 // column would turn the answer `sum{2^62, 2^62} = 2^63` — the very value the
 // widening exists to produce — back into a wrong number.
-fn agg_col_tys(agg_flt: &Vec<bool>, uda: &Vec<bool>,
-                       uda_ret: &Vec<&str>, acc: &Vec<&str>, act: &mut Vec<&str>) {
-    let mut i: i64 = 0i64;
+fn agg_col_tys<'d>(agg_flt: &Vec<bool>, uda: &Vec<bool>,
+                       uda_ret: &Vec<&'d str>, acc: &Vec<&'d str>, act: &mut Vec<&'d str>) {
+    let mut i: usize = 0;
     while i < agg_flt.len() {
         if uda[i] { act[i] = uda_ret[i]; }
         else if agg_flt[i] { act[i] = "f64"; }
         else { act[i] = acc[i]; }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 

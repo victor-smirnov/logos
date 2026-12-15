@@ -10,17 +10,17 @@ package explicit_self_generic_b141;
 struct LM { resize_at: u64, size: u64 }
 
 enum HashMap<K,V> {
-    HashMap_(LM, V)
+    HashMap_(LM, V, PhantomData<K>)
 }
 
 fn linear_map() -> HashMap<i64, i64> {
-    return HashMap::HashMap_(LM { resize_at: 32u64, size: 0u64 }, 0i64);
+    return HashMap::HashMap_(LM { resize_at: 32u64, size: 0u64 }, 0i64, PhantomData {});
 }
 
 impl<K,V> HashMap<K,V> {
     fn len(self: &mut HashMap<K,V>) -> u64 {
         return match *self {
-            HashMap::HashMap_(ref l, _) => l.size,
+            HashMap::HashMap_(ref l, _, _) => l.size,
         };
     }
 }

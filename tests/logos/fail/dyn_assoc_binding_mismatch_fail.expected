@@ -1,0 +1,1 @@
+type mismatch resolving `<C as P>::Out == i32`: it is `i64` (E0271)

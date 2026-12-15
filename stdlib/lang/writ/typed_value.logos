@@ -36,29 +36,29 @@ pub struct WTypedValue {
 
 // Field slot (type_name @0, params @8, init @16) as `*zoned mut WAny` — each read
 // materialises the at-rest word, each write lowers it (mirrors WMap's ent_key/_val).
-unsafe fn tv_slot(p: *mut WTypedValue, off: i64) -> *zoned mut WAny {
+unsafe fn tv_slot(p: *mut WTypedValue, off: usize) -> *zoned mut WAny {
     return (p as *mut u8).byte_add(off) as *zoned mut WAny;
 }
-unsafe fn tv_slot_c(p: *const WTypedValue, off: i64) -> *zoned WAny {
+unsafe fn tv_slot_c(p: *const WTypedValue, off: usize) -> *zoned WAny {
     return (p as *const u8).byte_add(off) as *zoned WAny;
 }
 
 unsafe fn tv_new(h: *mut Writ, type_name: WAny, params: WAny, init: WAny) -> *mut WTypedValue {
     let obj: *mut WTypedValue =
         alloc_tagged(h.allocator.get(), sizeof::<WTypedValue>() as i64, W_TYPEDVALUE) as *mut WTypedValue;
-    *(tv_slot(obj, 0i64))  = type_name;   // *zoned write: lowers to a self-relative delta
-    *(tv_slot(obj, 8i64))  = params;
-    *(tv_slot(obj, 16i64)) = init;
+    *(tv_slot(obj, 0))  = type_name;   // *zoned write: lowers to a self-relative delta
+    *(tv_slot(obj, 8))  = params;
+    *(tv_slot(obj, 16)) = init;
     return obj;
 }
 
 impl WTypedValue {
     /// Returns the type-name value (a `Ref` to a `WString`).
-    pub fn type_name(self: &WTypedValue) -> WAny { return unsafe { *(tv_slot_c(self as *const WTypedValue, 0i64)) }; }
+    pub fn type_name(self: &WTypedValue) -> WAny { return unsafe { *(tv_slot_c(self as *const WTypedValue, 0)) }; }
     /// Returns the params value (`Array<WAny>` or null).
-    pub fn params(self: &WTypedValue)    -> WAny { return unsafe { *(tv_slot_c(self as *const WTypedValue, 8i64)) }; }
+    pub fn params(self: &WTypedValue)    -> WAny { return unsafe { *(tv_slot_c(self as *const WTypedValue, 8)) }; }
     /// Returns the initializer value.
-    pub fn init(self: &WTypedValue)      -> WAny { return unsafe { *(tv_slot_c(self as *const WTypedValue, 16i64)) }; }
+    pub fn init(self: &WTypedValue)      -> WAny { return unsafe { *(tv_slot_c(self as *const WTypedValue, 16)) }; }
 
     /// Returns the type name as a string view (resolves the `Ref` to the interned `WString`).
     pub fn type_name_str(self: &WTypedValue) -> &str {

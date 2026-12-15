@@ -30,7 +30,7 @@ fn main() -> i32 {
             m.insert(3 as i64, 30 as i64);
             m.insert(1 as i64, 10 as i64);
             m.insert(2 as i64, 20 as i64);
-            if m.len() != 3 as i64 { return 2; }
+            if m.len() != 3 { return 2; }
             if !m.contains_key(&1) { return 3; }
             btreemap_free::<i64, i64>(&mut m);
             // The drop still runs, and must release nothing a second time.

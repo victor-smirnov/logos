@@ -16,7 +16,7 @@ unsafe fn root_of(hs: &WritStatic) -> WAny {
     return unsafe { WAny::ref_to((base as i64 + w) as *const u8) };
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // 1. Typed array.
     let s1: WritStatic = @<I32>[1, 2, 3];
     let r1: WAny = root_of(&s1);
@@ -41,4 +41,4 @@ unsafe fn main() -> i32 {
     if writ_equal(r1, croot) { return 4; }
 
     return 0;
-}
+} }

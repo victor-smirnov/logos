@@ -20,15 +20,6 @@
 
 namespace bir {
 
-// TEMPORARY (#438 pricing): how each callee is resolved. Reverted with the probe.
-struct CalleeCensus {
-    size_t call_name = 0, call_bare = 0, call_miss = 0;
-    size_t m_symbol = 0, m_recv = 0, m_miss = 0;
-    size_t ifr_needle = 0, ifr_selftype = 0;
-    size_t rm_symbol = 0, rm_needle = 0, rm_miss = 0;
-};
-inline CalleeCensus& callee_census() { static CalleeCensus c; return c; }
-
 using LocalId = uint32_t;
 using BlockId = uint32_t;
 constexpr LocalId kNoLocal = ~0u;
@@ -48,6 +39,7 @@ struct Local {
     bool        static_addr = false;   // holds the address of a `static` item
     TypeRef     decl_type;             // Param / Return: the type as DECLARED (before mono)
     bool        annot_lifetime = false;   // a `let` whose WRITTEN annotation names a lifetime
+    bool        exit_value = false;       // a `let` holding an exit's value (stmt_keys::EXIT_VALUE)
     // A CLOSURE CAPTURE. It is a Param of the closure body, but its region is
     // the PARENT frame's free region, not one bound by the call. The two are
     // the whole of E0521, so they may not be one kind.
@@ -98,6 +90,7 @@ struct Operand {
     enum class K : uint8_t { Const, Copy, Move };
     K     k = K::Const;
     Place place;
+    TypeRef type;   // Const: the constant's type (a fn item's signature)
 };
 
 struct Rvalue {
@@ -186,6 +179,7 @@ struct Body {
     bool                     ret_tied = false;   // a closure: CL_RET_TIED
     uint32_t                 n_captures = 0;   // a closure: locals 1..n_captures are its captures
     std::set<std::string>    lifetime_params;   // the function's declared `'a`s
+    std::set<std::string>    impl_lifetime_params;   // a method's impl header `'a`s (fn-pointer generality only)
     std::vector<std::pair<std::string, std::string>> outlives;   // declared `'long: 'short`
     // A type parameter's trait bounds as (trait identity, the bound's type
     // arguments): the regions a value of that type is known to carry
@@ -231,6 +225,29 @@ static std::optional<std::vector<TypeRef>> bir_struct_fields(TypeRef t, const li
     return look(ts.spec_by_name);
 }
 
+// The variance sema's fixpoint gave a struct / enum parameter (lir VARIANCES):
+// 'c' / 'x' / 'i' / 'b', or 0 when the definition does not say (then the
+// borrow checker's own structural reading stands).
+static char bir_adt_variance(TypeRef t, bool lifetime, size_t i, const TypeSets& ts) {
+    if (!t) return 0;
+    std::string_view code;
+    if (t.kind() == LogosType::Kind::Enum) {
+        auto it = ts.enum_by_name.end();
+        if (!t.type_args().empty()) it = ts.enum_by_name.find(Mono::enum_instance_name(t));
+        if (it == ts.enum_by_name.end()) it = ts.enum_by_name.find(std::string(t.enum_name()));
+        if (it != ts.enum_by_name.end()) code = it->second.variances();
+    } else if (t.kind() == LogosType::Kind::Struct) {
+        std::string want = concrete_struct_name(t);
+        auto it = struct_def_find(ts.struct_by_name, t, want);
+        if (it == ts.struct_by_name.end()) it = struct_def_find(ts.struct_by_name, t, std::string(t.struct_name()));
+        if (it != ts.struct_by_name.end()) code = it->second.variances();
+    }
+    const size_t bar = code.find('|');
+    if (bar == std::string_view::npos) return 0;
+    std::string_view part = lifetime ? code.substr(bar + 1) : code.substr(0, bar);
+    return i < part.size() ? part[i] : 0;
+}
+
 // Whether a struct's definition declares no lifetime parameter (a missing
 // definition answers no).
 static bool bir_struct_declares_no_lifetime(TypeRef t, const TypeSets& ts) {
@@ -247,9 +264,9 @@ static bool bir_struct_declares_no_lifetime(TypeRef t, const TypeSets& ts) {
 // `Box<&T>` reach their elements too, but their drops are the `#[may_dangle]`
 // kind, and holding those loans to the drop would refuse every
 // `v.push(c.mk()); <last use of v>; c.bump()`. Logos has no `may_dangle`
-// spelling yet, so the stand-in is the counter-based checker's
-// (BorrowChecker::drop_can_observe_borrow): DECLARED FIELDS only, never type
-// arguments. The two must answer alike until the attribute exists.
+// spelling yet, so the stand-in is the deleted counter-based checker's rule
+// (its drop_can_observe_borrow, ADR 0028 S7): DECLARED FIELDS only, never type
+// arguments, until the attribute exists.
 static std::optional<std::vector<std::pair<std::string, TypeRef>>>
 bir_enum_named_payloads(TypeRef t, const lir::LProgram& prog, const TypeSets& ts);
 
@@ -343,6 +360,11 @@ static bool bir_type_carries_loans(TypeRef t, const lir::LProgram& prog, const T
         // (`&'static T` requires `T: 'static`), as lifetimes_in reads it.
         case LogosType::Kind::Ref: case LogosType::Kind::MutRef:
             return statics || t.lifetime() != "'static";
+        case LogosType::Kind::AssocType:
+            // A GAT projection carries the loans of its non-'static lifetime arguments (walk_type).
+            for (auto& lt : t.lifetime_args())
+                if (statics || (lt != "'static" && lt != "static")) return true;
+            return false;
         case LogosType::Kind::Closure:
             return !(static_erased && t.dyn_callable() && !t.borrowed_dyn_callable());
         case LogosType::Kind::Ptr: {
@@ -432,6 +454,10 @@ public:
           pool_(prog.type_pool.impl()) {}
 
     std::set<std::string, std::less<>> const_packs_;   // the template's `const N...` packs
+    // ADR 0029 S3.2: in a closure body, capture i's local and what its env
+    // field holds; `EnvField{i}` / `*EnvField{i}` IS that local.
+    std::vector<bir::LocalId> cap_locals_;
+    std::vector<int>          cap_reprs_;
     bir::Body build(lir_view::FunctionView fn) {
         const_packs_.clear();
         body_ = {};
@@ -446,6 +472,33 @@ public:
             std::string n(lp);
             if (!n.empty() && n[0] != '\'') n = "'" + n;
             body_.lifetime_params.insert(std::move(n));
+        }
+        // A method's impl header lifetimes: the L-IR function does not list
+        // them, but a region NAMED in the signature outside any fn pointer
+        // is free (bound names live only inside fn-pointer types).
+        {
+            std::function<void(TypeRef, int)> names = [&](TypeRef t, int d) {
+                if (!t || d > 16) return;
+                using K = LogosType::Kind;
+                auto add = [&](std::string_view l) {
+                    std::string n(l);
+                    if (n.empty()) return;
+                    if (n[0] != '\'') n = "'" + n;
+                    if (n != "'_" && !n.starts_with("'%")) body_.impl_lifetime_params.insert(std::move(n));
+                };
+                switch (t.kind()) {
+                    case K::Ref: case K::MutRef: add(t.lifetime()); names(t.pointee(), d + 1); return;
+                    case K::Array: case K::Slice: names(t.elem(), d + 1); return;
+                    case K::Tuple: for (auto e : t.tuple_elems()) names(e, d + 1); return;
+                    case K::Struct: case K::Enum:
+                        for (auto l : t.lifetime_args()) add(l);
+                        for (auto e : t.type_args()) names(e, d + 1);
+                        return;
+                    default: return;
+                }
+            };
+            for (auto& pv : fn.params()) names(pv.decl_type(pool_), 0);
+            names(fn.decl_ret_type(pool_), 0);
         }
         // The function's own type parameters, for a method of a generic impl
         // the impl's, and the method's own `where` bounds on either.
@@ -516,21 +569,27 @@ public:
     std::unordered_set<std::string> parent_copy_tvs_;
     void set_parent_copy_tvs(const std::unordered_set<std::string>& c) { parent_copy_tvs_ = c; }
     const std::unordered_set<std::string>& copy_tvs() const { return copy_tvs_; }
-    bir::Body build_closure(lir_view::ExprRef e) {
-        lir_view::EClosureBoxView v{e};
+    // ADR 0029 S3.1: a closure literal's body, from its function (captures
+    // lead the parameters, P_CAPTURE_MODE set).
+    bir::Body build_closure(lir_view::FunctionView cf) {
         body_ = {};
         body_.tv_bounds = parent_tv_bounds_;
-        body_.name = "closure " + std::string(v.closure_id());
+        body_.name = "closure " + std::string(cf.name());
         body_.is_closure = true;
-        body_.ret_tied = v.ret_tied();
+        body_.ret_tied = cf.closure_ret_tied();
         copy_tvs_ = parent_copy_tvs_;
         aliases_.clear();
         closures_.clear();
-        new_local("_ret", bir::LocalKind::Return, v.ret_type(pool_), true, ~0u, 0);
+        new_local("_ret", bir::LocalKind::Return, cf.ret_type(pool_), true, ~0u, 0);
         cur_ = new_block();
         push_scope();
-        uint64_t ci = 0;
-        v.each_capture(pool_, [&](std::string_view n, TypeRef t) {
+        cap_locals_.clear();
+        cap_reprs_.clear();
+        for (auto p : cf.closure_captures()) {
+            // The name is the capture's for diagnostics only: the body reaches
+            // it as `EnvField{i}` / `*EnvField{i}` (cap_locals_), never by name.
+            const std::string_view n = p.name();
+            const TypeRef t = p.type(pool_);
             // CAPTURE_MODES: 0 ImmBorrow, 1 MutBorrow, 2 ByValue. Only the first
             // cannot be written through, so it is the only one that is not `mut`.
             // ⚠ THE CAPTURE IS `mut` HERE, AND THE MODE IS NOT RE-DERIVED.
@@ -546,9 +605,10 @@ public:
             bir::LocalId l = new_local(std::string(n), bir::LocalKind::Param, t,
                                        /*is_mut=*/true, ~0u, 0);
             body_.locals[l].is_capture = true;
-            body_.locals[l].capture_mode = v.capture_mode(ci);
+            body_.locals[l].capture_mode = uint8_t(p.capture_mode());
+            cap_locals_.push_back(l);
+            cap_reprs_.push_back(p.capture_repr());
             ++body_.n_captures;
-            (void)ci;
             // ⚠ NOT `declare`d — ON PURPOSE. `declare` puts a local in a SCOPE,
             // and leaving the scope emits its StorageDead. A capture's storage
             // is the ENCLOSING frame's, not this body's: in MIR a by-reference
@@ -558,15 +618,15 @@ public:
             // something derived from what it captured read as letting borrowed
             // data escape — eighteen pass fixtures, all of them legal.
             ++body_.n_params;
-            ++ci;
-        });
-        v.each_param(pool_, [&](std::string_view n, TypeRef t) {
-            bir::LocalId l = new_local(std::string(n), bir::LocalKind::Param, t,
+        }
+        for (auto p : cf.params()) {
+            if (p.is_env()) continue;   // its fields are the capture locals above
+            bir::LocalId l = new_local(std::string(p.name()), bir::LocalKind::Param, p.type(pool_),
                                        false, ~0u, 0);
             declare(l);
             ++body_.n_params;
-        });
-        if (auto b = v.body()) lower_block_stmts(b);
+        }
+        if (auto b = cf.body()) lower_block_stmts(b);
         if (!body_.blocks[cur_].terminated) {
             exit_scopes(0, 0);
             terminate(bir::Term(bir::Term::K::Return));
@@ -734,8 +794,10 @@ private:
     // them. Valid only while `caught_block_ == cur_` (no terminator between).
     std::set<bir::LocalId> caught_;
     bir::BlockId caught_block_ = ~0u;
+    // An exit's value is moved into the exit's destination right after the
+    // scope's drops: Rust has it in the destination, never in a scope.
     bool deferred_drop(bir::LocalId l) const {
-        return body_.locals[l].kind != bir::LocalKind::Temp &&
+        return body_.locals[l].kind != bir::LocalKind::Temp && !body_.locals[l].exit_value &&
                bir_drop_observes_borrow(body_.locals[l].type, prog_, ts_);
     }
     // Sema reaches `drop d` with the drop of a LATER-declared, borrow-observing
@@ -802,16 +864,18 @@ private:
         for (size_t s = scopes_.size(); s-- > 0;)
             for (auto it = scopes_[s].locals.rbegin(); it != scopes_[s].locals.rend(); ++it)
                 if (body_.locals[*it].name == name) return *it;
-        // ⚠ A CLOSURE'S CAPTURE IS A PARAM WITH NO SCOPE. It is deliberately not
-        // `declare`d — its storage belongs to the enclosing frame, so it must
-        // not receive a StorageDead — and the scope walk above therefore cannot
-        // see it. Without this the body's every mention of a capture missed and
-        // became a FRESH const temp (`_t3 = const; r = &mut _t3.a;`), so the
-        // body was lowered and said nothing: two conflicting borrows of one
-        // capture touched two different temps.
+        // ADR 0029 S3.2: a closure body reaches its captures as env projections
+        // (EnvField, cap_locals_); a capture is NEVER found by name. A name that
+        // only a capture local carries is a body the rewrite missed — and a
+        // miss here would silently become a fresh const temp, two conflicting
+        // borrows of one capture touching two different temps. Loud instead.
         for (size_t i = 0; i < body_.locals.size(); ++i)
-            if (body_.locals[i].kind == bir::LocalKind::Param && body_.locals[i].name == name)
-                return static_cast<bir::LocalId>(i);
+            if (body_.locals[i].is_capture && body_.locals[i].name == name) {
+                std::fprintf(stderr, "internal compiler error: borrow check: closure body `%s` names its "
+                             "capture `%s` instead of reaching it through the env\n",
+                             body_.name.c_str(), std::string(name).c_str());
+                std::abort();
+            }
         return bir::kNoLocal;
     }
 
@@ -863,6 +927,11 @@ private:
     std::optional<bir::Place> place_of_(lir_view::ExprRef e) {
         if (!e) return std::nullopt;
         switch (e.kind()) {
+            case ECode::EnvField: {
+                const uint32_t i = lir_view::EEnvFieldView{e}.index();
+                if (i < cap_locals_.size() && cap_reprs_[i] == 0) return bir::Place{cap_locals_[i], {}};
+                return std::nullopt;
+            }
             case ECode::VarRef: {
                 lir_view::EVarRefView v{e};
                 if (!aliases_.empty())
@@ -874,6 +943,11 @@ private:
             }
             case ECode::Deref: {
                 auto inner = lir_view::EDerefView{e}.operand();
+                // `*EnvField{i}` of a field holding a reference: the capture itself.
+                if (inner && inner.kind() == ECode::EnvField) {
+                    const uint32_t i = lir_view::EEnvFieldView{inner}.index();
+                    if (i < cap_locals_.size() && cap_reprs_[i] != 0) return bir::Place{cap_locals_[i], {}};
+                }
                 bir::Place p = place_or_temp(inner);
                 // Sema spells a static's address as the reserved VarRef
                 // `__static_addr:<link symbol>` (not an identifier a program
@@ -1009,7 +1083,7 @@ private:
     static bool index_may_write(lir_view::ExprRef e) {
         if (!e) return false;
         switch (e.kind()) {
-            case ECode::LitInt: case ECode::LitBool: case ECode::VarRef:
+            case ECode::LitInt: case ECode::LitBool: case ECode::VarRef: case ECode::EnvField:
             case ECode::FieldRead: case ECode::TupleIndex: case ECode::Cast:
                 return false;
             default:
@@ -1044,7 +1118,7 @@ private:
     }
     bir::Operand operand(lir_view::ExprRef e) {
         if (!e) return {};
-        if (is_constant(e)) return {};
+        if (is_constant(e)) return const_op(e);
         if (auto p = place_of(e)) return read_place(*p, e.type(pool_));
         bir::LocalId t = temp(e.type(pool_));
         lower_into(bir::Place{t, {}}, e);
@@ -1055,7 +1129,8 @@ private:
     // argument's read happens at its own point, ahead of the call where the
     // two-phase reservations activate.
     bir::Operand call_operand(lir_view::ExprRef e) {
-        if (!e || is_constant(e)) return {};
+        if (!e) return {};
+        if (is_constant(e)) return const_op(e);
         auto p = place_of(e);
         if (!p) return operand(e);
         bir::LocalId t = temp(e.type(pool_));
@@ -1063,6 +1138,11 @@ private:
         rv.ops.push_back(read_place(*p, e.type(pool_)));
         assign({t, {}}, std::move(rv));
         return read_place({t, {}}, e.type(pool_));
+    }
+    bir::Operand const_op(lir_view::ExprRef e) {
+        bir::Operand o;
+        o.type = e.type(pool_);
+        return o;
     }
     bool is_constant(lir_view::ExprRef e) const {
         switch (e.kind()) {
@@ -1316,8 +1396,11 @@ private:
                 }
                 bir::Rvalue rv(bir::Rvalue::K::Aggregate);
                 rv.what = std::string(lir_view::EStructLitView{e}.name());
+                // Each operand at its own point, in order, as MIR building does
+                // (`as_operand` with a temporary): `S { a: v, n: v.len() }`
+                // moves v before the second field reads it (rustc E0382).
                 lir_view::EStructLitView{e}.each_field([&](std::string_view fname, lir_view::ExprRef fv) {
-                    rv.ops.push_back(operand(fv));
+                    rv.ops.push_back(call_operand(fv));
                     rv.field_names.emplace_back(fname);
                 });
                 assign(dest, std::move(rv));
@@ -1327,7 +1410,7 @@ private:
                 bir::Rvalue rv(bir::Rvalue::K::Aggregate);
                 rv.what = "tuple";
                 lir_view::ETupleLitView{e}.each_elem([&](lir_view::ExprRef el) {
-                    rv.ops.push_back(operand(el));
+                    rv.ops.push_back(call_operand(el));   // in order: see StructLit
                 });
                 assign(dest, std::move(rv));
                 return;
@@ -1336,7 +1419,7 @@ private:
                 bir::Rvalue rv(bir::Rvalue::K::Aggregate);
                 rv.what = "array";
                 lir_view::EArrLitView{e}.each_elem([&](lir_view::ExprRef el) {
-                    rv.ops.push_back(operand(el));
+                    rv.ops.push_back(call_operand(el));   // in order: see StructLit
                 });
                 assign(dest, std::move(rv));
                 return;
@@ -1345,7 +1428,7 @@ private:
                 bir::Rvalue rv(bir::Rvalue::K::Aggregate);
                 rv.what = std::string(lir_view::EEnumLitDataView{e}.variant());
                 lir_view::EEnumLitDataView{e}.each_payload([&](lir_view::ExprRef pl) {
-                    rv.ops.push_back(operand(pl));
+                    rv.ops.push_back(call_operand(pl));   // in order: see StructLit
                 });
                 assign(dest, std::move(rv));
                 return;
@@ -1421,12 +1504,15 @@ private:
                     caps.emplace_back(std::string(n), t);
                 });
                 for (uint64_t i = 0; i < caps.size(); ++i) {
-                    bir::LocalId root = find_local(caps[i].first, ~0u);
-                    if (root == bir::kNoLocal) {
-                        unsupported("closure: a capture names no local in scope");
+                    // R0: the capture is taken from its SOURCE place.
+                    auto src = v.capture_source(i);
+                    auto sp = src ? place_of(src) : std::nullopt;
+                    if (!sp || !sp->proj.empty()) {
+                        unsupported("closure: a capture's source is no binding in scope");
                         assign(dest, bir::Rvalue(bir::Rvalue::K::Use));
                         return;
                     }
+                    bir::LocalId root = sp->local;
                     bir::Place p{root, {}};
                     // CAPTURE_PATHS is `root.f.g`; the tail after the root is a
                     // chain of field projections on the place.
@@ -1973,6 +2059,15 @@ private:
             case LogosType::Kind::Closure:
                 elided = true;
                 return;
+            case LogosType::Kind::AssocType:
+                // A generic associated type's lifetime arguments (`Self::Batch<'_>`)
+                // are regions of the projected type, as a struct's are; a plain
+                // projection (`Self::Item`) names none.
+                for (auto& lt : t.lifetime_args()) {
+                    if (lt.empty() || lt == "'_" || lt == "_") elided = true;
+                    else if (lt != "'static" && lt != "static") names.insert(lt[0] == '\'' ? lt : "'" + lt);
+                }
+                return;
             default:
                 return;
         }
@@ -2083,10 +2178,8 @@ private:
     // identity since ADR 0030 S8 row 6; census 0 over the corpus.)
     lir_view::FunctionView resolve_call(std::string_view callee) const {
         if (auto it = idx_.by_name.find(std::string(callee)); it != idx_.by_name.end()) {
-            ++bir::callee_census().call_name;
             return it->second;
         }
-        ++bir::callee_census().call_miss;
         return {};
     }
     // The callee of a method call: by its resolved symbol, else by the mono
@@ -2130,10 +2223,8 @@ private:
     }
     lir_view::FunctionView resolve_method_exact(lir_view::EMethodCallView v) const {
         if (auto it = idx_.by_name.find(std::string(v.resolved_symbol())); it != idx_.by_name.end()) {
-            ++bir::callee_census().m_symbol;
             return it->second;
         }
-        ++bir::callee_census().m_miss;
         return {};
     }
     // A receiver of a trait-object type (`&dyn Tr`, `Box<dyn Tr>`, `&tagged<TS> Tr`): the
@@ -2184,7 +2275,6 @@ private:
     // error; a same-named function is never taken for it.
     lir_view::FunctionView resolve_method(lir_view::EMethodCallView v) const {
         if (auto it = idx_.by_name.find(std::string(v.resolved_symbol())); it != idx_.by_name.end()) {
-            ++bir::callee_census().rm_symbol;
             return it->second;
         }
         if (auto f = resolve_trait_decl_(v)) return f;
@@ -2192,7 +2282,6 @@ private:
         // Deref::deref / DerefMut::deref_mut: a lang item whose signature the
         // callers spell (see is_deref_method).
         if (is_deref_method(v)) return {};
-        ++bir::callee_census().rm_miss;
         resolve_ice(v, "no symbol, bound, trait object or receiver instance names it");
     }
     // The receiver form spelled in a mono template key: the first parameter
@@ -2418,6 +2507,7 @@ private:
                                            v.is_mut() || v.name().starts_with("__") || v.compiler_glue(),
                                            v.var_slot(), line_);
                 body_.locals[l].annot_lifetime = v.annot_lifetime();
+                body_.locals[l].exit_value = v.exit_value();
                 if (v.value()) lower_into({l, {}}, v.value());
                 declare_outer(l);
                 return;
@@ -3238,6 +3328,7 @@ public:
     // Fills `db` (whose program is logos_bc.dl) and keeps the loan table for
     // explanations.
     void emit(dl::Database& db, dl::Symbols& syms);
+    void insert_into(dl::Database& db, dl::Symbols& syms) const;
 
     const std::vector<Loan>& loans() const { return loans_; }
     uint32_t n_origins() const { return n_origins_; }
@@ -3302,10 +3393,13 @@ public:
     }
 private:
     // ── origins ──
-    struct OList { std::vector<uint32_t> os; std::vector<bool> inv; bool exact = true; };
+    // inv: 0 covariant, 1 invariant, 2 contravariant (a reader that only asks
+    // "invariant?" sees a contravariant origin as invariant — the stricter answer).
+    struct OList { std::vector<uint32_t> os; std::vector<uint8_t> inv; bool exact = true; };
     std::map<uint32_t, Universal> placeholder_owner_;
     std::map<std::string, uint32_t> named_origin_;   // declared `'a` -> its own universal origin
 public:
+    std::vector<std::pair<uint32_t, std::string>> fnptr_errors_;   // (line, message): see fnptr_generality
     std::set<uint32_t> raw_move_paths_;   // move_out_of_ref rows behind a RAW pointer deref
     // (path, point) pairs where a MOVE (not the declaration's entry state)
     // may reach an access: rustc's E0382 "use of moved value" rather than
@@ -3321,12 +3415,13 @@ public:
 private:
     const ClosureReqs* creqs_ = nullptr;
     uint32_t fresh_origin() { return n_origins_++; }
-    void walk_type(TypeRef t, bool invariant, OList& out, int depth = 0) {
+    void walk_type(TypeRef t, bool invariant, OList& out, int depth = 0, bool contra = false) {
         if (!t || depth > 16) return;
+        const uint8_t pol = invariant ? 1 : contra ? 2 : 0;
         switch (t.kind()) {
             case LogosType::Kind::Ref: case LogosType::Kind::MutRef: {
-                out.os.push_back(fresh_origin()); out.inv.push_back(invariant);
-                walk_type(t.pointee(), invariant || t.kind() == LogosType::Kind::MutRef, out, depth + 1);
+                out.os.push_back(fresh_origin()); out.inv.push_back(pol);
+                walk_type(t.pointee(), invariant || t.kind() == LogosType::Kind::MutRef, out, depth + 1, contra);
                 return;
             }
             case LogosType::Kind::Ptr: {
@@ -3353,12 +3448,12 @@ private:
                     pk == LogosType::Kind::Slice || pk == LogosType::Kind::UnsizedSlice ||
                     pk == LogosType::Kind::DstRef)
                     return;
-                walk_type(pt, invariant, out, depth + 1);
+                walk_type(pt, invariant, out, depth + 1, contra);
                 return;
             }
             case LogosType::Kind::Slice:
-                if (!t.owning_slice() && !t.raw_fat()) { out.os.push_back(fresh_origin()); out.inv.push_back(invariant); }
-                if (!t.raw_fat()) walk_type(t.elem(), invariant, out, depth + 1);
+                if (!t.owning_slice() && !t.raw_fat()) { out.os.push_back(fresh_origin()); out.inv.push_back(pol); }
+                if (!t.raw_fat()) walk_type(t.elem(), invariant, out, depth + 1, contra);
                 return;
             case LogosType::Kind::TraitObject:
                 // An OWNING trait object (`Box<dyn Get>`) erases what it holds,
@@ -3379,22 +3474,36 @@ private:
                 if (!t.owning_dst() && !t.raw_fat()) { out.os.push_back(fresh_origin()); out.inv.push_back(invariant); }
                 return;
             case LogosType::Kind::Array:
-                walk_type(t.elem(), invariant, out, depth + 1);
+                walk_type(t.elem(), invariant, out, depth + 1, contra);
                 return;
             case LogosType::Kind::Tuple:
-                for (auto& e : t.tuple_elems()) walk_type(e, invariant, out, depth + 1);
+                for (auto& e : t.tuple_elems()) walk_type(e, invariant, out, depth + 1, contra);
                 return;
             case LogosType::Kind::Struct: case LogosType::Kind::Enum: {
                 size_t before = out.os.size();
+                // CONTRAVARIANCE is the definition's (sema's fixpoint: a
+                // parameter reached only through fn-pointer arguments);
+                // invariance stays the structural reading below, which takes
+                // a raw `*mut T` buffer as `NonNull<T>` (covariant, as Vec and
+                // Box are in Rust) where sema's table still says invariant.
                 for (size_t i = 0, nl = struct_lifetime_count(t); i < nl; ++i) {
                     out.os.push_back(fresh_origin());
-                    out.inv.push_back(invariant || struct_lt_invariant(t, i));
+                    const bool inv_i = invariant || struct_lt_invariant(t, i);
+                    const bool flip = bir_adt_variance(t, true, i, ts_) == 'x';
+                    out.inv.push_back(inv_i ? 1 : (contra != flip) ? 2 : 0);
                 }
                 {
                     auto ta = t.type_args();
-                    for (size_t j = 0; j < ta.size(); ++j)
-                        walk_type(ta[j], invariant || (t.kind() == LogosType::Kind::Struct && struct_tp_invariant(t, j)),
-                                  out, depth + 1);
+                    for (size_t j = 0; j < ta.size(); ++j) {
+                        const char v = bir_adt_variance(t, false, j, ts_);
+                        // sema's 'i' is taken where a fn-pointer use makes it
+                        // (co + contra), never from a raw-pointer buffer.
+                        const bool inv_j = invariant ||
+                            (t.kind() == LogosType::Kind::Struct && struct_tp_invariant(t, j)) ||
+                            (v == 'i' && t.kind() == LogosType::Kind::Struct && struct_tp_fn_use(t, j));
+                        const bool flip = v == 'x';
+                        walk_type(ta[j], inv_j, out, depth + 1, contra != flip);
+                    }
                 }
                 if (out.os.size() == before && bir_type_carries_loans(t, prog_, ts_)) {
                     // A struct that holds references without declaring a
@@ -3455,6 +3564,15 @@ private:
                     for (auto a : args) walk_type(a, true, out, depth + 1);
                 return;
             }
+            case LogosType::Kind::AssocType:
+                // One origin per lifetime argument of a generic associated type,
+                // as the Ref arm mints one per reference (`S::Batch<'_>` holds the
+                // `&mut *s` loan: rustc's E0499; a `'static` one is pinned by the
+                // signature). INVARIANT: the projection states no variance.
+                for (size_t i = 0, n = t.lifetime_args().size(); i < n; ++i) {
+                    out.os.push_back(fresh_origin()); out.inv.push_back(true);
+                }
+                return;
             default:
                 return;
         }
@@ -3673,6 +3791,48 @@ private:
     // argument of a nested struct. Read off the GENERIC definition when it is
     // still there (else the instance's fields, by type). `Cell<T> { v:
     // UnsafeCell<T> }` fixes T exactly, so `&Cell<&'y i64>` ties 'y both ways.
+    // Whether an ENUM's `i`-th type parameter is known COVARIANT: every payload
+    // occurrence sits directly, or under a tuple / array / slice / shared
+    // reference (`Option<T>`, `Result<T, E>`). Any other position — behind
+    // `&mut`, a fn pointer, a closure, a trait object, inside another ADT —
+    // leaves the variance unknown (false). Read off the TEMPLATE; an instance
+    // whose template is gone is unknown too.
+    bool enum_tp_covariant(TypeRef t, size_t i) const {
+        if (!t || t.kind() != LogosType::Kind::Enum) return false;
+        auto it = ts_.enum_by_name.find(std::string(t.enum_name()));
+        if (it == ts_.enum_by_name.end() || it->second.type_params_empty()) return false;
+        std::string name;
+        size_t k = 0;
+        it->second.each_type_param([&](lir_view::EnumTParamView tp) { if (k++ == i) name = std::string(tp.name()); });
+        if (name.empty()) return false;
+        bool bad = false;
+        std::function<void(TypeRef, bool, int)> walk = [&](TypeRef f, bool plain, int d) {
+            if (!f || d > 16 || bad) return;
+            using K = LogosType::Kind;
+            switch (f.kind()) {
+                case K::TypeVar: if (!plain && std::string_view(f.type_var_name()) == name) bad = true; return;
+                case K::Ref: walk(f.pointee(), plain, d + 1); return;
+                case K::Array: case K::Slice: walk(f.elem(), plain, d + 1); return;
+                case K::Tuple: for (auto e : f.tuple_elems()) walk(e, plain, d + 1); return;
+                case K::MutRef: case K::Ptr: walk(f.pointee(), false, d + 1); return;
+                case K::Struct: case K::ZonedStruct: case K::Enum:
+                    for (auto a : f.type_args()) walk(a, false, d + 1);
+                    return;
+                case K::FnPtr: case K::Closure:
+                    for (auto q : f.closure_params()) walk(q, false, d + 1);
+                    walk(f.closure_ret(), false, d + 1);
+                    return;
+                case K::TraitObject: case K::UnsizedDyn:
+                    for (auto a : f.type_args()) walk(a, false, d + 1);
+                    return;
+                default: return;
+            }
+        };
+        it->second.each_variant([&](lir_view::EnumVariantView v) {
+            v.each_payload_type(prog_.type_pool.impl(), [&](TypeRef pt) { walk(pt, true, 0); });
+        });
+        return !bad;
+    }
     bool struct_tp_invariant(TypeRef t, size_t i, int depth = 0) const {
         return variance_memo_(1, t, i, depth, false, [&] { return struct_tp_invariant_(t, i, depth); });
     }
@@ -4007,11 +4167,13 @@ private:
         return cur;
     }
     // The type of the place `p`, or null where a projection leaves the types
-    // this walk knows. `declared_only`: null unless a struct field's DECLARED
-    // type is reached — a local's own type is inferred, and its regions
-    // (`SplitPat<'static, char>`, a literal's `&'static str`) are not claims.
+    // this walk knows. `declared_only`: null unless a DECLARED type is reached
+    // — a struct field's, or a `let` whose written annotation names a lifetime
+    // (`let x: &'static str`). An unannotated local's type is inferred, and
+    // its regions (`SplitPat<'static, char>`, a literal's `&'static str`) are
+    // not claims.
     TypeRef place_type(const bir::Place& p, bool declared_only = false) {
-        bool declared = false;
+        bool declared = b_.locals[p.local].kind == bir::LocalKind::User && b_.locals[p.local].annot_lifetime;
         const bool synth = b_.locals[p.local].synth_ref;
         TypeRef t = synth ? TypeRef{} : TypeRef(b_.locals[p.local].type);
         for (size_t pi = 0; pi < p.proj.size(); ++pi) {
@@ -4155,8 +4317,10 @@ private:
     void relate(const OList& src, const OList& dst, uint32_t p) {
         if (src.exact && dst.exact && src.os.size() == dst.os.size()) {
             for (size_t i = 0; i < src.os.size(); ++i) {
-                subset(src.os[i], dst.os[i], p);
-                if (dst.inv[i] || src.inv[i]) subset(dst.os[i], src.os[i], p);
+                const bool inv = dst.inv[i] == 1 || src.inv[i] == 1;
+                const bool contra = !inv && (dst.inv[i] == 2 || src.inv[i] == 2);
+                if (!contra) subset(src.os[i], dst.os[i], p);
+                if (inv || contra) subset(dst.os[i], src.os[i], p);
             }
             return;
         }
@@ -4165,6 +4329,217 @@ private:
     void subset(uint32_t a, uint32_t d, uint32_t p) {
         if (a == d) return;
         row("subset_base", {o(a), o(d), pt(p)});
+    }
+
+    // ── fn-pointer generality ──
+    // A fn pointer's regions are BOUND (elided, `for<'x>`) or FREE (a
+    // lifetime parameter of the function, `'static`). Free ones are
+    // placeholders, so relating two fn-pointer types is decided by the
+    // signature alone, as rustc's MIR typeck decides it: a free region where
+    // the target binds one is "one type is more general than the other"
+    // (`fn(&'a i64)` is not a `for<'x> fn(&'x i64)`), and two free ones need
+    // the declared outlives at the position's variance. Outside fn pointers
+    // regions are origins; this walk only finds the fn pointers.
+    bool lt_free_(const std::string& l) const {
+        return l == "'static" || b_.lifetime_params.count(l) || b_.impl_lifetime_params.count(l) ||
+               lt_is_impl_anon(l);
+    }
+    bool lt_known_outlives_(const std::string& a, const std::string& b) const {
+        if (a == b || a == "'static") return true;
+        std::set<std::string> seen{a};
+        std::vector<std::string> work{a};
+        while (!work.empty()) {
+            std::string x = work.back(); work.pop_back();
+            for (auto& [lo, sh] : b_.outlives)
+                if (lo == x && seen.insert(sh).second) { if (sh == b) return true; work.push_back(sh); }
+        }
+        return false;
+    }
+    // Relating a source to a target type that holds fn pointers. Inside a fn
+    // pointer each region is a node: the source's bound regions (all of a fn
+    // ITEM's) are instantiated, an inference variable each; the target's are
+    // placeholders, any region at all; free ones (the function's, 'static) are
+    // themselves, and a callee's (`wild`) are instantiated per call. Each
+    // reference position adds the outlives its variance asks (co `src: dst`,
+    // contra `dst: src`); every outlives between two non-variables that the
+    // edges imply must hold, as rustc's higher-ranked subtyping decides it.
+    struct FnGen {
+        std::map<std::string, uint32_t> id;
+        std::vector<std::string> name;      // "?.." variable, "!.." placeholder, else free
+        std::vector<std::vector<uint32_t>> out;
+        std::string el_s, el_d;             // what an ELIDED region names at this fn-pointer level ("" fresh)
+        uint32_t node(const std::string& n) {
+            auto [it, fresh] = id.emplace(n, uint32_t(name.size()));
+            if (fresh) { name.push_back(n); out.emplace_back(); }
+            return it->second;
+        }
+    };
+    // pol: 0 co, 2 contra, 1 inv. `src_inst`: the source is a callee's
+    // signature, every region of it but 'static instantiated.
+    void fnptr_generality(TypeRef src, TypeRef dst, uint8_t pol, bool in_fn,
+                          const std::set<std::string>& dst_free_names, bool wild,
+                          uint32_t line, TypeRef src_top, TypeRef dst_top, bool src_inst = false, int depth = 0) {
+        FnGen g;
+        bool src_item = src_inst;
+        fnptr_walk_(g, src, dst, pol, in_fn, src_item, dst_free_names, wild, depth);
+        std::set<std::string> said;
+        for (uint32_t a = 0; a < g.name.size(); ++a) {
+            if (g.name[a][0] == '?') continue;
+            std::vector<bool> seen(g.name.size());
+            std::vector<uint32_t> work{a};
+            while (!work.empty()) {
+                uint32_t x = work.back(); work.pop_back();
+                for (uint32_t y : g.out[x]) {
+                    if (seen[y]) continue;
+                    seen[y] = true;
+                    work.push_back(y);
+                    const std::string &la = g.name[a], &lb = g.name[y];
+                    if (lb[0] == '?' || la == lb || la == "'static") continue;
+                    std::string msg = la[0] == '!' || lb[0] == '!'
+                        ? std::format("one type is more general than the other: expected `{}`, found `{}` (line {})",
+                                      type_str(dst_top), type_str(src_top), line)
+                        : lt_known_outlives_(la, lb) ? std::string()
+                        : std::format("lifetime may not live long enough: consider adding the bound `{}: {}` (line {})",
+                                      la, lb, line);
+                    if (!msg.empty() && said.insert(msg).second) fnptr_errors_.emplace_back(line, msg);
+                }
+            }
+        }
+    }
+    void fnptr_walk_(FnGen& g, TypeRef src, TypeRef dst, uint8_t pol, bool in_fn, bool src_item,
+                     const std::set<std::string>& dst_free_names, bool wild, int depth) {
+        using K = LogosType::Kind;
+        if (!src || !dst || depth > 16) return;
+        if (src.kind() == K::FnItem && dst.kind() == K::FnPtr) src_item = true;
+        else if (src.kind() != dst.kind()) return;
+        auto q = [](std::string_view n) { std::string r(n); if (!r.empty() && r[0] != '\'') r = "'" + r; return r; };
+        auto flip = [](uint8_t p) -> uint8_t { return p == 0 ? 2 : p == 2 ? 0 : 1; };
+        auto rec = [&](TypeRef a, TypeRef b, uint8_t p, bool f) {
+            fnptr_walk_(g, a, b, p, f, src_item, dst_free_names, wild, depth + 1);
+        };
+        switch (dst.kind()) {
+            case K::Ref: case K::MutRef: {
+                if (in_fn) {
+                    std::string ls = q(src.lifetime()), ld = q(dst.lifetime());
+                    if (ls.empty() && !g.el_s.empty() && g.el_s[0] != '#') ls = q(g.el_s);
+                    if (ld.empty() && !g.el_d.empty() && g.el_d[0] != '#') ld = q(g.el_d);
+                    const std::string fresh = std::to_string(g.name.size());
+                    const std::string ns = ls.empty() ? "?s" + (g.el_s.empty() ? fresh : g.el_s)
+                                         : ls == "'static" || (!src_item && lt_free_(ls)) ? ls : "?s" + ls;
+                    const bool dst_free = ld == "'static" || lt_is_impl_anon(ld) || dst_free_names.count(ld);
+                    const std::string nd = ld.empty() ? "!d" + (g.el_d.empty() ? fresh : g.el_d)
+                                         : !dst_free ? "!" + ld
+                                         : wild && ld != "'static" && !lt_is_impl_anon(ld) ? "?d" + ld : ld;
+                    const uint32_t s = g.node(ns), d = g.node(nd);
+                    if (pol != 2) g.out[s].push_back(d);
+                    if (pol != 0) g.out[d].push_back(s);
+                }
+                rec(src.pointee(), dst.pointee(), dst.kind() == K::MutRef ? uint8_t(1) : pol, in_fn);
+                return;
+            }
+            case K::Array: case K::Slice:
+                rec(src.elem(), dst.elem(), pol, in_fn);
+                return;
+            case K::Tuple: {
+                auto a = src.tuple_elems(), b = dst.tuple_elems();
+                for (size_t i = 0; i < a.size() && i < b.size(); ++i) rec(a[i], b[i], pol, in_fn);
+                return;
+            }
+            case K::Struct: case K::Enum: {
+                auto a = src.type_args(), b = dst.type_args();
+                for (size_t i = 0; i < a.size() && i < b.size(); ++i) {
+                    const char v = bir_adt_variance(src, false, i, ts_);
+                    rec(a[i], b[i], v == 'x' ? flip(pol) : (v == 'i' || v == '?') ? uint8_t(1) : pol, in_fn);
+                }
+                return;
+            }
+            case K::FnPtr: {
+                // Elision: the return's elided regions are the one input
+                // region when there is exactly one; the inputs' are distinct.
+                auto a = src.closure_params(), b = dst.closure_params();
+                const std::string ss = g.el_s, sd = g.el_d, tag = "#e" + std::to_string(g.name.size());
+                auto sole = [&](std::span<const TypeRef> ps, std::string& el) {
+                    std::vector<std::string> ls;
+                    for (auto pt : ps) refs_lts_(pt, ls);
+                    el = ls.size() == 1 ? (ls[0].empty() ? tag : ls[0]) : std::string();
+                };
+                std::string rs, rd;
+                sole(a, rs), sole(b, rd);
+                g.el_s = rs.starts_with('#') ? rs : "", g.el_d = rd.starts_with('#') ? rd : "";
+                for (size_t i = 0; i < a.size() && i < b.size(); ++i) rec(a[i], b[i], flip(pol), true);
+                g.el_s = rs, g.el_d = rd;
+                rec(src.closure_ret(), dst.closure_ret(), pol, true);
+                g.el_s = ss, g.el_d = sd;
+                return;
+            }
+            default: return;
+        }
+    }
+    const std::set<std::string>& own_free_lts() {
+        if (own_free_lts_.empty()) {
+            own_free_lts_ = b_.lifetime_params;
+            own_free_lts_.insert(b_.impl_lifetime_params.begin(), b_.impl_lifetime_params.end());
+            own_free_lts_.insert("'static");
+        }
+        return own_free_lts_;
+    }
+    std::set<std::string> own_free_lts_;
+    // The declared type of an aggregate's i-th operand's slot in the literal's type.
+    TypeRef aggregate_field_type(const bir::Stmt& s, size_t i) {
+        TypeRef t = b_.locals[s.dest.local].type;
+        if (!t) return {};
+        TypeRef ft;
+        auto named = [&](std::optional<std::vector<std::pair<std::string, TypeRef>>> fs, const std::string& want) {
+            if (fs) for (auto& [fn, t2] : *fs) if (fn == want) { ft = t2; return; }
+        };
+        if (t.kind() == LogosType::Kind::Struct && i < s.rv.field_names.size())
+            named(bir_struct_named_fields(t, prog_, ts_), s.rv.field_names[i]);
+        else if (t.kind() == LogosType::Kind::Enum && s.rv.what != "tuple" && s.rv.what != "array" &&
+                 s.rv.what != "slice") {
+            // The instance is found MODULO REGIONS, so its payload may carry
+            // another use's (`Option<fn(&'r i64)>` for `Option<fn(&i64)>`):
+            // the literal type's own argument of that shape is the slot's type
+            // (and when two arguments share the shape, the instance's stands).
+            named(bir_enum_named_payloads(t, prog_, ts_), s.rv.what + "#" + std::to_string(i));
+            TypeRef hit;
+            int n_hit = 0;
+            for (auto a : t.type_args())
+                if (ft && same_type_modulo_regions(ft, a)) { hit = a; ++n_hit; }
+            if (n_hit == 1) ft = hit;
+        } else if (t.kind() == LogosType::Kind::Tuple && s.rv.what == "tuple") {
+            auto elems = t.tuple_elems();
+            if (i < elems.size()) ft = elems[i];
+        } else if (t.kind() == LogosType::Kind::Array && s.rv.what == "array")
+            ft = t.elem();
+        return ft;
+    }
+    // The regions of the references in `t`, outside nested fn pointers.
+    static void refs_lts_(TypeRef t, std::vector<std::string>& out, int d = 0) {
+        using K = LogosType::Kind;
+        if (!t || d > 16) return;
+        switch (t.kind()) {
+            case K::Ref: case K::MutRef: out.emplace_back(t.lifetime()); refs_lts_(t.pointee(), out, d + 1); return;
+            case K::Array: case K::Slice: refs_lts_(t.elem(), out, d + 1); return;
+            case K::Tuple: for (auto e : t.tuple_elems()) refs_lts_(e, out, d + 1); return;
+            case K::Struct: case K::Enum: for (auto e : t.type_args()) refs_lts_(e, out, d + 1); return;
+            default: return;
+        }
+    }
+    TypeRef operand_type_(const bir::Operand& op) {
+        if (op.k == bir::Operand::K::Const) return op.type;
+        return op.place.valid() ? place_type(op.place) : TypeRef{};
+    }
+    static bool mentions_fnptr_(TypeRef t, int d = 0) {
+        if (!t || d > 16) return false;
+        using K = LogosType::Kind;
+        switch (t.kind()) {
+            case K::FnPtr: return true;
+            case K::Ref: case K::MutRef: return mentions_fnptr_(t.pointee(), d + 1);
+            case K::Array: case K::Slice: return mentions_fnptr_(t.elem(), d + 1);
+            case K::Tuple: for (auto e : t.tuple_elems()) if (mentions_fnptr_(e, d + 1)) return true; return false;
+            case K::Struct: case K::Enum: for (auto e : t.type_args()) if (mentions_fnptr_(e, d + 1)) return true; return false;
+            default: return false;
+        }
     }
 
     // ── signatures ──
@@ -4186,6 +4561,14 @@ private:
         if (!n) return;
         if (!decl) { out.insert(out.end(), n, "?"); return; }
         auto dk = decl.kind();
+        // A GAT projection on both sides: its origins are its lifetime arguments
+        // (walk_type), named as written — `'_` is the elided one.
+        if (dk == LogosType::Kind::AssocType && actual.kind() == LogosType::Kind::AssocType &&
+            !decl.lifetime_args().empty()) {
+            for (auto& lt : decl.lifetime_args())
+                out.push_back(lt.empty() || lt == "'_" || lt == "_" ? "" : (lt[0] == '\'' ? lt : "'" + lt));
+            return;
+        }
         if (dk == LogosType::Kind::TypeVar || dk == LogosType::Kind::AssocType) {
             std::string nm = dk == LogosType::Kind::TypeVar ? std::string(decl.type_var_name())
                                                             : std::string(decl.assoc_type_name());
@@ -4622,6 +5005,23 @@ private:
                     if (i < 64 && ((t.flow->to_result >> i) & 1u)) ambiguous_args.insert(i);
             }
         }
+        // The callee's `'x: 'y` between ITS OWN lifetimes, transitively closed:
+        // an argument at `'x` reaches a result at `'y` (`fn f<'x, 'y>(a: &'x T)
+        // -> &'y T where 'x: 'y` returns `a`; an impl's implied `'b: 'a` from
+        // `Foo<'a, 'b>` joins the same list). Matching labels alone left the
+        // result unrelated to `a`, and the caller kept it past `a`'s scope.
+        std::set<std::pair<std::string, std::string>> lt_outlives;
+        if (!indirect && t.callee_fn) {
+            auto q = [](std::string_view n) { std::string r(n); if (!r.empty() && r[0] != '\'') r = "'" + r; return r; };
+            for (auto [lo, sh] : t.callee_fn.lifetime_outlives())
+                if (!lo.starts_with("T:") && q(lo) != q(sh)) lt_outlives.emplace(q(lo), q(sh));
+            for (bool grew = true; grew;) {
+                grew = false;
+                for (auto& [a, b] : std::vector<std::pair<std::string, std::string>>(lt_outlives.begin(), lt_outlives.end()))
+                    for (auto& [c, d] : std::vector<std::pair<std::string, std::string>>(lt_outlives.begin(), lt_outlives.end()))
+                        if (b == c && a != d && lt_outlives.emplace(a, d).second) grew = true;
+            }
+        }
         // Map each source origin back to its argument index for the narrowing.
         std::vector<size_t> src_arg;
         for (size_t i = 0; i < t.args.size(); ++i) {
@@ -4714,7 +5114,7 @@ private:
                     // Or what a type parameter brought in, where the callee
                     // bounds it by this region: `erase<'a, T: X + 'a>(v: T) ->
                     // Box<dyn X + 'a>` returns v's regions under 'a.
-                    from = sr.label == L ||
+                    from = sr.label == L || lt_outlives.count({sr.label, L}) ||
                            (sr.label.starts_with("T:") && sr.label.rfind(':') > 1 &&
                             tp_outlives.count({sr.label.substr(0, sr.label.rfind(':')), L}));
                 }
@@ -5602,13 +6002,33 @@ void BirFacts::emit(dl::Database& db, dl::Symbols& syms) {
                     case LogosType::Kind::Tuple:
                         for (auto& e : t.tuple_elems()) claim_mask(e, claim, out, depth + 1, inv);
                         return;
+                    // A GAT projection is INVARIANT in its lifetime arguments (Rust):
+                    // a known variance, so each carries the claim.
+                    case LogosType::Kind::AssocType:
+                        out.insert(out.end(), t.lifetime_args().size(), claim);
+                        return;
                     // BEHIND `&mut` EVERYTHING IS INVARIANT, whatever the ADT's own
                     // variance: `&'1 mut Buffer<'a>` fixes `'a` exactly. The
                     // unknown variance that makes an ADT's regions claim-free
                     // does not exist there, so they carry the claim — and an
                     // unclaimed one is not neutral (it relates to everything, and
                     // the known relation is transitive).
-                    case LogosType::Kind::Struct: case LogosType::Kind::Enum:
+                    // An enum without lifetime parameters: a type argument it holds only
+                    // COVARIANTLY (`Option<T>`) claims as a shared reference's pointee does;
+                    // any other keeps its unknown variance.
+                    case LogosType::Kind::Enum:
+                        if (!inv && claim && t.lifetime_args().empty() && struct_lifetime_count(t) == 0) {
+                            auto ta = t.type_args();
+                            for (size_t j = 0; j < ta.size(); ++j) {
+                                if (enum_tp_covariant(t, j) || bir_adt_variance(t, false, j, ts_) == 'x' ||
+                                    bir_adt_variance(t, false, j, ts_) == 'c')
+                                    claim_mask(ta[j], claim, out, depth + 1, false);
+                                else { size_t n = 0; count_only(ta[j], n); out.insert(out.end(), n, false); }
+                            }
+                            return;
+                        }
+                        [[fallthrough]];
+                    case LogosType::Kind::Struct:
                         if (!inv && claim && t.lifetime_args().size() == struct_lifetime_count(t)) {
                             // A lifetime parameter its definition uses only
                             // covariantly claims like a plain `&'a` (see
@@ -5617,11 +6037,26 @@ void BirFacts::emit(dl::Database& db, dl::Symbols& syms) {
                             // UnsafeCell) has a known variance too and claims
                             // as behind `&mut`; any other keeps its unknown one.
                             size_t nl = struct_lifetime_count(t);
-                            for (size_t i = 0; i < nl; ++i) out.push_back(struct_lt_covariant(t, i));
+                            for (size_t i = 0; i < nl; ++i)
+                            {
+                                // sema's variance is KNOWN: 'c' (no invariant or
+                                // contravariant occurrence) claims where the
+                                // structural walk cannot read the definition (a
+                                // generic instance), and 'i' as behind `&mut`.
+                                const char v = bir_adt_variance(t, true, i, ts_);
+                                out.push_back(struct_lt_covariant(t, i) || v == 'x' || v == 'c' || v == 'i');
+                            }
                             auto ta = t.type_args();
                             for (size_t j = 0; j < ta.size(); ++j) {
-                                if (t.kind() == LogosType::Kind::Struct && struct_tp_invariant(t, j)) {
+                                if (t.kind() == LogosType::Kind::Struct &&
+                                    (struct_tp_invariant(t, j) ||
+                                     (bir_adt_variance(t, false, j, ts_) == 'i' && struct_tp_fn_use(t, j)))) {
                                     claim_mask(ta[j], claim, out, depth + 1, true);
+                                } else if (bir_adt_variance(t, false, j, ts_) == 'x') {
+                                    // Known CONTRAVARIANT (only behind fn-pointer
+                                    // arguments, sema's fixpoint): walk_type flips
+                                    // the polarity, so the regions claim too.
+                                    claim_mask(ta[j], claim, out, depth + 1, false);
                                 } else if (t.kind() == LogosType::Kind::Struct && !struct_tp_fn_use(t, j)) {
                                     // Known COVARIANT (`Vec<T>`, `Box<T>`): claims
                                     // as a shared reference's pointee does.
@@ -5687,6 +6122,23 @@ void BirFacts::emit(dl::Database& db, dl::Symbols& syms) {
             placeholder_owner_.emplace(no, Universal{bir::kNoLocal, "'static"});
             row("universal_region", {o(no)});
             us.push_back({no, "'static", true, false});
+        }
+        // USER TYPE ASCRIPTION: `let z: Covariant<'short> = c;` makes z's region
+        // EQUAL to the declared `'short` (rustc relates the annotation
+        // invariantly), so `c`'s `'long` reaching `z` must outlive `'short`.
+        // Universal origins are live everywhere: tied at entry, tied throughout.
+        for (bir::LocalId li = 0; li < b_.locals.size(); ++li) {
+            const auto& L = b_.locals[li];
+            if (L.kind != bir::LocalKind::User || !L.annot_lifetime || !L.type || L.synth_ref) continue;
+            const OList& os = local_origins(li);
+            std::vector<std::string> ls;
+            labels(L.type, L.type, ls);
+            if (ls.size() != os.os.size()) continue;
+            for (size_t k = 0; k < ls.size(); ++k)
+                if (auto it = named_origin_.find(ls[k]); it != named_origin_.end()) {
+                    subset(os.os[k], it->second, entry);
+                    subset(it->second, os.os[k], entry);
+                }
         }
         // ⚠ A REGION THE CHECK MAKES NO CLAIM ABOUT IS NOT A PLACEHOLDER. It used
         // to be one, "known" to relate to every other in both directions — and
@@ -5761,12 +6213,13 @@ void BirFacts::emit(dl::Database& db, dl::Symbols& syms) {
             // ⚠ NOT FOR A CLOSURE'S RESULT: a closure signature is not elided
             // (sema gives its return its own region unless an `Fn*` bound tied
             // it), so there is no elision rule to defer to.
-            // TWO CLOSURE PARAMETERS' elided regions are two regions of the
+            // TWO PARAMETERS' elided regions are two regions of the
             // call — higher-ranked when a bound gave them — so one's data may
             // not reach the other: rustc "lifetime may not live long enough"
-            // (propagate-fail-to-approximate-longer-no-bounds). The fn case is
-            // #466 (blocked on bare `str` fields); a closure has no such cost.
-            if (b_.is_closure && !a.capture && !b.capture && !a.ret && !b.ret &&
+            // (propagate-fail-to-approximate-longer-no-bounds). A fn's are the
+            // same: two elided parameter regions are two late-bound regions
+            // (ex3-both-anon-regions, #466).
+            if (!a.capture && !b.capture && !a.ret && !b.ret &&
                 elided(a.label) && elided(b.label) && a.label != b.label)
                 return false;
             // AN ELIDED RESULT IS BOUND TO ITS ELISION SOURCE IN THE BODY TOO
@@ -5839,6 +6292,18 @@ void BirFacts::emit(dl::Database& db, dl::Symbols& syms) {
             switch (s.k) {
                 case bir::Stmt::K::Assign: {
                     OList dst = place_origins(s.dest);
+                    if (s.rv.k == bir::Rvalue::K::Use && !s.rv.ops.empty()) {
+                        TypeRef dt = place_type(s.dest), st = operand_type_(s.rv.ops[0]);
+                        if (st && mentions_fnptr_(dt))
+                            fnptr_generality(st, dt, 0, false, own_free_lts(), false, s.line, st, dt);
+                    }
+                    // Each operand of a literal meets its field's type.
+                    if (s.rv.k == bir::Rvalue::K::Aggregate && s.dest.proj.empty())
+                        for (size_t i = 0; i < s.rv.ops.size(); ++i) {
+                            TypeRef ft = aggregate_field_type(s, i), st = operand_type_(s.rv.ops[i]);
+                            if (!st || !mentions_fnptr_(ft)) continue;
+                            fnptr_generality(st, ft, 0, false, own_free_lts(), false, s.line, st, ft);
+                        }
                     // A WRITE INTO A STATIC's storage (through a local holding its
                     // address): the value lives for ever, so what it holds must be
                     // 'static — `BAR = s.as_str()`, `*p = &n` are E0597 in rustc.
@@ -6189,6 +6654,28 @@ void BirFacts::emit(dl::Database& db, dl::Symbols& syms) {
                 break;
             case bir::Term::K::Call: {
                 for (auto& a : t.args) read_operand(a, p);
+                if (t.callee_fn) {
+                    std::set<std::string> callee_lts;
+                    for (auto lp : t.callee_fn.lifetime_params()) {
+                        std::string n(lp);
+                        if (!n.empty() && n[0] != '\'') n = "'" + n;
+                        callee_lts.insert(std::move(n));
+                    }
+                    auto ps = t.callee_fn.params();
+                    size_t ai = 0;
+                    for (auto& pv : ps) {
+                        if (ai >= t.args.size()) break;
+                        TypeRef dt = pv.decl_type(pool_), st = operand_type_(t.args[ai++]);
+                        if (st && mentions_fnptr_(dt))
+                            fnptr_generality(st, dt, 0, false, callee_lts, true, t.line, st, dt);
+                    }
+                    // The result meets its destination: the callee's regions are instantiated.
+                    if (t.dest.valid()) {
+                        TypeRef rt = t.callee_fn.decl_ret_type(pool_), dt = place_type(t.dest);
+                        if (rt && mentions_fnptr_(dt))
+                            fnptr_generality(rt, dt, 0, false, own_free_lts(), false, t.line, rt, dt, true);
+                    }
+                }
                 // Two-phase activations happen here.
                 for (uint32_t i = 0; i < loans_.size(); ++i)
                     if (loans_[i].activation == p) access(p, loans_[i].place, Access::WriteDeep, int32_t(i));
@@ -6403,7 +6890,13 @@ void BirFacts::emit(dl::Database& db, dl::Symbols& syms) {
     invalidations();
     initialization();
 
-    // Into the database.
+    insert_into(db, syms);
+}
+
+// The facts `emit` computed, into a database (of either rule program, ADR
+// 0028 O1). `emit` builds this object's state — points, loans, origins — so it
+// runs once; a second database is filled from the rows it recorded.
+void BirFacts::insert_into(dl::Database& db, dl::Symbols& syms) const {
     const dl::Program& prog = db.program();
     std::vector<dl::Value> vals;
     for (auto& [rel, vs] : rows_) {
@@ -6516,20 +7009,28 @@ struct BirVerdict {
     void add(uint32_t line, std::string msg) { errors.push_back({std::move(msg), line}); }
 };
 
+// The two rule programs over ONE symbol table, so one fact emission serves
+// either: logos_bc.dl (precise) and logos_bc_pre.dl (the location-insensitive
+// pre-pass, ADR 0028 O1).
+static dl::Symbols& bc_symbols() { static dl::Symbols syms; return syms; }
+static dl::Program bc_parse_(const char* file) {
+    dl::IncludeResolver inc = [](std::string_view n) -> std::optional<std::string> {
+        if (auto t = dl::embedded_rule_file(n)) return std::string(*t);
+        return std::nullopt;
+    };
+    auto text = dl::embedded_rule_file(file);
+    if (!text) { std::fprintf(stderr, "logosc: internal: %s is not embedded\n", file); std::abort(); }
+    auto p = dl::Program::parse(*text, file, bc_symbols(), inc);
+    if (!p) { std::fprintf(stderr, "logosc: internal: %s\n", p.error().str().c_str()); std::abort(); }
+    return std::move(*p);
+}
 static const dl::Program& bc_rules(dl::Symbols*& syms_out) {
-    static dl::Symbols syms;
-    static const dl::Program prog = [] {
-        dl::IncludeResolver inc = [](std::string_view n) -> std::optional<std::string> {
-            if (auto t = dl::embedded_rule_file(n)) return std::string(*t);
-            return std::nullopt;
-        };
-        auto text = dl::embedded_rule_file("logos_bc.dl");
-        if (!text) { std::fprintf(stderr, "logosc: internal: logos_bc.dl is not embedded\n"); std::abort(); }
-        auto p = dl::Program::parse(*text, "logos_bc.dl", syms, inc);
-        if (!p) { std::fprintf(stderr, "logosc: internal: %s\n", p.error().str().c_str()); std::abort(); }
-        return std::move(*p);
-    }();
-    syms_out = &syms;
+    static const dl::Program prog = bc_parse_("logos_bc.dl");
+    syms_out = &bc_symbols();
+    return prog;
+}
+static const dl::Program& bc_rules_pre() {
+    static const dl::Program prog = bc_parse_("logos_bc_pre.dl");
     return prog;
 }
 
@@ -6648,44 +7149,74 @@ static void bir_check_body(bir::Body& body, const lir::LProgram& prog,
     if (want_dump) std::fputs(bir_dump(body).c_str(), stderr);
 
     dl::Symbols* syms = nullptr;
-    const dl::Program& rules = bc_rules(syms);
-    // One database per thread, cleared between functions: the rules are
-    // planned and the relations' memory allocated once, not per function.
-    thread_local std::unique_ptr<dl::Database> tl_db;
-    if (!tl_db || &tl_db->program() != &rules)
-        tl_db = std::make_unique<dl::Database>(rules, *syms, /*provenance=*/want_dump);
-    else
-        tl_db->clear(/*provenance=*/want_dump);
-    dl::Database& db = *tl_db;
+    const dl::Program& rules_full = bc_rules(syms);
     BirFacts facts(body, prog, ts, creqs);
-    facts.emit(db, *syms);
+    bool emitted = false;
+    // One database per program per thread, cleared between functions: the
+    // rules are planned and the relations' memory allocated once.
+    // ADR 0028 O1: the location-insensitive pre-pass first. When it finds no
+    // potential loan error (no loan reaches a live origin where it is
+    // invalidated, no placeholder loan reaches another placeholder unrelated
+    // to it — even ignoring WHERE), the precise analysis cannot find one, and
+    // the pre-pass's verdicts are the checker's. A dump wants the precise
+    // program's provenance, so it always runs.
+    const dl::Program* rp = &rules_full;
+    dl::Database* dbp = nullptr;
+    const bool dumping = want_dump || std::getenv("LOGOS_DL_DUMP");
+    if (!dumping) {
+        const dl::Program& rules_pre = bc_rules_pre();
+        thread_local std::unique_ptr<dl::Database> tl_pre;
+        if (!tl_pre || &tl_pre->program() != &rules_pre)
+            tl_pre = std::make_unique<dl::Database>(rules_pre, *syms, /*provenance=*/false);
+        else
+            tl_pre->clear(/*provenance=*/false);
+        facts.emit(*tl_pre, *syms);
+        emitted = true;
+        tl_pre->run();
+        auto prel = [&](const char* n) -> const dl::Relation& { return tl_pre->relation(*rules_pre.relation(n)); };
+        if (prel("potential_errors").size() == 0 && prel("potential_subset_errors").size() == 0) {
+            rp = &rules_pre;
+            dbp = tl_pre.get();
+        }
+    }
+    if (!dbp) {
+        thread_local std::unique_ptr<dl::Database> tl_db;
+        if (!tl_db || &tl_db->program() != &rules_full)
+            tl_db = std::make_unique<dl::Database>(rules_full, *syms, /*provenance=*/want_dump);
+        else
+            tl_db->clear(/*provenance=*/want_dump);
+        if (emitted) facts.insert_into(*tl_db, *syms);
+        else         facts.emit(*tl_db, *syms);
+        dbp = tl_db.get();
+        const dl::Program& rules = rules_full;
+        if (const char* dir = std::getenv("LOGOS_DL_DUMP"); dir && (!dump || want_dump)) {
+            std::string sub = body.name;
+            for (char& c : sub) if (!std::isalnum(static_cast<unsigned char>(c))) c = '_';
+            std::filesystem::path d = std::filesystem::path(dir) / sub.substr(0, 120);
+            std::error_code ec;
+            std::filesystem::create_directories(d, ec);
+            std::map<std::string, std::string> files;
+            for (uint32_t r = 0; r < rules.relations().size(); ++r)
+                if (rules.relations()[r].input) files[rules.relations()[r].name];
+            for (auto& [rel, vals] : facts.rows()) {
+                std::string line;
+                for (size_t i = 0; i < vals.size(); ++i) line += (i ? "\t" : "") + vals[i];
+                files[rel] += line + "\n";
+            }
+            for (auto& [rel, text] : files) {
+                if (std::FILE* f = std::fopen((d / (rel + ".facts")).c_str(), "w")) {
+                    std::fputs(text.c_str(), f);
+                    std::fclose(f);
+                }
+            }
+        }
+        dbp->run();
+    }
+    dl::Database& db = *dbp;
+    const dl::Program& rules = *rp;
     slow_timer_.loans   = facts.loans().size();
     slow_timer_.origins = facts.n_origins();
     slow_timer_.points  = facts.n_points();
-
-    if (const char* dir = std::getenv("LOGOS_DL_DUMP"); dir && (!dump || want_dump)) {
-        std::string sub = body.name;
-        for (char& c : sub) if (!std::isalnum(static_cast<unsigned char>(c))) c = '_';
-        std::filesystem::path d = std::filesystem::path(dir) / sub.substr(0, 120);
-        std::error_code ec;
-        std::filesystem::create_directories(d, ec);
-        std::map<std::string, std::string> files;
-        for (uint32_t r = 0; r < rules.relations().size(); ++r)
-            if (rules.relations()[r].input) files[rules.relations()[r].name];
-        for (auto& [rel, vals] : facts.rows()) {
-            std::string line;
-            for (size_t i = 0; i < vals.size(); ++i) line += (i ? "\t" : "") + vals[i];
-            files[rel] += line + "\n";
-        }
-        for (auto& [rel, text] : files) {
-            if (std::FILE* f = std::fopen((d / (rel + ".facts")).c_str(), "w")) {
-                std::fputs(text.c_str(), f);
-                std::fclose(f);
-            }
-        }
-    }
-
-    db.run();
     v.ran = true;
     auto rel = [&](const char* n) -> const dl::Relation& { return db.relation(*rules.relation(n)); };
     slow_timer_.subset = rel("subset").size();
@@ -6858,6 +7389,7 @@ static void bir_check_body(bir::Body& body, const lir::LProgram& prog,
                                            facts.point_line(num(sym(row[1])))));
         }
     }
+    for (auto& [line, msg] : facts.fnptr_errors_) v.add(line, msg);
     {
         const dl::Relation& R = rel("subset_errors");
         std::set<std::pair<std::string, std::string>> seen;
@@ -6907,6 +7439,8 @@ static void bir_check_body(bir::Body& body, const lir::LProgram& prog,
             // programmer wrote, so it may not appear in a suggested bound —
             // `consider adding the bound `'%1: 'a`` is unactionable. It counts
             // as elided, which is the branch that suggests an ANNOTATION.
+            // An impl header's anonymous `'_` is minted `'__anonN`; the reader wrote `'_`.
+            auto shown_lt = [](const std::string& l) { return lt_is_impl_anon(l) ? std::string("'_") : l; };
             auto written = [](const std::string& l) {
                 return l.size() > 1 && l[0] == '\'' && l[1] != '%';
             };
@@ -6915,7 +7449,7 @@ static void bir_check_body(bir::Body& body, const lir::LProgram& prog,
             if (named_a && named_b && ua->label != ub->label) {
                 v.add(line, std::format(
                     "lifetime may not live long enough: consider adding the bound `{}: {}` (line {})",
-                    ua->label, ub->label, line));
+                    shown_lt(ua->label), shown_lt(ub->label), line));
                 continue;
             }
             // Into `'static`, from a region the reader did not name: rustc says
@@ -6935,14 +7469,14 @@ static void bir_check_body(bir::Body& body, const lir::LProgram& prog,
                 body.locals[ua->local].name == "self") {
                 v.add(line, std::format(
                     "lifetime may not live long enough: the region of 'self' must outlive {} (line {})",
-                    ub->label, line));
+                    shown_lt(ub->label), line));
                 continue;
             }
             if (la_ok && !named_a && named_b &&
                 body.locals[ua->local].kind == bir::LocalKind::Param) {
                 v.add(line, std::format(
                     "explicit lifetime required in the type of '{}': lifetime {} required (line {})",
-                    body.locals[ua->local].name, ub->label, line));
+                    body.locals[ua->local].name, shown_lt(ub->label), line));
                 continue;
             }
             // A parameter's elided region returned through an elided RESULT
@@ -7033,7 +7567,16 @@ static BirVerdict bir_check(lir_view::FunctionView fn, const lir::LProgram& prog
         BirBuilder cb(prog, ts, idx, flows);
         cb.set_parent_tv_bounds(body.tv_bounds);
         cb.set_parent_copy_tvs(builder.copy_tvs());
-        bir::Body cbody = cb.build_closure(queue[qi]);
+        // The literal's body function, by the block they share: a miss is a
+        // literal no lowering gave a function — a compiler defect.
+        lir_view::EClosureBoxView qv{queue[qi]};
+        auto cit = qv.body() ? idx.closure_by_body.find(qv.body().addr()) : idx.closure_by_body.end();
+        if (cit == idx.closure_by_body.end()) {
+            std::fprintf(stderr, "internal compiler error: borrow check: closure `%s` in `%s` has no body function\n",
+                         std::string(qv.closure_id()).c_str(), std::string(fn.name()).c_str());
+            std::abort();
+        }
+        bir::Body cbody = cb.build_closure(cit->second);
         // ⚠ «CONSERVATIVE» HAS A DIRECTION. A closure body this lowering cannot
         // express makes the ENCLOSING function's verdict incomplete too, so the
         // whole function falls back to the old checker rather than reporting a
@@ -7055,66 +7598,3 @@ static BirVerdict bir_check(lir_view::FunctionView fn, const lir::LProgram& prog
     return v;
 }
 
-// ── Shadow mode (LOGOS_DL_SHADOW=bc) ─────────────────────────────────────────
-//
-// Both checkers run on every post-mono function; the old checker's verdict is
-// the one the compile acts on. Per process, disagreements are logged with both
-// sides' messages, and a census line records how many functions were
-// compared, skipped (and why), agreed and disagreed.
-
-// ── LIVE mode (LOGOS_DL_BC=1) — ADR 0028 S6 ─────────────────────────────────
-//
-// The NEW checker's verdict is the one the compile acts on, and the old one
-// does not run at all. A function the new checker cannot lower yet
-// (`v.unsupported`, 13 of them corpus-wide) falls back to the old checker
-// rather than going unchecked — the only thing that would be worse than either
-// verdict is none.
-// ADR 0028 S7: the new checker is the DEFAULT. `LOGOS_DL_BC=0` puts the old
-// one back, which is an escape hatch for a bisect, not a supported mode — the
-// corpus's diagnostics are pinned to the new checker's wording, so the old one
-// now fails ~800 of them by text while agreeing about the verdict.
-static bool dl_bc_live() {
-    static const bool on = [] {
-        const char* v = std::getenv("LOGOS_DL_BC");
-        return !(v && std::string_view(v) == "0");
-    }();
-    return on;
-}
-
-static bool dl_shadow_bc() {
-    static const bool on = [] {
-        const char* v = std::getenv("LOGOS_DL_SHADOW");
-        return v && std::string_view(v).find("bc") != std::string_view::npos;
-    }();
-    return on;
-}
-
-struct BcShadowCensus {
-    size_t compared = 0, agree = 0, old_only = 0, new_only = 0;
-    std::map<std::string, size_t> skipped;
-};
-
-static std::string shadow_input_name() {
-    static const std::string input = [] {
-        std::string cmd, arg;
-        if (FILE* f = std::fopen("/proc/self/cmdline", "rb")) {
-            int ch;
-            while ((ch = std::fgetc(f)) != EOF) {
-                if (ch == 0) {
-                    if (arg.ends_with(".logos") || arg.ends_with(".module")) cmd = arg;
-                    arg.clear();
-                } else arg.push_back(static_cast<char>(ch));
-            }
-            std::fclose(f);
-        }
-        return cmd.empty() ? std::string("?") : cmd;
-    }();
-    return input;
-}
-
-static void shadow_log(const std::string& text) {
-    const char* path = std::getenv("LOGOS_DL_SHADOW_LOG");
-    FILE* out = path ? std::fopen(path, "a") : nullptr;
-    std::fputs(text.c_str(), out ? out : stderr);
-    if (out) std::fclose(out);
-}

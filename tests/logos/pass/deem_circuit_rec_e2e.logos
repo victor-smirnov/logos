@@ -100,7 +100,7 @@ pub deem r9(es: &[E]) {
 }
 
 // an SCC beside a rel outside it, scanned by nobody (the handle tier refused
-// this program: fail/wql_incr_mutrec_outside_rel)
+// this program: fail/wql_incr_mutrec_outside_rel, deleted at ADR 0033 I5)
 pub deem r10(es: &[E]) {
     rel odd(a: i64, b: i64) {
         from es e select (e.a, e.b);
@@ -134,8 +134,8 @@ fn same(a: &ZSet<i64>, b: &ZSet<i64>) -> bool {
 
 fn zi(v: &Vec<i64>) -> ZSet<i64> {
     let mut z: ZSet<i64> = ZSet::new();
-    let mut i: i64 = 0i64;
-    while i < v.len() { z.insert(v[i], 1i64); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v[i], 1i64); i = i + 1; }
     return z;
 }
 
@@ -186,7 +186,7 @@ fn main() -> i32 {
             if pick < 4u64 {
                 let mut e: E = E { a: (rng.next() % 5u64) as i64, b: (rng.next() % 5u64) as i64 };
                 let mut w: i64 = 1i64;
-                if del && es.len() > 0i64 { e = es.remove((rng.next() % (es.len() as u64)) as i64); w = -1i64; }
+                if del && es.len() > 0 { e = es.remove((rng.next() % (es.len() as u64)) as usize); w = -1i64; }
                 e1.es.insert(r1_row_es(&e), w); e2.es.insert(r2_row_es(&e), w); e3.es.insert(r3_row_es(&e), w);
                 e4.es.insert(r4_row_es(&e), w); e5.es.insert(r5_row_es(&e), w); e6.es.insert(r6_row_es(&e), w);
                 e7.es.insert(r7_row_es(&e), w); e8.es.insert(r8_row_es(&e), w); e10.es.insert(r10_row_es(&e), w);
@@ -194,7 +194,7 @@ fn main() -> i32 {
             } else {
                 let mut m: N = N { v: (rng.next() % 5u64) as i64 };
                 let mut w: i64 = 1i64;
-                if del && ns.len() > 0i64 { m = ns.remove((rng.next() % (ns.len() as u64)) as i64); w = -1i64; }
+                if del && ns.len() > 0 { m = ns.remove((rng.next() % (ns.len() as u64)) as usize); w = -1i64; }
                 e6.ns.insert(r6_row_ns(&m), w); e8.ns.insert(r8_row_ns(&m), w);
                 if w > 0i64 { ns.push(m); }
             }
@@ -237,33 +237,33 @@ fn main() -> i32 {
     let mut h: R1Circuit = R1Circuit::new();
     // a→b, b⇄c: every pair over {b,c} is derived, and a reaches both
     if edge(&mut h, 1i64, 2i64, 1i64) + edge(&mut h, 2i64, 3i64, 1i64) + edge(&mut h, 3i64, 2i64, 1i64) != 0i64 { return 40i32; }
-    if !has(&h, 1i64, 3i64) || !has(&h, 2i64, 2i64) || !has(&h, 3i64, 3i64) || h.snapshot().len() != 6i64 { return 41i32; }
+    if !has(&h, 1i64, 3i64) || !has(&h, 2i64, 2i64) || !has(&h, 3i64, 3i64) || h.snapshot().len() != 6 { return 41i32; }
     // retract b→c: c→b stays, nothing else reaches c — (1,3) (2,3) (3,3) and (2,2) go,
     // although each was re-derivable from the other inside the cycle
     if edge(&mut h, 2i64, 3i64, -1i64) != 0i64 { return 42i32; }
     if has(&h, 1i64, 3i64) || has(&h, 2i64, 3i64) || has(&h, 3i64, 3i64) || has(&h, 2i64, 2i64) { return 43i32; }
-    if !has(&h, 1i64, 2i64) || !has(&h, 3i64, 2i64) || h.snapshot().len() != 2i64 { return 44i32; }
+    if !has(&h, 1i64, 2i64) || !has(&h, 3i64, 2i64) || h.snapshot().len() != 2 { return 44i32; }
     // a chain 1→2→3→4→5 converges deeper; cutting 2→3 shortens it, restoring it grows it back
     if edge(&mut h, 3i64, 2i64, -1i64) + edge(&mut h, 2i64, 3i64, 1i64) + edge(&mut h, 3i64, 4i64, 1i64) + edge(&mut h, 4i64, 5i64, 1i64) != 0i64 { return 45i32; }
-    if !has(&h, 1i64, 5i64) || h.snapshot().len() != 10i64 { return 46i32; }
+    if !has(&h, 1i64, 5i64) || h.snapshot().len() != 10 { return 46i32; }
     if edge(&mut h, 2i64, 3i64, -1i64) != 0i64 { return 47i32; }
-    if has(&h, 1i64, 5i64) || !has(&h, 3i64, 5i64) || h.snapshot().len() != 4i64 { return 48i32; }
+    if has(&h, 1i64, 5i64) || !has(&h, 3i64, 5i64) || h.snapshot().len() != 4 { return 48i32; }
     if edge(&mut h, 2i64, 3i64, 1i64) != 0i64 { return 49i32; }
-    if !has(&h, 1i64, 5i64) || h.snapshot().len() != 10i64 { return 50i32; }
+    if !has(&h, 1i64, 5i64) || h.snapshot().len() != 10 { return 50i32; }
     // retracting an edge never added: RetractAbsent, and the state is the pre-step state
     if edge(&mut h, 5i64, 1i64, -1i64) != 1i64 { return 51i32; }
-    if !has(&h, 1i64, 5i64) || h.snapshot().len() != 10i64 { return 52i32; }
+    if !has(&h, 1i64, 5i64) || h.snapshot().len() != 10 { return 52i32; }
     if edge(&mut h, 5i64, 1i64, 1i64) != 0i64 { return 53i32; }
-    if !has(&h, 5i64, 5i64) || h.snapshot().len() != 25i64 { return 54i32; }
+    if !has(&h, 5i64, 5i64) || h.snapshot().len() != 25 { return 54i32; }
     // an Err past the rounds (the sum downstream overflows): the rounds step
     // back, so the edge of the failed tick is not in the Fix when it comes again
     let big: i64 = 4611686018427387904i64;
     let mut g: R9Circuit = R9Circuit::new();
     if edge9(&mut g, 1i64, big, 1i64) != 0i64 { return 55i32; }
     if edge9(&mut g, 1i64, big + 1i64, 1i64) != 1i64 { return 56i32; }
-    if g.snapshot().len() != 1i64 || g.snapshot().weight(&(1i64, big)) != 1i64 { return 57i32; }
+    if g.snapshot().len() != 1 || g.snapshot().weight(&(1i64, big)) != 1i64 { return 57i32; }
     if edge9(&mut g, 1i64, big, -1i64) + edge9(&mut g, 1i64, 3i64, 1i64) != 0i64 { return 58i32; }
     if edge9(&mut g, 1i64, big + 1i64, 1i64) != 0i64 { return 59i32; }
-    if g.snapshot().len() != 1i64 || g.snapshot().weight(&(1i64, big + 4i64)) != 1i64 { return 60i32; }
+    if g.snapshot().len() != 1 || g.snapshot().weight(&(1i64, big + 4i64)) != 1i64 { return 60i32; }
     return 0i32;
 }

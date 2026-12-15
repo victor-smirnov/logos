@@ -1,0 +1,9 @@
+// A tuple behind a reference may end in an unsized field (Rust's DST tail): `&(i32, [i32])` is a well-formed type
+// (rustc accepts the fn; building such a value needs unsized-tuple coercion, unstable in Rust too).
+package tuple_unsized_tail_behind_ref;
+fn foo(t: &(i32, [i32])) -> i32 {
+    return t.0;
+}
+fn main() -> i32 {
+    return 0;
+}

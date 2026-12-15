@@ -731,6 +731,7 @@ A `&mut` borrow taken while evaluating the arguments of a call (call/method-call
 
 *Overlaps:* `borrow.take.call-arg-mut-reservation`, `borrow.exclusivity.two-phase`
 
+<!-- spec-gone: src/compiler/region_infer.cpp — deleted at ADR 0028 S7 with the old borrow checker; the region rules cited from it are enforced by the BIR checker (src/compiler/dl/rules/polonius.dl, logos_bc.dl) -->
 Source: `src/compiler/region_infer.cpp#L371-L372`, `src/compiler/region_infer.cpp#L385`, `src/compiler/region_infer.cpp#L409`, `src/compiler/region_infer.cpp#L455-L491`
 
 ## Borrow conflicts (`conflict`)

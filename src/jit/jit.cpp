@@ -50,6 +50,7 @@ bool Jit::init() {
     // Idempotent target init — safe to call multiple times.
     llvm::InitializeNativeTarget();
     llvm::InitializeNativeTargetAsmPrinter();
+    llvm::InitializeNativeTargetAsmParser();   // inline asm (asm!) is parsed by the object streamer
 
     llvm::orc::LLJITBuilder builder;
     {

@@ -41,7 +41,7 @@ fn boxed_from_temp_i64(v: i64) -> Result<AnyBox, CloneRefusal> {
     return of_writ(src.int(v));
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // ── THE IDENTITY PROPERTY: Writ i64 ≡ plain i64 ───────────────────────────
     // Both an inline i56 Pod (7 fits 56 bits) and a boxed W_I64 (i64::MAX does not)
     // must land on the SAME payload type as the native constructor.
@@ -378,7 +378,7 @@ unsafe fn main() -> i32 {
     }
 
     return 0;
-}
+} }
 
 // Each of these builds its payload in an arena that DIES at the end of the
 // function — the returned box must own an independent copy.

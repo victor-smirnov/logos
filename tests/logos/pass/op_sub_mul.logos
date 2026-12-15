@@ -18,11 +18,11 @@ impl Mul for Vec2 {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: Vec2 = Vec2 { x: 10, y: 8 };
     let b: Vec2 = Vec2 { x: 4, y: 2 };
     let c: Vec2 = a - b;   // {6, 6}
     let d: Vec2 = c * c;   // {36, 36}
     // 36 + 36 - 30 = 42
     return d.x + d.y - 30;
-}
+} }

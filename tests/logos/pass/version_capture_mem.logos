@@ -25,7 +25,7 @@ use logos.std.fmt;
 pub deem j(a: &BTreeMap<i64, i64>, b: &HashMap<i64, i64>) { from a x join b y on x.val == y.key select (x.key, y.val) }
 pub deem q(a: &BTreeMap<i64, i64>) { from a e where e.val >= 2 group by e.val aggregate c = count() select key * 100 + c }
 
-const TICKS: i64 = 30i64;
+const TICKS: usize = 30;
 
 struct Lcg { s: u64 }
 impl Lcg {
@@ -34,8 +34,8 @@ impl Lcg {
 
 fn zbag(v: &[i64]) -> ZSet<i64> {
     let mut z: ZSet<i64> = ZSet::new();
-    let mut i: i64 = 0i64;
-    while i < v.len() { z.insert(v[i], 1i64); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v[i], 1i64); i = i + 1; }
     return z;
 }
 fn zhash(m: &HashMap<i64, i64>) -> ZSet<(i64, i64)> {
@@ -53,8 +53,8 @@ fn zbtree(m: &BTreeMap<i64, i64>) -> ZSet<(i64, i64)> {
 fn zi(v: &Vec<i64>) -> ZSet<i64> { return zbag(v.as_slice()); }
 fn zt(v: &Vec<(i64, i64)>) -> ZSet<(i64, i64)> {
     let mut z: ZSet<(i64, i64)> = ZSet::new();
-    let mut i: i64 = 0i64;
-    while i < v.len() { z.insert(v[i], 1i64); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v[i], 1i64); i = i + 1; }
     return z;
 }
 
@@ -75,7 +75,7 @@ fn main() -> i32 {
     let mut lh: u64 = th.version();
     let mut lb: u64 = tb.version();
     let mut cok: bool = true;
-    let mut t: i64 = 0i64;
+    let mut t: usize = 0;
     while t < TICKS {
         let n: u64 = 1u64 + rng.next() % 5u64;
         let mut i: u64 = 0u64;
@@ -84,8 +84,8 @@ fn main() -> i32 {
             let k: i64 = (rng.next() % 6u64) as i64;
             let v: i64 = (rng.next() % 4u64) as i64;
             if op == 0u64 {
-                if tv.len() > 0i64 && rng.next() % 3u64 == 0u64 { let _ = tv.remove((rng.next() % (tv.len() as u64)) as i64); }
-                else if tv.len() > 0i64 && rng.next() % 2u64 == 0u64 { tv.set((rng.next() % (tv.len() as u64)) as i64, v); }
+                if tv.len() > 0 && rng.next() % 3u64 == 0u64 { let _ = tv.remove((rng.next() % (tv.len() as u64)) as usize); }
+                else if tv.len() > 0 && rng.next() % 2u64 == 0u64 { tv.set((rng.next() % (tv.len() as u64)) as usize, v); }
                 else { tv.push(v); }
             } else if op == 1u64 {
                 if rng.next() % 3u64 == 0u64 { let _ = th.remove(&k); } else { let _ = th.insert(k, v); }
@@ -107,7 +107,7 @@ fn main() -> i32 {
         lb = tb.version();
         vv.push(tv.version()); vh.push(th.version()); vb.push(tb.version());
         sv.push(zbag(tv.as_slice())); sh.push(zhash(th.inner())); sb.push(zbtree(tb.inner()));
-        t = t + 1i64;
+        t = t + 1;
     }
     let nv: ZSet<i64> = zbag(tv.as_slice());
     let nh: ZSet<(i64, i64)> = zhash(th.inner());
@@ -115,12 +115,12 @@ fn main() -> i32 {
     let mut okv: bool = true;
     let mut okh: bool = true;
     let mut okb: bool = true;
-    let mut r: i64 = 0i64;
+    let mut r: usize = 0;
     while r < TICKS {
         if !tv.delta_since(&vv[r]).eq_zset(&nv.plus(&sv[r].negated())) { okv = false; }
         if !th.delta_since(&vh[r]).eq_zset(&nh.plus(&sh[r].negated())) { okh = false; }
         if !tb.delta_since(&vb[r]).eq_zset(&nb.plus(&sb[r].negated())) { okb = false; }
-        r = r + 1i64;
+        r = r + 1;
     }
     // from version 0: the whole state
     if !tv.delta_since(&0u64).eq_zset(&nv) { okv = false; }

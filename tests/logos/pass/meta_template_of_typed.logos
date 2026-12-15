@@ -44,7 +44,7 @@ fn template_of_typed_hook(_target_offset: u32) -> () {
 #[template_of_typed_probe]
 struct Bar<T, U> { x: T, y: U }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let g: template_of_typed_marker = template_of_typed_marker { v: 0 };
     return g.v;
-}
+} }

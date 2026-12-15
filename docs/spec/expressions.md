@@ -1245,7 +1245,7 @@ s[..]
 
 ### `expr.range.desugar-range-struct` — lo..hi / lo..=hi desugar to stdlib Range constructors
 
-A range expression requires integer bounds. Exclusive `lo..hi` lowers to `range_i32`/`range_i64`; inclusive `lo..=hi` lowers to the generic `range_incl_of` (RangeOfIncl&lt;T&gt;), which stores the real end plus a `done` flag (avoiding an overflow-prone `hi+1` encoding at the bound type's maximum value). The bound width is i64 if either bound is wider than 32 bits or an integer literal overflows i32, else i32; both bounds are widened to that bound type. Missing stdlib constructors are an error.
+A range expression's bounds are one `Step` type: an integer or a `char` (two different concrete types are E0308; nothing is widened). Unsuffixed bounds (`0..3`) stay one `{integer}` variable that a later use solves. Exclusive `lo..hi` lowers to the generic `range_of` (`RangeOf<T>`, pub `start` / `end`), except that two concrete `i32` or two concrete `i64` bounds still lower to `range_i32` / `range_i64`; inclusive `lo..=hi` lowers to the generic `range_incl_of` (`RangeOfIncl<T>`, `start()` / `end()`), which stores the real end plus a `done` flag (avoiding an overflow-prone `hi+1` encoding at the bound type's maximum value). Missing stdlib constructors are an error.
 
 *Source:* `src/compiler/sema_expr.cpp#L1327-L1404`
 

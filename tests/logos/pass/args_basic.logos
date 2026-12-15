@@ -21,11 +21,11 @@ fn main() -> i32 {
 
     if positional_count() != 0 { return 5; }
     let p: &str = positional(0);
-    if p.len() != 0 as i64 { return 6; }
+    if p.len() != 0 { return 6; }
 
     // program_name should be non-empty (the test harness invokes the binary
     // by path via /proc/self/cmdline capture).
-    if program_name().len() == 0 as i64 { return 7; }
+    if program_name().len() == 0 { return 7; }
 
     return 42;
 }

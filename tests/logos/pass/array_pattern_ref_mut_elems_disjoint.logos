@@ -7,5 +7,5 @@ fn main() -> i32 {
     match arr {
         [ref mut a, ref mut b, _] => { *a = 10i64; *b = 20i64; }
     }
-    return (arr[0u64] + arr[1u64] - 30i64) as i32;
+    return (arr[0] + arr[1] - 30i64) as i32;
 }

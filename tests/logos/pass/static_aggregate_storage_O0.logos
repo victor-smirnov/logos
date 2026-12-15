@@ -56,7 +56,7 @@ fn main() -> i32 {
     if SA[0] != 16i64 { return 11i32; }
     if SA[3] != 19i64 { return 12i32; }
     if SN != 20i64    { return 13i32; }
-    if SS.len() != 5i64 { return 14i32; }
+    if SS.len() != 5 { return 14i32; }
 
     return 0i32;
 }

@@ -1,0 +1,1 @@
+type mismatch — expected unsafe extern "C" fn(*const u8, ...) -> i32, got unsafe fn ITEM<puts>(*const u8) -> i32

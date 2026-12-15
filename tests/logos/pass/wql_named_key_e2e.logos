@@ -37,13 +37,13 @@ fn main() -> i32 {
     let ls: [Line; 3] = [ Line { sku: x, qty: 2i64 }, Line { sku: y, qty: 5i64 }, Line { sku: x, qty: 1i64 } ];
     let ps: [Price; 2] = [ Price { sku: x, cents: 100i64 }, Price { sku: y, cents: 10i64 } ];
     let t: Vec<i64> = total(&ls[..], &ps[..]).unwrap();
-    let mut s: i64 = 0i64; let mut i: i64 = 0i64;
-    while i < t.len() { s = s + t.get(i); i = i + 1i64; }
+    let mut s: i64 = 0i64; let mut i: usize = 0;
+    while i < t.len() { s = s + t.get(i); i = i + 1; }
     if s != 350i64 { return 1i32; }
     let g: Vec<i64> = per_sku(&ls[..]).unwrap();
-    if g.len() != 2i64 { return 2i32; }
-    if g.get(0i64) + g.get(1i64) != 8i64 { return 3i32; }
+    if g.len() != 2 { return 2i32; }
+    if g.get(0) + g.get(1) != 8i64 { return 3i32; }
     let d: Vec<Sku> = skus(&ls[..]).unwrap();
-    if d.len() != 2i64 { return 4i32; }
+    if d.len() != 2 { return 4i32; }
     return 0i32;
 }

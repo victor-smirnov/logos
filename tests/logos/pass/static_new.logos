@@ -14,8 +14,8 @@ impl Point {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut p = Point::new(3, 4);
     printi("%d\n", p.dist2());   // 25
     return 0;
-}
+} }

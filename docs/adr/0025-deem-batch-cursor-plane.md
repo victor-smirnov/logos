@@ -1,6 +1,6 @@
 # ADR 0025 — The batch-cursor plane: one logical data representation for query execution
 
-Status: PARTIALLY IMPLEMENTED (checked 2026-10-11). Accepted 2026-08-10 (Victor + Claude PAIR); the arc was closed by the sibling's §7.1 audit (2026-08-16). Landed: S0 (2026-08-11), S1 (leaf family; the slice arm as `rexpr_walk::slice_scan`), S2 (`plan_walker::plan_insert_drains`, gate `logos_09_plan_ground_census`), S4's group-frame naming (`logos_09_group_frame_naming`), S5 `buffered` + `direct` (`rexpr_walk::emit_stream_direct`), S6-A row-major layout, S6-B vocabulary (`Weighted`/`Epoch` in `lang/stream/stream.logos`), the ColsBatch column views (#341 closed), the join build side (#330 closed). Open: S4's `__ix0` group permutation (= ADR 0026 F11), S6's weighted consumption seam (`<q>_apply`), WritWalk batches (refused), the sibling's follow-up ledger (L3, L4, L12 open as of 2026-10-15).
+Status: PARTIALLY IMPLEMENTED (checked). Accepted (User + Claude PAIR); the arc was closed by the sibling's §7.1 audit. Landed: S0, S1 (leaf family; the slice arm as `rexpr_walk::slice_scan`), S2 (`plan_walker::plan_insert_drains`, gate `logos_09_plan_ground_census`), S4's group-frame naming (`logos_09_group_frame_naming`), S5 `buffered` + `direct` (`rexpr_walk::emit_stream_direct`), S6-A row-major layout, S6-B vocabulary (`Weighted`/`Epoch` in `lang/stream/stream.logos`), the ColsBatch column views (#341 closed), the join build side (#330 closed). S4's `__ix0` group permutation closed as ADR 0026 F11 (4fba560e8). S6's weighted consumption seam is discharged by ADR 0033: the incremental surface is the circuit's `step` over Z-set deltas, and the handle's `<q>_apply` it was declared on was deleted at I5. Open: WritWalk batches (refused), the sibling's follow-up ledger (L3, L4, L12 open ).
 Three subsidiary forks carry adopted recommendations, marked `[REC]` where they
 appear (§4, §10, §11); each is one paragraph to reverse.
 Scope: the data plane between storage (heap, Writ, Memoria) and Deem's emitted
@@ -68,10 +68,26 @@ One logical object: a **stream of bounded batches of typed rows**.
 ## 1. The pull protocol
 
 ```logos
-trait BatchStream<B> { fn next(&mut self) -> Option<B>; }
+trait BatchStream {
+    type Batch<'a> where Self: 'a;                  // may borrow the stream (lending)
+    fn next(&mut self) -> Option<Self::Batch<'_>>;
+}
 // None      = exhausted
 // Some(b), b.len() == 0 = legal: empty leaf, empty epoch, no-progress tick
 ```
+
+**The batch is a GAT (User,: «где есть вопросы, делай как в rust»).**
+Until the trait was `BatchStream<B>` with `next(&mut self) -> Option<B>`.
+`Buffer<R>` and `WritWalk` hand out a slice of their own storage, so their `B`
+borrowed `&mut self`, which `-> Option<B>` cannot say: a generic `S: BatchStream<B>`
+caller could hold a batch across the next pull. The peer session found this while
+making impl-vs-trait comparison name the impl header's regions (squeue
+`impl_method_self_tied_ret_for_header_region_admitted`). Rust spells a lending
+stream only with a GAT, so the batch became `type Batch<'a> where Self: 'a`.
+`Bidirectional` and `RandomAccess` became subtraits of `BatchStream` and dropped
+their `B`. A non-lending stream (`SliceStream<'a, R>`, the family walks, whose batch
+holds a raw container pointer) declares a `Batch<'b>` that ignores `'b`. A generic
+consumer bounds the batch with `S: for<'a> BatchStream<Batch<'a> = &'a [R]>`.
 
 Row-at-a-time is a CONSUMER pattern (the inner loop), not a protocol. The one
 emitted scan shape:
@@ -248,8 +264,8 @@ trait Rewind          { fn rewind(&mut self); }        // re-land; multi-pass
 trait SizedStream     { fn size(&self) -> u64; }       // free, no drain
 trait OrderedBy<K>    { … }                            // batches arrive in K order, intra-batch sorted
 trait Landed<K>       { fn seek_key(&mut self, k: K); }// ordered positioning, BY KEY
-trait Bidirectional<B>            { fn prev(&mut self) -> Option<B>; }   // traversal ⊂ …
-trait RandomAccess<B>: Bidirectional<B> { fn seek_nth(&mut self, n: u64); } // … ⊂ by ORDINAL
+trait Bidirectional: BatchStream { fn prev(&mut self) -> Option<Self::Batch<'_>>; } // traversal ⊂ …
+trait RandomAccess: Bidirectional { fn seek_nth(&mut self, n: u64); }                 // … ⊂ by ORDINAL
 ```
 
 ⚠ `Landed::seek` WAS RENAMED `seek_key` WHEN THE TRAVERSAL PAIR LANDED (S1,

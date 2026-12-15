@@ -7,7 +7,7 @@ use logos.lang.writ.wstring;
 use logos.lang.rc;
 use logos.lang.str;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(8192);
     let h: &Writ = rc.deref();
 
@@ -37,4 +37,4 @@ unsafe fn main() -> i32 {
     if !str_eq(s5.as_str(), "hello") { return 9; }
 
     return 42;
-}
+} }

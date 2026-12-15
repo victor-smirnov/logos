@@ -5,14 +5,14 @@
 package u02;
 fn main() -> i32 {
     let mut a: [i64; 4] = [4i64, 3i64, 2i64, 1i64];
-    let mut i: i64 = 0i64;
-    while i < 2i64 {
+    let mut i: usize = 0;
+    while i < 2 {
         let tmp: i64 = a[i];
-        a[i] = a[3i64 - i];
-        a[3i64 - i] = tmp;
-        i = i + 1i64;
+        a[i] = a[3 - i];
+        a[3 - i] = tmp;
+        i = i + 1;
     }
-    if a[0i64] != 1i64 { return 1i32; }
-    if a[3i64] != 4i64 { return 2i32; }
+    if a[0] != 1i64 { return 1i32; }
+    if a[3] != 4i64 { return 2i32; }
     return 0i32;
 }

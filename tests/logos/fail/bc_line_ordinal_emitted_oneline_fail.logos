@@ -23,4 +23,4 @@ fn emit_oneline_hazard_hook(target_offset: u32) -> () {
 #[emit_oneline_hazard]
 struct Trigger { x: i32 }
 
-unsafe fn main() -> i32 { return 0i32; }
+fn main() -> i32 { unsafe { return 0i32; } }

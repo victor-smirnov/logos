@@ -11,9 +11,9 @@ impl<'a> Tr for &'a S {
     type IntoIter = &'a i64;
     fn into_iter(self: Self) -> i64 { return 5i64; }
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let s = S { n: 37i64 };
     let r: &S = &s;
     printf("e0207d %d\n".as_ptr(), (r.into_iter() + 37i64) as i32);
     return 0i32;
-}
+} }

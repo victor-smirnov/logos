@@ -78,10 +78,10 @@ unsafe fn mm_agree(x: *mut PkdAlloc, y: *mut PkdAlloc) -> bool {
         let sx: &[u8] = vx.row_span(0u32, 0u32, r);
         let sy: &[u8] = vy.row_span(0u32, 0u32, r);
         if sx.len() != sy.len() { return false; }
-        let mut b: i64 = 0i64;
+        let mut b: usize = 0;
         while b < sx.len() {
             if sx[b] != sy[b] { return false; }
-            b = b + 1i64;
+            b = b + 1;
         }
         r = r + 1u64;
     }
@@ -103,10 +103,10 @@ fn run_all() -> i32 {
         sch.streams.push(sd_fse(8u32, true));
         sch.streams.push(sd_vle());
         sch.streams.push(sd_ssrle(2u32));
-        let ma: *mut u8 = alloc(4096i64);
+        let ma: *mut u8 = alloc(4096);
         let ka: *mut PkdAlloc = pkd_format(ma, 4096u32, 3u32);
         alg_fmt_node(ka, &sch);
-        let mb: *mut u8 = alloc(4096i64);
+        let mb: *mut u8 = alloc(4096);
         let ib: *mut PkdAlloc = pkd_format(mb, 4096u32, 3u32);
         alg_fmt_node(ib, &sch);
 
@@ -155,10 +155,10 @@ fn run_all() -> i32 {
         let mut msch: NodeSchema = node_schema_new();
         msch.streams.push(sd_fse(8u32, true));
         msch.streams.push(sd_fse(8u32, false));
-        let mc: *mut u8 = alloc(4096i64);
+        let mc: *mut u8 = alloc(4096);
         let kc: *mut PkdAlloc = pkd_format(mc, 4096u32, 2u32);
         alg_fmt_node(kc, &msch);
-        let md: *mut u8 = alloc(4096i64);
+        let md: *mut u8 = alloc(4096);
         let id: *mut PkdAlloc = pkd_format(md, 4096u32, 2u32);
         alg_fmt_node(id, &msch);
 

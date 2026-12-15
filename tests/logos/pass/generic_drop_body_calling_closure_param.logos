@@ -63,7 +63,7 @@ fn b_out<F: FnOnce() -> ()>(b: B<F>) -> F {
 
 static mut FIRED: i64 = 0i64;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // THE DEFECT ARM — SIGSEGVs at `f()` today.
     FIRED = 0i64;
     {
@@ -86,4 +86,4 @@ unsafe fn main() -> i32 {
     if FIRED != 1i64 { return 2i32; }
 
     return 0i32;
-}
+} }

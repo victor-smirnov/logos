@@ -8,6 +8,6 @@ fn modify_after_assert(x: &[&[i64]]) -> i64 {
     let zr: &[i64] = &z;
     let y: [&[i64]; 1] = [zr];
     let yr: &[&[i64]] = &y;
-    return x[1u64][{ x = yr; 2u64 }];
+    return x[1][{ x = yr; 2usize }];
 }
 fn main() -> i32 { return 0i32; }

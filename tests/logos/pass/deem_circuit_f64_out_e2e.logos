@@ -1,0 +1,189 @@
+// A circuit whose OUTPUT holds an f64 (User): each f64 output
+// column is held as `F64Data` — Eq/Hash by
+// `f64_canon_bits`, the PostgreSQL data semantics — so it keys the Z-set. Before
+// this the emission refused "the circuit's output element cannot key a Z-set".
+//
+// Oracle: the one-shot query over the integrated rows after every tick, read
+// through the same wrapper (`F64Data(x)`), so ±0.0 are one value and every NaN
+// one value on both sides. The data holds both zeros and two NaN payloads.
+//   p1  an f64 column projected, with a filter
+//   p2  a group whose output carries an f64 sum of its own rows, keyed by k
+//   p3  f64 min / max / avg per group
+//   p4  distinct over an f64 — its oracle is the one-shot answer deduplicated
+//       by data identity: the one-shot `distinct` keeps two NaN payloads apart
+//       (measured: {+0.0, −0.0, NaN …0001, NaN …0002, 1.5} gives 4
+//       rows, not 3), a recorded f64 finding left for User, not this file's
+//       subject.
+// Each deem is checked after each of 60 random ticks (inserts and retractions),
+// and by hand: −0.0 and +0.0 are ONE row of p4, and two NaN payloads one row,
+// read back as +0.0 and the canonical quiet NaN. (A `group by` over an f64 key
+// is refused by the one-shot query itself — no reflexive identity — so it has
+// no oracle here.)
+//
+// exit 0 = every circuit equals its one-shot query on every tick, and the hand
+//          cells hold.
+package test;
+
+use logos.std.wql.wql;
+use logos.std.wql.el;
+use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+use logos.lang.num.float;
+use logos.lang.option;
+use logos.lang.result;
+
+pub struct R { k: i64, x: f64 }
+
+pub deem p1(rs: &[R]) { from rs r where r.k > 0 select (r.k, r.x) }
+pub deem p2(rs: &[R]) { from rs r group by r.k aggregate c = count(), t = sum(r.x) select (t, c) }
+pub deem p3(rs: &[R]) { from rs r group by r.k aggregate lo = min(r.x), hi = max(r.x), av = avg(r.x) select (key, lo, hi, av) }
+pub deem p4(rs: &[R]) { from rs r select distinct r.x }
+
+struct Lcg { s: u64 }
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 { self.s = self.s.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64); return self.s >> 33u64; }
+}
+
+fn pick_x(n: u64) -> f64 {
+    let m: u64 = n % 7u64;
+    if m == 0u64 { return 0.0f64; }
+    if m == 1u64 { return f64_from_bits(0x8000000000000000u64); }
+    if m == 2u64 { return f64_from_bits(0x7FF8000000000001u64); }
+    if m == 3u64 { return f64_from_bits(0xFFF8000000000002u64); }
+    if m == 4u64 { return 1.5f64; }
+    if m == 5u64 { return 0.0f64 - 2.25f64; }
+    return 0.1f64;
+}
+
+fn z1(v: &Vec<(i64, f64)>) -> ZSet<(i64, F64Data)> {
+    let mut z: ZSet<(i64, F64Data)> = ZSet::new();
+    let mut i: usize = 0;
+    while i < v.len() { z.insert((v[i].0, F64Data(v[i].1)), 1i64); i = i + 1; }
+    return z;
+}
+fn z2(v: &Vec<(f64, i64)>) -> ZSet<(F64Data, i64)> {
+    let mut z: ZSet<(F64Data, i64)> = ZSet::new();
+    let mut i: usize = 0;
+    while i < v.len() { z.insert((F64Data(v[i].0), v[i].1), 1i64); i = i + 1; }
+    return z;
+}
+fn z3(v: &Vec<(i64, f64, f64, f64)>) -> ZSet<(i64, F64Data, F64Data, F64Data)> {
+    let mut z: ZSet<(i64, F64Data, F64Data, F64Data)> = ZSet::new();
+    let mut i: usize = 0;
+    while i < v.len() { z.insert((v[i].0, F64Data(v[i].1), F64Data(v[i].2), F64Data(v[i].3)), 1i64); i = i + 1; }
+    return z;
+}
+fn z4(v: &Vec<f64>) -> ZSet<F64Data> {
+    let mut z: ZSet<F64Data> = ZSet::new();
+    let mut i: usize = 0;
+    while i < v.len() { if z.weight(&F64Data(v[i])) == 0i64 { z.insert(F64Data(v[i]), 1i64); } i = i + 1; }
+    return z;
+}
+
+fn same1(a: &ZSet<(i64, F64Data)>, b: &ZSet<(i64, F64Data)>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut it = a.iter();
+    loop { match it.next() { Option::Some(kw) => { if b.weight(kw.0) != kw.1 { return false; } } Option::None => { break; } } }
+    return true;
+}
+fn same2(a: &ZSet<(F64Data, i64)>, b: &ZSet<(F64Data, i64)>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut it = a.iter();
+    loop { match it.next() { Option::Some(kw) => { if b.weight(kw.0) != kw.1 { return false; } } Option::None => { break; } } }
+    return true;
+}
+fn same3(a: &ZSet<(i64, F64Data, F64Data, F64Data)>, b: &ZSet<(i64, F64Data, F64Data, F64Data)>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut it = a.iter();
+    loop { match it.next() { Option::Some(kw) => { if b.weight(kw.0) != kw.1 { return false; } } Option::None => { break; } } }
+    return true;
+}
+fn same4(a: &ZSet<F64Data>, b: &ZSet<F64Data>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut it = a.iter();
+    loop { match it.next() { Option::Some(kw) => { if b.weight(kw.0) != kw.1 { return false; } } Option::None => { break; } } }
+    return true;
+}
+
+fn ticks() -> i32 {
+    let mut rng: Lcg = Lcg { s: 1101u64 };
+    let mut c1: P1Circuit = P1Circuit::new();
+    let mut c2: P2Circuit = P2Circuit::new();
+    let mut c3: P3Circuit = P3Circuit::new();
+    let mut c4: P4Circuit = P4Circuit::new();
+    let mut rs: Vec<R> = Vec::new();
+    let mut tick: i64 = 0i64;
+    while tick < 60i64 {
+        let mut d1: P1DeltaIn = P1DeltaIn::new();
+        let mut d2: P2DeltaIn = P2DeltaIn::new();
+        let mut d3: P3DeltaIn = P3DeltaIn::new();
+        let mut d4: P4DeltaIn = P4DeltaIn::new();
+        let n: u64 = 1u64 + rng.next() % 4u64;
+        let mut i: u64 = 0u64;
+        while i < n {
+            let mut r: R = R { k: (rng.next() % 3u64) as i64, x: pick_x(rng.next()) };
+            let mut w: i64 = 1i64;
+            if rng.next() % 3u64 == 0u64 && rs.len() > 0 { r = rs.remove((rng.next() % (rs.len() as u64)) as usize); w = -1i64; }
+            d1.rs.insert(p1_row_rs(&r), w); d2.rs.insert(p2_row_rs(&r), w);
+            d3.rs.insert(p3_row_rs(&r), w); d4.rs.insert(p4_row_rs(&r), w);
+            if w > 0i64 { rs.push(r); }
+            i = i + 1u64;
+        }
+        match c1.step(&d1) { Result::Ok(_o) => {} Result::Err(_e) => { return 1i32; } }
+        match c2.step(&d2) { Result::Ok(_o) => {} Result::Err(_e) => { return 2i32; } }
+        match c3.step(&d3) { Result::Ok(_o) => {} Result::Err(_e) => { return 3i32; } }
+        match c4.step(&d4) { Result::Ok(_o) => {} Result::Err(_e) => { return 4i32; } }
+        match p1(rs.as_slice()) { Result::Ok(v) => { if !same1(c1.snapshot(), &z1(&v)) { return 11i32; } } Result::Err(_e) => { return 21i32; } }
+        match p2(rs.as_slice()) { Result::Ok(v) => { if !same2(c2.snapshot(), &z2(&v)) { return 12i32; } } Result::Err(_e) => { return 22i32; } }
+        match p3(rs.as_slice()) { Result::Ok(v) => { if !same3(c3.snapshot(), &z3(&v)) { return 13i32; } } Result::Err(_e) => { return 23i32; } }
+        match p4(rs.as_slice()) { Result::Ok(v) => { if !same4(c4.snapshot(), &z4(&v)) { return 14i32; } } Result::Err(_e) => { return 24i32; } }
+        tick = tick + 1i64;
+    }
+    return 0i32;
+}
+
+// By hand: rows x = +0.0, −0.0, NaN …0001, NaN …0002 (sign set), 1.5.
+//   p4 (distinct): the zero class, the NaN class, 1.5 — three rows, not five,
+//   each of weight 1; the zero reads back +0.0 (bits 0), the NaN the canonical
+//   quiet NaN 0x7FF8000000000000. Retracting −0.0 once leaves the zero class
+//   standing (+0.0 is still in), retracting +0.0 then removes it.
+fn by_hand() -> i32 {
+    let mut c: P4Circuit = P4Circuit::new();
+    let mut d: P4DeltaIn = P4DeltaIn::new();
+    d.rs.insert(p4_row_rs(&R { k: 0, x: 0.0f64 }), 1i64);
+    d.rs.insert(p4_row_rs(&R { k: 0, x: f64_from_bits(0x8000000000000000u64) }), 1i64);
+    d.rs.insert(p4_row_rs(&R { k: 0, x: f64_from_bits(0x7FF8000000000001u64) }), 1i64);
+    d.rs.insert(p4_row_rs(&R { k: 0, x: f64_from_bits(0xFFF8000000000002u64) }), 1i64);
+    d.rs.insert(p4_row_rs(&R { k: 0, x: 1.5f64 }), 1i64);
+    match c.step(&d) { Result::Ok(_o) => {} Result::Err(_e) => { return 30i32; } }
+    if c.snapshot().len() != 3 { return 31i32; }
+    if c.snapshot().weight(&F64Data(0.0f64)) != 1i64 { return 32i32; }
+    if c.snapshot().weight(&F64Data(f64_from_bits(0x7FF8000000000000u64))) != 1i64 { return 33i32; }
+    if c.snapshot().weight(&F64Data(1.5f64)) != 1i64 { return 34i32; }
+    let mut r1: P4DeltaIn = P4DeltaIn::new();
+    r1.rs.insert(p4_row_rs(&R { k: 0, x: f64_from_bits(0x8000000000000000u64) }), 0i64 - 1i64);
+    match c.step(&r1) { Result::Ok(_o) => {} Result::Err(_e) => { return 37i32; } }
+    if c.snapshot().weight(&F64Data(0.0f64)) != 1i64 { return 38i32; }
+    let mut r2: P4DeltaIn = P4DeltaIn::new();
+    r2.rs.insert(p4_row_rs(&R { k: 0, x: 0.0f64 }), 0i64 - 1i64);
+    match c.step(&r2) { Result::Ok(_o) => {} Result::Err(_e) => { return 39i32; } }
+    if c.snapshot().len() != 2 || c.snapshot().weight(&F64Data(0.0f64)) != 0i64 { return 40i32; }
+    let mut it = c.snapshot().iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => {
+                let x: f64 = kw.0.0;
+                if x == 0.0f64 && f64_to_bits(x) != 0u64 { return 35i32; }
+                if x != x && f64_to_bits(x) != 0x7FF8000000000000u64 { return 36i32; }
+            }
+            Option::None => { break; }
+        }
+    }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let r: i32 = ticks();
+    if r != 0i32 { return r; }
+    return by_hand();
+}

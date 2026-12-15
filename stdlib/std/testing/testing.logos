@@ -13,13 +13,13 @@ use logos.lang.str;
 extern fn write(fd: i32, buf: *const u8, n: i64) -> i64;
 
 unsafe fn emit(msg: &str) {
-    let mut off: i64 = 0 as i64;
+    let mut off: usize = 0;
     while off < msg.len() {
         let w: i64 = write(2 as i32,
-                           (msg.as_ptr() as i64 + off) as *const u8,
-                           msg.len() - off);
+                           msg.as_ptr().add(off),
+                           (msg.len() - off) as i64);
         if w <= 0 as i64 { return; }
-        off = off + w;
+        off = off + w as usize;
     }
 }
 
@@ -64,7 +64,7 @@ impl TestCtx {
         self.failed = self.failed + 1;
         let mut buf: String = String::new();
         buf.push_str("FAIL");
-        if self.current.len() > 0 as i64 {
+        if self.current.len() > 0 {
             buf.push_u8(32 as u8);            // ' '
             buf.push_u8(91 as u8);            // '['
             unsafe { buf.push_bytes(self.current.as_ptr(), self.current.len()); }
@@ -72,13 +72,13 @@ impl TestCtx {
         }
         buf.push_u8(32 as u8);
         buf.push_str(kind);
-        if detail.len() > 0 as i64 {
+        if detail.len() > 0 {
             buf.push_u8(58 as u8);            // ':'
             buf.push_u8(32 as u8);
             buf.push_str(detail);
         }
         buf.push_u8(10 as u8);
-        unsafe { emit_bytes(buf.as_ptr(), buf.len()); }
+        unsafe { emit_bytes(buf.as_ptr(), buf.len() as i64); }
     }
 
     /// Asserts `cond` is true; a failure is recorded and execution continues (no abort).
@@ -118,15 +118,15 @@ impl TestCtx {
             self.record_fail("assert_eq_str", "length mismatch");
             return;
         }
-        let n: i64 = actual.len();
-        let mut i: i64 = 0 as i64;
+        let n: usize = actual.len();
+        let mut i: usize = 0;
         unsafe {
             while i < n {
                 if actual.as_ptr()[i] != expected.as_ptr()[i] {
                     self.record_fail("assert_eq_str", "byte mismatch");
                     return;
                 }
-                i = i + 1 as i64;
+                i = i + 1;
             }
         }
         self.record_pass();
@@ -145,7 +145,7 @@ impl TestCtx {
         buf.push_str(" passed, ");
         buf.push_i64(self.failed as i64);
         buf.push_str(" failed\n");
-        unsafe { emit_bytes(buf.as_ptr(), buf.len()); }
+        unsafe { emit_bytes(buf.as_ptr(), buf.len() as i64); }
         if self.failed > 0 { return 1; }
         return 0;
     }

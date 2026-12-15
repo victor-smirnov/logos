@@ -15,9 +15,9 @@ pub fn make(k: i64, v: i64) -> Map<i64, i64> {
     return Map::<i64, i64> { k: k, v: v };
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let m: Map<i64, i64> = make(7i64, 11i64);
     if m.k != 7i64  { return 1; }
     if m.v != 11i64 { return 2; }
     return 0;
-}
+} }

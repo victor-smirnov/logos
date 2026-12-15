@@ -5,4 +5,4 @@ impl Foo {
     const CAPACITY: i32 = 256;
     fn new() -> Foo { return Foo {}; }
 }
-unsafe fn main() -> i32 { return 0; }
+fn main() -> i32 { unsafe { return 0; } }

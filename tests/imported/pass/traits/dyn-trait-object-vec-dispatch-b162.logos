@@ -29,10 +29,10 @@ impl Shape for Rect {
 
 fn total(shapes: &[&dyn Shape]) -> i64 {
     let mut acc: i64 = 0i64;
-    let mut i: i64 = 0i64;
-    while i < (shapes.len() as i64) {
+    let mut i: usize = 0;
+    while i < shapes.len() {
         acc = acc + shapes[i].area();
-        i = i + 1i64;
+        i = i + 1;
     }
     return acc;
 }

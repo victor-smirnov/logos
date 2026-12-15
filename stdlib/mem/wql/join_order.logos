@@ -212,12 +212,12 @@ pub fn jch_new<'a>(n: i64) -> JCh<'a> {
     return JCh { n: n,
                  src:  str_vec(m),
                  var:  str_vec(m),
-                 onw:  vec![0i64; m],
-                 anti: vec![false; m],
-                 edge: vec![false; m],
-                 strat: vec![0i32; m],
-                 sel:   vec![-1i64; m],
-                 sground: vec![0i64; m], outer_any: false };
+                 onw:  vec![0i64; m as usize],
+                 anti: vec![false; m as usize],
+                 edge: vec![false; m as usize],
+                 strat: vec![0i32; m as usize],
+                 sel:   vec![-1i64; m as usize],
+                 sground: vec![0i64; m as usize], outer_any: false };
 }
 
 // ── The decision ──────────────────────────────────────────────────────────
@@ -275,7 +275,7 @@ pub struct JoinOrder<'d> {
     pub ncand:    i64,
     pub nfl:      i64,
     pub w:        Why<'d>,
-    pub fl:       [i64; 4],
+    pub fl:       [usize; 4],
     pub cslot:    [i64; 16],
     pub conw:     [i64; 16],
     pub crole:    [i64; 16],
@@ -290,7 +290,7 @@ pub struct JoinOrder<'d> {
 fn jo_why(w: Why) -> JoinOrder {
     return JoinOrder { dynamic: false, deferred: false, ncand: 1i64, nfl: 0i64,
                        w: w,
-                       fl: [0i64; 4],
+                       fl: [0usize; 4],
                        cslot: [0i64; 16], conw: [0i64; 16], crole: [0i64; 16],
                        cstrat: [0i32; 16], csel: [-1i64; 16],
                        cground: [0i64; 16], npin: 0i64, pins_at: [0i64; 8] };
@@ -335,13 +335,13 @@ fn size_expr_of(prm: &MacroParams, src: &str, out: &mut String, at: &mut i64) ->
     if ri >= 0i64 {
         *at = ri;
         out.push_str("(");
-        out.push_str(string_as_str(&prm.rel_size_at[ri]));
+        out.push_str(string_as_str(&prm.rel_size_at[ri as usize]));
         out.push_str(" as i64)");
         return true;
     }
-    out.push_str("(");
+    out.push_str("((");
     out.push_str(src);
-    out.push_str(").len()");
+    out.push_str(").len() as i64)");
     return true;
 }
 
@@ -415,8 +415,8 @@ fn prep_size_reason(prm: &MacroParams, src: &str) -> i32 {
         return SZ_DERIVED();
     }
     let ri: i64 = prm.rel_find_src(src);
-    if ri >= 0i64 && string_as_str(&prm.rel_size_at[ri]).len() == 0i64 {
-        if prm.rel_native[ri] { return SZ_DERIVED(); }
+    if ri >= 0i64 && string_as_str(&prm.rel_size_at[ri as usize]).len() == 0 {
+        if prm.rel_native[ri as usize] { return SZ_DERIVED(); }
         return SZ_LOCAL();
     }
     return SZ_OK();
@@ -493,9 +493,9 @@ fn run_size_expr_of(prm: &MacroParams, src: &str, out: &mut String) -> bool {
         logos.lang.panic::panic("wql!: a streamed source reached the order axis's run-time size");
         return false;
     }
-    out.push_str("(");
+    out.push_str("((");
     out.push_str(src);
-    out.push_str(").len()");
+    out.push_str(").len() as i64)");
     return true;
 }
 
@@ -505,7 +505,7 @@ fn run_size_expr_of(prm: &MacroParams, src: &str, out: &mut String) -> bool {
 // inlined because C4 and C5 both ask it and they must ask it the same way.
 fn refs_var(w: i64, v: &str) -> bool {
     if w == 0i64 { return false; }
-    if v.len() == 0i64 { return false; }
+    if v.len() == 0 { return false; }
     let e: SExpr = unsafe { WAny::ref_to(w as *const u8) }.view::<SExpr>();
     return (refs_mask(e, v) & 1i32) != 0i32;
 }
@@ -518,15 +518,15 @@ fn refs_var(w: i64, v: &str) -> bool {
 /// the prefix has to be a non-identifier one, which is what makes `d.emps` a
 /// reference to `d` and `depts` not.
 fn src_refs_var(s: &str, v: &str) -> bool {
-    if v.len() == 0i64 { return false; }
+    if v.len() == 0 { return false; }
     if s.len() < v.len() { return false; }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < v.len() {
-        if str_byte_at(s, i) != str_byte_at(v, i) { return false; }
-        i = i + 1i64;
+        if str_byte_at(s, i as i64) != str_byte_at(v, i as i64) { return false; }
+        i = i + 1;
     }
     if s.len() == v.len() { return true; }
-    let c: u8 = str_byte_at(s, v.len());
+    let c: u8 = str_byte_at(s, v.len() as i64);
     if c >= 48u8 && c <= 57u8 { return false; }
     if c >= 65u8 && c <= 90u8 { return false; }
     if c >= 97u8 && c <= 122u8 { return false; }
@@ -539,27 +539,27 @@ fn src_refs_var(s: &str, v: &str) -> bool {
 /// the identity — candidate 0 has to be the query's own order, both so that a tie
 /// keeps the rows where the query put them and so that the recorded strategies of
 /// candidate 0 are the ones the planner already decided.
-fn next_perm(p: &mut [i64; 4], n: i64) -> bool {
-    if n < 2i64 { return false; }
-    let mut i: i64 = n - 2i64;
+fn next_perm(p: &mut [usize; 4], n: usize) -> bool {
+    if n < 2 { return false; }
+    let mut i: usize = n - 1;
     loop {
-        if i < 0i64 { return false; }
-        if p[i] < p[i + 1i64] { break; }
-        i = i - 1i64;
+        if i == 0 { return false; }
+        i = i - 1;
+        if p[i] < p[i + 1] { break; }
     }
-    let mut j: i64 = n - 1i64;
-    while p[j] <= p[i] { j = j - 1i64; }
-    let t: i64 = p[i];
+    let mut j: usize = n - 1;
+    while p[j] <= p[i] { j = j - 1; }
+    let t: usize = p[i];
     p[i] = p[j];
     p[j] = t;
-    let mut a: i64 = i + 1i64;
-    let mut b: i64 = n - 1i64;
+    let mut a: usize = i + 1;
+    let mut b: usize = n - 1;
     while a < b {
-        let u: i64 = p[a];
+        let u: usize = p[a];
         p[a] = p[b];
         p[b] = u;
-        a = a + 1i64;
-        b = b - 1i64;
+        a = a + 1;
+        b = b - 1;
     }
     return true;
 }
@@ -573,12 +573,12 @@ fn next_perm(p: &mut [i64; 4], n: i64) -> bool {
 
 /// Render a candidate's row-var sequence, for the trace's census. The subject of a
 /// per-candidate line has to name the ORDER, and an order is its sources.
-fn push_seq(out: &mut String, c: &JCh, seq: &Vec<i64>, np: i64) {
-    let mut i: i64 = 0i64;
+fn push_seq(out: &mut String, c: &JCh, seq: &Vec<usize>, np: usize) {
+    let mut i: usize = 0;
     while i < np {
-        if i > 0i64 { out.push_str(">"); }
+        if i > 0 { out.push_str(">"); }
         out.push_str(c.var[seq[i]]);
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
@@ -602,58 +602,58 @@ fn push_seq(out: &mut String, c: &JCh, seq: &Vec<i64>, np: i64) {
 /// derivation (an invariant since `WG_CROSS` was refuted: no such step exists).
 fn derive_orders<'d>(c: &JCh<'d>, t: &ElTypes<'d>, h: &Writ, szs: &mut [String; 4],
                  jo: &mut JoinOrder) -> bool {
-    let m: i64 = c.n + 1i64;
+    let m: usize = (c.n + 1i64) as usize;
     // Floatable slots (base + classic steps) in QUERY order, and the pinned ones
     // with the number of floatable slots that preceded them (C3).
-    let mut nfl: i64 = 0i64;
-    let mut pin: Vec<i64> = vec![0i64; m];
-    let mut pbc: Vec<i64> = vec![0i64; m];
-    let mut npin: i64 = 0i64;
-    let mut s: i64 = 0i64;
+    let mut nfl: usize = 0;
+    let mut pin: Vec<usize> = vec![0usize; m];
+    let mut pbc: Vec<usize> = vec![0usize; m];
+    let mut npin: usize = 0;
+    let mut s: usize = 0;
     while s < m {
-        if s > 0i64 && (c.anti[s] || c.edge[s]) {
+        if s > 0 && (c.anti[s] || c.edge[s]) {
             pin[npin] = s;
             pbc[npin] = nfl;
-            npin = npin + 1i64;
+            npin = npin + 1;
         } else {
             jo.fl[nfl] = s;
-            nfl = nfl + 1i64;
+            nfl = nfl + 1;
         }
-        s = s + 1i64;
+        s = s + 1;
     }
-    jo.nfl = nfl;
+    jo.nfl = nfl as i64;
     // The pinned steps' depths, for the cost table: one per pinned step, the same
     // in every candidate (constraint 2 keeps each after `pbc` floatable slots).
-    jo.npin = npin;
-    let mut pq: i64 = 0i64;
-    while pq < npin { jo.pins_at[pbc[pq]] = jo.pins_at[pbc[pq]] + 1i64; pq = pq + 1i64; }
+    jo.npin = npin as i64;
+    let mut pq: usize = 0;
+    while pq < npin { jo.pins_at[pbc[pq]] = jo.pins_at[pbc[pq]] + 1i64; pq = pq + 1; }
 
     // The floating predicates: one per floatable STEP. The query's base carries
     // none, so there are nfl-1 of them and nfl-1 non-base floatable positions —
     // C5 is a bijection requirement, and a missing predicate breaks it before any
     // permutation is looked at.
     let mut fp: [i64; 4] = [0i64; 4];
-    let mut nfp: i64 = 0i64;
-    let mut k: i64 = 1i64;
+    let mut nfp: usize = 0;
+    let mut k: usize = 1;
     while k < nfl {
-        let sl: i64 = jo.fl[k];
+        let sl: usize = jo.fl[k];
         if c.onw[sl] == 0i64 { return false; }
         fp[nfp] = c.onw[sl];
-        nfp = nfp + 1i64;
-        k = k + 1i64;
+        nfp = nfp + 1;
+        k = k + 1;
     }
 
     // Which floatable sources the query itself reads exactly once (C6): the base
     // is read once by construction, a step only under a build-once strategy.
     let mut once0: [bool; 4] = [false; 4];
-    let mut q: i64 = 0i64;
+    let mut q: usize = 0;
     while q < nfl {
-        let sl: i64 = jo.fl[q];
-        if sl == 0i64 { once0[q] = true; } else { once0[q] = js_reads_once(c.strat[sl]); }
-        q = q + 1i64;
+        let sl: usize = jo.fl[q];
+        if sl == 0 { once0[q] = true; } else { once0[q] = js_reads_once(c.strat[sl]); }
+        q = q + 1;
     }
 
-    let mut perm: [i64; 4] = [0i64, 1i64, 2i64, 3i64];
+    let mut perm: [usize; 4] = [0usize, 1usize, 2usize, 3usize];
     jo.ncand = 0i64;
     jo.w.nadm = 0i64;
     jo.w.nperm = 0i64;
@@ -664,70 +664,70 @@ fn derive_orders<'d>(c: &JCh<'d>, t: &ElTypes<'d>, h: &Writ, szs: &mut [String; 
         // 1. The candidate's full slot sequence: floatable in permuted order, each
         //    pinned step re-inserted after exactly as many floatable slots as
         //    preceded it in the query (C3).
-        let mut seq: Vec<i64> = vec![0i64; m];
-        let mut pos: Vec<i64> = vec![0i64; m];
-        let mut np: i64 = 0i64;
-        let mut j: i64 = 0i64;
+        let mut seq: Vec<usize> = vec![0usize; m];
+        let mut pos: Vec<usize> = vec![0usize; m];
+        let mut np: usize = 0;
+        let mut j: usize = 0;
         while j < nfl {
             seq[np] = jo.fl[perm[j]];
-            np = np + 1i64;
-            let mut pi: i64 = 0i64;
+            np = np + 1;
+            let mut pi: usize = 0;
             while pi < npin {
-                if pbc[pi] == j + 1i64 { seq[np] = pin[pi]; np = np + 1i64; }
-                pi = pi + 1i64;
+                if pbc[pi] == j + 1 { seq[np] = pin[pi]; np = np + 1; }
+                pi = pi + 1;
             }
-            j = j + 1i64;
+            j = j + 1;
         }
-        let mut pp: i64 = 0i64;
-        while pp < np { pos[seq[pp]] = pp; pp = pp + 1i64; }
+        let mut pp: usize = 0;
+        while pp < np { pos[seq[pp]] = pp; pp = pp + 1; }
         // The floatable position of each floatable slot in THIS candidate.
-        let mut flpos: Vec<i64> = vec![0i64; m];
-        let mut fj: i64 = 0i64;
-        while fj < nfl { flpos[jo.fl[perm[fj]]] = fj; fj = fj + 1i64; }
+        let mut flpos: Vec<usize> = vec![0usize; m];
+        let mut fj: usize = 0;
+        while fj < nfl { flpos[jo.fl[perm[fj]]] = fj; fj = fj + 1; }
 
         let mut rej: i32 = RJ_NONE();
 
         // 2. C4 — every pinned step's dependencies precede it.
-        let mut pk: i64 = 0i64;
+        let mut pk: usize = 0;
         while pk < npin && rej == RJ_NONE() {
-            let ps: i64 = pin[pk];
-            let mut dv: i64 = 0i64;
+            let ps: usize = pin[pk];
+            let mut dv: usize = 0;
             while dv < np {
-                let os: i64 = seq[dv];
+                let os: usize = seq[dv];
                 if os != ps {
                     let mut dep: bool = refs_var(c.onw[ps], c.var[os]);
                     if !dep && c.edge[ps] { dep = src_refs_var(c.src[ps], c.var[os]); }
                     if dep && pos[os] > pos[ps] { rej = RJ_PINDEP(); }
                 }
-                dv = dv + 1i64;
+                dv = dv + 1;
             }
-            pk = pk + 1i64;
+            pk = pk + 1;
         }
 
         // 3. C5 — place each floating predicate at the LAST of the vars it reads.
         let mut land: [i64; 4] = [-1i64, -1i64, -1i64, -1i64];
         let mut slotpred: [i64; 4] = [0i64; 4];
         if rej == RJ_NONE() {
-            let mut fi: i64 = 0i64;
+            let mut fi: usize = 0;
             while fi < nfp {
                 let mut best: i64 = -1i64;
-                let mut dv2: i64 = 0i64;
+                let mut dv2: usize = 0;
                 while dv2 < np {
-                    let os2: i64 = seq[dv2];
+                    let os2: usize = seq[dv2];
                     if refs_var(fp[fi], c.var[os2]) {
-                        if pos[os2] > best { best = pos[os2]; }
+                        if pos[os2] as i64 > best { best = pos[os2] as i64; }
                     }
-                    dv2 = dv2 + 1i64;
+                    dv2 = dv2 + 1;
                 }
                 land[fi] = best;
-                fi = fi + 1i64;
+                fi = fi + 1;
             }
-            let mut fi2: i64 = 0i64;
+            let mut fi2: usize = 0;
             while fi2 < nfp && rej == RJ_NONE() {
                 let lp: i64 = land[fi2];
                 if lp <= 0i64 { rej = RJ_PREDBASE(); }
                 else {
-                    let ls: i64 = seq[lp];
+                    let ls: usize = seq[lp as usize];
                     // ⚠ INVARIANTS, NOT GROUNDS (2026-10-04). A floating predicate
                     // reads only vars bound at or before its step, never an anti
                     // var (both refused by `plan_walker::stamp_steps`), and a
@@ -741,14 +741,14 @@ fn derive_orders<'d>(c: &JCh<'d>, t: &ElTypes<'d>, h: &Writ, szs: &mut [String; 
                     if c.anti[ls] || c.edge[ls] {
                         logos.lang.panic::panic("wql!: a floating join predicate's last-bound var is a pinned step's");
                     }
-                    let fjx: i64 = flpos[ls];
-                    if fjx == 0i64 {
+                    let fjx: usize = flpos[ls];
+                    if fjx == 0 {
                         logos.lang.panic::panic("wql!: a floating join predicate landed on the first floatable slot past position 0");
                     }
                     if slotpred[fjx] != 0i64 { rej = RJ_PREDDUP(); }
                     else { slotpred[fjx] = fp[fi2]; }
                 }
-                fi2 = fi2 + 1i64;
+                fi2 = fi2 + 1;
             }
         }
 
@@ -762,9 +762,9 @@ fn derive_orders<'d>(c: &JCh<'d>, t: &ElTypes<'d>, h: &Writ, szs: &mut [String; 
         let mut crl: [i64; 4] = [0i64; 4];
         if rej == RJ_NONE() {
             crl[0] = JC_SCAN();
-            let mut sj: i64 = 1i64;
+            let mut sj: usize = 1;
             while sj < nfl && rej == RJ_NONE() {
-                let sl2: i64 = jo.fl[perm[sj]];
+                let sl2: usize = jo.fl[perm[sj]];
                 if ident {
                     cst[sj] = c.strat[sl2];
                     csl[sj] = c.sel[sl2];
@@ -790,16 +790,16 @@ fn derive_orders<'d>(c: &JCh<'d>, t: &ElTypes<'d>, h: &Writ, szs: &mut [String; 
                 if rej == RJ_NONE() {
                     if js_reads_once(cst[sj]) { crl[sj] = JC_INDEX(); } else { crl[sj] = JC_RESCAN(); }
                 }
-                sj = sj + 1i64;
+                sj = sj + 1;
             }
         }
 
         // 5. C6 — no source the query read once may become rescanned.
         if rej == RJ_NONE() && !ident {
-            let mut ck: i64 = 1i64;
+            let mut ck: usize = 1;
             while ck < nfl {
                 if once0[perm[ck]] && !js_reads_once(cst[ck]) { rej = RJ_RESCAN(); }
-                ck = ck + 1i64;
+                ck = ck + 1;
             }
         }
 
@@ -808,15 +808,15 @@ fn derive_orders<'d>(c: &JCh<'d>, t: &ElTypes<'d>, h: &Writ, szs: &mut [String; 
         if rej == RJ_NONE() && !ident {
             let mut cc: i64 = 0i64;
             while cc < jo.ncand && rej == RJ_NONE() {
-                let bb: i64 = cc * JC_MAX_FL();
+                let bb: usize = (cc * JC_MAX_FL()) as usize;
                 let mut same: bool = true;
-                let mut dj: i64 = 0i64;
+                let mut dj: usize = 0;
                 while dj < nfl {
-                    let a_ix: i64 = perm[dj];
-                    let b_ix: i64 = jo.cslot[bb + dj];
+                    let a_ix: usize = perm[dj];
+                    let b_ix: usize = jo.cslot[bb + dj] as usize;
                     if crl[dj] != jo.crole[bb + dj] { same = false; }
                     else if !str_eq(string_as_str(&szs[a_ix]), string_as_str(&szs[b_ix])) { same = false; }
-                    dj = dj + 1i64;
+                    dj = dj + 1;
                 }
                 if same { rej = RJ_DEDUP(); }
                 cc = cc + 1i64;
@@ -830,16 +830,16 @@ fn derive_orders<'d>(c: &JCh<'d>, t: &ElTypes<'d>, h: &Writ, szs: &mut [String; 
         if rej == RJ_NONE() {
             jo.w.nadm = jo.w.nadm + 1i64;
             if jo.ncand < JC_MAX_CAND() {
-                let base: i64 = jo.ncand * JC_MAX_FL();
-                let mut wj: i64 = 0i64;
+                let base: usize = (jo.ncand * JC_MAX_FL()) as usize;
+                let mut wj: usize = 0;
                 while wj < nfl {
-                    jo.cslot[base + wj]  = perm[wj];
+                    jo.cslot[base + wj]  = perm[wj] as i64;
                     jo.conw[base + wj]   = slotpred[wj];
                     jo.crole[base + wj]  = crl[wj];
                     jo.cstrat[base + wj] = cst[wj];
                     jo.csel[base + wj]   = csl[wj];
                     jo.cground[base + wj] = cwy[wj];
-                    wj = wj + 1i64;
+                    wj = wj + 1;
                 }
                 jo.ncand = jo.ncand + 1i64;
                 plan_trace(string_as_str(&sb), "order admitted", c.var[0],
@@ -852,9 +852,9 @@ fn derive_orders<'d>(c: &JCh<'d>, t: &ElTypes<'d>, h: &Writ, szs: &mut [String; 
             // ⚠ COUNTED, NOT REMEMBERED. Remembering the first made the plan's own
             // ground a function of the enumeration order; the census is what lets the
             // verdict be the conjunction the conclusion actually rests on.
-            let rc: i64 = rej as i64;
+            let rc: usize = rej as usize;
             jo.w.rjn[rc] = jo.w.rjn[rc] + 1i64;
-            plan_trace(string_as_str(&sb), "order refused", c.var[0], rj_words(rej, nfl));
+            plan_trace(string_as_str(&sb), "order refused", c.var[0], rj_words(rej, nfl as i64));
         }
         if !next_perm(&mut perm, nfl) { break; }
     }
@@ -897,7 +897,7 @@ fn derive_orders<'d>(c: &JCh<'d>, t: &ElTypes<'d>, h: &Writ, szs: &mut [String; 
 pub fn decide_join_orders<'d>(c: &JCh<'d>, has_sort: bool, key_tn: &str, key_kv: &str, t: &ElTypes<'d>,
                           prm: &MacroParams<'d>, h: &Writ,
                           szs: &mut [String; 4], ats: &mut [i64; 4]) -> JoinOrder<'d> {
-    let mut jo: JoinOrder = jo_ground(WG_UNSET(), AX_NONE());
+    let mut jo: JoinOrder<'d> = jo_ground(WG_UNSET(), AX_NONE());
     let base_var: &str = c.var[0];
     let s0_var: &str = c.var[1];
     if c.n < 1i64 {
@@ -913,8 +913,8 @@ pub fn decide_join_orders<'d>(c: &JCh<'d>, has_sort: bool, key_tn: &str, key_kv:
     // in the corpus; keeping the specific antecedent is what tells a reader WHICH
     // property of their query stopped the reorder.
     let mut merged: bool = false;
-    let mut sm: i64 = 1i64;
-    while sm <= c.n { if c.strat[sm] == JS_MERGE() { merged = true; } sm = sm + 1i64; }
+    let mut sm: usize = 1;
+    while sm <= c.n as usize { if c.strat[sm] == JS_MERGE() { merged = true; } sm = sm + 1; }
     if c.outer_any {
         // an outer join's kept side is fixed by the written order
         jo = jo_ground(WG_OUTER(), AX_REFUSED());
@@ -954,10 +954,10 @@ pub fn decide_join_orders<'d>(c: &JCh<'d>, has_sort: bool, key_tn: &str, key_kv:
         // has no recorded strategy to reason from at that position, and C6 is a
         // claim about the strategies the planner chose.
         let mut und: bool = false;
-        let mut si: i64 = 1i64;
-        while si <= c.n {
+        let mut si: usize = 1;
+        while si <= c.n as usize {
             if !c.edge[si] && c.strat[si] == JS_NONE() { und = true; }
-            si = si + 1i64;
+            si = si + 1;
         }
         if und {
             jo = jo_ground(WG_UNDECIDED(), AX_REFUSED());
@@ -994,20 +994,20 @@ pub struct JoinPlan<'d> {
 /// condition right after it, an anti step's its own.
 pub fn jch_from_core<'d>(cl: &CClause<'d>) -> JCh<'d> {
     let bs: &[CLit] = cl.body.as_slice();
-    let n: i64 = cl.body.len();
+    let n: usize = cl.body.len();
     let mut ns: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < n {
         match &bs[i] { CLit::Atom(_a) => { ns = ns + 1i64; } CLit::Trav(_t) => { ns = ns + 1i64; } CLit::Cond(_c) => { } }
-        i = i + 1i64;
+        i = i + 1;
     }
     let mut c: JCh = jch_new(ns - 1i64);
-    let mut s: i64 = 0i64;
-    i = 0i64;
+    let mut s: usize = 0;
+    i = 0;
     while i < n {
         let mut next_on: i64 = 0i64;
-        if i + 1i64 < n {
-            match &bs[i + 1i64] {
+        if i + 1 < n {
+            match &bs[i + 1] {
                 CLit::Cond(cc) => { match &cc.site { CSite::On => { next_on = cc.e.raw(); } CSite::Where => { } } }
                 CLit::Atom(_a) => { }
                 CLit::Trav(_t) => { }
@@ -1016,25 +1016,25 @@ pub fn jch_from_core<'d>(cl: &CClause<'d>) -> JCh<'d> {
         match &bs[i] {
             CLit::Atom(a) => {
                 c.src[s] = a.name; c.var[s] = a.var;
-                if s > 0i64 {
-                    c.onw[s] = if a.neg || a.outer != 0i32 { if a.conds.len() > 0i64 { a.conds.get(0i64).raw() } else { 0i64 } } else { next_on };
+                if s > 0 {
+                    c.onw[s] = if a.neg || a.outer != 0i32 { if a.conds.len() > 0 { a.conds.get(0).raw() } else { 0i64 } } else { next_on };
                     c.anti[s] = a.neg;
                     if a.outer != 0i32 { c.outer_any = true; }
                     c.strat[s] = a.strat; c.sel[s] = a.jsel as i64; c.sground[s] = a.ground;
                 }
-                s = s + 1i64;
+                s = s + 1;
             }
             CLit::Trav(t) => {
                 c.src[s] = t.name; c.var[s] = t.var;
-                c.onw[s] = if t.neg || t.outer != 0i32 { if t.conds.len() > 0i64 { t.conds.get(0i64).raw() } else { 0i64 } } else { next_on };
+                c.onw[s] = if t.neg || t.outer != 0i32 { if t.conds.len() > 0 { t.conds.get(0).raw() } else { 0i64 } } else { next_on };
                 c.anti[s] = t.neg;
                 if t.outer != 0i32 { c.outer_any = true; }
                 c.edge[s] = true;
-                s = s + 1i64;
+                s = s + 1;
             }
             CLit::Cond(_cc) => { }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return c;
 }
@@ -1052,8 +1052,7 @@ pub fn join_plan_none<'a>() -> JoinPlan<'a> {
 pub fn plan_join_order<'d>(cl: &CClause<'d>, scan: bool, sort_key: WAny, prm: &MacroParams<'d>, h: &Writ) -> JoinPlan<'d> {
     let mut jp: JoinPlan = join_plan_none();
     if !scan { return jp; }
-    let view: OView = oview_module_ast();
-    let mut ty: ElTypes = type_clause(&view, prm, cl, false);
+    let mut ty: ElTypes = type_clause(prm.view, prm, cl, false);
     let has_sort: bool = !sort_key.is_null();
     if has_sort {
         // an outer join's optional column read only by the `order by` is an
@@ -1085,32 +1084,32 @@ pub fn plan_join_order<'d>(cl: &CClause<'d>, scan: bool, sort_key: WAny, prm: &M
 fn decide_over_set<'d>(c: &JCh<'d>, t: &ElTypes<'d>, prm: &MacroParams<'d>, h: &Writ,
                    szs: &mut [String; 4], ats: &mut [i64; 4]) -> JoinOrder<'d> {
     // How many floatable sources, and is that within the plan's fact table?
-    let m: i64 = c.n + 1i64;
-    let mut nfl: i64 = 0i64;
-    let mut fl: Vec<i64> = vec![0i64; m];
-    let mut s: i64 = 0i64;
+    let m: usize = (c.n + 1i64) as usize;
+    let mut nfl: usize = 0;
+    let mut fl: Vec<usize> = vec![0usize; m];
+    let mut s: usize = 0;
     while s < m {
-        if !(s > 0i64 && (c.anti[s] || c.edge[s])) {
+        if !(s > 0 && (c.anti[s] || c.edge[s])) {
             fl[nfl] = s;
-            nfl = nfl + 1i64;
+            nfl = nfl + 1;
         }
-        s = s + 1i64;
+        s = s + 1;
     }
     // ⚠ AN INVARIANT, NOT A GROUND (2026-10-04): this fn is reached only after
     // `decide_join_orders` found the FIRST step neither an anti join nor a
     // traversal, so the base and that step both float and `nfl >= 2`. CONTROL,
     // measured with the `WG_NO_STEP` one above; `WG_ONE_FLOAT` left the
     // vocabulary with it.
-    if nfl < 2i64 {
+    if nfl < 2 {
         logos.lang.panic::panic("wql!: decide_over_set reached with fewer than two floatable sources");
         return jo_ground(WG_UNSET(), AX_REFUSED());
     }
-    if nfl > JC_MAX_FL() {
+    if nfl as i64 > JC_MAX_FL() {
         // ⚠ THE COUNT IS AN OPERAND OF THIS GROUND, so it is recorded rather than
         // spelled: `nfl` is what exceeded `JC_MAX_FL()`, and a reader asking "by how
         // much" reads the number off the plan instead of off a sentence.
         let mut r0: JoinOrder = jo_ground(WG_MAX_FL(), AX_REFUSED());
-        r0.w.nfl = nfl;
+        r0.w.nfl = nfl as i64;
         return r0;
     }
 
@@ -1125,22 +1124,22 @@ fn decide_over_set<'d>(c: &JCh<'d>, t: &ElTypes<'d>, prm: &MacroParams<'d>, h: &
     // between the ground this plan records and the ground it used to record.
     let mut okp: bool = true;
     let mut rsn: [i32; 4] = [0i32; 4];
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < nfl {
         szs[i].clear();
         rsn[i] = prep_size_reason(prm, c.src[fl[i]]);
         if !size_expr_of(prm, c.src[fl[i]], &mut szs[i], &mut ats[i]) { okp = false; }
-        i = i + 1i64;
+        i = i + 1;
     }
     let mut deferred: bool = false;
     if !okp {
         let mut okr: bool = true;
-        let mut i2: i64 = 0i64;
+        let mut i2: usize = 0;
         while i2 < nfl {
             szs[i2].clear();
             ats[i2] = -1i64;
             if !run_size_expr_of(prm, c.src[fl[i2]], &mut szs[i2]) { okr = false; }
-            i2 = i2 + 1i64;
+            i2 = i2 + 1;
         }
         if !okr {
             // unreachable: `run_size_expr_of` answers every non-streamed source and
@@ -1151,7 +1150,7 @@ fn decide_over_set<'d>(c: &JCh<'d>, t: &ElTypes<'d>, prm: &MacroParams<'d>, h: &
         deferred = true;
     }
 
-    let mut jo: JoinOrder = jo_ground(WG_UNSET(), AX_NONE());
+    let mut jo: JoinOrder<'d> = jo_ground(WG_UNSET(), AX_NONE());
     let ran: bool = derive_orders(c, t, h, szs, &mut jo);
     jo.w.nfl = jo.nfl;
     // ⚠ AN INVARIANT, NOT A GROUND (2026-10-04): `derive_orders` refuses only a
@@ -1222,8 +1221,8 @@ fn jo_decline(jo: &mut JoinOrder, g: i32, ax: i32, szs: &mut [String; 4], ats: &
     why_set(&mut jo.w, g, ax);
     jo.w.ncand = 0i64;
     jo.w.nnest = 1i64;
-    let mut z: i64 = 0i64;
-    while z < 4i64 { szs[z].clear(); ats[z] = -1i64; z = z + 1i64; }
+    let mut z: usize = 0;
+    while z < 4 { szs[z].clear(); ats[z] = -1i64; z = z + 1; }
 }
 
 /// THE PER-SIDE OPERANDS OF A DEFERRED ADMISSION, recorded from the values the
@@ -1236,45 +1235,37 @@ fn jo_decline(jo: &mut JoinOrder, g: i32, ax: i32, szs: &mut [String; 4], ats: &
 /// noise a reader has to diff — the same reason `push_size_bindings_4` binds one fact
 /// per distinct expression TEXT. Doing it in the renderer instead would have been a
 /// second computation over the same array, which is a second place to drift.
-fn why_sides(w: &mut Why, c: &JCh, fl: &Vec<i64>, nfl: i64, rsn: &[i32; 4]) {
-    w.nsd = nfl;
-    let mut k: i64 = 0i64;
+fn why_sides<'d>(w: &mut Why<'d>, c: &JCh<'d>, fl: &Vec<usize>, nfl: usize, rsn: &[i32; 4]) {
+    w.nsd = nfl as i64;
+    let mut k: usize = 0;
     while k < nfl {
         w.scode[k] = rsn[k];
         w.ssrc[k]  = c.src[fl[k]];
         let mut n: i64 = 0i64;
         let mut first: bool = true;
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i < nfl {
             if str_eq(c.src[fl[i]], c.src[fl[k]]) {
                 n = n + 1i64;
                 if i < k { first = false; }
             }
-            i = i + 1i64;
+            i = i + 1;
         }
         w.srep[k]   = n;
         w.sfirst[k] = first;
-        k = k + 1i64;
+        k = k + 1;
     }
 }
 
-/// THE SIZE EXPRESSIONS, WHICH ARE THE ONE PER-SIDE FACT THAT BORROWS. Split off
-/// `why_sides` because they are the only field of the record whose value is a `str`
-/// INTO the caller's `szs`, and the only one a refusing ground never reads: the two
-/// readers of `w.ssz` (`why_push_sizes`, both call sites) are guarded by
-/// `w.ground == WG_DEFERRED()` and `jo.deferred`.
-///
-/// ⚠ THE SPLIT IS A LIFETIME STATEMENT, not tidying. `decide_over_set`'s refusal path
-/// called `why_sides` and then `clear()`ed the very strings it had just borrowed —
-/// the borrow outlived the mutation of its owner by one statement, and the record it
-/// wrote was dead on arrival. Calling this tail ONLY where the record survives and
-/// `szs` does not move again makes the lifetime a property of the call graph rather
-/// than of a comment.
+/// The size expressions, split off `why_sides` because only a surviving record
+/// reads them (`why_push_sizes`, under `w.ground == WG_DEFERRED()` and
+/// `jo.deferred`). The record keeps copies: `szs` is cleared on the refusal path
+/// and moved into the plan afterwards, so a borrow of it would not outlive either.
 fn why_sides_sz(w: &mut Why, szs: &[String; 4]) {
-    let mut k: i64 = 0i64;
-    while k < w.nsd {
-        w.ssz[k] = string_as_str(&szs[k]);
-        k = k + 1i64;
+    let mut k: usize = 0;
+    while k < w.nsd as usize {
+        w.ssz[k] = szs[k].clone();
+        k = k + 1;
     }
 }
 
@@ -1361,17 +1352,17 @@ fn jo_report(jo: &JoinOrder, c: &JCh, base_var: &str, s0_var: &str) {
     if jo.dynamic {
         let mut cc: i64 = 1i64;
         while cc < jo.ncand {
-            let b: i64 = cc * JC_MAX_FL();
-            let nb_var: &str = c.var[jo.fl[jo.cslot[b]]];
-            let mut j: i64 = 1i64;
-            while j < jo.nfl {
+            let b: usize = (cc * JC_MAX_FL()) as usize;
+            let nb_var: &str = c.var[jo.fl[jo.cslot[b] as usize]];
+            let mut j: usize = 1;
+            while j < jo.nfl as usize {
                 let mut ab: String = String::new();
                 ab.push_str(js_name(jo.cstrat[b + j]));
                 ab.push_str(" when driven from ");
                 ab.push_str(nb_var);
-                plan_trace(c.var[jo.fl[jo.cslot[b + j]]], string_as_str(&ab), "",
+                plan_trace(c.var[jo.fl[jo.cslot[b + j] as usize]], string_as_str(&ab), "",
                            jg_render_packed(jo.cground[b + j]));
-                j = j + 1i64;
+                j = j + 1;
             }
             cc = cc + 1i64;
         }

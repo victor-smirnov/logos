@@ -18,9 +18,9 @@ fn wrap<S: Source>(x: S::Out) -> Wrap<S::Out> {
     return Wrap::Item(x);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let w = wrap::<Producer>(42);
     match w {
         Wrap::Item(v) => { return v; }
     }
-}
+} }

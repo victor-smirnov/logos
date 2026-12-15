@@ -505,36 +505,35 @@ Mono::AbiLayout Mono::mono_enum_layout(TypeRef t) {
             m[tps[i]] = args[i];
     }
     std::vector<lay::VariantDesc> vds;
-    lay::L payload{0, 1};
+    TypeRef bt = ed.backing_type(p);
+    std::optional<lay::L> backing =
+        bt ? lay::backing_layout(TypeRef(bt).kind()) : std::nullopt;
+    lay::EnumPayload pl(backing);
     ed.each_variant([&](lir_view::EnumVariantView v) {
-        lay::Agg pv;
+        pl.begin_variant();
         lay::VariantDesc vd;
         vd.disc = v.disc();
         TypeRef sole{nullptr};
         v.each_payload_type(p, [&](TypeRef pt0) {
             if (TypeRef(pt0).kind() == K::Void) return;
             TypeRef pt = m.empty() ? pt0 : subst_type(pt0, m);
-            pv.push(mono_abi_layout(pt));
+            pl.push(mono_abi_layout(pt));
             ++vd.n_payload;
             sole = pt;
         });
         if (vd.n_payload == 1) vd.arm = mono_niche_arm(sole);
         vds.push_back(vd);
-        auto pl = pv.finish();
-        if (pl.size  > payload.size)  payload.size  = pl.size;
-        if (pl.align > payload.align) payload.align = pl.align;
+        pl.end_variant();
     });
-    // ONE call, four facts — the same call sema and mlir-gen make. THE BUG THIS
+    // ONE call, five facts — the same call sema and mlir-gen make. THE BUG THIS
     // SHAPE EXISTS TO PREVENT WAS HERE: mono ran payload → classify → tagged
     // unconditionally, so `enum B : u64` answered {4,4}, and this number is the
     // byte offset of a DstRef prefix field. `backing` is now an argument mono
     // has to produce; it cannot be a branch mono does not have.
-    TypeRef bt = ed.backing_type(p);
     auto ans = lay::enum_layout(
         lay::any_payload(vds),
         lay::classify_niche(ed.zoned2(), vds).packed,
-        payload,
-        bt ? lay::backing_layout(TypeRef(bt).kind()) : std::nullopt);
+        pl.payload(), pl.prefixed(), backing);
     // Keyed by the MONO INSTANCE spelling (`Base__arg__arg`) — the one
     // `record_needed_enum` mints and the one mlir-gen registers the instance
     // under — so a generic enum's row really lands in the cross-engine
@@ -928,6 +927,11 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
                 out_, rt_, rcv, field);
             break;
         }
+        case C::EnvField:
+            // ADR 0029 S3.2: field i of the closure body's env, at the
+            // substituted type (rt_).
+            mp_ = lir_mirror_emit_env_field(out_, rt_, lir_view::EEnvFieldView{eref}.index());
+            break;
         case C::TupleIndex: {
             lir_view::ETupleIndexView v{eref};
             uint32_t idx = v.index();
@@ -3617,17 +3621,27 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
                 for (auto ta : v.type_args(out_.type_pool.impl())) call_targs.push_back(ta ? subst_type(ta, s) : TypeRef{});
                 std::string sym;
                 bool sym_ambiguous = false;
-                for (auto& [ident, arity] : cands) {
-                    if (call_targs.size() < arity) continue;
-                    std::vector<TypeRef> trait_args(call_targs.begin(), call_targs.begin() + arity);
-                    std::vector<TypeRef> method_args(call_targs.begin() + arity, call_targs.end());
-                    bool args_concrete = true;
-                    for (auto a : method_args) if (!a || contains_typevar(a)) args_concrete = false;
-                    if (!args_concrete) continue;
-                    std::string r = trait_item_symbol_(ident, cr, method, nargs + 1, nullptr, &trait_args, &method_args);
-                    if (r.empty()) continue;
-                    if (sym.empty()) sym = std::move(r);
-                    else if (sym != r) sym_ambiguous = true;
+                // Rust's probe: the receiver's own type first, then — a `&self`
+                // method of `T` called on a `&T` (`key.eq(&e.key)` with `key: &K`)
+                // — its pointee.
+                for (TypeRef self_try : {cr, (cr && (cr.kind() == LogosType::Kind::Ref || cr.kind() == LogosType::Kind::MutRef)) ? TypeRef(cr.pointee()) : TypeRef{}}) {
+                    if (!self_try || !sym.empty() || sym_ambiguous) continue;
+                    for (auto& [ident, arity0] : cands) {
+                        // A call that names fewer trait arguments than the trait
+                        // declares left its defaulted ones out (`T: PartialEq`):
+                        // the impl's own arguments complete them.
+                        const size_t arity = std::min(arity0, call_targs.size());
+                        std::vector<TypeRef> trait_args(call_targs.begin(), call_targs.begin() + arity);
+                        std::vector<TypeRef> method_args(call_targs.begin() + arity, call_targs.end());
+                        bool args_concrete = true;
+                        for (auto a : method_args) if (!a || contains_typevar(a)) args_concrete = false;
+                        if (!args_concrete) continue;
+                        std::string r = trait_item_symbol_(ident, self_try, method, nargs + 1, nullptr, &trait_args,
+                                                           &method_args);
+                        if (r.empty()) continue;
+                        if (sym.empty()) sym = std::move(r);
+                        else if (sym != r) sym_ambiguous = true;
+                    }
                 }
                 if (sym_ambiguous) sym.clear();
                 if (!sym.empty()) {
@@ -3915,7 +3929,10 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
             nc->capture_widened.resize(nc->captures.size(), 0);
             for (size_t i = 0; i < nc->params.size(); ++i) nc->param_slots.push_back(v.param_slot(i));
             nc->capture_body_moved.resize(nc->captures.size(), 0);
+            nc->capture_field_reprs.resize(nc->captures.size(), 0);
+            nc->capture_binding_stored.resize(nc->captures.size(), 0);
             for (size_t i = 0; i < nc->captures.size(); ++i) {
+                nc->capture_binding_stored[i] = v.capture_binding_stored(i) ? 1 : 0;
                 nc->capture_modes[i]   = v.capture_mode(i);
                 nc->capture_widened[i] = v.capture_widened(i) ? 1 : 0;
                 nc->capture_body_moved[i] = v.capture_body_moved(i) ? 1 : 0;
@@ -3932,8 +3949,22 @@ lir_view::ExprRef Mono::subst_expr(lir_view::ExprRef eref, const SubstMap& s,
                 auto ft = v.capture_field_type(out_.type_pool.impl(), i);
                 nc->capture_field_types[i] = ft ? subst_type(ft, s) : TypeRef{};
             }
+            // R0: each capture's source place, substituted like any expression.
+            for (size_t i = 0; i < nc->captures.size(); ++i)
+                if (auto src = v.capture_source(i)) nc->capture_sources.push_back(subst_child_expr(src));
+            if (nc->capture_sources.size() != nc->captures.size()) nc->capture_sources.clear();
+            // ADR 0029 S3.2: the env field representation, at the SUBSTITUTED
+            // capture type (a `F` that is a closure here holds the pair).
+            for (size_t i = 0; i < nc->captures.size(); ++i)
+                nc->capture_field_reprs[i] = lir_view::closure_capture_field_repr(
+                    nc->capture_modes[i], i < nc->capture_types.size() ? nc->capture_types[i] : TypeRef{},
+                    nc->capture_binding_stored[i] != 0);
             mp_ = lir_mirror_emit_closure_box(
                 out_, rt_, nc);
+            // ADR 0029 S3.1: the instance's closure body is a function of the
+            // output program, its body the block just cloned.
+            lir_emit_closure_body_fn(out_, lir_view::ExprRef(out_.type_pool.arena(), mp_),
+                                     clone_fn_name_, clone_fn_pkg_, diag_file_, "");
             break;
         }
         default:
@@ -4145,7 +4176,7 @@ lir_view::StmtRef Mono::subst_stmt(lir_view::StmtRef sref, const SubstMap& s) {
         auto value = subst_child_expr(rhs);
         ns.mirror_ptr_ = lir_mirror_emit_let(
             out_, ns.line, name, ty, value, is_mut, v.var_slot(),
-            v.compiler_glue(), v.destructure_tmp(), v.annot_lifetime());  // Phase-1: carry slot; #121-A: carry provenance
+            v.compiler_glue(), v.destructure_tmp(), v.annot_lifetime(), v.exit_value());  // Phase-1: carry slot; #121-A: carry provenance
         break;
     }
     case SCode::Assign: {
@@ -4443,21 +4474,45 @@ lir_view::StmtRef Mono::subst_stmt(lir_view::StmtRef sref, const SubstMap& s) {
 
 // ── Clone a function with substitution (empty SubstMap = verbatim copy) ─
 
+// Every region a type spells, elided: a reference's, a struct's arguments'.
+TypeRef Mono::erase_regions_(TypeRef t) {
+    if (!t) return t;
+    LogosTypeBuilder b = t.to_builder();
+    bool ch = false;
+    if (!b.lifetime.empty()) { b.lifetime.clear(); ch = true; }
+    if (!b.lifetime_args.empty()) { for (auto& l : b.lifetime_args) l.clear(); ch = true; }
+    auto one = [&](TypeRef& x) { if (x) { TypeRef y = erase_regions_(x); if (y != x) { x = y; ch = true; } } };
+    auto many = [&](std::vector<TypeRef>& xs) { for (auto& x : xs) one(x); };
+    one(b.pointee); one(b.elem); one(b.closure_ret); one(b.assoc_base);
+    many(b.type_args); many(b.tuple_elems); many(b.closure_params); many(b.gat_args);
+    return ch ? out_.type_pool.alloc(std::move(b)) : t;
+}
+
 DeclBuilder Mono::clone_fn(lir_view::FunctionView fn, const SubstMap& s_in,
                          const PackMap& packs) {
     namespace dk = lir_schema::decl_keys;
     // Diagnostics raised while cloning this body name its file (restored for
     // the instance that was being cloned when this one was requested).
     struct DiagPosGuard {
-        Mono& m; std::string file; uint32_t line;
-        ~DiagPosGuard() { m.diag_file_ = std::move(file); m.diag_line_ = line; }
-    } diag_pos_guard{*this, diag_file_, diag_line_};
+        Mono& m; std::string file; uint32_t line; std::string fname, fpkg;
+        ~DiagPosGuard() { m.diag_file_ = std::move(file); m.diag_line_ = line;
+                          m.clone_fn_name_ = std::move(fname); m.clone_fn_pkg_ = std::move(fpkg); }
+    } diag_pos_guard{*this, diag_file_, diag_line_, clone_fn_name_, clone_fn_pkg_};
     diag_file_ = std::string(fn.source_file());
     diag_line_ = 0;
+    clone_fn_name_ = std::string(fn.name());
+    clone_fn_pkg_ = std::string(fn.package());
     // Local type inference: the body's solved inference variables (`?iN`) join
     // the substitution, each read through the instance's own (a solution may
     // name the template's parameters).
     SubstMap s = s_in;
+    // An instance's body is borrow-checked as the GENERIC body is (rustc
+    // checks it once, regions erased in every instantiation): a substituted
+    // argument's regions are the CALLER's, and the caller's own check already
+    // holds them against the signature. Kept, they related the instance's own
+    // region parameters to a caller's `'static` (`Words<'a>::map` instantiated
+    // with a closure typed `|&'static str|` demanded `'a: 'static`).
+    for (auto& [k, v] : s) v = erase_regions_(v);
     if (auto it = in_.infer_substs.find(std::string(fn.name())); it != in_.infer_substs.end())
         for (auto& [n, t] : it->second)
             if (!s.count(n)) s[n] = s_in.empty() ? t : subst_type(t, s_in);
@@ -4931,6 +4986,9 @@ const obl::ImplTable& Mono::obl_table_now_() {
             sl.kind = LogosType::Kind::Slice;
             sl.elem = TypeRef(f.self).elem();
             by_ref.self = out_.type_pool.alloc(sl);
+            // A trait argument that IS the impl's Self (`impl PartialEq for str`,
+            // `Rhs = Self`) is the `&str` value too.
+            for (auto& a : by_ref.trait_args) if (a && types_equal(a, f.self)) a = by_ref.self;
             obl_table_.add(std::move(by_ref));
             if (f.trait == env.lang.copy || f.trait == env.lang.clone) continue;
         }
@@ -5180,6 +5238,7 @@ DeclBuilder Mono::clone_struct_def(lir_view::StructView tmpl,
     // dropck can identify "this struct had a lifetime parameter in its
     // template form" — lifetimes are erased at runtime but the markers
     // are needed for soundness checks (Drop touching 'a).
+    nd.str(stk::VARIANCES, tmpl.variances());   // the template's (see VARIANCES)
     {
         auto lps = tmpl.lifetime_params();
         if (!lps.empty()) {
@@ -5708,6 +5767,7 @@ void Mono::collect_struct_needs_from_expr(lir_view::ExprRef e) {
     case ECode::AddrOf:
     case ECode::PackExpand:
     case ECode::GenericRef:  // rewritten to VarRef during subst_expr
+    case ECode::EnvField:    // its type is collected above
         break;
     }
 }
@@ -5919,9 +5979,10 @@ lir_view::EnumView Mono::clone_enum_def(lir_view::EnumView tmpl,
     // The backing type IS the C-like enum's layout. Dropping it here is the same
     // defect as mono not reading it in `mono_enum_layout`, one phase earlier:
     // the law can only be as complete as what the engine was handed.
-    DeclBuilder nd(out_, lir_schema::decl::Code::Enum, /*cap=*/16);
+    DeclBuilder nd(out_, lir_schema::decl::Code::Enum, /*cap=*/17);
     nd.str_always(dk::NAME, new_name);
     nd.str(dk::PKG, tmpl.pkg());
+    nd.str(dk::VARIANCES, tmpl.variances());   // the template's: an instance has no parameters to read
     if (tmpl.is_pub()) nd.flag(dk::IS_PUB, true);   // ABI pub-scoping — mirrors clone_fn.
     if (tmpl.zoned2()) nd.flag(dk::ZONED2, true);   // F3: preserve niche enum's at-rest-relative marker
     if (auto bt = tmpl.backing_type(pool)) nd.type(dk::BACKING_TYPE, bt);

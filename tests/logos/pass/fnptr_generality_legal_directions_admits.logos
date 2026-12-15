@@ -1,0 +1,19 @@
+// A `for<'x> fn(&'x i64)` (elided) may be used where a fn of one named region
+// is expected, a callee's own lifetime parameter is instantiated per call, and
+// a fn-pointer return is covariant. Twins: fnptr_assign_named_to_elided_fail,
+// fnptr_elided_param_call_arg_fail, variance-co-fnptr-return (fail).
+package fnptr_generality_legal_directions_admits;
+fn ida(x: &i64) -> i64 { return *x; }
+fn want<'x>(g: fn(&'x i64) -> i64, v: &'x i64) -> i64 { return g(v); }
+fn narrow<'a>(v: &'a i64) -> i64 {
+    let f: fn(&'a i64) -> i64 = ida;
+    let h: fn(&i64) -> i64 = ida;
+    return f(v) + want(h, v);
+}
+fn shorten<'s, 'l: 's>(f: fn() -> &'l i64) -> fn() -> &'s i64 { return f; }
+static K: i64 = 3i64;
+fn k() -> &'static i64 { return &K; }
+fn main() -> i32 {
+    let n: i64 = 2i64;
+    return (narrow(&n) + *shorten(k)()) as i32;
+}

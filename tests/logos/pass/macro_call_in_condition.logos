@@ -6,7 +6,7 @@
 // (it would swallow the if-body block, like struct-lits).
 package macro_call_in_condition;
 use logos.std.fmt;
-fn check(v: i64) -> bool { v > 0 }
+fn check(v: usize) -> bool { v > 0 }
 fn main() -> i32 {
     if cfg!(true) && !cfg!(false) {
         if cfg!(unix) { } else { return 2; }

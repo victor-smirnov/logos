@@ -1,0 +1,9 @@
+// A guard assigning a by-value `mut` binding of its arm (rustc E0594).
+package match_guard_mutates_binding_fail;
+fn classify(x: i32) -> i32 {
+    match x {
+        mut n if { n = n + 1i32; n > 100i32 } => n,
+        n => n,
+    }
+}
+fn main() -> i32 { return classify(5i32); }

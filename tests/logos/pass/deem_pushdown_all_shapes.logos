@@ -62,8 +62,8 @@ pub struct Probe { pub xs: Vec<(i64, i64)> }
 
 pub fn probe_rows(p: &Probe) -> Vec<(i64, i64)> {
     let mut out: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
-    let mut i: i64 = 0i64;
-    while i < p.xs.len() { out.push(p.xs.get(i)); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < p.xs.len() { out.push(p.xs.get(i)); i = i + 1; }
     return out;
 }
 
@@ -97,7 +97,7 @@ fn main() -> i32 {
     unsafe { PULLED = 0i64; }
     let a: Vec<(i64, i64)> = match tail_scan(&s)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if a.len() != 10i64 { return 2i32; }
+    if a.len() != 10 { return 2i32; }
     unsafe { if PULLED > 11i64 { return 3i32; } }
 
     // The join must narrow the SAME way: ten rows walked, not two hundred. The
@@ -106,15 +106,15 @@ fn main() -> i32 {
     unsafe { PULLED = 0i64; }
     let b: Vec<(i64, i64)> = match tail_join(&s, &p)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 4i32; } };
-    if b.len() != 1i64 { return 5i32; }
-    if b.get(0i64).0 != 191i64 || b.get(0i64).1 != 3i64 { return 6i32; }
+    if b.len() != 1 { return 5i32; }
+    if b.get(0).0 != 191i64 || b.get(0).1 != 3i64 { return 6i32; }
     unsafe { if PULLED > 11i64 { return 7i32; } }
 
     // And the aggregate.
     unsafe { PULLED = 0i64; }
     let c: Vec<(i64, i64)> = match tail_count(&s)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 8i32; } };
-    if c.len() != 10i64 { return 9i32; }
+    if c.len() != 10 { return 9i32; }
     unsafe { if PULLED > 11i64 { return 10i32; } }
     return 0i32;
 }

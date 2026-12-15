@@ -14,8 +14,8 @@ fn main() -> i32 {
     let drivers: [Driver; 1] = [ Driver { k: 0i64 } ];
     let nums: [u8; 3] = [ 1u8, 3u8, 7u8 ];
     let rows: Vec<Vec<u8>> = doubles(&drivers[..], &nums[..], 2u8).unwrap();
-    let inner: &Vec<u8> = rows.borrow(0i64);
-    if inner.len() != 2i64 { return 2i32; }
-    if inner.get(1i64) != 14u8 { return 4i32; }
+    let inner: &Vec<u8> = rows.borrow(0);
+    if inner.len() != 2 { return 2i32; }
+    if inner.get(1) != 14u8 { return 4i32; }
     return 0i32;
 }

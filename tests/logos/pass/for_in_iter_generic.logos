@@ -23,7 +23,7 @@ impl Iterator for Counter {
 }
 
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut c = Counter { val: 1, max: 5 };
     let mut product = 1;
     for x in c {
@@ -31,4 +31,4 @@ unsafe fn main() -> i32 {
     }
     printi("%d\n", product);
     return 0;
-}
+} }

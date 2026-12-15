@@ -51,13 +51,13 @@ static NINE: i64 = 9i64;
 // through `s.data[0]`, and report the index that changed. No engine is asked.
 unsafe fn scan(raw: *mut u8, n: i64) -> i64 {
     let mut i: i64 = 0;
-    while i < n { if *(raw.add(i)) == 171u8 { return i; } i = i + 1; }
+    while i < n { if *(raw.add(i as usize)) == 171u8 { return i; } i = i + 1; }
     return -1;
 }
 unsafe fn zeroed(n: i64) -> *mut u8 {
     let raw: *mut u8 = malloc(n);
     let mut i: i64 = 0;
-    while i < n { *(raw.add(i)) = 0u8; i = i + 1; }
+    while i < n { *(raw.add(i as usize)) = 0u8; i = i + 1; }
     return raw;
 }
 
@@ -65,7 +65,7 @@ struct OffOI32 { pub a: u8, pub c: Option<i32>, pub z: i64 }
 struct OffU    { pub a: u8, pub c: UBig,        pub z: i64 }
 struct OffWI32 { pub a: u8, pub c: Wrap<i32>,   pub z: i64 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let n: i64 = 136i64;   // 128 slack + cap
     {
         let r: *mut u8 = zeroed(n);
@@ -129,8 +129,8 @@ unsafe fn main() -> i32 {
         let r: *mut u8 = zeroed(n);
         let s: &mut SegOI32 = dst_from_raw_parts_mut::<SegOI32>(r, 8i64);
         s.h = Option::Some(0x5A5Ai32);
-        let mut i: i64 = 0;
-        while i < 8i64 { s.data[i] = 0xFFu8; i = i + 1; }
+        let mut i: usize = 0;
+        while i < 8 { s.data[i] = 0xFFu8; i = i + 1; }
         match s.h {
             Option::Some(v) => { if v != 0x5A5Ai32 { return 10i32; } }
             Option::None    => { return 11i32; }
@@ -169,4 +169,4 @@ unsafe fn main() -> i32 {
         if offset_of!(UBig, bytes) as i64 != 0i64 { return 19i32; }
     }
     return 0i32;
-}
+} }

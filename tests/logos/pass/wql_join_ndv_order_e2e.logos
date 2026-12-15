@@ -79,6 +79,6 @@ fn main() -> i32 {
 
     let pr: Vec<(i64, i64)> = match plain3(&pa, &pb, &pc) { Result::Ok(v) => { v } Result::Err(_e) => { return 4i32; } };
     let dr: Vec<(i64, i64)> = match dist3(&da, &db, &dc) { Result::Ok(v) => { v } Result::Err(_e) => { return 5i32; } };
-    if pr.len() != 900i64 || dr.len() != 900i64 { return 6i32; }
+    if pr.len() != 900 || dr.len() != 900 { return 6i32; }
     return 0i32;
 }

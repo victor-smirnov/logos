@@ -12,7 +12,7 @@ struct Pair {
     b: i32,
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(4096);
     let h: &Writ = rc.deref();
     let hp: *mut Writ = h as *const Writ as *mut Writ;
@@ -34,4 +34,4 @@ unsafe fn main() -> i32 {
     let result: i32 = r1.a + r1.b + r2.a + r2.b;   // 7+3+20+12 = 42
 
     return result;   // 42; Held/Rc drops release the holder at scope end
-}
+} }

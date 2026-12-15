@@ -24,6 +24,6 @@ fn main() -> i32 {
     let b: bool = unsafe { (*rsp).insert((1i64, 10i64)) };
     if b { return 3i32; }
     if !unsafe { (*rsp).contains(&(2i64, 20i64)) } { return 4i32; }
-    if rs.len() != 2i64 { return 5i32; }
+    if rs.len() != 2 { return 5i32; }
     return 0i32;
 }

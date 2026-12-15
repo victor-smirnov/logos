@@ -50,7 +50,7 @@ impl Schema for SB { const SHAPE: WritStatic = @{"x": 1, "y": [1, 2, 3]}; }
 // SC differs in content.
 impl Schema for SC { const SHAPE: WritStatic = @{"x": 1, "y": [9]}; }
 
-unsafe fn main() -> i64 {
+fn main() -> i64 { unsafe {
 
     // @rule const.enum.discriminant
     // bare literal, negated literal, shift const-expr, cross-enum ref, paren expr.
@@ -80,27 +80,27 @@ unsafe fn main() -> i64 {
     // @rule const.binop.shift-mask
     // shift amount masked to low 6 bits: 1 << 65 == 1 << (65 & 63) == 1 << 1 == 2.
     let masked: [i64; metacall { 1 << 65 }] = [0i64; metacall { 1 << 65 }];
-    if masked.len() != 2i64 { return 10; }
+    if masked.len() != 2 { return 10; }
 
     // @rule const.eval.paren-transparent
     // ((3)) + 1 == 4; parens change neither value nor kind.
     let paren: [i64; metacall { ((3)) + 1 }] = [0i64; metacall { ((3)) + 1 }];
-    if paren.len() != 4i64 { return 11; }
+    if paren.len() != 4 { return 11; }
 
     // @rule const.eval.bare-ident-const-fold
     // a bare const identifier inside metacall{} folds to its registered RHS value.
     let folded: [i64; metacall { N }] = [0i64; metacall { N }];
-    if folded.len() != 4i64 { return 12; }
+    if folded.len() != 4 { return 12; }
 
     // @rule const.eval.path-to-const
     // a const path resolves through the resolver to the const's RHS expression.
     let pathed: [i64; metacall { BASE }] = [0i64; metacall { BASE }];
-    if pathed.len() != 3i64 { return 13; }
+    if pathed.len() != 3 { return 13; }
 
     // @rule const.ctfe.path-to-const-resolution
     // transitive const-of-const: N == BASE + 1 resolves recursively to 4.
     let trans: [i64; metacall { N }] = [0i64; metacall { N }];
-    if trans.len() != 4i64 { return 14; }
+    if trans.len() != 4 { return 14; }
 
     // @rule const.binop.bool-eq
     // '==' / '!=' on two Bool-yielding comparisons produce Bool.
@@ -135,4 +135,4 @@ unsafe fn main() -> i64 {
     if a.size() == 0u64 { return 21; }
 
     return 0;
-}
+} }

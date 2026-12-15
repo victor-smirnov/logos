@@ -544,6 +544,9 @@ struct EnumView {
     std::string_view name() const noexcept {
         return detail::read_string(self, lir_schema::decl_keys::NAME.code);
     }
+    std::string_view variances() const noexcept {
+        return detail::read_string(self, lir_schema::decl_keys::VARIANCES.code);
+    }
     std::string_view pkg() const noexcept {
         return detail::read_string(self, lir_schema::decl_keys::PKG.code);
     }
@@ -635,6 +638,20 @@ struct LParamView {
         auto av = self.mirror()->get(lir_schema::param_keys::P_SLOT.code);
         if (av.is_null()) return 0xFFFFFFFFu;
         return static_cast<uint32_t>(*av.as_ptr<const int64_t>());
+    }
+    // ADR 0029 S3.1: a closure body's capture parameter: its mode; -1 otherwise.
+    int capture_mode() const noexcept {
+        auto av = self.mirror()->get(lir_schema::param_keys::P_CAPTURE_MODE.code);
+        if (av.is_null()) return -1;
+        return static_cast<int>(*av.as_ptr<const int64_t>());
+    }
+    bool is_env() const noexcept {
+        return detail::read_bool(self, lir_schema::param_keys::P_IS_ENV.code);
+    }
+    int capture_repr() const noexcept {
+        auto av = self.mirror()->get(lir_schema::param_keys::P_CAPTURE_REPR.code);
+        if (av.is_null()) return -1;
+        return static_cast<int>(*av.as_ptr<const int64_t>());
     }
 };
 
@@ -736,6 +753,13 @@ struct FunctionView {
     std::string_view origin() const noexcept {
         return detail::read_string(self, lir_schema::decl_keys::ORIGIN.code);
     }
+    // ADR 0029 S3.1: the function a closure body's literal sits in ("" = not a closure body).
+    std::string_view closure_of() const noexcept {
+        return detail::read_string(self, lir_schema::decl_keys::CLOSURE_OF.code);
+    }
+    bool closure_ret_tied() const noexcept {
+        return detail::read_bool(self, lir_schema::decl_keys::CLOSURE_RET_TIED.code);
+    }
     std::string_view package() const noexcept {
         return detail::read_string(self, lir_schema::decl_keys::PKG.code);
     }
@@ -815,6 +839,18 @@ struct FunctionView {
     std::vector<LParamView> params() const noexcept {
         std::vector<LParamView> out;
         each_param([&](LParamView p) { out.push_back(p); });
+        return out;
+    }
+    // ADR 0029 S3.2 R3: a closure body's captures, in env field order.
+    std::vector<LParamView> closure_captures() const noexcept {
+        std::vector<LParamView> out;
+        auto av = self.mirror()->get(lir_schema::decl_keys::CLOSURE_CAPTURES.code);
+        if (av.is_null()) return out;
+        auto* arr = av.as_ptr<const writ::ObjectArray>();
+        for (uint64_t i = 0; i < arr->size(); ++i) {
+            auto el = arr->get(i);
+            if (!el.is_null()) out.push_back(LParamView{detail::make_sub_ref<DeclRef>(self, el)});
+        }
         return out;
     }
     // The solved inference variables sema recorded with the body (INFER_SUBSTS).
@@ -1037,6 +1073,9 @@ struct StructView {
     }
     std::string_view pkg() const noexcept {
         return detail::read_string(self, lir_schema::struct_keys::PKG.code);
+    }
+    std::string_view variances() const noexcept {
+        return detail::read_string(self, lir_schema::struct_keys::VARIANCES.code);
     }
     std::string_view doc() const noexcept {
         return detail::read_string(self, lir_schema::struct_keys::DOC.code);
@@ -1801,6 +1840,12 @@ struct EDerefView {
 };
 
 // ETupleIndex { receiver: LExpr, index: u32 }
+// ADR 0029 S3.2: field i of the closure body's env.
+struct EEnvFieldView {
+    ExprRef self;
+    uint32_t index() const noexcept { return detail::read_u32(self, ek::TUPLE_INDEX_VAL.code); }
+};
+
 struct ETupleIndexView {
     ExprRef self;
     ExprRef receiver() const noexcept { return self.sub_expr(ek::RECEIVER.code); }
@@ -2167,6 +2212,19 @@ public:
         return detail::make_sub_ref<BlockRef>(self, blk_av);
     }
 
+    // ADR 0029 S3.2 R0: the place capture i is taken from (null if absent).
+    ExprRef capture_source(uint64_t i) const noexcept {
+        auto* m = cl_map();
+        if (!m) return {};
+        auto av = m->get(lir_schema::closure_keys::CAPTURE_SOURCES.code);
+        if (av.is_null()) return {};
+        auto* arr = av.as_ptr<const writ::ObjectArray>();
+        if (i >= arr->size()) return {};
+        auto el = arr->get(i);
+        if (el.is_null()) return {};
+        return detail::make_sub_ref<ExprRef>(self, el);
+    }
+
     std::string_view closure_id() const noexcept {
         auto* m = cl_map();
         if (!m) return {};
@@ -2282,6 +2340,29 @@ public:
         if (i >= arr->size()) return 0;
         auto el = arr->get(i);
         return el.is_null() ? uint8_t(0) : el.as_value<uint8_t>();
+    }
+    // ADR 0029 S3.2: the body writes or `&mut`-borrows capture i's binding itself.
+    bool capture_binding_stored(uint64_t i) const noexcept {
+        auto* m = cl_map();
+        if (!m) return false;
+        auto av = m->get(lir_schema::closure_keys::CAPTURE_BINDING_STORED.code);
+        if (av.is_null()) return false;
+        auto* arr = av.as_ptr<const writ::ObjectArray>();
+        if (i >= arr->size()) return false;
+        auto el = arr->get(i);
+        return !el.is_null() && el.as_value<uint8_t>() != 0;
+    }
+    // ADR 0029 S3.2: what env field i holds — 0 the value, 1 `&`, 2 `&mut`;
+    // 255 when the literal carries no record.
+    uint8_t capture_field_repr(uint64_t i) const noexcept {
+        auto* m = cl_map();
+        if (!m) return 255;
+        auto av = m->get(lir_schema::closure_keys::CAPTURE_FIELD_REPRS.code);
+        if (av.is_null()) return 255;
+        auto* arr = av.as_ptr<const writ::ObjectArray>();
+        if (i >= arr->size()) return 255;
+        auto el = arr->get(i);
+        return el.is_null() ? uint8_t(255) : el.as_value<uint8_t>();
     }
     // True when capture i's recorded PATH is an LCA widening of what the body
     // touches, so a MutBorrow there is known only for a wider place.
@@ -3040,6 +3121,7 @@ struct SLetView {
     bool compiler_glue() const noexcept { return detail::read_bool(self, sk::COMPILER_GLUE.code); }
     bool destructure_tmp() const noexcept { return detail::read_bool(self, sk::DESTRUCTURE_TMP.code); }
     bool annot_lifetime() const noexcept { return detail::read_bool(self, sk::ANNOT_LIFETIME.code); }
+    bool exit_value() const noexcept { return detail::read_bool(self, sk::EXIT_VALUE.code); }
     TypeRef          type(const TypePoolImpl* pool) const noexcept {
         return detail::stmt_type(self, sk::TYPE.code, pool);
     }
@@ -3315,10 +3397,37 @@ inline bool is_place_projection(lir_schema::expr::Code k) noexcept {
         case C::PackExpand: case C::MatchExpr: case C::SizeOf:
         case C::TypeCodeOf: case C::BlockExpr: case C::WritLit:
         case C::PtrArith: case C::PtrDiff: case C::ReflectOf: case C::AlignOf:
-        case C::GenericRef:
+        case C::GenericRef: case C::EnvField:
             return false;
     }
     return false;   // unreachable; keeps -Wreturn-type quiet
+}
+
+// ADR 0029 S3.2 — THE rule for what a closure's env field holds for one
+// capture (CAPTURE_FIELD_REPRS): 0 the captured value, 1 a `&` to it, 2 a
+// `&mut` to it. ByValue holds the value. MutBorrow holds a `&mut` to the
+// binding, except that a reference written only THROUGH is held as its
+// reborrow (the reference itself). ImmBorrow holds a `&`, except that a Copy
+// scalar, a reference, a raw pointer, a slice handle, a fn pointer and a
+// closure value (its {fn, env} pair) are held by value: a shared borrow
+// freezes them, so the copy is the borrow. Sema computes it, mono recomputes
+// it at the substituted type, codegen lays the env out from it.
+inline uint8_t closure_capture_field_repr(uint8_t mode, TypeRef t, bool binding_stored) noexcept {
+    using K = LogosType::Kind;
+    const K k = t ? t.kind() : K::Void;
+    if (mode == 2) return 0;
+    const bool ref_like = k == K::Ref || k == K::MutRef || k == K::Ptr;
+    if (mode == 1) return (ref_like && !binding_stored) ? 0 : 2;
+    switch (k) {
+        case K::I8: case K::I16: case K::I24: case K::I32: case K::I56: case K::I64: case K::I128:
+        case K::U8: case K::U16: case K::U24: case K::U32: case K::U56: case K::U64: case K::U128:
+        case K::Usize: case K::Isize: case K::IntLit: case K::F32: case K::F64: case K::FloatLit:
+        case K::Bool: case K::Char: case K::Ref: case K::MutRef: case K::Ptr: case K::FnPtr:
+        case K::Slice: case K::Closure:
+            return 0;
+        default:
+            return 1;
+    }
 }
 
 // A PLACE is the root or a projection of one. VarRef is the ROOT and is not a
@@ -3326,6 +3435,7 @@ inline bool is_place_projection(lir_schema::expr::Code k) noexcept {
 // and why tools/dlog keeps place_root_kind apart from projection_kind.
 inline bool is_place_expr(ExprRef e) noexcept {
     return e && (e.kind() == lir_schema::expr::Code::VarRef ||
+                 e.kind() == lir_schema::expr::Code::EnvField ||
                  is_place_projection(e.kind()));
 }
 

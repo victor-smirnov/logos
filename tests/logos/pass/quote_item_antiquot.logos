@@ -27,7 +27,7 @@ fn antiquot_inject_hook(target_offset: u32) -> () {
 #[antiquot_inject]
 struct Marker {}
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let v: Synthesised = Synthesised { x: 7 };
     return v.x;
-}
+} }

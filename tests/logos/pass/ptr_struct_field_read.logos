@@ -4,8 +4,8 @@ struct Point {
     x: i32,
     y: i32,
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut p: Point = Point { x: 20, y: 22 };
     let ptr: *mut Point = &mut p;
     return ptr.x + ptr.y;  // 42
-}
+} }

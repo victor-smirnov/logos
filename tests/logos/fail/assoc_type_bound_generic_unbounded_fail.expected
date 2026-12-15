@@ -1,0 +1,1 @@
+the trait bound `T: Clone` is not satisfied, required by the bound on `Container::Item` (E0277)

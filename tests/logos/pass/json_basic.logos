@@ -16,7 +16,7 @@ fn main() -> i32 {
     // Unescape round-trips the above.
     unsafe {
         let mut out: String = String::new();
-        let n: i64 = json_unescape_string("\"a\\\"b\\\\c\\nd\"".as_ptr(), 12 as i64, &mut out);
+        let n: i64 = json_unescape_string("\"a\\\"b\\\\c\\nd\"".as_ptr(), 12, &mut out);
         if n != 12 as i64 { return 2; }
         if !out.eq_str("a\"b\\c\nd") { return 3; }
     }
@@ -26,9 +26,9 @@ fn main() -> i32 {
         let mut out: String = String::new();
         let src: &str = "\"\\u00e9\"";
         let n: i64 = json_unescape_string(src.as_ptr(), src.len(), &mut out);
-        if n != src.len() { return 4; }
+        if n != src.len() as i64 { return 4; }
         // U+00E9 → UTF-8 0xC3 0xA9
-        if out.len() != 2 as i64 { return 5; }
+        if out.len() != 2 { return 5; }
         if out.as_ptr()[0 as i64] != 0xC3 as u8 { return 6; }
         if out.as_ptr()[1 as i64] != 0xA9 as u8 { return 7; }
     }
@@ -76,7 +76,7 @@ fn main() -> i32 {
 
         // Validator agrees.
         let n: i64 = json_validate(buf.as_ptr(), buf.len());
-        if n != buf.len() { return 13; }
+        if n != buf.len() as i64 { return 13; }
     }
 
     // Writer: nested arrays.

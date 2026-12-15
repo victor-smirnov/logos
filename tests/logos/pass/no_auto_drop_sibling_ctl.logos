@@ -90,7 +90,7 @@ fn c_iter_bad() {
     pr("l%ld ", it.tag.n);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     ps("local  "); c_local();    ps("\n");
     ps("sole   "); c_sole();     ps("\n");
     ps("scalar "); c_scalar();   ps("\n");
@@ -103,4 +103,4 @@ unsafe fn main() -> i32 {
     ps("iterok "); c_iter_ok();  ps("\n");
     ps("iterbad"); c_iter_bad(); ps("\n");
     return 0;
-}
+} }

@@ -14,11 +14,11 @@ pub trait LedgerSource { rel entry(id: i64, who: str, amt: i64); }
 struct Ledger { pub rows: Vec<(i64, &'static str, i64)> }   // ids unique
 pub fn ledger_rows(l: &Ledger) -> Vec<(i64, &str, i64)> {
     let mut out: Vec<(i64, &str, i64)> = vec_new::<(i64, &str, i64)>();
-    let mut i: i64 = 0i64;
-    while i < l.rows.len() { out.push(l.rows.get(i)); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < l.rows.len() { out.push(l.rows.get(i)); i = i + 1; }
     return out;
 }
-pub fn ledger_len(l: &Ledger) -> i64 { return l.rows.len(); }
+pub fn ledger_len(l: &Ledger) -> usize { return l.rows.len(); }
 impl LedgerSource for Ledger {
     rel entry = ledger_rows;
     size entry = ledger_len;
@@ -38,7 +38,7 @@ fn main() -> i32 {
     let users: [User; 5] = [ User { name: "dan", lid: 3 }, User { name: "eve", lid: 2 }, User { name: "zed", lid: 9 },
                              User { name: "fay", lid: 3 }, User { name: "gus", lid: 7 } ];
     let r: Vec<(&str, &str, i64)> = owed(&l, &users[..]).unwrap();
-    let mut i: i64 = 0i64;
-    while i < r.len() { println!("{} {} {}", r.get(i).0, r.get(i).1, r.get(i).2); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < r.len() { println!("{} {} {}", r.get(i).0, r.get(i).1, r.get(i).2); i = i + 1; }
     return 0i32;
 }

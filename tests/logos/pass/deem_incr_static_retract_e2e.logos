@@ -1,6 +1,25 @@
 // deem_incr_static_retract_e2e — P2: `min`/`max` UNDER RETRACTION, and the
 // multiplicity map P1 deleted on purpose.
 //
+// ── PORTED AT ADR 0033 I5 ───────────────────────────────────────────────────
+// The compiled tier's handle is deleted; every block now drives a circuit.
+// `<q>_epoch(h, rows)` is `tick_<q>(c, rows, +1)` and `<q>_retract(h, rows)` is
+// `tick_<q>(c, rows, −1)` — one `step` over a delta holding the rows at that
+// weight; `<q>_snapshot(h)` is `snap_<q>(c)`, the snapshot Z-set read into a Vec
+// (f64 columns through `F64Data`'s `.0`). Every hand-derived constant, code and
+// census line is unchanged (`chk=95 rows=28`, the same sites). What changed in
+// meaning:
+//   · a refused `step` is one outcome — the circuit is exactly as before — so
+//     G2/G3's "nothing moved under a refusal" now pins `step`'s atomicity;
+//   · the never-inserted retractions (E, F, G, G2, G3) are refused by the
+//     circuit's INPUT integral, a Z-set that may not go negative, where the
+//     handle had a footprint sensor;
+//   · block H's slot-order fork is gone: a snapshot is a Z-set with no order,
+//     so its rows are matched by key (see the block);
+//   · the `SrcUnknown` arms (118-121) are unreachable — a circuit's delta has
+//     one typed field per source and no tag — and stay only because the
+//     `match` is exhaustive.
+//
 // ── WHY THERE IS A MAP AT ALL, AND WHY A FIXTURE CANNOT SEE IT BY ACCIDENT ──
 // `count` and `sum` have INVERSES: retract a row and subtract what it added.
 // `min` and `max` do not. Retract the current minimum and the new minimum is a
@@ -24,10 +43,10 @@
 //     best. Blocks C and A5 empty one and then insert into it again.
 //   • a float pair that is not {−0.0, +0.0} cannot see the map's KEY. Block D
 //     retracts −0.0 out of {−0.0, +0.0, NaN, 1.0}: the two zeros are ONE element
-//     of multiplicity 2, so a zero SURVIVES and the emitted `min` stays the
-//     first arrival, −0.0. A map keyed bitwise makes them two entries, removes
-//     the only −0.0 and answers +0.0. Block D2 asks the map itself, where a
-//     cached cell cannot answer for it.
+//     of multiplicity 2, so a zero SURVIVES and the emitted `min` is the
+//     class's canonical +0.0 (ADR 0033 D5). A map keyed bitwise makes them two
+//     entries and refuses the second retraction of −0.0. Block D2 asks the map
+//     itself, where a cached cell cannot answer for it.
 //
 // ── THE WITNESSES ───────────────────────────────────────────────────────────
 // "Both engines agree" is not evidence: this arc has measured a three-way
@@ -62,14 +81,12 @@
 // D. f64, one group, rows −0.0, +0.0, NaN, 1.0 in that order.
 //      `f64_data_key` is the order AND (through `f64_canon_bits`) the identity:
 //      −0.0 and +0.0 are ONE element, every NaN is ONE element and is the
-//      GREATEST. The improve is strict, so the first arrival of a class wins the
-//      cached best — and the second arrival of a class never even reaches the
-//      improve, because the map already holds the class at count ≥ 1.
-//      after epoch      : lo = −0.0 (bits 0x8000000000000000), the zero class's
-//                              FIRST ARRIVAL, held exactly
+//      GREATEST. ADR 0033 D5 (User): min/max answer the class's
+//      CANONICAL value (+0.0, the quiet NaN), never the spelling that arrived.
+//      after epoch      : lo = +0.0 (bits 0), the zero class's canonical value
 //                         hi = NaN  (bits 0x7FF8000000000000)
-//      retract −0.0     : the zero class goes 2 → 1, a zero SURVIVES, and the
-//                         cached best is untouched: lo = −0.0 (0x8000000000000000)
+//      retract −0.0     : the zero class goes 2 → 1, a zero SURVIVES:
+//                         lo = +0.0 (bits 0)
 //      retract NaN      : hi = 1.0  (bits 0x3FF0000000000000); lo unmoved
 //
 // ⚠⚠ THE SEMANTICS THIS BLOCK PINS CHANGED ON 2026-08-07 AND THE CHANGE HAS
@@ -83,8 +100,7 @@
 // `f64_canon_bits`, which collapses exactly the classes `f64_data_key`
 // collapses. `f64_total_key` (the faithful IEEE totalOrder primitive) did NOT
 // move, and float ARITHMETIC was not touched: only the key path.
-// The assertions at the two `d1`/`d2` `lo` sites INVERTED with that landing
-// (0x0000000000000000 → 0x8000000000000000) and block D2 was added, because a
+// Block D2 was added with that landing, because a
 // cached cell reading right is not evidence about the map. A reader who
 // "repairs" the emitter back to a bitwise key will red D2 first — that block is
 // unreachable without the merge. See `design_fp_as_data_postgres_semantics`.
@@ -189,7 +205,7 @@
 // accumulates the `.len()` each snapshot actually returned. Neither is a literal
 // typed into a comment, which is the form this header records failing twice.
 // PROVEN TO BITE, predicted then reverted:
-//   · delete the A6b re-MIN assertion at `s6b.get(0i64).2 != 2^63` → the run
+//   · delete the A6b re-MIN assertion at `s6b.get(0).2 != 2^63` → the run
 //     still exits 0 and prints `chk=92`; `run_test.sh` says `FAIL: stdout
 //     mismatch` and the test is red on a run that used to be silent.
 //   · delete the WHOLE A6b block, its batch witness with it — the only place the
@@ -227,6 +243,8 @@ use logos.std.fmt;       // println! — the ceiling guard names the offending c
 use logos.lang.result;
 use logos.lang.num.float;
 use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+use logos.lang.option;
 
 struct U { pub k: i64, pub v: u64 }
 struct I { pub k: i64, pub v: i64 }
@@ -270,6 +288,104 @@ pub deem tq(src: &[I]) { from src s
       group by s.k
       aggregate t = sum(s.v)
       select (key, t) }
+
+// ── PORT HELPERS (ADR 0033 I5) ─────────────────────────────────────────────
+// One tick: every row of `rows` at weight `w`, one delta. A refused tick leaves
+// the circuit as it was (a `step` is one outcome).
+fn tick_uq(c: &mut UqCircuit, rows: &[U], w: i64) -> Result<(), ElError> {
+    let mut d: UqDeltaIn = UqDeltaIn::new();
+    let mut i: usize = 0;
+    while i < rows.len() { d.src.insert(uq_row_src(&rows[i]), w); i = i + 1; }
+    match c.step(&d) { Result::Ok(_o) => { return Result::Ok(()); } Result::Err(e) => { return Result::Err(e); } }
+}
+fn tick_iq(c: &mut IqCircuit, rows: &[I], w: i64) -> Result<(), ElError> {
+    let mut d: IqDeltaIn = IqDeltaIn::new();
+    let mut i: usize = 0;
+    while i < rows.len() { d.src.insert(iq_row_src(&rows[i]), w); i = i + 1; }
+    match c.step(&d) { Result::Ok(_o) => { return Result::Ok(()); } Result::Err(e) => { return Result::Err(e); } }
+}
+fn tick_fq(c: &mut FqCircuit, rows: &[F], w: i64) -> Result<(), ElError> {
+    let mut d: FqDeltaIn = FqDeltaIn::new();
+    let mut i: usize = 0;
+    while i < rows.len() { d.src.insert(fq_row_src(&rows[i]), w); i = i + 1; }
+    match c.step(&d) { Result::Ok(_o) => { return Result::Ok(()); } Result::Err(e) => { return Result::Err(e); } }
+}
+fn tick_sq(c: &mut SqCircuit, rows: &[U], w: i64) -> Result<(), ElError> {
+    let mut d: SqDeltaIn = SqDeltaIn::new();
+    let mut i: usize = 0;
+    while i < rows.len() { d.src.insert(sq_row_src(&rows[i]), w); i = i + 1; }
+    match c.step(&d) { Result::Ok(_o) => { return Result::Ok(()); } Result::Err(e) => { return Result::Err(e); } }
+}
+fn tick_tq(c: &mut TqCircuit, rows: &[I], w: i64) -> Result<(), ElError> {
+    let mut d: TqDeltaIn = TqDeltaIn::new();
+    let mut i: usize = 0;
+    while i < rows.len() { d.src.insert(tq_row_src(&rows[i]), w); i = i + 1; }
+    match c.step(&d) { Result::Ok(_o) => { return Result::Ok(()); } Result::Err(e) => { return Result::Err(e); } }
+}
+// The snapshot as a Vec, one entry per unit of weight, in the Z-set's (hash)
+// order: every multi-row read below matches rows by KEY, never by position.
+fn snap_uq(c: &UqCircuit) -> Vec<(i64, i64, u64, u64)> {
+    let mut o: Vec<(i64, i64, u64, u64)> = vec_new::<(i64, i64, u64, u64)>();
+    let mut it = c.snapshot().iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => { let mut n: i64 = 0i64; while n < kw.1 { o.push(*kw.0); n = n + 1i64; } }
+            Option::None => { break; }
+        }
+    }
+    return o;
+}
+fn snap_iq(c: &IqCircuit) -> Vec<(i64, i64, i64, i64, i64)> {
+    let mut o: Vec<(i64, i64, i64, i64, i64)> = vec_new::<(i64, i64, i64, i64, i64)>();
+    let mut it = c.snapshot().iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => { let mut n: i64 = 0i64; while n < kw.1 { o.push(*kw.0); n = n + 1i64; } }
+            Option::None => { break; }
+        }
+    }
+    return o;
+}
+fn snap_fq(c: &FqCircuit) -> Vec<(i64, f64, f64)> {
+    let mut o: Vec<(i64, f64, f64)> = vec_new::<(i64, f64, f64)>();
+    let mut it = c.snapshot().iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => { let mut n: i64 = 0i64; while n < kw.1 { o.push((kw.0.0, kw.0.1.0, kw.0.2.0)); n = n + 1i64; } }
+            Option::None => { break; }
+        }
+    }
+    return o;
+}
+fn snap_sq(c: &SqCircuit) -> Vec<(i64, i64, u64)> {
+    let mut o: Vec<(i64, i64, u64)> = vec_new::<(i64, i64, u64)>();
+    let mut it = c.snapshot().iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => { let mut n: i64 = 0i64; while n < kw.1 { o.push(*kw.0); n = n + 1i64; } }
+            Option::None => { break; }
+        }
+    }
+    return o;
+}
+fn snap_tq(c: &TqCircuit) -> Vec<(i64, i64)> {
+    let mut o: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut it = c.snapshot().iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => { let mut n: i64 = 0i64; while n < kw.1 { o.push(*kw.0); n = n + 1i64; } }
+            Option::None => { break; }
+        }
+    }
+    return o;
+}
+
+// The index of the `iq` row with key `k`, or −1.
+fn at_key(v: &Vec<(i64, i64, i64, i64, i64)>, k: i64) -> i64 {
+    let mut i: usize = 0;
+    while i < v.len() { if v.get(i).0 == k { return i as i64; } i = i + 1; }
+    return 0i64 - 1i64;
+}
 
 fn u1(k: i64, v: u64) -> [U; 1] { return [U { k: k, v: v }]; }
 fn i1(k: i64, v: i64) -> [I; 1] { return [I { k: k, v: v }]; }
@@ -344,10 +460,10 @@ fn EXIT_OVERRUN() -> i32 { return 125i32; }
 //
 // ⚠ WHAT THIS DOES NOT COVER, NAMED AT THE MECHANISM RATHER THAN LEFT TO BE
 // FOUND: a census sees an assertion that stops RUNNING, not one that stops
-// ASSERTING. Rewriting `!= 5u64` into `!= a0.get(0i64).2` still calls `bad` once
+// ASSERTING. Rewriting `!= 5u64` into `!= a0.get(0).2` still calls `bad` once
 // and still reads the same rows, so `chk` and `rows` are unmoved. That failure
 // belongs to review, not to this counter.
-struct Tally { pub chk: i64, pub rows: i64 }
+struct Tally { pub chk: i64, pub rows: usize }
 
 // THE CHOKEPOINT. Every predicate in `assertions` goes through here, so the
 // printed census is derived from the checks that actually ran and not from
@@ -382,7 +498,7 @@ fn check_layout() -> i32 {
 fn main() -> i32 {
     let lay: i32 = check_layout();
     if lay != 0i32 { return lay; }
-    let mut t: Tally = Tally { chk: 0i64, rows: 0i64 };
+    let mut t: Tally = Tally { chk: 0i64, rows: 0 };
     let r: i32 = assertions(&mut t);
     if r > TOP_CODE() {
         println!("EXIT-CODE OVERRUN: an assertion returned {} > TOP_CODE {}", r, TOP_CODE());
@@ -398,55 +514,55 @@ fn main() -> i32 {
 
 fn assertions(t: &mut Tally) -> i32 {
     // ══ A. u64 min/max under retraction, at the extrema ═══════════════════
-    let mut hu: UqIncr = uq_incremental();
+    let mut hu: UqCircuit = UqCircuit::new();
     let ua: [U; 3] = [U { k: 0i64, v: 5u64 },
                       U { k: 0i64, v: 9223372036854775808u64 },
                       U { k: 0i64, v: 18446744073709551615u64 }];
-    match uq_epoch(&mut hu, &ua) { Result::Ok(_n) => {} Result::Err(_e) => { return 1i32; } }
-    let a0: Vec<(i64, i64, u64, u64)> = match uq_snapshot(&hu) { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
+    match tick_uq(&mut hu, &ua, 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 1i32; } }
+    let a0: Vec<(i64, i64, u64, u64)> = snap_uq(&hu);
     t.rows = t.rows + a0.len();
-    if bad(t, a0.len() != 1i64) { return 13i32; }
-    if bad(t, a0.get(0i64).1 != 3i64) { return 14i32; }
-    if bad(t, a0.get(0i64).2 != 5u64) { return 15i32; }
-    if bad(t, a0.get(0i64).3 != 18446744073709551615u64) { return 16i32; }
+    if bad(t, a0.len() != 1) { return 13i32; }
+    if bad(t, a0.get(0).1 != 3i64) { return 14i32; }
+    if bad(t, a0.get(0).2 != 5u64) { return 15i32; }
+    if bad(t, a0.get(0).3 != 18446744073709551615u64) { return 16i32; }
 
     // retract 2^64−1. THE DISCRIMINATING CELL: 2^63, not 5.
     let ur1: [U; 1] = u1(0i64, 18446744073709551615u64);
-    match uq_retract(&mut hu, &ur1) { Result::Ok(_n) => {} Result::Err(_e) => { return 1i32; } }
-    let a1: Vec<(i64, i64, u64, u64)> = match uq_snapshot(&hu) { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
+    match tick_uq(&mut hu, &ur1, 0i64 - 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 1i32; } }
+    let a1: Vec<(i64, i64, u64, u64)> = snap_uq(&hu);
     t.rows = t.rows + a1.len();
-    if bad(t, a1.len() != 1i64) { return 17i32; }
-    if bad(t, a1.get(0i64).1 != 2i64) { return 18i32; }
-    if bad(t, a1.get(0i64).2 != 5u64) { return 19i32; }
-    if bad(t, a1.get(0i64).3 != 9223372036854775808u64) { return 20i32; }
+    if bad(t, a1.len() != 1) { return 17i32; }
+    if bad(t, a1.get(0).1 != 2i64) { return 18i32; }
+    if bad(t, a1.get(0).2 != 5u64) { return 19i32; }
+    if bad(t, a1.get(0).3 != 9223372036854775808u64) { return 20i32; }
 
     // retract 2^63 → one row left, {5}
     let ur2: [U; 1] = u1(0i64, 9223372036854775808u64);
-    match uq_retract(&mut hu, &ur2) { Result::Ok(_n) => {} Result::Err(_e) => { return 1i32; } }
-    let a2: Vec<(i64, i64, u64, u64)> = match uq_snapshot(&hu) { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
+    match tick_uq(&mut hu, &ur2, 0i64 - 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 1i32; } }
+    let a2: Vec<(i64, i64, u64, u64)> = snap_uq(&hu);
     t.rows = t.rows + a2.len();
-    if bad(t, a2.len() != 1i64) { return 21i32; }
-    if bad(t, a2.get(0i64).2 != 5u64) { return 22i32; }
-    if bad(t, a2.get(0i64).3 != 5u64) { return 23i32; }
+    if bad(t, a2.len() != 1) { return 21i32; }
+    if bad(t, a2.get(0).2 != 5u64) { return 22i32; }
+    if bad(t, a2.get(0).3 != 5u64) { return 23i32; }
 
     // retract 5 → THE GROUP IS EMPTY. The slot survives; the ROW must not.
     let ur3: [U; 1] = u1(0i64, 5u64);
-    match uq_retract(&mut hu, &ur3) { Result::Ok(_n) => {} Result::Err(_e) => { return 1i32; } }
-    let a3: Vec<(i64, i64, u64, u64)> = match uq_snapshot(&hu) { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
+    match tick_uq(&mut hu, &ur3, 0i64 - 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 1i32; } }
+    let a3: Vec<(i64, i64, u64, u64)> = snap_uq(&hu);
     t.rows = t.rows + a3.len();
-    if bad(t, a3.len() != 0i64) { return 24i32; }
+    if bad(t, a3.len() != 0) { return 24i32; }
 
     // A5. THE SEED GATE, POST-RETRACTION. The cells still hold 5 from the run
     // above — a value now present in no row. `min` over the single row {7} must
     // answer 7; comparing against the stale cell answers 5.
     let ui4: [U; 1] = u1(0i64, 7u64);
-    match uq_epoch(&mut hu, &ui4) { Result::Ok(_n) => {} Result::Err(_e) => { return 1i32; } }
-    let a4: Vec<(i64, i64, u64, u64)> = match uq_snapshot(&hu) { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
+    match tick_uq(&mut hu, &ui4, 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 1i32; } }
+    let a4: Vec<(i64, i64, u64, u64)> = snap_uq(&hu);
     t.rows = t.rows + a4.len();
-    if bad(t, a4.len() != 1i64) { return 25i32; }
-    if bad(t, a4.get(0i64).1 != 1i64) { return 26i32; }
-    if bad(t, a4.get(0i64).2 != 7u64) { return 27i32; }
-    if bad(t, a4.get(0i64).3 != 7u64) { return 28i32; }
+    if bad(t, a4.len() != 1) { return 25i32; }
+    if bad(t, a4.get(0).1 != 1i64) { return 26i32; }
+    if bad(t, a4.get(0).2 != 7u64) { return 27i32; }
+    if bad(t, a4.get(0).3 != 7u64) { return 28i32; }
 
     // ══ A6. RE-MIN OVER A SURVIVING MULTI-VALUE SET ═══════════════════════
     // ⚠ THE CELL BLOCK A ABOVE CANNOT REACH, AND IT IS THE HALF OF u64's ORDER
@@ -468,119 +584,117 @@ fn assertions(t: &mut Tally) -> i32 {
     //        `el_wrap_ord_least`'s header records on the seed side, here on the
     //        rescan side. TWO survivors is the minimum that can see it: with
     //        one survivor left the loop returns it whatever the comparator is.
-    let mut h6: UqIncr = uq_incremental();
+    let mut h6: UqCircuit = UqCircuit::new();
     let u6: [U; 3] = [U { k: 0i64, v: 5u64 },
                       U { k: 0i64, v: 9223372036854775808u64 },
                       U { k: 0i64, v: 18446744073709551615u64 }];
-    match uq_epoch(&mut h6, &u6) { Result::Ok(_n) => {} Result::Err(_e) => { return 2i32; } }
+    match tick_uq(&mut h6, &u6, 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 2i32; } }
     let r6a: [U; 1] = u1(0i64, 9223372036854775808u64);
-    match uq_retract(&mut h6, &r6a) { Result::Ok(_n) => {} Result::Err(_e) => { return 2i32; } }
-    let s6a: Vec<(i64, i64, u64, u64)> = match uq_snapshot(&h6) { Result::Ok(v) => { v } Result::Err(_e) => { return 2i32; } };
+    match tick_uq(&mut h6, &r6a, 0i64 - 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 2i32; } }
+    let s6a: Vec<(i64, i64, u64, u64)> = snap_uq(&h6);
     t.rows = t.rows + s6a.len();
-    if bad(t, s6a.len() != 1i64) { return 29i32; }
-    if bad(t, s6a.get(0i64).1 != 2i64) { return 30i32; }
-    if bad(t, s6a.get(0i64).2 != 5u64) { return 31i32; }
-    if bad(t, s6a.get(0i64).3 != 18446744073709551615u64) { return 32i32; }
+    if bad(t, s6a.len() != 1) { return 29i32; }
+    if bad(t, s6a.get(0).1 != 2i64) { return 30i32; }
+    if bad(t, s6a.get(0).2 != 5u64) { return 31i32; }
+    if bad(t, s6a.get(0).3 != 18446744073709551615u64) { return 32i32; }
 
-    let mut h7: UqIncr = uq_incremental();
-    match uq_epoch(&mut h7, &u6) { Result::Ok(_n) => {} Result::Err(_e) => { return 2i32; } }
+    let mut h7: UqCircuit = UqCircuit::new();
+    match tick_uq(&mut h7, &u6, 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 2i32; } }
     let r6b: [U; 1] = u1(0i64, 5u64);
-    match uq_retract(&mut h7, &r6b) { Result::Ok(_n) => {} Result::Err(_e) => { return 2i32; } }
-    let s6b: Vec<(i64, i64, u64, u64)> = match uq_snapshot(&h7) { Result::Ok(v) => { v } Result::Err(_e) => { return 2i32; } };
+    match tick_uq(&mut h7, &r6b, 0i64 - 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 2i32; } }
+    let s6b: Vec<(i64, i64, u64, u64)> = snap_uq(&h7);
     t.rows = t.rows + s6b.len();
-    if bad(t, s6b.len() != 1i64) { return 33i32; }
-    if bad(t, s6b.get(0i64).1 != 2i64) { return 34i32; }
+    if bad(t, s6b.len() != 1) { return 33i32; }
+    if bad(t, s6b.get(0).1 != 2i64) { return 34i32; }
     // THE ASSERTION. 2^63, not 2^64−1.
-    if bad(t, s6b.get(0i64).2 != 9223372036854775808u64) { return 35i32; }
-    if bad(t, s6b.get(0i64).3 != 18446744073709551615u64) { return 36i32; }
+    if bad(t, s6b.get(0).2 != 9223372036854775808u64) { return 35i32; }
+    if bad(t, s6b.get(0).3 != 18446744073709551615u64) { return 36i32; }
     // …and the batch fn over the two survivors says the same thing, by a fold
     // that shares no map, no seed and no rescan with the path above.
     let b6: [U; 2] = [U { k: 0i64, v: 9223372036854775808u64 },
                       U { k: 0i64, v: 18446744073709551615u64 }];
     let b6v: Vec<(i64, i64, u64, u64)> = match uq(&b6) { Result::Ok(v) => { v } Result::Err(_e) => { return 2i32; } };
     t.rows = t.rows + b6v.len();
-    if bad(t, b6v.len() != 1i64) { return 37i32; }
-    if bad(t, b6v.get(0i64).2 != s6b.get(0i64).2) { return 38i32; }
-    if bad(t, b6v.get(0i64).3 != s6b.get(0i64).3) { return 39i32; }
+    if bad(t, b6v.len() != 1) { return 37i32; }
+    if bad(t, b6v.get(0).2 != s6b.get(0).2) { return 38i32; }
+    if bad(t, b6v.get(0).3 != s6b.get(0).3) { return 39i32; }
 
     // ══ B. MULTIPLICITY — the whole reason the map holds a COUNT ═══════════
-    let mut hi: IqIncr = iq_incremental();
+    let mut hi: IqCircuit = IqCircuit::new();
     let ib: [I; 3] = [I { k: 0i64, v: 7i64 }, I { k: 0i64, v: 7i64 }, I { k: 0i64, v: 3i64 }];
-    match iq_epoch(&mut hi, &ib) { Result::Ok(_n) => {} Result::Err(_e) => { return 3i32; } }
-    let b0: Vec<(i64, i64, i64, i64, i64)> = match iq_snapshot(&hi) { Result::Ok(v) => { v } Result::Err(_e) => { return 3i32; } };
+    match tick_iq(&mut hi, &ib, 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 3i32; } }
+    let b0: Vec<(i64, i64, i64, i64, i64)> = snap_iq(&hi);
     t.rows = t.rows + b0.len();
-    if bad(t, b0.len() != 1i64) { return 40i32; }
-    if bad(t, b0.get(0i64).1 != 3i64 ) { return 41i32; }
-    if bad(t, b0.get(0i64).2 != 17i64) { return 42i32; }
-    if bad(t, b0.get(0i64).3 != 3i64 ) { return 43i32; }
-    if bad(t, b0.get(0i64).4 != 7i64 ) { return 44i32; }
+    if bad(t, b0.len() != 1) { return 40i32; }
+    if bad(t, b0.get(0).1 != 3i64 ) { return 41i32; }
+    if bad(t, b0.get(0).2 != 17i64) { return 42i32; }
+    if bad(t, b0.get(0).3 != 3i64 ) { return 43i32; }
+    if bad(t, b0.get(0).4 != 7i64 ) { return 44i32; }
 
     // retract ONE of the two 7s: `hi` must STILL be 7.
     let ibr: [I; 1] = i1(0i64, 7i64);
-    match iq_retract(&mut hi, &ibr) { Result::Ok(_n) => {} Result::Err(_e) => { return 3i32; } }
-    let b1: Vec<(i64, i64, i64, i64, i64)> = match iq_snapshot(&hi) { Result::Ok(v) => { v } Result::Err(_e) => { return 3i32; } };
+    match tick_iq(&mut hi, &ibr, 0i64 - 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 3i32; } }
+    let b1: Vec<(i64, i64, i64, i64, i64)> = snap_iq(&hi);
     t.rows = t.rows + b1.len();
-    if bad(t, b1.len() != 1i64) { return 45i32; }
-    if bad(t, b1.get(0i64).1 != 2i64 ) { return 46i32; }
-    if bad(t, b1.get(0i64).2 != 10i64) { return 47i32; }
-    if bad(t, b1.get(0i64).3 != 3i64 ) { return 48i32; }
-    if bad(t, b1.get(0i64).4 != 7i64 ) { return 49i32; }
+    if bad(t, b1.len() != 1) { return 45i32; }
+    if bad(t, b1.get(0).1 != 2i64 ) { return 46i32; }
+    if bad(t, b1.get(0).2 != 10i64) { return 47i32; }
+    if bad(t, b1.get(0).3 != 3i64 ) { return 48i32; }
+    if bad(t, b1.get(0).4 != 7i64 ) { return 49i32; }
 
     // retract the OTHER 7: now the rescan must find 3.
-    match iq_retract(&mut hi, &ibr) { Result::Ok(_n) => {} Result::Err(_e) => { return 3i32; } }
-    let b2: Vec<(i64, i64, i64, i64, i64)> = match iq_snapshot(&hi) { Result::Ok(v) => { v } Result::Err(_e) => { return 3i32; } };
+    match tick_iq(&mut hi, &ibr, 0i64 - 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 3i32; } }
+    let b2: Vec<(i64, i64, i64, i64, i64)> = snap_iq(&hi);
     t.rows = t.rows + b2.len();
-    if bad(t, b2.get(0i64).1 != 1i64) { return 50i32; }
-    if bad(t, b2.get(0i64).2 != 3i64) { return 51i32; }
-    if bad(t, b2.get(0i64).3 != 3i64) { return 52i32; }
-    if bad(t, b2.get(0i64).4 != 3i64) { return 53i32; }
+    if bad(t, b2.get(0).1 != 1i64) { return 50i32; }
+    if bad(t, b2.get(0).2 != 3i64) { return 51i32; }
+    if bad(t, b2.get(0).3 != 3i64) { return 52i32; }
+    if bad(t, b2.get(0).4 != 3i64) { return 53i32; }
 
     // ══ C. AN EMPTIED GROUP DISAPPEARS AND ITS SIBLING DOES NOT ═══════════
-    let mut hc: IqIncr = iq_incremental();
+    let mut hc: IqCircuit = IqCircuit::new();
     let ic: [I; 2] = [I { k: 0i64, v: 1i64 }, I { k: 1i64, v: 2i64 }];
-    match iq_epoch(&mut hc, &ic) { Result::Ok(_n) => {} Result::Err(_e) => { return 4i32; } }
+    match tick_iq(&mut hc, &ic, 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 4i32; } }
     let icr: [I; 1] = i1(0i64, 1i64);
-    match iq_retract(&mut hc, &icr) { Result::Ok(_n) => {} Result::Err(_e) => { return 4i32; } }
-    let c1: Vec<(i64, i64, i64, i64, i64)> = match iq_snapshot(&hc) { Result::Ok(v) => { v } Result::Err(_e) => { return 4i32; } };
+    match tick_iq(&mut hc, &icr, 0i64 - 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 4i32; } }
+    let c1: Vec<(i64, i64, i64, i64, i64)> = snap_iq(&hc);
     t.rows = t.rows + c1.len();
-    if bad(t, c1.len() != 1i64) { return 54i32; }
-    if bad(t, c1.get(0i64).0 != 1i64) { return 55i32; }
-    if bad(t, c1.get(0i64).1 != 1i64) { return 56i32; }
-    if bad(t, c1.get(0i64).4 != 2i64) { return 57i32; }
+    if bad(t, c1.len() != 1) { return 54i32; }
+    if bad(t, c1.get(0).0 != 1i64) { return 55i32; }
+    if bad(t, c1.get(0).1 != 1i64) { return 56i32; }
+    if bad(t, c1.get(0).4 != 2i64) { return 57i32; }
 
     // ══ D. FLOATS — IDENTITY IS THE MAP KEY, ORDER IS THE COMPARATOR ══════
-    let mut hf: FqIncr = fq_incremental();
+    let mut hf: FqCircuit = FqCircuit::new();
     let fd: [F; 4] = [F { k: 0i64, v: -0.0f64 },
                       F { k: 0i64, v:  0.0f64 },
                       F { k: 0i64, v: f64_from_bits(0x7FF8000000000000u64) },
                       F { k: 0i64, v:  1.0f64 }];
-    match fq_epoch(&mut hf, &fd) { Result::Ok(_n) => {} Result::Err(_e) => { return 5i32; } }
-    let d0: Vec<(i64, f64, f64)> = match fq_snapshot(&hf) { Result::Ok(v) => { v } Result::Err(_e) => { return 5i32; } };
+    match tick_fq(&mut hf, &fd, 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 5i32; } }
+    let d0: Vec<(i64, f64, f64)> = snap_fq(&hf);
     t.rows = t.rows + d0.len();
-    if bad(t, d0.len() != 1i64) { return 58i32; }
+    if bad(t, d0.len() != 1) { return 58i32; }
     // BITS, not `==`: −0.0 == +0.0 and NaN != NaN, so `==` cannot see either.
-    if bad(t, f64_to_bits(d0.get(0i64).1) != 0x8000000000000000u64) { return 59i32; }
-    if bad(t, f64_to_bits(d0.get(0i64).2) != 0x7FF8000000000000u64) { return 60i32; }
+    if bad(t, f64_to_bits(d0.get(0).1) != 0u64) { return 59i32; }
+    if bad(t, f64_to_bits(d0.get(0).2) != 0x7FF8000000000000u64) { return 60i32; }
 
-    // retract −0.0. THE CELL: the zero class goes 2 → 1, so a zero is still in
-    // the multiset and the cached best is not re-derived — `lo` stays the FIRST
-    // ARRIVAL's exact bits, 0x8000000000000000. A map keyed BITWISE removes the
-    // only −0.0 and answers +0.0; that was this line until 2026-08-07 and it is
-    // the shape a "repair" back to `f64_to_bits` would restore. See the header.
+    // retract −0.0. The zero class goes 2 → 1, so a zero is still in the
+    // multiset and `lo` stays the class's canonical +0.0 (ADR 0033 D5). That
+    // the class merged at all is block D2's question, not this cell's.
     let fr1: [F; 1] = f1(0i64, -0.0f64);
-    match fq_retract(&mut hf, &fr1) { Result::Ok(_n) => {} Result::Err(_e) => { return 5i32; } }
-    let d1: Vec<(i64, f64, f64)> = match fq_snapshot(&hf) { Result::Ok(v) => { v } Result::Err(_e) => { return 5i32; } };
+    match tick_fq(&mut hf, &fr1, 0i64 - 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 5i32; } }
+    let d1: Vec<(i64, f64, f64)> = snap_fq(&hf);
     t.rows = t.rows + d1.len();
-    if bad(t, f64_to_bits(d1.get(0i64).1) != 0x8000000000000000u64) { return 61i32; }
-    if bad(t, f64_to_bits(d1.get(0i64).2) != 0x7FF8000000000000u64) { return 62i32; }
+    if bad(t, f64_to_bits(d1.get(0).1) != 0u64) { return 61i32; }
+    if bad(t, f64_to_bits(d1.get(0).2) != 0x7FF8000000000000u64) { return 62i32; }
 
     // retract the NaN — the rescan's other end: `hi` must become 1.0.
     let fr2: [F; 1] = f1(0i64, f64_from_bits(0x7FF8000000000000u64));
-    match fq_retract(&mut hf, &fr2) { Result::Ok(_n) => {} Result::Err(_e) => { return 5i32; } }
-    let d2: Vec<(i64, f64, f64)> = match fq_snapshot(&hf) { Result::Ok(v) => { v } Result::Err(_e) => { return 5i32; } };
+    match tick_fq(&mut hf, &fr2, 0i64 - 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 5i32; } }
+    let d2: Vec<(i64, f64, f64)> = snap_fq(&hf);
     t.rows = t.rows + d2.len();
-    if bad(t, f64_to_bits(d2.get(0i64).2) != 0x3FF0000000000000u64) { return 63i32; }
-    if bad(t, f64_to_bits(d2.get(0i64).1) != 0x8000000000000000u64) { return 64i32; }
+    if bad(t, f64_to_bits(d2.get(0).2) != 0x3FF0000000000000u64) { return 63i32; }
+    if bad(t, f64_to_bits(d2.get(0).1) != 0u64) { return 64i32; }
 
     // ══ D2. THE MERGE ITSELF, ASKED WHERE ONLY THE MERGE CAN ANSWER ══════════
     //
@@ -611,51 +725,48 @@ fn assertions(t: &mut Tally) -> i32 {
     // rather than assumed — a first draft numbered these 120..127, which SILENTLY
     // COLLIDED with P3's four `SrcUnknown` arms and G2/G3, and 126/127 would have
     // impersonated the shell besides. So every site here exits 7 and names itself.
-    let mut hz: FqIncr = fq_incremental();
+    let mut hz: FqCircuit = FqCircuit::new();
     let fz: [F; 3] = [F { k: 0i64, v: -0.0f64 },
                       F { k: 0i64, v:  0.0f64 },
                       F { k: 0i64, v:  1.0f64 }];
-    match fq_epoch(&mut hz, &fz) { Result::Ok(_n) => {} Result::Err(_e) => { return 5i32; } }
+    match tick_fq(&mut hz, &fz, 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 5i32; } }
     let fzr: [F; 1] = f1(0i64, -0.0f64);
-    match fq_retract(&mut hz, &fzr) { Result::Ok(_n) => {} Result::Err(_e) => { println!("D2(i): the FIRST retraction of -0.0 was refused"); return 7i32; } }
+    match tick_fq(&mut hz, &fzr, 0i64 - 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { println!("D2(i): the FIRST retraction of -0.0 was refused"); return 7i32; } }
     // THE SECOND retraction of the SAME bit pattern — the multiplicity claim.
-    match fq_retract(&mut hz, &fzr) { Result::Ok(_n) => {} Result::Err(_e) => { println!("D2(i): the SECOND retraction of -0.0 was refused - the two zeros are still TWO entries"); return 7i32; } }
-    let z1: Vec<(i64, f64, f64)> = match fq_snapshot(&hz) { Result::Ok(v) => { v } Result::Err(_e) => { return 5i32; } };
+    match tick_fq(&mut hz, &fzr, 0i64 - 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { println!("D2(i): the SECOND retraction of -0.0 was refused - the two zeros are still TWO entries"); return 7i32; } }
+    let z1: Vec<(i64, f64, f64)> = snap_fq(&hz);
     t.rows = t.rows + z1.len();
-    if bad(t, z1.len() != 1i64) { println!("D2(i): rows = {}, not 1", z1.len()); return 7i32; }
-    if bad(t, f64_to_bits(z1.get(0i64).1) != 0x3FF0000000000000u64) { println!("D2(i): lo = {} bits, not 1.0 - the zero class did not leave the map", f64_to_bits(z1.get(0i64).1)); return 7i32; }
+    if bad(t, z1.len() != 1) { println!("D2(i): rows = {}, not 1", z1.len()); return 7i32; }
+    if bad(t, f64_to_bits(z1.get(0).1) != 0x3FF0000000000000u64) { println!("D2(i): lo = {} bits, not 1.0 - the zero class did not leave the map", f64_to_bits(z1.get(0).1)); return 7i32; }
 
-    let mut hn: FqIncr = fq_incremental();
+    let mut hn: FqCircuit = FqCircuit::new();
     let fn0: [F; 2] = [F { k: 0i64, v: f64_from_bits(0x7FF8000000000001u64) },
                        F { k: 0i64, v: 1.0f64 }];
-    match fq_epoch(&mut hn, &fn0) { Result::Ok(_n) => {} Result::Err(_e) => { return 5i32; } }
+    match tick_fq(&mut hn, &fn0, 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 5i32; } }
     // A DIFFERENT payload, and the sign bit set as well.
     let fnr: [F; 1] = f1(0i64, f64_from_bits(0xFFFCDEADBEEF0000u64));
-    match fq_retract(&mut hn, &fnr) { Result::Ok(_n) => {} Result::Err(_e) => { println!("D2(ii): retracting a NaN of a DIFFERENT payload was refused"); return 7i32; } }
-    let z2: Vec<(i64, f64, f64)> = match fq_snapshot(&hn) { Result::Ok(v) => { v } Result::Err(_e) => { return 5i32; } };
+    match tick_fq(&mut hn, &fnr, 0i64 - 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { println!("D2(ii): retracting a NaN of a DIFFERENT payload was refused"); return 7i32; } }
+    let z2: Vec<(i64, f64, f64)> = snap_fq(&hn);
     t.rows = t.rows + z2.len();
-    if bad(t, f64_to_bits(z2.get(0i64).2) != 0x3FF0000000000000u64) { println!("D2(ii): hi = {} bits, not 1.0", f64_to_bits(z2.get(0i64).2)); return 7i32; }
+    if bad(t, f64_to_bits(z2.get(0).2) != 0x3FF0000000000000u64) { println!("D2(ii): hi = {} bits, not 1.0", f64_to_bits(z2.get(0).2)); return 7i32; }
 
-    //   (iii) THE OTHER HALF OF A MERGED CLASS: WHICH MEMBER IS EMITTED. The key
-    //        says which ELEMENT, not how it was SPELLED, so the map carries the
-    //        first arrival's exact bits beside the count and the RESCAN reads
-    //        them from there. Force a rescan INTO the NaN class: `min` over
-    //        { NaN payload …0001, 2.0 } is 2.0, so retracting 2.0 re-derives
-    //        `lo` over the survivors — one class, the NaN one. The answer must
-    //        be the payload that ARRIVED, 0x7FF8000000000001. A rescan that
-    //        decoded the value out of the canonical key answers
-    //        0x7FF8000000000000 and passes every `!=` in sight; that is the same
-    //        loss `deem_incr_diff_harness` ep3 `max(xf)` pins for the zero
-    //        class, asked here where a single fixture can see it.
-    let mut hp: FqIncr = fq_incremental();
+    //   (iii) THE OTHER HALF OF A MERGED CLASS: WHICH MEMBER IS EMITTED. ADR
+    //        0033 D5: the class's CANONICAL value. Force a rescan
+    //        INTO the NaN class: `min` over { NaN payload …0001, 2.0 } is 2.0,
+    //        so retracting 2.0 re-derives `lo` over the survivors — one class,
+    //        the NaN one. The answer must be the canonical quiet NaN
+    //        0x7FF8000000000000, not the payload that arrived; `!=` sees
+    //        neither, so the bits are asserted. `deem_incr_diff_harness` ep3
+    //        `max(xf)` pins the same rule for the zero class.
+    let mut hp: FqCircuit = FqCircuit::new();
     let fp0: [F; 2] = [F { k: 0i64, v: f64_from_bits(0x7FF8000000000001u64) },
                        F { k: 0i64, v: 2.0f64 }];
-    match fq_epoch(&mut hp, &fp0) { Result::Ok(_n) => {} Result::Err(_e) => { return 5i32; } }
+    match tick_fq(&mut hp, &fp0, 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 5i32; } }
     let fpr: [F; 1] = f1(0i64, 2.0f64);
-    match fq_retract(&mut hp, &fpr) { Result::Ok(_n) => {} Result::Err(_e) => { println!("D2(iii): retracting 2.0 was refused"); return 7i32; } }
-    let z3: Vec<(i64, f64, f64)> = match fq_snapshot(&hp) { Result::Ok(v) => { v } Result::Err(_e) => { return 5i32; } };
+    match tick_fq(&mut hp, &fpr, 0i64 - 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { println!("D2(iii): retracting 2.0 was refused"); return 7i32; } }
+    let z3: Vec<(i64, f64, f64)> = snap_fq(&hp);
     t.rows = t.rows + z3.len();
-    if bad(t, f64_to_bits(z3.get(0i64).1) != 0x7FF8000000000001u64) { println!("D2(iii): lo = {} bits, not the NaN payload that ARRIVED - the rescan decoded the value out of the canonical KEY", f64_to_bits(z3.get(0i64).1)); return 7i32; }
+    if bad(t, f64_to_bits(z3.get(0).1) != 0x7FF8000000000000u64) { println!("D2(iii): lo = {} bits, not the canonical quiet NaN (ADR 0033 D5)", f64_to_bits(z3.get(0).1)); return 7i32; }
 
     // ══ E. RETRACTING A VALUE THIS GROUP NEVER HELD, WITH NO VALUE MAP ═══════
     //
@@ -691,11 +802,11 @@ fn assertions(t: &mut Tally) -> i32 {
     // reach it. Deleting them would have left a guard against a u64 wrap (or, as
     // that fixture measured, an "Illegal instruction") with nothing asserting it
     // at all.
-    let mut hs: SqIncr = sq_incremental();
+    let mut hs: SqCircuit = SqCircuit::new();
     let se: [U; 2] = [U { k: 0i64, v: 1u64 }, U { k: 0i64, v: 1u64 }];
-    match sq_epoch(&mut hs, &se) { Result::Ok(_n) => {} Result::Err(_e) => { return 6i32; } }
+    match tick_sq(&mut hs, &se, 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 6i32; } }
     let sr: [U; 1] = u1(0i64, 5u64);
-    match sq_retract(&mut hs, &sr) {
+    match tick_sq(&mut hs, &sr, 0i64 - 1i64) {
         Result::Ok(_n)  => { return 65i32; }   // a wrap to ≈2^64 would land here
         Result::Err(e1) => {
             match e1 {
@@ -738,9 +849,9 @@ fn assertions(t: &mut Tally) -> i32 {
     }
 
     // ══ F. RETRACTING INTO A GROUP THAT NEVER EXISTED ERRS ════════════════
-    let mut hf2: IqIncr = iq_incremental();
+    let mut hf2: IqCircuit = IqCircuit::new();
     let fr: [I; 1] = i1(9i64, 1i64);
-    match iq_retract(&mut hf2, &fr) {
+    match tick_iq(&mut hf2, &fr, 0i64 - 1i64) {
         Result::Ok(_n)  => { return 69i32; }
         Result::Err(e2) => {
             match e2 {
@@ -755,11 +866,11 @@ fn assertions(t: &mut Tally) -> i32 {
     }
 
     // ══ G. RETRACTING THE SAME ROW TWICE DRIVES THE COUNT BELOW ZERO ══════
-    let mut hg: IqIncr = iq_incremental();
+    let mut hg: IqCircuit = IqCircuit::new();
     let g1: [I; 1] = i1(0i64, 4i64);
-    match iq_epoch(&mut hg, &g1) { Result::Ok(_n) => {} Result::Err(_e) => { return 8i32; } }
-    match iq_retract(&mut hg, &g1) { Result::Ok(_n) => {} Result::Err(_e) => { return 8i32; } }
-    match iq_retract(&mut hg, &g1) {
+    match tick_iq(&mut hg, &g1, 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 8i32; } }
+    match tick_iq(&mut hg, &g1, 0i64 - 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 8i32; } }
+    match tick_iq(&mut hg, &g1, 0i64 - 1i64) {
         Result::Ok(_n)  => { return 73i32; }
         Result::Err(e3) => {
             match e3 {
@@ -792,11 +903,11 @@ fn assertions(t: &mut Tally) -> i32 {
     // transactional (it is not; see the error contract in `emit_incremental`),
     // it is the narrower fact that this particular refusal happens before this
     // particular aggregate's cell moves.
-    let mut hv: IqIncr = iq_incremental();
+    let mut hv: IqCircuit = IqCircuit::new();
     let v3: [I; 2] = [I { k: 0i64, v: 3i64 }, I { k: 0i64, v: 3i64 }];
-    match iq_epoch(&mut hv, &v3) { Result::Ok(_n) => {} Result::Err(_e) => { return 9i32; } }
+    match tick_iq(&mut hv, &v3, 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 9i32; } }
     let v8: [I; 1] = i1(0i64, 8i64);
-    match iq_retract(&mut hv, &v8) {
+    match tick_iq(&mut hv, &v8, 0i64 - 1i64) {
         Result::Ok(_n)  => { return 77i32; }   // a silent `remove` no-op lands here
         Result::Err(e4) => {
             match e4 {
@@ -809,11 +920,11 @@ fn assertions(t: &mut Tally) -> i32 {
             }
         }
     }
-    let vv: Vec<(i64, i64, i64, i64, i64)> = match iq_snapshot(&hv) { Result::Ok(v) => { v } Result::Err(_e) => { return 9i32; } };
+    let vv: Vec<(i64, i64, i64, i64, i64)> = snap_iq(&hv);
     t.rows = t.rows + vv.len();
-    if bad(t, vv.len() != 1i64) { return 81i32; }
-    if bad(t, vv.get(0i64).3 != 3i64) { return 82i32; }   // lo untouched by the refusal
-    if bad(t, vv.get(0i64).4 != 3i64) { return 83i32; }   // hi likewise
+    if bad(t, vv.len() != 1) { return 81i32; }
+    if bad(t, vv.get(0).3 != 3i64) { return 82i32; }   // lo untouched by the refusal
+    if bad(t, vv.get(0).4 != 3i64) { return 83i32; }   // hi likewise
     // ⚠⚠ THE TWO CELLS THAT ACTUALLY MOVED, AND THEY HAD NO ASSERTION UNTIL
     // 2026-08-08. `lo`/`hi` above belong to the aggregate whose OWN guard
     // refused, so they were never going to move whatever the code did — an
@@ -836,8 +947,8 @@ fn assertions(t: &mut Tally) -> i32 {
     // ⚠ THE PARAMETER CHANNEL, NOT TWO NEW CODES, AND THE HEADER ALREADY SAID
     // WHY: 122/123/124 are the only free numbers under the ceiling, so these
     // share 122 and name themselves on stdout.
-    if bad(t, vv.get(0i64).1 != 2i64) { println!("G2: COUNT moved under a refused retract: {}", vv.get(0i64).1); return 122i32; }
-    if bad(t, vv.get(0i64).2 != 6i64) { println!("G2: SUM moved under a refused retract: {}", vv.get(0i64).2); return 122i32; }
+    if bad(t, vv.get(0).1 != 2i64) { println!("G2: COUNT moved under a refused retract: {}", vv.get(0).1); return 122i32; }
+    if bad(t, vv.get(0).2 != 6i64) { println!("G2: SUM moved under a refused retract: {}", vv.get(0).2); return 122i32; }
 
     // ══ G3. THE SHIPPING DEFECT: A HANDLE WITH NO VALUE-LEVEL STATE AT ALL ═══
     //
@@ -870,11 +981,11 @@ fn assertions(t: &mut Tally) -> i32 {
     // cheap refusal can produce. `sq` is the one query in this file with an
     // aggregate list and NO `min`/`max`; `tq` below is the same statement
     // stripped further, a single `sum` and not even a `count`.
-    let mut hs3: SqIncr = sq_incremental();
+    let mut hs3: SqCircuit = SqCircuit::new();
     let s3: [U; 2] = [U { k: 1i64, v: 10u64 }, U { k: 1i64, v: 5u64 }];
-    match sq_epoch(&mut hs3, &s3) { Result::Ok(_n) => {} Result::Err(_e) => { return 6i32; } }
+    match tick_sq(&mut hs3, &s3, 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 6i32; } }
     let s3r: [U; 1] = u1(1i64, 999u64);
-    match sq_retract(&mut hs3, &s3r) {
+    match tick_sq(&mut hs3, &s3r, 0i64 - 1i64) {
         Result::Ok(_n) => { println!("G3: sq_retract of a NEVER-INSERTED row returned Ok"); return 123i32; }
         Result::Err(e5) => {
             match e5 {
@@ -887,22 +998,22 @@ fn assertions(t: &mut Tally) -> i32 {
             }
         }
     }
-    let s3v: Vec<(i64, i64, u64)> = match sq_snapshot(&hs3) { Result::Ok(v) => { v } Result::Err(_e) => { return 6i32; } };
+    let s3v: Vec<(i64, i64, u64)> = snap_sq(&hs3);
     t.rows = t.rows + s3v.len();
-    if bad(t, s3v.len() != 1i64)         { println!("G3: rows {}", s3v.len());          return 124i32; }
-    if bad(t, s3v.get(0i64).1 != 2i64)   { println!("G3: sq COUNT {}", s3v.get(0i64).1); return 124i32; }
-    if bad(t, s3v.get(0i64).2 != 15u64)  { println!("G3: sq SUM {}", s3v.get(0i64).2);   return 124i32; }
+    if bad(t, s3v.len() != 1)         { println!("G3: rows {}", s3v.len());          return 124i32; }
+    if bad(t, s3v.get(0).1 != 2i64)   { println!("G3: sq COUNT {}", s3v.get(0).1); return 124i32; }
+    if bad(t, s3v.get(0).2 != 15u64)  { println!("G3: sq SUM {}", s3v.get(0).2);   return 124i32; }
 
     // G3b. THE SAME STATEMENT AT ITS MINIMUM — one `sum`, over i64, and nothing
     // else on the handle but the group key and the group count. This is the
     // brief's own repro, verbatim: it is the shape with the fewest cells that
     // can still hold a wrong number, and at 360b2761 it answered `Ok(1)` and
     // then read −984.
-    let mut ht3: TqIncr = tq_incremental();
+    let mut ht3: TqCircuit = TqCircuit::new();
     let t3: [I; 2] = [I { k: 1i64, v: 10i64 }, I { k: 1i64, v: 5i64 }];
-    match tq_epoch(&mut ht3, &t3) { Result::Ok(_n) => {} Result::Err(_e) => { return 6i32; } }
+    match tick_tq(&mut ht3, &t3, 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 6i32; } }
     let t3r: [I; 1] = i1(1i64, 999i64);
-    match tq_retract(&mut ht3, &t3r) {
+    match tick_tq(&mut ht3, &t3r, 0i64 - 1i64) {
         Result::Ok(_n) => { println!("G3b: tq_retract of a NEVER-INSERTED row returned Ok"); return 123i32; }
         Result::Err(e6) => {
             match e6 {
@@ -915,22 +1026,22 @@ fn assertions(t: &mut Tally) -> i32 {
             }
         }
     }
-    let t3v: Vec<(i64, i64)> = match tq_snapshot(&ht3) { Result::Ok(v) => { v } Result::Err(_e) => { return 6i32; } };
+    let t3v: Vec<(i64, i64)> = snap_tq(&ht3);
     t.rows = t.rows + t3v.len();
-    if bad(t, t3v.len() != 1i64)       { println!("G3b: rows {}", t3v.len());          return 124i32; }
-    if bad(t, t3v.get(0i64).1 != 15i64) { println!("G3b: tq SUM {}", t3v.get(0i64).1); return 124i32; }
+    if bad(t, t3v.len() != 1)       { println!("G3b: rows {}", t3v.len());          return 124i32; }
+    if bad(t, t3v.get(0).1 != 15i64) { println!("G3b: tq SUM {}", t3v.get(0).1); return 124i32; }
 
     // G3c. AND THE CONTROL, because a sensor that refuses EVERYTHING refuses
     // correctly on every input above while destroying the capability. Retract a
     // row that WAS inserted: it must succeed and the total must fall to 10.
     let t3ok: [I; 1] = i1(1i64, 5i64);
-    match tq_retract(&mut ht3, &t3ok) {
+    match tick_tq(&mut ht3, &t3ok, 0i64 - 1i64) {
         Result::Ok(_n)  => { arm_ok(t); }
         Result::Err(_e) => { println!("G3c: the footprint sensor refused a retraction of a row that WAS inserted"); return 124i32; }
     }
-    let t3w: Vec<(i64, i64)> = match tq_snapshot(&ht3) { Result::Ok(v) => { v } Result::Err(_e) => { return 6i32; } };
+    let t3w: Vec<(i64, i64)> = snap_tq(&ht3);
     t.rows = t.rows + t3w.len();
-    if bad(t, t3w.get(0i64).1 != 10i64) { println!("G3c: tq SUM after a LEGAL retract {}", t3w.get(0i64).1); return 124i32; }
+    if bad(t, t3w.get(0).1 != 10i64) { println!("G3c: tq SUM after a LEGAL retract {}", t3w.get(0).1); return 124i32; }
 
     // ══ H. GROUP ORDER AFTER A GROUP EMPTIES AND COMES BACK ═══════════════
     // ⚠ AN OPEN SURFACE QUESTION, PINNED AS MEASURED RATHER THAN DECIDED.
@@ -950,28 +1061,34 @@ fn assertions(t: &mut Tally) -> i32 {
     // that a future slice changing it has to change a fixture and say so.
     // `wql_incr_static_three_ways` block E's "same rows, same order" law is an
     // INSERT-ONLY law and is left exactly as it is.
-    let mut hh: IqIncr = iq_incremental();
+    let mut hh: IqCircuit = IqCircuit::new();
     let ih: [I; 2] = [I { k: 0i64, v: 1i64 }, I { k: 1i64, v: 2i64 }];
-    match iq_epoch(&mut hh, &ih) { Result::Ok(_n) => {} Result::Err(_e) => { return 10i32; } }
+    match tick_iq(&mut hh, &ih, 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 10i32; } }
     let ihr: [I; 1] = i1(0i64, 1i64);
-    match iq_retract(&mut hh, &ihr) { Result::Ok(_n) => {} Result::Err(_e) => { return 10i32; } }
+    match tick_iq(&mut hh, &ihr, 0i64 - 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 10i32; } }
     let ihb: [I; 1] = i1(0i64, 9i64);
-    match iq_epoch(&mut hh, &ihb) { Result::Ok(_n) => {} Result::Err(_e) => { return 10i32; } }
-    let hv: Vec<(i64, i64, i64, i64, i64)> = match iq_snapshot(&hh) { Result::Ok(v) => { v } Result::Err(_e) => { return 10i32; } };
+    match tick_iq(&mut hh, &ihb, 1i64) { Result::Ok(_n) => {} Result::Err(_e) => { return 10i32; } }
+    let hv: Vec<(i64, i64, i64, i64, i64)> = snap_iq(&hh);
     t.rows = t.rows + hv.len();
-    if bad(t, hv.len() != 2i64) { return 84i32; }
-    if bad(t, hv.get(0i64).0 != 0i64) { return 85i32; }   // g0 keeps its ORIGINAL slot
-    if bad(t, hv.get(0i64).4 != 9i64) { return 86i32; }
-    if bad(t, hv.get(1i64).0 != 1i64) { return 87i32; }
+    if bad(t, hv.len() != 2) { return 84i32; }
+    // ⚠ PORTED (ADR 0033 I5): a circuit's snapshot is a Z-set and has NO slot
+    // order, so the fork this block pinned is gone — option (a), multiset
+    // equality, is the only law a circuit can state. The rows are matched by
+    // KEY; the four predicates keep their codes.
+    let h0: i64 = at_key(&hv, 0i64);
+    let h1: i64 = at_key(&hv, 1i64);
+    if bad(t, h0 < 0i64) { return 85i32; }   // g0 came back
+    if bad(t, hv.get(h0 as usize).4 != 9i64) { return 86i32; }
+    if bad(t, h1 < 0i64) { return 87i32; }   // g1 is untouched
     // …and the batch fn over the survivors in ARRIVAL order disagrees on ORDER
     // while agreeing on every row. That is the fork, stated as an assertion.
     let hb: [I; 2] = [I { k: 1i64, v: 2i64 }, I { k: 0i64, v: 9i64 }];
     let hbv: Vec<(i64, i64, i64, i64, i64)> = match iq(&hb) { Result::Ok(v) => { v } Result::Err(_e) => { return 10i32; } };
     t.rows = t.rows + hbv.len();
-    if bad(t, hbv.len() != 2i64) { return 88i32; }
-    if bad(t, hbv.get(0i64).0 != 1i64) { return 89i32; }
-    if bad(t, hbv.get(1i64).0 != 0i64) { return 90i32; }
-    if bad(t, hbv.get(1i64).4 != hv.get(0i64).4) { return 91i32; }   // same ROW, other slot
+    if bad(t, hbv.len() != 2) { return 88i32; }
+    if bad(t, hbv.get(0).0 != 1i64) { return 89i32; }
+    if bad(t, hbv.get(1).0 != 0i64) { return 90i32; }
+    if bad(t, hbv.get(1).4 != hv.get(h0 as usize).4) { return 91i32; }   // the same ROW
 
     // ══ (ii) THE STATIC BATCH FN OVER THE SURVIVING MULTISET ══════════════
     // A after two retractions is the multiset {5}; B after one retraction is
@@ -980,24 +1097,24 @@ fn assertions(t: &mut Tally) -> i32 {
     let ba: [U; 1] = [U { k: 0i64, v: 5u64 }];
     let bav: Vec<(i64, i64, u64, u64)> = match uq(&ba) { Result::Ok(v) => { v } Result::Err(_e) => { return 11i32; } };
     t.rows = t.rows + bav.len();
-    if bad(t, bav.len() != 1i64) { return 92i32; }
-    if bad(t, bav.get(0i64).2 != a2.get(0i64).2) { return 93i32; }
-    if bad(t, bav.get(0i64).3 != a2.get(0i64).3) { return 94i32; }
+    if bad(t, bav.len() != 1) { return 92i32; }
+    if bad(t, bav.get(0).2 != a2.get(0).2) { return 93i32; }
+    if bad(t, bav.get(0).3 != a2.get(0).3) { return 94i32; }
     let bb: [I; 2] = [I { k: 0i64, v: 7i64 }, I { k: 0i64, v: 3i64 }];
     let bbv: Vec<(i64, i64, i64, i64, i64)> = match iq(&bb) { Result::Ok(v) => { v } Result::Err(_e) => { return 11i32; } };
     t.rows = t.rows + bbv.len();
-    if bad(t, bbv.len() != 1i64) { return 95i32; }
-    if bad(t, bbv.get(0i64).1 != b1.get(0i64).1) { return 96i32; }
-    if bad(t, bbv.get(0i64).2 != b1.get(0i64).2) { return 97i32; }
-    if bad(t, bbv.get(0i64).3 != b1.get(0i64).3) { return 98i32; }
-    if bad(t, bbv.get(0i64).4 != b1.get(0i64).4) { return 99i32; }
+    if bad(t, bbv.len() != 1) { return 95i32; }
+    if bad(t, bbv.get(0).1 != b1.get(0).1) { return 96i32; }
+    if bad(t, bbv.get(0).2 != b1.get(0).2) { return 97i32; }
+    if bad(t, bbv.get(0).3 != b1.get(0).3) { return 98i32; }
+    if bad(t, bbv.get(0).4 != b1.get(0).4) { return 99i32; }
     // C's survivor, likewise.
     let bc: [I; 1] = [I { k: 1i64, v: 2i64 }];
     let bcv: Vec<(i64, i64, i64, i64, i64)> = match iq(&bc) { Result::Ok(v) => { v } Result::Err(_e) => { return 11i32; } };
     t.rows = t.rows + bcv.len();
     if bad(t, bcv.len() != c1.len()) { return 100i32; }
-    if bad(t, bcv.get(0i64).0 != c1.get(0i64).0) { return 101i32; }
-    if bad(t, bcv.get(0i64).4 != c1.get(0i64).4) { return 102i32; }
+    if bad(t, bcv.get(0).0 != c1.get(0).0) { return 101i32; }
+    if bad(t, bcv.get(0).4 != c1.get(0).4) { return 102i32; }
 
     return 0i32;
 }

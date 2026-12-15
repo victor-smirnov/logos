@@ -17,8 +17,8 @@ fn emit_for() -> QuoteItemBlob {
 
 metacall emit_for();
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p: Point = Point { x: 7, y: 35 };
     let w: Wrap = Wrap { p: p };
     return w.p.x + w.p.y;
-}
+} }

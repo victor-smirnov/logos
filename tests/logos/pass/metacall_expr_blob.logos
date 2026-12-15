@@ -21,7 +21,7 @@ fn build_expr() -> ExprBlob {
     unsafe { return logos_test_make_bin_op_blob(); }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let x: i64 = metacall build_expr();
     return x as i32;
-}
+} }

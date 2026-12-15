@@ -12,7 +12,7 @@ use logos.lang.rc;
 use logos.mem.string;
 use logos.lang.str;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(16384);
     let h: &Writ = rc.deref();
     let v1: WAny = parse(h, "@I64=42");
@@ -36,4 +36,4 @@ unsafe fn main() -> i32 {
     let cs: String = stringify(ch.root());
     if !cs.eq_str("42@I64") { return 8; }
     return 0;
-}
+} }

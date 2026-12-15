@@ -26,7 +26,7 @@ use logos.mem.string;
 
 pub fn keep1(s: &str) -> &str { return s; }
 
-pub fn run(f: fn(&str) -> &str) -> i64 {
+pub fn run(f: fn(&str) -> &str) -> usize {
     let mut v: &str = "";
     {
         let owner: String = String::from("hello");
@@ -36,6 +36,6 @@ pub fn run(f: fn(&str) -> &str) -> i64 {
 }
 
 fn main() -> i32 {
-    if run(keep1) >= 0i64 { return 0i32; }
+    if run(keep1) >= 0 { return 0i32; }
     return 1i32;
 }

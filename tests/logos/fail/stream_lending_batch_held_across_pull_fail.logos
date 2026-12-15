@@ -1,0 +1,30 @@
+// ADR 0025 §1 — a LENDING stream's batch cannot outlive the next pull (GAT protocol).
+//
+// `Buffer<R>` hands out a slice of its own storage: `type Batch<'a> = &'a [R] where Self: 'a`.
+// Under the old `BatchStream<B>` (`next(&mut self) -> Option<B>`) a generic consumer could keep
+// the first batch while pulling the second, and nothing tied the batch to the `&mut self` borrow.
+// The GAT protocol ties it: holding `a` across the second `s.next()` is two live mutable
+// borrows of `*s` (rustc E0499 on the same program).
+// ADMIT twin: pass/deem_stream_return_surface (`drain_count` reads each batch before the next pull).
+package stream_lending_batch_held_across_pull_fail;
+
+use logos.lang.stream;      // BatchStream
+use logos.lang.option;
+use logos.mem.stream;       // Buffer
+use logos.mem.collections.vec;
+
+fn first_two<S>(s: &mut S) -> usize where S: for<'a> BatchStream<Batch<'a> = &'a [i64]> {
+    let a = s.next();
+    let b = s.next();
+    let mut n: usize = 0;
+    if a.is_some() { n = n + a.unwrap().len(); }
+    if b.is_some() { n = n + b.unwrap().len(); }
+    return n;
+}
+
+fn main() -> i32 {
+    let mut rows: Vec<i64> = Vec::new();
+    rows.push(1i64);
+    let mut buf: Buffer<i64> = Buffer::<i64>::from_vec(rows);
+    return (first_two(&mut buf) - 1) as i32;
+}

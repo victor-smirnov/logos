@@ -103,7 +103,7 @@ fn main() -> i64 {
         let pt: Pt = Pt { x: 5i64, y: 6i64 };
         if pt.x != 5i64 { return 5; }
         // turbofish method on a generic helper result, then field.
-        let got: i64 = ident::<i64>(v.get(1i64));
+        let got: i64 = ident::<i64>(v.get(1));
         if got != 20i64 { return 5; }
     }
 
@@ -117,7 +117,7 @@ fn main() -> i64 {
         let li: i64 = 42i64;            if li != 42i64 { return 7; }
         let lf: f64 = 1.5f64;           if lf != 1.5f64 { return 7; }
         let lc: char = 'A';             if (lc as i64) != 65i64 { return 7; }
-        let lstr: &str = "hi";           if lstr.len() != 2i64 { return 7; }
+        let lstr: &str = "hi";           if lstr.len() != 2 { return 7; }
         let lbool: bool = true;         if lbool != true { return 7; }
         // byte string -> [u8; N]
         let bs: [u8; 3] = b"a\nb";      // 'a', newline, 'b'
@@ -212,13 +212,13 @@ fn main() -> i64 {
     {
         let arr: [i64; 5] = [1i64, 2i64, 3i64, 4i64, 5i64];
         let mut sq: Vec<i64> = [x * x for x in arr];
-        if sq.length() != 5i64 { return 15; }
-        if sq.get(2i64) != 9i64 { return 15; }
+        if sq.length() != 5 { return 15; }
+        if sq.get(2) != 9i64 { return 15; }
         let mut ev: Vec<i64> = [x for x in arr if (x % 2i64) == 0i64];
-        if ev.length() != 2i64 { return 15; }
-        if ev.get(1i64) != 4i64 { return 15; }
+        if ev.length() != 2 { return 15; }
+        if ev.get(1) != 4i64 { return 15; }
         let mut m: HashMap<i64, i64> = {x: x * 10i64 for x in arr};
-        if m.len() != 5i64 { return 15; }
+        if m.len() != 5 { return 15; }
         let k: i64 = 3i64;
         match m.get(&k) {
             Option::Some(pv) => { if *pv != 30i64 { return 15; } }
@@ -244,7 +244,7 @@ fn main() -> i64 {
         if arr[0] != 5i64 { return 17; }
         if arr[3] != 8i64 { return 17; }
         let sl: &[i64] = arr[1..3];     // slice [6,7]
-        if sl.len() != 2i64 { return 17; }
+        if sl.len() != 2 { return 17; }
         if sl[0] != 6i64 { return 17; }
         if sl[1] != 7i64 { return 17; }
     }

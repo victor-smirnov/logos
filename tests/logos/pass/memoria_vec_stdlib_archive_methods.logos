@@ -14,18 +14,18 @@ fn run_all() -> i32 {
     let mut v: Vec<u64> = Vec::new();
     v.push(1u64);
     v.push(2u64);
-    if v.len() != 2i64 { return 1i32; }
+    if v.len() != 2 { return 1i32; }
     v.clear();
-    if v.len() != 0i64 { return 2i32; }
+    if v.len() != 0 { return 2i32; }
     v.push(7u64);
-    if v.len() != 1i64 { return 3i32; }
+    if v.len() != 1 { return 3i32; }
 
     let mut w: Vec<i64> = Vec::new();
     w.push(-3i64);
     w.push(4i64);
-    if w.len() != 2i64 { return 4i32; }
+    if w.len() != 2 { return 4i32; }
     w.clear();
-    if w.len() != 0i64 { return 5i32; }
+    if w.len() != 0 { return 5i32; }
     return 0i32;
 }
 

@@ -37,7 +37,7 @@ fn slice6_smoke_hook(target_offset: u32) -> () {
 #[slice6_smoke]
 struct Trigger { foobar: i32, ignored: i32 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let g: foobar = foobar { v: 7 };
     return g.v;
-}
+} }

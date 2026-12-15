@@ -104,8 +104,8 @@ fn report_via<C: Ctr>(c: &C) -> u64 {
 
 fn run_all() -> i32 {
     // ── §1 store → snapshot (Arc plane) → container (Rc plane) ──────────────
-    // The TWO-TIER interface (Memoria public/internal split): store_fork_arc
-    // hands out `Arc<dyn Snapshot>` — the PUBLIC tier. Its vtable is the whole
+    // The TWO-TIER interface (Memoria public/internal split): store_fork_rc
+    // hands out `Rc<dyn Snapshot>` — the PUBLIC tier. Its vtable is the whole
     // surface user code sees: the id plane (§5) + lifecycle (commit/remove/
     // status, §3). The PRIVILEGED capability (node_alloc / root_of / set_root)
     // is inherent on the concrete MemorySnapshot and NOT in this vtable — so
@@ -113,7 +113,7 @@ fn run_all() -> i32 {
     // recovers the concrete internally (an explicit dyn_data downcast, the moral
     // equivalent of Memoria's cast to the internal interface) to reach it.
     let mut store: Arc<MemoryStore> = store_new();
-    let mut snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let mut snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
 
     let mut m = create_ctr_rc::<typeof(Map::<u64, u64>)>(&snap, 1u64);
 
@@ -147,14 +147,14 @@ fn run_all() -> i32 {
     if m2.get_or(4u64, 0u64) != 12u64 { return 9i32; }
     // The committed snapshot never changes (ADR 0039 law 1): the sections
     // below write into a FORK of it, which shares its trees.
-    let snap2: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let snap2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     m = open_ctr_rc::<typeof(Map::<u64, u64>)>(&snap2, 1u64);
 
     // ── §4 the dyn plane in action ──────────────────────────────────────────
     if report_via(&*m.borrow()) != n + 1u64 { return 10i32; }
 
     // ── §5 the boundary id plane: Uid256 straight off the public tier ───────
-    // snap IS `Arc<dyn Snapshot>` now — snapshot_uid / snapshot_id are public
+    // snap IS `Rc<dyn Snapshot>` now — snapshot_uid / snapshot_id are public
     // vtable methods, so the boundary id plane is a direct call (no coercion).
     let uid: Uid256 = snap.snapshot_uid();
     if !uid256_eq(&uid, &uid256_from_u64(snap.snapshot_id())) { return 11i32; }

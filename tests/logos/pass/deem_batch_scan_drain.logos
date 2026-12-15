@@ -106,7 +106,7 @@ pub deem tail_desc(m: &<typeof(Bed) as CtrFamily>::Handle, lo: u64) {
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     let mut c = create_ctr::<typeof(Bed)>(&snap, 1u64);
     let mut i: u64 = 0u64;
     while i < N { c.insert(i * 3u64, i * 10u64); i = i + 1u64; }
@@ -143,14 +143,14 @@ fn main() -> i32 {
     let mut vsum_a: u64 = 0u64;
     let mut ord_a: bool = true;
     let mut prev_a: u64 = 0u64;
-    let mut j: i64 = 0i64;
+    let mut j: usize = 0;
     while j < a.len() {
         let k: u64 = a.get(j).0;
-        if j > 0i64 && k <= prev_a { ord_a = false; }
+        if j > 0 && k <= prev_a { ord_a = false; }
         prev_a = k;
         ksum_a = ksum_a + k;
         vsum_a = vsum_a + a.get(j).1;
-        j = j + 1i64;
+        j = j + 1;
     }
     if ksum_a != ksum_o || vsum_a != vsum_o { return 4i32; }
     if !ord_a { return 5i32; }
@@ -161,20 +161,20 @@ fn main() -> i32 {
     let d: Vec<u64> = match scan_desc(&c)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 6i32; } };
     if d.len() as u64 != rows_o { return 7i32; }
-    if d.get(0i64) / 1000u64 != kmax_o { return 8i32; }
+    if d.get(0) / 1000u64 != kmax_o { return 8i32; }
     let mut ksum_d: u64 = 0u64;
     let mut ord_d: bool = true;
     let mut prev_d: u64 = 0u64;
-    let mut jd: i64 = 0i64;
+    let mut jd: usize = 0;
     while jd < d.len() {
         let k: u64 = d.get(jd) / 1000u64;
         // The projection carries `val / 10` in the low three digits, and
         // `val == key / 3 * 10`, so the payload is checked too, not just the key.
         if d.get(jd) % 1000u64 != k / 3u64 { return 9i32; }
-        if jd > 0i64 && k >= prev_d { ord_d = false; }
+        if jd > 0 && k >= prev_d { ord_d = false; }
         prev_d = k;
         ksum_d = ksum_d + k;
-        jd = jd + 1i64;
+        jd = jd + 1;
     }
     if ksum_d != ksum_o { return 10i32; }
     if !ord_d { return 11i32; }
@@ -183,15 +183,15 @@ fn main() -> i32 {
     // cursor walk's own parity split.
     let g: Vec<u64> = match parity_sums(&c)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 12i32; } };
-    if g.len() != 2i64 { return 13i32; }
+    if g.len() != 2 { return 13i32; }
     let mut got_even: u64 = 0u64;
     let mut got_odd:  u64 = 0u64;
-    let mut jg: i64 = 0i64;
+    let mut jg: usize = 0;
     while jg < g.len() {
         let key: u64 = g.get(jg) / 1000000u64;
         let s:   u64 = g.get(jg) % 1000000u64;
         if key == 0u64 { got_even = s; } else { got_odd = s; }
-        jg = jg + 1i64;
+        jg = jg + 1;
     }
     if got_even != even_o { return 14i32; }
     if got_odd  != odd_o  { return 15i32; }
@@ -215,10 +215,10 @@ fn main() -> i32 {
     // landing: `retreat()` clamps to `base`, and without that clamp this comes
     // back with all N rows instead of the N-300 the `where` admits.
     if t.len() as u64 != rows_t { return 18i32; }
-    if t.get(0i64) != kmax_o { return 19i32; }
+    if t.get(0) != kmax_o { return 19i32; }
     let mut ksum_t2: u64 = 0u64;
-    let mut jt: i64 = 0i64;
-    while jt < t.len() { ksum_t2 = ksum_t2 + t.get(jt); jt = jt + 1i64; }
+    let mut jt: usize = 0;
+    while jt < t.len() { ksum_t2 = ksum_t2 + t.get(jt); jt = jt + 1; }
     if ksum_t2 != ksum_t { return 20i32; }
     return 0i32;
 }

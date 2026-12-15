@@ -17,7 +17,16 @@
 #  1. bad/: rc != 0, the located sema error for the call, no verifier failure.
 #     CONTROL, measured: the binary before the fix printed the verifier line
 #     and no located error.
-#  2. good/ (the same module with the call defined): builds, rc 0 — the
+#  2. badarg/: the undefined call is an ARGUMENT or a RECEIVER — of a method
+#     (`s.push_str(no_such1(a))`, deem's rid_trace), a fn, a value-returning
+#     method. The enclosing call is typed <error> with no callee, so the round
+#     stubs the body (IS_METAPROG_STUB, as skip_body does) and the final pass
+#     reports every call with its location. CONTROL, measured: the binary
+#     before the fix stopped on "internal compiler error: borrow check: the
+#     callee of method call `.push_str(..)` ... is not resolved"; with only the
+#     borrow check silenced, mlir_gen refused `return g(no_such2(a))` as
+#     "`return` value lowered to no value".
+#  3. good/ (the same module with the call defined): builds, rc 0 — the
 #     derive-driven metaprog round itself is not what refuses.
 set -uo pipefail
 
@@ -46,6 +55,20 @@ grep -q "d.logos:5:35: error \[fn helper\]: call to undefined function 'no_such_
     || { bad "bad/: no located 'call to undefined function' error"; tail -5 "$WORK/libbad.a.log"; }
 if grep -q "does not reference a valid function\|module verification failed" "$WORK/libbad.a.log"; then
     bad "bad/: the call reached the MLIR verifier"
+fi
+
+emit tests/logos/mround_dangling/badarg/mround-dangling-badarg.module "$WORK/libbadarg.a"; rc=$?
+[ "$rc" != "0" ] || bad "badarg/: the module with an undefined callee built (rc=0)"
+for want in "7:65: error [fn f1]: call to undefined function 'no_such1'" \
+            "8:33: error [fn f2]: call to undefined function 'no_such2'" \
+            "9:67: error [fn f3]: call to undefined function 'no_such3'" \
+            "10:63: error [fn f4]: call to undefined function 'no_such4'" \
+            "11:31: error [fn f5]: call to undefined function 'no_such5'"; do
+    grep -qF "d.logos:$want" "$WORK/libbadarg.a.log" \
+        || { bad "badarg/: missing located error: $want"; tail -5 "$WORK/libbadarg.a.log"; }
+done
+if grep -q "internal compiler error\|internal:\|does not reference a valid function" "$WORK/libbadarg.a.log"; then
+    bad "badarg/: an internal error before the final pass"
 fi
 
 emit tests/logos/mround_dangling/good/mround-dangling-good.module "$WORK/libgood.a"; rc=$?

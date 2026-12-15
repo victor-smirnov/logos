@@ -10,7 +10,7 @@ unsafe fn mk() -> Type {
     return quote_ty! { Ref2<'a, $ti> };
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let t = mk();
     return 0;
-}
+} }

@@ -51,7 +51,7 @@ unsafe fn classify(d: &WritStatic) -> &str {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // ── 1. Static @-literals ───────────────────────────────────────────────
     let cfg: WritStatic = @{"name": "widget", "tags": ["fast", "safe"], "n": 7};
     show("static", root_of(&cfg));
@@ -100,4 +100,4 @@ unsafe fn main() -> i32 {
     println(classify(&s42));
 
     return 0;
-}
+} }

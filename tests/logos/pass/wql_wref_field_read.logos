@@ -60,7 +60,7 @@ fn edge_val(hd: &Holder) -> i64 {
     let e: WRef<MyNode> = hd.edge;          // generic-WritField field read; targs=[MyNode]
     let node: MyNode = e.any().view::<MyNode>();
     match node {
-        MyNode::L(l) => { return l.v; }
+        MyNode::L(l) => { return l.v as i64; }
     }
 }
 

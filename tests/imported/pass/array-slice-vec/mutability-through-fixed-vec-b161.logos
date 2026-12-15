@@ -15,17 +15,17 @@ use logos.lang.iter;
 
 fn test1() -> i32 {
     let mut ints: [i64; 32] = [0i64; 32];
-    ints[0i64] = ints[0i64] + 1i64;
-    if ints[0i64] != 1i64 { return 1i32; }
+    ints[0] = ints[0] + 1i64;
+    if ints[0] != 1i64 { return 1i32; }
     return 0i32;
 }
 
 fn test2() -> i32 {
     let mut ints: [i64; 32] = [0i64; 32];
-    let mut k: i64 = 0i64;
-    while k < 32i64 {
+    let mut k: usize = 0;
+    while k < 32 {
         ints[k] = ints[k] + 22i64;
-        k = k + 1i64;
+        k = k + 1;
     }
     for i in &ints { if *i != 22i64 { return 2i32; } }
     return 0i32;

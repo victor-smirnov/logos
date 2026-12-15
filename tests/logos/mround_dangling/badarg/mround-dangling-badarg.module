@@ -1,0 +1,8 @@
+module mround-dangling-badarg
+id mround_dangling_badarg_fixture
+version 0.1
+root tests/logos/mround_dangling/badarg/
+depends logos-lang
+depends logos-mem
+depends logos-lcm
+depends logos-std

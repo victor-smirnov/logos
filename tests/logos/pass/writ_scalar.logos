@@ -12,7 +12,7 @@ use logos.lang.cell;
 use logos.mem.string;
 use logos.lang.str;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let c: Rc<Writ> = writ_rc(8192);
     let h: &Writ = c.deref();
     let hp: *mut Writ = h as *const Writ as *mut Writ;
@@ -44,4 +44,4 @@ unsafe fn main() -> i32 {
     if !s.eq_str("18000000000") { return 9; }
 
     return 0;
-}
+} }

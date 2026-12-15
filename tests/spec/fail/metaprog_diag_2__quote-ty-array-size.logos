@@ -8,7 +8,7 @@ unsafe fn make<const N: u64>() -> Type {
     return quote_ty! { [$ti; N] };
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let t = make::<4>();
     return 0;
-}
+} }

@@ -6,16 +6,16 @@ package closure_capture_array_write;
 // also recorded as a (mutable) capture.
 fn main() -> i64 {
     let mut a: [i64; 3] = [0i64, 0i64, 0i64];
-    let mut set0 = |v: i64| { a[0u64] = v; };
+    let mut set0 = |v: i64| { a[0] = v; };
     set0(5i64);
-    if a[0u64] != 5i64 { return 1; }
+    if a[0] != 5i64 { return 1; }
 
     // write + read mix in one closure
-    let mut bump = |i: u64, v: i64| { a[i] = v; };
-    bump(1u64, 7i64);
-    bump(2u64, 9i64);
-    if a[1u64] != 7i64 { return 2; }
-    if a[2u64] != 9i64 { return 3; }
-    if a[0u64] != 5i64 { return 4; }   // earlier write still present
+    let mut bump = |i: usize, v: i64| { a[i] = v; };
+    bump(1, 7i64);
+    bump(2, 9i64);
+    if a[1] != 7i64 { return 2; }
+    if a[2] != 9i64 { return 3; }
+    if a[0] != 5i64 { return 4; }   // earlier write still present
     return 0;
 }

@@ -11,19 +11,19 @@ fn main() -> i32 {
 
     // map(|x| x*x) then sum
     let mut sq_sum: i64 = 0i64;
-    let mut i: i64 = 0i64;
-    while i < 5i64 {
+    let mut i: usize = 0;
+    while i < 5 {
         sq_sum = sq_sum + xs[i] * xs[i];
-        i = i + 1i64;
+        i = i + 1;
     }
     if sq_sum != 55i64 { return 1i32; }    // 1+4+9+16+25
 
     // filter(even).count()
     let mut even_count: i64 = 0i64;
-    let mut j: i64 = 0i64;
-    while j < 5i64 {
+    let mut j: usize = 0;
+    while j < 5 {
         if xs[j] % 2i64 == 0i64 { even_count = even_count + 1i64; }
-        j = j + 1i64;
+        j = j + 1;
     }
     if even_count != 2i64 { return 2i32; }
     return 0i32;

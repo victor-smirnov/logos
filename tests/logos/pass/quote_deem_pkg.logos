@@ -38,11 +38,11 @@ fn main() -> i32 {
     let rs: [R; 3] = [R { a: 1i64 }, R { a: 2i64 }, R { a: 3i64 }];
     let s: &[R] = &rs[..];
     let v: Vec<i64> = quote_deem_pkg.side::big(s).unwrap();
-    if v.len() != 2i64 { return 1i32; }
-    if v.get(1i64) != 3i64 { return 2i32; }
+    if v.len() != 2 { return 1i32; }
+    if v.get(1) != 3i64 { return 2i32; }
     // a range index inline in a qualified call's arguments (#733)
     let w: Vec<i64> = quote_deem_pkg.side::big(&rs[1..]).unwrap();
-    if w.len() != 2i64 { return 3i32; }
-    if w.get(0i64) != 2i64 { return 4i32; }
+    if w.len() != 2 { return 3i32; }
+    if w.get(0) != 2i64 { return 4i32; }
     return 0i32;
 }

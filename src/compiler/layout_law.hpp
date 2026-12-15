@@ -158,7 +158,7 @@ enum class Shape : uint8_t {
     Union,        // members overlap at 0 — the rule INVERTS (sum → max)
     Transparent,  // `#[repr(transparent)]` single member — IS its member
     EnumCLike,    // no variant carries a payload — the value IS the discriminant
-    EnumTagged,   // `{ i32 disc, payload }`
+    EnumTagged,   // `{ i32 disc, payload }`, or the primitive repr's union
     EnumNiche,    // the disc lives in the payload's spare values — no disc word
 };
 inline constexpr size_t kShapeCount = 6;
@@ -256,6 +256,45 @@ constexpr uint64_t tagged_enum_payload_offset(uint64_t payload_align) noexcept {
 constexpr L tagged_enum(L payload) noexcept {
     Agg a; a.push(kDisc); a.push(payload); return a.finish();
 }
+// ── THE PRIMITIVE-REPRESENTATION rule ───────────────────────────────────────
+// A data enum with a declared integer discriminant — `#[repr(u8)]`, or the
+// native `enum E : u8 { .. }` — is Rust's primitive representation
+// (reference `type-layout.primitive-representation-of-enums-with-fields`): a
+// union of one `#[repr(C)]` struct per variant, `{ tag, fields... }`. Each
+// variant's fields follow ITS tag at their own alignment, so `enum D : u8 {
+// A(u8), B(u8, u8) }` is 3 bytes, and there is no niche. Without a declared
+// discriminant the layout is the tagged rule above: Rust leaves `repr(Rust)`
+// unspecified, and Logos is free to choose it.
+inline bool primitive_repr(bool has_payload, const std::optional<L>& backing) noexcept {
+    return has_payload && backing.has_value();
+}
+
+// The per-variant accumulation both enum payload rules need, in one place:
+// the tagged rule's blob (max over the variants' field aggregates) and the
+// primitive rule's union of `{ tag, fields... }` structs. An engine walks the
+// variants once — begin, push each field, end — and reads either answer.
+class EnumPayload {
+    L   tag_;
+    L   blob_{ 0, 1 };
+    Uni pre_;
+    Agg cur_, cur_pre_;
+public:
+    explicit constexpr EnumPayload(const std::optional<L>& backing) noexcept
+        : tag_(backing ? *backing : kDisc) {}
+    constexpr void begin_variant() noexcept {
+        cur_ = Agg{}; cur_pre_ = Agg{}; cur_pre_.push(tag_);
+    }
+    constexpr void push(L f) noexcept { cur_.push(f); cur_pre_.push(f); }
+    constexpr void end_variant() noexcept {
+        L v = cur_.finish();
+        if (v.size  > blob_.size)  blob_.size  = v.size;
+        if (v.align > blob_.align) blob_.align = v.align;
+        pre_.push(cur_pre_.finish());
+    }
+    constexpr L payload()  const noexcept { return blob_; }
+    constexpr L prefixed() const noexcept { return pre_.finish(); }
+};
+
 // A niche-packed enum carries its discriminant INSIDE the payload's spare
 // values — a null pointer, a low bit — so it has no disc word and is exactly
 // its payload. `Option<&T>` is 8 bytes, not 16.
@@ -415,7 +454,7 @@ inline std::optional<L> backing_layout(LogosType::Kind k) noexcept {
 }
 
 // ── THE enum ENTRY POINT — THE WHOLE DECISION, IN ONE PLACE ─────────────────
-// FOUR positional, undefaulted arguments. This signature is the point of the
+// FIVE positional, undefaulted arguments. This signature is the point of the
 // reshape: an engine that has never heard of a C-like enum's backing type
 // cannot call this at all, because `backing` is a parameter and there is no
 // default for it. The branch mono was missing is now a value mono must produce.
@@ -423,17 +462,20 @@ inline std::optional<L> backing_layout(LogosType::Kind k) noexcept {
 //   has_payload — does ANY variant carry a payload? If not, the enum HAS no
 //                 payload and no disc word: the value IS the discriminant.
 //   packed      — `classify_niche(...).packed`, the law's own classifier.
-//   payload     — max over variants of that variant's payload aggregate.
+//   payload     — `EnumPayload::payload()`: the tagged rule's blob.
+//   prefixed    — `EnumPayload::prefixed()`: the primitive rule's union.
 //   backing     — `backing_layout(declared backing kind)`; `nullopt` ⇒ i32.
 //
-// `packed` and `payload` are ignored on the C-like path and `backing` on the
-// others: that is deliberate. Every engine computes all four, so the CALL SITES
+// `packed` and `payload` are ignored on the C-like and primitive paths and
+// `prefixed` everywhere but the primitive one: that is deliberate. Every engine computes all four, so the CALL SITES
 // stay identical and a reader comparing two engines is comparing four
 // expressions, not two control-flow graphs.
-inline Answer enum_layout(bool has_payload, bool packed, L payload,
+inline Answer enum_layout(bool has_payload, bool packed, L payload, L prefixed,
                           std::optional<L> backing) noexcept {
     if (!has_payload)
         return { backing ? *backing : kDisc, Shape::EnumCLike };
+    if (primitive_repr(has_payload, backing))
+        return { prefixed, Shape::EnumTagged };
     return packed ? Answer{ niche_enum(payload),  Shape::EnumNiche }
                   : Answer{ tagged_enum(payload), Shape::EnumTagged };
 }

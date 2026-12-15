@@ -5,4 +5,4 @@ impl Map for Foo {
     type Out<T> = T;
     type Out<T> = i32;
 }
-unsafe fn main() -> i32 { return 0; }
+fn main() -> i32 { unsafe { return 0; } }

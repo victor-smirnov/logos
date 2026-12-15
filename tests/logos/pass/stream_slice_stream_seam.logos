@@ -71,12 +71,12 @@ fn drain(s: &mut SliceStream<i64>) -> Fold {
         if ob.is_none() { break; }
         let b: &[i64] = ob.unwrap();
         f.packets = f.packets + 1i64;
-        let n: i64 = b.len();
-        let mut i: i64 = 0i64;
+        let n: usize = b.len();
+        let mut i: usize = 0;
         while i < n {
             f.rows = f.rows + 1i64;
             f.sum  = f.sum + b[i];
-            i = i + 1i64;
+            i = i + 1;
         }
     }
     return f;
@@ -92,12 +92,12 @@ fn drain_epoch(e: &mut Epoch<i64>) -> Fold {
         if ob.is_none() { break; }
         let b: &[i64] = ob.unwrap();
         f.packets = f.packets + 1i64;
-        let n: i64 = b.len();
-        let mut i: i64 = 0i64;
+        let n: usize = b.len();
+        let mut i: usize = 0;
         while i < n {
             f.rows = f.rows + 1i64;
             f.sum  = f.sum + (w * b[i]);
-            i = i + 1i64;
+            i = i + 1;
         }
     }
     return f;
@@ -145,8 +145,8 @@ fn main() -> i32 {
     // The sort path's phase 3 projects in PERMUTATION order through exactly
     // this door, after the scan loop has released its `&mut`.
     let view: &[i64] = s.as_slice();
-    if view.len() != 3i64 { return 13i32; }
-    if view[2i64]  != 30i64 { return 14i32; }
+    if view.len() != 3 { return 13i32; }
+    if view[2]  != 30i64 { return 14i32; }
 
     // ── 5. `Epoch<R> == SliceStream<R> + w` ─────────────────────────────────
     let mut ei: Epoch<i64> = Epoch::<i64>::insert(rows.as_slice());
@@ -169,7 +169,7 @@ fn main() -> i32 {
     // accepted here, and its row is visible afterwards — so the refusal over
     // there is separation, not a checker that refuses `push` near a stream.
     rows.push(40i64);
-    if rows.len() != 4i64 { return 20i32; }
+    if rows.len() != 4 { return 20i32; }
     let mut s2: SliceStream<i64> = SliceStream::<i64>::new(rows.as_slice());
     let f4: Fold = drain(&mut s2);
     if f4.rows != 4i64   { return 21i32; }

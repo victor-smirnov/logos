@@ -5,7 +5,7 @@
 // a row's bytes preserve its order, so a stored Z-set keeps rows in row order.
 //
 // Row bytes (a tuple encoding, FoundationDB-style): byte order = row order.
-//   u64/u32: big-endian; i64/i32: big-endian with the sign bit flipped;
+//   unsigned integers: big-endian; signed: big-endian with the sign bit flipped;
 //   bool: one byte; String: the bytes with 0x00 escaped as 00 FF, then 00 00.
 // No f64: a circuit row is a Z-set key (Hash + Eq), which f64 is not.
 // A tuple is its components' encodings concatenated, so rows compare column
@@ -29,43 +29,60 @@ fn rk_put_be(out: &mut Vec<u8>, v: u64, n: u64) {
     while i > 0u64 { i = i - 1u64; out.push(((v >> (8u64 * i)) & 255u64) as u8); }
 }
 
-fn rk_get_be(b: &[u8], at: &mut i64, n: i64) -> u64 {
+fn rk_get_be(b: &[u8], at: &mut i64, n: usize) -> u64 {
+    let base: usize = *at as usize;
     let mut v: u64 = 0u64;
-    let mut i: i64 = 0i64;
-    while i < n { v = (v << 8u64) | (b[*at + i] as u64); i = i + 1i64; }
-    *at = *at + n;
+    let mut i: usize = 0;
+    while i < n { v = (v << 8u64) | (b[base + i] as u64); i = i + 1; }
+    *at = (base + n) as i64;
     return v;
 }
 
 impl RowKey for u64 {
     fn rk_encode(self: &u64, out: &mut Vec<u8>) { rk_put_be(out, *self, 8u64); }
-    fn rk_decode(b: &[u8], at: &mut i64) -> u64 { return rk_get_be(b, at, 8i64); }
+    fn rk_decode(b: &[u8], at: &mut i64) -> u64 { return rk_get_be(b, at, 8); }
 }
 impl RowKey for i64 {
     fn rk_encode(self: &i64, out: &mut Vec<u8>) { rk_put_be(out, (*self as u64) ^ 9223372036854775808u64, 8u64); }
-    fn rk_decode(b: &[u8], at: &mut i64) -> i64 { return (rk_get_be(b, at, 8i64) ^ 9223372036854775808u64) as i64; }
+    fn rk_decode(b: &[u8], at: &mut i64) -> i64 { return (rk_get_be(b, at, 8) ^ 9223372036854775808u64) as i64; }
 }
 impl RowKey for u32 {
     fn rk_encode(self: &u32, out: &mut Vec<u8>) { rk_put_be(out, *self as u64, 4u64); }
-    fn rk_decode(b: &[u8], at: &mut i64) -> u32 { return rk_get_be(b, at, 4i64) as u32; }
+    fn rk_decode(b: &[u8], at: &mut i64) -> u32 { return rk_get_be(b, at, 4) as u32; }
 }
 impl RowKey for i32 {
     fn rk_encode(self: &i32, out: &mut Vec<u8>) { rk_put_be(out, ((*self as u32) ^ 2147483648u32) as u64, 4u64); }
-    fn rk_decode(b: &[u8], at: &mut i64) -> i32 { return ((rk_get_be(b, at, 4i64) as u32) ^ 2147483648u32) as i32; }
+    fn rk_decode(b: &[u8], at: &mut i64) -> i32 { return ((rk_get_be(b, at, 4) as u32) ^ 2147483648u32) as i32; }
+}
+impl RowKey for u16 {
+    fn rk_encode(self: &u16, out: &mut Vec<u8>) { rk_put_be(out, *self as u64, 2u64); }
+    fn rk_decode(b: &[u8], at: &mut i64) -> u16 { return rk_get_be(b, at, 2) as u16; }
+}
+impl RowKey for i16 {
+    fn rk_encode(self: &i16, out: &mut Vec<u8>) { rk_put_be(out, ((*self as u16) ^ 32768u16) as u64, 2u64); }
+    fn rk_decode(b: &[u8], at: &mut i64) -> i16 { return ((rk_get_be(b, at, 2) as u16) ^ 32768u16) as i16; }
+}
+impl RowKey for u8 {
+    fn rk_encode(self: &u8, out: &mut Vec<u8>) { out.push(*self); }
+    fn rk_decode(b: &[u8], at: &mut i64) -> u8 { let v: u8 = b[*at as usize]; *at = *at + 1i64; return v; }
+}
+impl RowKey for i8 {
+    fn rk_encode(self: &i8, out: &mut Vec<u8>) { out.push((*self as u8) ^ 128u8); }
+    fn rk_decode(b: &[u8], at: &mut i64) -> i8 { let v: u8 = b[*at as usize]; *at = *at + 1i64; return (v ^ 128u8) as i8; }
 }
 impl RowKey for bool {
     fn rk_encode(self: &bool, out: &mut Vec<u8>) { out.push(if *self { 1u8 } else { 0u8 }); }
-    fn rk_decode(b: &[u8], at: &mut i64) -> bool { let v: u8 = b[*at]; *at = *at + 1i64; return v != 0u8; }
+    fn rk_decode(b: &[u8], at: &mut i64) -> bool { let v: u8 = b[*at as usize]; *at = *at + 1i64; return v != 0u8; }
 }
 impl RowKey for String {
     fn rk_encode(self: &String, out: &mut Vec<u8>) {
         let s: &str = self.as_str();
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i < s.len() {
             let c: u8 = s.as_bytes()[i];
             out.push(c);
             if c == 0u8 { out.push(255u8); }
-            i = i + 1i64;
+            i = i + 1;
         }
         out.push(0u8);
         out.push(0u8);
@@ -73,9 +90,9 @@ impl RowKey for String {
     fn rk_decode(b: &[u8], at: &mut i64) -> String {
         let mut s: String = String::new();
         loop {
-            let c: u8 = b[*at];
+            let c: u8 = b[*at as usize];
             if c == 0u8 {
-                let next: u8 = b[*at + 1i64];
+                let next: u8 = b[(*at + 1i64) as usize];
                 *at = *at + 2i64;
                 if next == 0u8 { break; }
                 s.push_u8(0u8);
@@ -99,7 +116,7 @@ pub fn row_bytes<T: RowKey>(r: &T) -> Vec<u8> {
 pub fn row_of<T: RowKey>(b: &[u8]) -> T {
     let mut at: i64 = 0i64;
     let r: T = T::rk_decode(b, &mut at);
-    assert(at == b.len(), "zset: row bytes hold more than one row");
+    assert(at as usize == b.len(), "zset: row bytes hold more than one row");
     return r;
 }
 
@@ -151,10 +168,10 @@ impl<A: RowKey, B: RowKey, C: RowKey, D: RowKey, E: RowKey, F: RowKey, G: RowKey
 
 /// Bytewise order of two rows' bytes (a proper prefix first): -1, 0 or 1.
 pub fn rows_cmp(x: &[u8], y: &[u8]) -> i32 {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < x.len() && i < y.len() {
         if x[i] != y[i] { return if x[i] < y[i] { -1i32 } else { 1i32 }; }
-        i = i + 1i64;
+        i = i + 1;
     }
     if x.len() < y.len() { return -1i32; }
     if x.len() > y.len() { return 1i32; }
@@ -162,23 +179,23 @@ pub fn rows_cmp(x: &[u8], y: &[u8]) -> i32 {
 }
 
 // Merge sort of (row bytes, weight) pairs by row bytes, stable.
-fn rows_msort(v: &Vec<(Vec<u8>, i64)>, lo: i64, hi: i64, out: &mut Vec<(Vec<u8>, i64)>) {
-    if hi - lo <= 1i64 {
+fn rows_msort(v: &Vec<(Vec<u8>, i64)>, lo: usize, hi: usize, out: &mut Vec<(Vec<u8>, i64)>) {
+    if hi - lo <= 1 {
         if hi > lo { out.push((v[lo].0.clone(), v[lo].1)); }
         return;
     }
-    let mid: i64 = lo + (hi - lo) / 2i64;
+    let mid: usize = lo + (hi - lo) / 2;
     let mut a: Vec<(Vec<u8>, i64)> = Vec::new();
     let mut b: Vec<(Vec<u8>, i64)> = Vec::new();
     rows_msort(v, lo, mid, &mut a);
     rows_msort(v, mid, hi, &mut b);
-    let mut i: i64 = 0i64;
-    let mut j: i64 = 0i64;
+    let mut i: usize = 0;
+    let mut j: usize = 0;
     while i < a.len() || j < b.len() {
         if j >= b.len() || (i < a.len() && rows_cmp(a[i].0.as_slice(), b[j].0.as_slice()) <= 0i32) {
-            out.push((a[i].0.clone(), a[i].1)); i = i + 1i64;
+            out.push((a[i].0.clone(), a[i].1)); i = i + 1;
         } else {
-            out.push((b[j].0.clone(), b[j].1)); j = j + 1i64;
+            out.push((b[j].0.clone(), b[j].1)); j = j + 1;
         }
     }
 }
@@ -187,13 +204,13 @@ fn rows_msort(v: &Vec<(Vec<u8>, i64)>, lo: i64, hi: i64, out: &mut Vec<(Vec<u8>,
 /// zero drops the row): a batch `zset_apply` accepts.
 pub fn rows_sorted(v: &Vec<(Vec<u8>, i64)>) -> Vec<(Vec<u8>, i64)> {
     let mut s: Vec<(Vec<u8>, i64)> = Vec::new();
-    rows_msort(v, 0i64, v.len(), &mut s);
+    rows_msort(v, 0, v.len(), &mut s);
     let mut out: Vec<(Vec<u8>, i64)> = Vec::new();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < s.len() {
         let mut w: i64 = s[i].1;
-        let mut j: i64 = i + 1i64;
-        while j < s.len() && rows_cmp(s[i].0.as_slice(), s[j].0.as_slice()) == 0i32 { w = w + s[j].1; j = j + 1i64; }
+        let mut j: usize = i + 1;
+        while j < s.len() && rows_cmp(s[i].0.as_slice(), s[j].0.as_slice()) == 0i32 { w = w + s[j].1; j = j + 1; }
         if w != 0i64 { out.push((s[i].0.clone(), w)); }
         i = j;
     }

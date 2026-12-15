@@ -20,6 +20,6 @@ fn main() -> i32 {
     let a: L = L { value: 3i64 };
     let b: L = L { value: 4i64 };
     let v: Vec<&i64> = refs((&a, &b));
-    return (*v[0u64] + *v[1u64]) as i32 - 7i32;
+    return (*v[0] + *v[1]) as i32 - 7i32;
 }
 // rustc 1.98.1 --edition 2024 (round 2026-09-15f-rustcaudit, class CONFIRMED): COMPILES and RUNS exit 0. Twin src/compiler/probes/2026-09-15f-rustcaudit/rust/aggregate_param_ref_field_borrow_returned_says_dangling_refused.rs.

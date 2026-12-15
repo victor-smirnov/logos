@@ -13,5 +13,5 @@ fn main() -> i32 {
     let b = Vec::new();
     let c: Vec<i64> = b;
     let d = fill(7i64);
-    return (a[0] as i64 + a[1] as i64 + c.len() + d[1] + d.len()) as i32;
+    return (a[0] as i64 + a[1] as i64 + c.len() as i64 + d[1] + d.len() as i64) as i32;
 }

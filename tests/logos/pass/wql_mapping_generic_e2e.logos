@@ -76,18 +76,18 @@ fn main() -> i32 {
     // (b) reach from 1 over the chain: {2, 3, 4}.
     let cr: Vec<i64> = match chain_reach(&c)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if cr.len() != 3i64 { return 2i32; }
+    if cr.len() != 3 { return 2i32; }
 
     // (c) reach from 0 over the star: {1, 2, 3} — one hop, no transitivity.
     let sr: Vec<i64> = match star_reach(&s)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 3i32; } };
-    if sr.len() != 3i64 { return 4i32; }
+    if sr.len() != 3 { return 4i32; }
 
     // (d) the chain's far endpoint.
     let ep: Vec<i64> = match endpoints(&c)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 5i32; } };
-    if ep.len() != 1i64 { return 6i32; }
-    if ep.get(0i64) != 4i64 { return 7i32; }
+    if ep.len() != 1 { return 6i32; }
+    if ep.get(0) != 4i64 { return 7i32; }
 
     return 0i32;
 }

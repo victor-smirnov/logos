@@ -42,7 +42,7 @@ impl BlockDevice for FileDevice {
         while off < len {
             let n: i32 = self.file.read_at(((dst as u64) + off) as *mut u8, (len - off) as i64, (pos + off) as i64);
             if n < 0 { return false; }
-            if n == 0 { unsafe { zero_bytes(((dst as u64) + off) as *mut u8, (len - off) as i64); } return true; }
+            if n == 0 { unsafe { zero_bytes(((dst as u64) + off) as *mut u8, (len - off) as usize); } return true; }
             off = off + (n as u64);
         }
         return true;

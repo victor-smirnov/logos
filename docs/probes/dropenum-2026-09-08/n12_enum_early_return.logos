@@ -10,9 +10,9 @@ unsafe fn f(c: *mut i64, b: bool) -> i64 {
     if b { return 1i64; }
     return 0i64;
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let c: *mut i64 = malloc(8) as *mut i64;
     c[0] = 0i64;
     let r: i64 = f(c, true);
     return c[0] as i32;
-}
+} }

@@ -5,7 +5,7 @@ fn main() -> i32 {
     let mut v: Vec<i64> = Vec::new();
     v.push(1i64);
     v.push(2i64);
-    let i: u64 = (v.len() - 1i64) as u64;
+    let i: u64 = (v.len() - 1) as u64;
     v[i] = 5i64;
-    return (v[1u64] - 5i64) as i32;
+    return (v[1] - 5i64) as i32;
 }

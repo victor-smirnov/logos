@@ -4,6 +4,6 @@ fn abs(x: i32) -> i32 {
     return if x < 0 { 0 - x } else { x };
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     return abs(-5) + abs(3);
-}
+} }

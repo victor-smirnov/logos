@@ -6,25 +6,25 @@
 package slice_value_copy_no_move;
 
 fn swap_max(v: &mut Vec<&str>) {
-    if v.len() > 1i64 {
-        if str_cmp(v.get(0i64), v.get(1i64)) < 0i32 {
-            let t: &str = v.get(0i64);
-            v.set(0i64, v.get(1i64));
-            v.set(1i64, t);
+    if v.len() > 1 {
+        if str_cmp(v.get(0), v.get(1)) < 0i32 {
+            let t: &str = v.get(0);
+            v.set(0, v.get(1));
+            v.set(1, t);
         }
     }
 }
 // `&Vec<str>` carries TWO regions — the borrow of the vec and the region of
 // the views it stores — and the result is one of the stored views.
 fn head<'a>(v: &Vec<&'a str>) -> &'a str {
-    return v.get(0i64);      // copy of the stored borrow — returnable
+    return v.get(0);      // copy of the stored borrow — returnable
 }
 fn main() -> i32 {
     let mut v: Vec<&str> = Vec::<&str>::new();
     v.push("alpha");
     v.push("omega");
     swap_max(&mut v);
-    if str_cmp(v.get(0i64), "omega") != 0i32 { return 1i32; }
+    if str_cmp(v.get(0), "omega") != 0i32 { return 1i32; }
     if str_cmp(head(&v), "omega") != 0i32 { return 2i32; }
     return 0i32;
 }

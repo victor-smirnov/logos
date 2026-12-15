@@ -13,7 +13,7 @@ fn build_cfg() -> WritStatic {
     return @{"x": 42, "y": "hello"};
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Compile-time: blob is spliced into rodata as WRIT_BLOB.
     let cfg_meta: WritStatic = metacall build_cfg();
     
@@ -33,4 +33,4 @@ unsafe fn main() -> i32 {
         return 3;
     }
     return 42;
-}
+} }

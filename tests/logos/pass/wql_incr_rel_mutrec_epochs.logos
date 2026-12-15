@@ -132,11 +132,11 @@ pub deem evenq(es: &[E]) {
 
 // ── WITNESS (ii): the from-scratch ALTERNATING closure ─────────────────────
 fn pair_uniq(p: &mut Vec<(i64, i64)>, a: i64, b: i64) -> bool {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < p.len() {
         let c: (i64, i64) = p.get(i);
         if c.0 == a && c.1 == b { return false; }
-        i = i + 1i64;
+        i = i + 1;
     }
     p.push((a, b));
     return true;
@@ -152,36 +152,36 @@ fn naive_alt(es: &[E], want_odd: bool) -> Vec<(i64, i64)> {
     while grew {
         grew = false;
         // odd :- es
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i < es.len() {
             if pair_uniq(&mut o, es[i].a, es[i].b) { grew = true; }
-            i = i + 1i64;
+            i = i + 1;
         }
         // odd :- even ∘ es
-        let mut k: i64 = 0i64;
+        let mut k: usize = 0;
         while k < v.len() {
             let pr: (i64, i64) = v.get(k);
-            let mut j: i64 = 0i64;
+            let mut j: usize = 0;
             while j < es.len() {
                 if pr.1 == es[j].a {
                     if pair_uniq(&mut o, pr.0, es[j].b) { grew = true; }
                 }
-                j = j + 1i64;
+                j = j + 1;
             }
-            k = k + 1i64;
+            k = k + 1;
         }
         // even :- odd ∘ es
-        let mut k2: i64 = 0i64;
+        let mut k2: usize = 0;
         while k2 < o.len() {
             let pr2: (i64, i64) = o.get(k2);
-            let mut j2: i64 = 0i64;
+            let mut j2: usize = 0;
             while j2 < es.len() {
                 if pr2.1 == es[j2].a {
                     if pair_uniq(&mut v, pr2.0, es[j2].b) { grew = true; }
                 }
-                j2 = j2 + 1i64;
+                j2 = j2 + 1;
             }
-            k2 = k2 + 1i64;
+            k2 = k2 + 1;
         }
     }
     if want_odd { return o; }
@@ -191,10 +191,10 @@ fn naive_alt(es: &[E], want_odd: bool) -> Vec<(i64, i64)> {
 fn naive_count(es: &[E], want_odd: bool, key: i64) -> i64 {
     let p: Vec<(i64, i64)> = naive_alt(es, want_odd);
     let mut n: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < p.len() {
         if p.get(i).0 == key { n = n + 1i64; }
-        i = i + 1i64;
+        i = i + 1;
     }
     if n == 0i64 { return -1i64; }
     return n;
@@ -228,11 +228,11 @@ fn unit_rows(out: &ZSet<(i64, i64)>) -> bool {
 }
 
 fn vcnt_of(out: &Vec<(i64, i64)>, key: i64) -> i64 {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < out.len() {
         let r: (i64, i64) = out.get(i);
         if r.0 == key { return r.1; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return -1i64;
 }
@@ -245,15 +245,15 @@ fn edge(a: i64, b: i64) -> Vec<E> {
 
 fn din_o(d: &Vec<E>) -> OddqDeltaIn {
     let mut x: OddqDeltaIn = OddqDeltaIn::new();
-    let mut i: i64 = 0i64;
-    while i < d.len() { x.es.insert(oddq_row_es(&d.get(i)), 1i64); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < d.len() { x.es.insert(oddq_row_es(&d.get(i)), 1i64); i = i + 1; }
     return x;
 }
 
 fn din_e(d: &Vec<E>) -> EvenqDeltaIn {
     let mut x: EvenqDeltaIn = EvenqDeltaIn::new();
-    let mut i: i64 = 0i64;
-    while i < d.len() { x.es.insert(evenq_row_es(&d.get(i)), 1i64); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < d.len() { x.es.insert(evenq_row_es(&d.get(i)), 1i64); i = i + 1; }
     return x;
 }
 
@@ -263,15 +263,15 @@ fn din_e(d: &Vec<E>) -> EvenqDeltaIn {
 fn step(ho: &mut OddqCircuit, he: &mut EvenqCircuit, acc: &mut Vec<E>, d: &Vec<E>, still: bool,
         o1: i64, o2: i64, o3: i64, v1: i64, v2: i64, v3: i64) -> i32 {
     match ho.step(&din_o(d)) {
-        Result::Ok(od) => { if still && od.len() != 0i64 { return 29i32; } }
+        Result::Ok(od) => { if still && od.len() != 0 { return 29i32; } }
         Result::Err(_e) => { return 1i32; }
     }
     match he.step(&din_e(d)) {
-        Result::Ok(ed) => { if still && ed.len() != 0i64 { return 29i32; } }
+        Result::Ok(ed) => { if still && ed.len() != 0 { return 29i32; } }
         Result::Err(_e) => { return 2i32; }
     }
-    let mut i: i64 = 0i64;
-    while i < d.len() { acc.push(d.get(i)); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < d.len() { acc.push(d.get(i)); i = i + 1; }
 
     let oo: &ZSet<(i64, i64)> = ho.snapshot();
     let ve: &ZSet<(i64, i64)> = he.snapshot();
@@ -287,15 +287,15 @@ fn step(ho: &mut OddqCircuit, he: &mut EvenqCircuit, acc: &mut Vec<E>, d: &Vec<E
     // ⚠ THE GROUP POPULATION, BY COUNT — without it a circuit that invented a
     // fourth group nobody asked about passes every lookup above. DERIVED from
     // the table (`-1` means absent) rather than passed in.
-    let mut wo: i64 = 0i64;
-    if o1 >= 0i64 { wo = wo + 1i64; }
-    if o2 >= 0i64 { wo = wo + 1i64; }
-    if o3 >= 0i64 { wo = wo + 1i64; }
+    let mut wo: usize = 0;
+    if o1 >= 0i64 { wo = wo + 1; }
+    if o2 >= 0i64 { wo = wo + 1; }
+    if o3 >= 0i64 { wo = wo + 1; }
     if oo.len() != wo { return 11i32; }
-    let mut wv: i64 = 0i64;
-    if v1 >= 0i64 { wv = wv + 1i64; }
-    if v2 >= 0i64 { wv = wv + 1i64; }
-    if v3 >= 0i64 { wv = wv + 1i64; }
+    let mut wv: usize = 0;
+    if v1 >= 0i64 { wv = wv + 1; }
+    if v2 >= 0i64 { wv = wv + 1; }
+    if v3 >= 0i64 { wv = wv + 1; }
     if ve.len() != wv { return 12i32; }
 
     // (ii) THE INDEPENDENT ALTERNATING CLOSURE over the accumulated input.
@@ -341,12 +341,12 @@ fn main() -> i32 {
     pv.push(E { a: 2i64, b: 3i64 });
     let mut hp: OddqCircuit = OddqCircuit::new();
     let mut hq: EvenqCircuit = EvenqCircuit::new();
-    if hp.snapshot().len() != 0i64 || hq.snapshot().len() != 0i64 { return 11i32; }
+    if hp.snapshot().len() != 0 || hq.snapshot().len() != 0 { return 11i32; }
     match hp.step(&din_o(&pv)) { Result::Ok(_o) => { } Result::Err(_e) => { return 13i32; } }
     match hq.step(&din_e(&pv)) { Result::Ok(_o) => { } Result::Err(_e) => { return 12i32; } }
     if !unit_rows(hp.snapshot()) || !unit_rows(hq.snapshot()) { return 14i32; }
-    if hp.snapshot().len() != 2i64 || cnt_of(hp.snapshot(), 1i64) != 1i64 || cnt_of(hp.snapshot(), 2i64) != 1i64 { return 15i32; }
-    if hq.snapshot().len() != 1i64 || cnt_of(hq.snapshot(), 1i64) != 1i64 { return 16i32; }
+    if hp.snapshot().len() != 2 || cnt_of(hp.snapshot(), 1i64) != 1i64 || cnt_of(hp.snapshot(), 2i64) != 1i64 { return 15i32; }
+    if hq.snapshot().len() != 1 || cnt_of(hq.snapshot(), 1i64) != 1i64 { return 16i32; }
 
     // E1 — (1,2). odd gains one row; even is still EMPTY, which is the one
     // cheap place a swapped member wiring shows up as an absent group.
@@ -390,7 +390,7 @@ fn main() -> i32 {
         Result::Ok(_o) => { } Result::Err(_e) => { return 230i32; }
     }
     if !unit_rows(ho2.snapshot())          { return 231i32; }
-    if ho2.snapshot().len() != 3i64        { return 232i32; }
+    if ho2.snapshot().len() != 3        { return 232i32; }
     if cnt_of(ho2.snapshot(), 1i64) != 4i64 { return 233i32; }
     if cnt_of(ho2.snapshot(), 2i64) != 4i64 { return 234i32; }
     if cnt_of(ho2.snapshot(), 3i64) != 4i64 { return 235i32; }
@@ -399,11 +399,11 @@ fn main() -> i32 {
     // already present, so the output delta is EMPTY. A count over the input's
     // multiplicity rather than over the rel's set doubles every count here.
     match ho2.step(&din_o(&acc)) {
-        Result::Ok(od) => { if od.len() != 0i64 { return 236i32; } }
+        Result::Ok(od) => { if od.len() != 0 { return 236i32; } }
         Result::Err(_e) => { return 237i32; }
     }
     if !unit_rows(ho2.snapshot())          { return 238i32; }
-    if ho2.snapshot().len() != 3i64        { return 239i32; }
+    if ho2.snapshot().len() != 3        { return 239i32; }
     if cnt_of(ho2.snapshot(), 1i64) != 4i64 { return 240i32; }
     if cnt_of(ho2.snapshot(), 2i64) != 4i64 { return 241i32; }
     if cnt_of(ho2.snapshot(), 3i64) != 4i64 { return 242i32; }
@@ -447,7 +447,7 @@ fn main() -> i32 {
     let v4: &ZSet<(i64, i64)> = he4.snapshot();
     if !unit_rows(o4)              { return 252i32; }
     if !unit_rows(v4)              { return 253i32; }
-    if o4.len() != 12i64           { return 254i32; }
+    if o4.len() != 12           { return 254i32; }
     if cnt_of(o4, 1i64) != 6i64    { return 255i32; }   // ← the depth cell: (1,12) is 11 rounds deep
     if cnt_of(o4, 2i64) != 6i64    { return 256i32; }
     if cnt_of(o4, 7i64) != 3i64    { return 257i32; }
@@ -456,7 +456,7 @@ fn main() -> i32 {
     // The co-member at the same depth. `even` is MAINTAINED by `oddq`'s circuit
     // and feeds no group there; here its own circuit groups it, and its shape
     // differs from odd's — 11 groups, key 2 = 5 — so the two cannot be confused.
-    if v4.len() != 11i64           { return 260i32; }
+    if v4.len() != 11           { return 260i32; }
     if cnt_of(v4, 1i64) != 6i64    { return 261i32; }
     if cnt_of(v4, 2i64) != 5i64    { return 262i32; }
     if cnt_of(v4, 11i64) != 1i64   { return 263i32; }

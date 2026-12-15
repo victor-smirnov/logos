@@ -1,0 +1,8 @@
+// `let ZERO = 5;` with ZERO a const is a constant pattern, refutable in a
+// `let` (rustc E0005). It neither bound nor checked: ZERO kept the const.
+package const_shadow_let_fail;
+const ZERO: i32 = 0;
+fn main() -> i32 {
+    let ZERO = 5;
+    ZERO
+}

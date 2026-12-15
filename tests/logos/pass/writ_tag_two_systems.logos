@@ -17,7 +17,7 @@ extern fn malloc(size: i64) -> *mut u8;
 #[type_code=171] #[datatype] struct NodeH1 { val: i32, leaf_off: u32 }
 impl SumH1 for NodeH1 {
     pub unsafe fn total(self: *const NodeH1, base: *const u8) -> i32 {
-        let leaf: *const Leaf = base.byte_add(self.leaf_off as i64) as *const Leaf;  // base + off
+        let leaf: *const Leaf = base.byte_add(self.leaf_off as usize) as *const Leaf;  // base + off
         return self.val + leaf.v;
     }
 }
@@ -42,20 +42,20 @@ unsafe fn dispatch_h2(o: *const u8) -> i32 {
     return t.total();
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let base: *mut u8 = malloc(256i64);
 
     // ── legacy: Leaf{5} at base+64; NodeH1{val:10, leaf_off:64} at base+96 ──
-    let l1o: *mut u8 = base.byte_add(64i64);  write_tag(l1o, type_code_of::<Leaf>());
+    let l1o: *mut u8 = base.byte_add(64);  write_tag(l1o, type_code_of::<Leaf>());
     let l1p: *mut Leaf = l1o as *mut Leaf;  l1p.v = 5i32;
-    let n1o: *mut u8 = base.byte_add(96i64);  write_tag(n1o, type_code_of::<NodeH1>());
+    let n1o: *mut u8 = base.byte_add(96);  write_tag(n1o, type_code_of::<NodeH1>());
     let n1: *mut NodeH1 = n1o as *mut NodeH1;  n1.val = 10i32;  n1.leaf_off = 64u32;
     if dispatch_h1(n1o as *const u8, base as *const u8) != 15i32 { return 1i32; }   // 10 + 5
 
     // ── Writ: Leaf{5} at base+160; NodeH2{val:20, leaf:->leaf} at base+192 ──
-    let l2o: *mut u8 = base.byte_add(160i64);  write_tag(l2o, type_code_of::<Leaf>());
+    let l2o: *mut u8 = base.byte_add(160);  write_tag(l2o, type_code_of::<Leaf>());
     let l2p: *mut Leaf = l2o as *mut Leaf;  l2p.v = 5i32;
-    let n2o: *mut u8 = base.byte_add(192i64);  write_tag(n2o, type_code_of::<NodeH2>());
+    let n2o: *mut u8 = base.byte_add(192);  write_tag(n2o, type_code_of::<NodeH2>());
     let n2: *mut NodeH2 = n2o as *mut NodeH2;  n2.val = 20i32;
     n2.leaf = l2o as *const u8;                                                      // self-relative lower
     if dispatch_h2(n2o as *const u8) != 25i32 { return 2i32; }                       // 20 + 5
@@ -63,4 +63,4 @@ unsafe fn main() -> i32 {
     // sanity: both NodeH1 and NodeH2 carry the SAME type_code 171
     if type_code_of::<NodeH1>() != type_code_of::<NodeH2>() { return 3i32; }
     return 0i32;
-}
+} }

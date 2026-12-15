@@ -28,9 +28,9 @@ extern fn write(fd: i32, buf: *const u8, n: i64) -> i64;
 // Write a str to fd (1=stdout, 2=stderr) followed by a newline.
 fn eprintln(fd: i32, s: &str) {
     unsafe {
-        write(fd, s.as_ptr(), s.len());
+        write(fd, s.as_ptr(), s.len() as i64);
         let nl: &str = "\n";
-        write(fd, nl.as_ptr(), nl.len());
+        write(fd, nl.as_ptr(), nl.len() as i64);
     }
 }
 
@@ -41,8 +41,8 @@ fn usage() {
 
 fn str_eq(a: &str, b: &str) -> bool {
     if a.len() != b.len() { return false; }
-    let n: i64 = a.len();
-    let mut i: i64 = 0;
+    let n: usize = a.len();
+    let mut i: usize = 0;
     unsafe {
         while i < n {
             if a.as_ptr()[i] != b.as_ptr()[i] { return false; }
@@ -75,7 +75,7 @@ fn main() -> i32 {
         i = i + 1 as i32;
     }
 
-    if grammar_file.len() == 0 as i64 {
+    if grammar_file.len() == 0 {
         usage();
         return 1;
     }

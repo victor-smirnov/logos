@@ -19,7 +19,7 @@ fn main() -> i32 {
     if call_with::<|i64| -> i64>(lin, 4i64) != 22i64 { return 1i32; }
 
     let table: [i64; 4] = [5i64, 6i64, 7i64, 8i64];
-    let lookup = |i: i64| -> i64 { return table[i]; };
+    let lookup = |i: i64| -> i64 { return table[i as usize]; };
     if call_with::<|i64| -> i64>(lookup, 2i64) != 7i64 { return 2i32; }
     return 0i32;
 }

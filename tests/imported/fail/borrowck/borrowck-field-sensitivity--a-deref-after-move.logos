@@ -5,7 +5,7 @@
 package borrowck_field_sensitivity_a_deref_after_move;
 use logos.mem.string;
 struct A { a: i64, b: String }
-fn take(s: String) -> i64 { return s.len(); }
+fn take(s: String) -> usize { return s.len(); }
 fn main() -> i32 {
     let x = A { a: 1i64, b: String::from("hi") };
     let n = take(x.b);

@@ -1,0 +1,4 @@
+package e0392_enum_unused_fail;
+// rustc 1.98.1: E0392 on an enum whose variants never mention `T`.
+enum E<T> { A, B(i32) }
+fn main() -> i32 { let e: E<bool> = E::A; return match e { E::A => 0, E::B(n) => n }; }

@@ -48,10 +48,10 @@ fn template_of_probe_hook(_target_offset: u32) -> () {
 #[template_of_probe]
 struct Foo<T> { x: T }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // If the handler fired and the lookup worked, `template_of_marker`
     // exists and the program type-checks; the value of `v` is the
     // exit code path.
     let g: template_of_marker = template_of_marker { v: 0 };
     return g.v;
-}
+} }

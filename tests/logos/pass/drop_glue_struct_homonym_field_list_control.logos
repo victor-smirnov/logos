@@ -12,7 +12,7 @@ impl Drop for Inner { fn drop(self: &mut Inner) { println!("INNER DROP n={}", se
 struct Widget { pub inner: Inner }
 fn main() -> i32 {
     let o: Option<Widget> = Option::Some(Widget { inner: Inner { n: 7i64 } });
-    let c: i64 = o.into_iter().count();
+    let c: usize = o.into_iter().count();
     println!("count={}", c);
     return 0i32;
 }

@@ -1,0 +1,8 @@
+// Only the entry point's form is checked: a method named `main` and a block-local
+// `fn main` take parameters freely (legal Rust).
+package main_name_not_entry_point;
+use logos.std.fmt;
+struct S {}
+impl S { fn main(&self, x: i32) -> i32 { return x; } }
+fn helper() -> i32 { fn main(x: i32) -> i32 { return x; } return main(3); }
+fn main() -> i32 { let s = S {}; println!("{} {}", s.main(4), helper()); return 0; }

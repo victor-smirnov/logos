@@ -19,7 +19,7 @@ fn type_arr<T...>() -> [Type; sizeof...(T)] {
     return type_refs_of::<T...>();
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Mixed pack: i32(1), bool(5), i64(2), u8(6). is_integer accepts i32/i64/u8.
     let mut buf = type_arr::<i32, bool, i64, u8>();
     let p: *mut Type = &mut buf[0] as *mut Type;
@@ -44,4 +44,4 @@ unsafe fn main() -> i32 {
     if c3 != (0 as i64) { return 8; }
 
     return 0;
-}
+} }

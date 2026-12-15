@@ -4,7 +4,7 @@ package l09_illegal_dangling;
 fn keep<'a>(x: &'a *mut i64) -> &'a *mut i64 {
     return x;
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let outer: &*mut i64;
     {
         let mut v: i64 = 3i64;
@@ -13,4 +13,4 @@ unsafe fn main() -> i32 {
     }
     let got: *mut i64 = *outer;
     return got[0] as i32;
-}
+} }

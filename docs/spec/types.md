@@ -482,7 +482,7 @@ A `dyn Trait` type may carry zero or more trailing bounds `+ IDENT` (auto-trait 
 
 ### `type.dyn.auto-trait-and-lifetime-bounds` — dyn auto-trait and lifetime bounds
 
-In `dyn Trait<T,...> + Send + Sync + 'a`, type-args drive the TraitObject's type_args; `+ Send`/`+ Sync` set marker bits on the object; lifetime bounds (`+ 'a`, LIFETIME_PARAM) are recorded but not enforced and are excluded from the trait dispatch identity.
+In `dyn Trait<T,...> + Send + Sync + 'a`, type-args drive the TraitObject's type_args; `+ Send`/`+ Sync` set marker bits on the object; lifetime bounds (`+ 'a`, LIFETIME_PARAM) are recorded but not enforced and are excluded from the trait dispatch identity. An associated-type binding `dyn Trait<Out = T>` (Rust) binds the trait's associated types: with any given, all must be (E0191), each must name one (E0220), bounds are refused (E0229); `<dyn Trait<Out = T>>::Out` is `T`, and coercing a concrete type to it requires its own `Out` to be `T` (E0271).
 
 **Source:** `src/compiler/sema.cpp#L5966-L5998`, `src/compiler/sema.cpp#L6013-L6018`
 
@@ -880,7 +880,7 @@ A custom-DST reference type's identity = (package, struct name, mutability, owni
 
 ### `type.identity.dyn-trait` — Trait-object identity = (owning kind, auto-traits, trait, type-args)
 
-A trait-object `dyn Trait<..>` identity = (owning kind {Borrow/Box/Rc/Arc} in const_val low byte, `+Send` bit 8, `+Sync` bit 9, trait name, trait type-args). `&dyn T` and `&dyn T + Send` are distinct types; the same trait behind Box vs Rc vs Arc are distinct.
+A trait-object `dyn Trait<..>` identity = (owning kind {Borrow/Box/Rc/Arc} in const_val low byte, `+Send` bit 8, `+Sync` bit 9, trait name, trait type-args, associated-type bindings). `&dyn T` and `&dyn T + Send` are distinct types; the same trait behind Box vs Rc vs Arc are distinct.
 
 **Source:** `src/compiler/sema.cpp#L884-L892`, `src/compiler/sema.cpp#L1032-L1035`
 
@@ -3255,7 +3255,7 @@ Implicit conversions the compiler inserts — numeric / literal defaulting, ref 
 
 An implicit integer widening from `from` to `to` is permitted iff every value of `from` is representable in `to`: signed->signed and unsigned->unsigned require to_width >= from_width; unsigned->signed requires to_width > from_width; signed->unsigned is never permitted. usize/isize are distinct types: no implicit conversion between a pointer-sized integer and any fixed-width integer (only `psize<->`psize among themselves). Either operand having undefined rank (IntLit/Enum/non-integer) blocks widening.
 
-**Divergence:** Rust performs NO implicit integer widening at all (requires explicit `as`). Logos permits value-preserving implicit widening here.
+**Divergence:** Rust performs NO implicit integer widening at all (requires explicit `as`). Logos permits value-preserving implicit widening at DIVERGENCES A18's sites only: a call / method argument, an annotated `let`, an assignment, a compound-assign right-hand side. A `return` of another integer type is E0308 and an arithmetic / bitwise / comparison operator over two integer types is E0277 / E0308, as in Rust (a shift's count may differ).
 
 **Related:** `type.integer.bit-width`
 
@@ -4114,11 +4114,11 @@ A return value whose type can be unsized to the return type (e.g. `Rc<T>` → `R
 
 ## Coercions · `let`
 
-### `coerce.let.impl-trait-uses-concrete` — impl Trait let annotation adopts the concrete RHS type
+### `type.impl-trait.binding-position-forbidden` — `impl Trait` not allowed in a `let` type
 
-When the annotation is `impl Trait`, the binding's type is the concrete RHS type (so inherent/method calls resolve), rather than the abstract impl-Trait type.
+`impl Trait` anywhere in a `let` binding's type annotation is refused, as rustc's E0562 ("`impl Trait` is not allowed in the type of variable bindings"). Bind without the annotation (`let a = make();`); the binding has the call's opaque return type.
 
-**Source:** `src/compiler/sema_stmt.cpp#L2004-L2007`, `src/compiler/sema_stmt.cpp#L2179-L2183`
+**Source:** `src/compiler/sema_stmt.cpp` (`lower_let`, the annotation's `contains_impl_trait_`)
 
 ### `coerce.let.implicit-int-widening` — Implicit safe integer widening at let-init
 

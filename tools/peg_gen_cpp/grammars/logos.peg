@@ -39,6 +39,7 @@
     POINTEE     = 18
     MUTPTR      = 19
     RECEIVER    = 20
+    ABI         = 20    // FN: the `extern "ABI"` qualifier of a DEFINED fn (fn_kw's node; its ABI = the string, absent = no `extern`; `extern fn` alone is "C"). Reuses RECEIVER's slot — an FN has no receiver.
     FIELD       = 21
     FIELDS      = 22
     SIZE        = 23
@@ -356,6 +357,10 @@
     REL_OP                      = 270   // ADR 0024 S6: an `op` member of an IMPL — `op entry.key eq = __ctr_at_Hs…, exact;`. REL_KW = lead ident (must be "op"); TYPE_NAME = the rel; FIELD = the column; OP = the comparison class this op answers (eq/ge/le/gt/lt, a captured IDENT); NAME = the implementing fn — NAME because the antiquote substituter writes a resolved `#ident` there by convention, so anything else in that slot is clobbered; RET_TYPE = the optional exactness flag (reuses the RET_TYPE slot — a rel op has no return type). Declares ONE access operation of a source, so a planner matches a demand against what the source SAYS instead of against names it knows by convention.
     QUAL_TYPE                   = 272   // ADR 0030 Q1: a package-qualified generic type `pkg.path.Type<A>`. NAME = the first package segment; QUAL_PARTS = the other package segments (absent for a one-segment package); TYPE = the GENERIC_INST (NAME = the type, ITEMS = its arguments).
     TRAIT_QUAL_SEG              = 273   // ADR 0030 Q1: one `.Seg` of a package-qualified trait path in a trait slot (impl header, bound, `dyn`, `impl Trait`) — `logos.lang.clone.Clone`. The slot's NAME = the first segment, QUAL_PARTS = these (empty for a bare trait); the LAST segment is the trait. A REP inside a `$...` alt also lands in ITEMS: readers of ITEMS skip this code.
+    RAW_BORROW                  = 274   // `&raw const place` / `&raw mut place` (Rust): REL_KW = the contextual lead ident (must be "raw", HIR-validated — a keyword would break the identifier `raw`); VALUE = the place; MUTPTR = the `mut` form. The HIR pass lowers it to `&place as *const _` / `&mut place as *mut _`.
+    ASSOC_BOUND                 = 277   // `Name: Bound + Bound` inside a trait bound's `<...>` (Rust's associated-type bound, `T: Iterator<Item: Copy>`): NAME = the associated type, ITEMS = the TRAIT_BOUNDs. Sema reads it as `where <T as Trait>::Name: Bound`.
+    GUARD_LET_FAIL              = 276   // HIR-internal (no production): the head of an `if let` match guard's else branch (a segment failed). Sema drops the guard's scrutinee temporaries there (rustc drops them when the guard fails; a guard that holds keeps them to the end of the arm).
+    GUARD_LET_COMMIT            = 275   // HIR-internal (no production): the innermost point of an `if let` match guard's chain, every segment matched. Sema moves the bindings the chain made into hidden, flagged storage; the arm body takes them back under their names.
     LABELED_BLOCK               = 271   // ADR 0030: `'label: { … }` — LABEL, BODY (the BLOCK). The HIR pass lowers it to `'label: loop { break 'label { … } }`; `continue 'label` to it is E0696, an unlabeled break / continue inside it E0695.
     REL_BIND                    = 263  // ADR 0016 §6 / ADR 0024 S4: a lead-ident member of an IMPL with the shape `<lead> <name> = <fn>;`. REL_KW = the lead ident, which is DATA and tells the members apart: `rel edge = writ_graph_edges;` binds one trait rel to its native materializer, `size entry = btree_len;` names the fn reporting how many rows the relation holds (asked once, at run time). NAME = rel name; VALUE = the fn ident. ⚠ The AST→source renderer must print REL_KW, not the constant "rel" — under `-g` the dump is reparsed.
     DEEM_DEF                    = 264   // ADR 0016: `pub? deem q<V: Bound>?(g: &Writ, …) { <query> }` — a deem QUERY as a language item (the item form of `resource q = deem!(…){…}`; same handler, same seam). DEEM_KW = contextual lead ident (must be "deem" — a keyword would break `use logos.std.deem`); NAME; TYPE_PARAMS = optional type-param list (re-emitted verbatim onto the generated fn heads — one query per container FAMILY); PARAMS = real param list; RAW_TEXT = the query body (balanced braces); IS_PUB/VIS as usual.
@@ -530,7 +535,7 @@
     IDENT       = /[a-zA-Z_][a-zA-Z0-9_]*/
 
     // Skip
-    %skip       = /[ \t\n\r]+/
+    %skip       = /[ \t\n\r\v\f]+/
     %skip       = /\/\/[^\n]*/
     %skip       = /\/\*.*?\*\//
 }
@@ -674,8 +679,11 @@
     // the methods iteration to keep "doc binds to the next member" intuitive.
     field_def_or_doc        <- doc_line_decl / doc_block_decl / field_def
     method_def_or_doc       <- doc_line_decl / doc_block_decl / method_def
-    trait_method_or_doc     <- doc_line_decl / doc_block_decl / rel_sig / trait_method
-    impl_item_or_doc        <- doc_line_decl / doc_block_decl / impl_item
+    // An attribute on a trait or impl item (`#[inline] fn f(&self)`): its own
+    // ANNOTATION entry before the item; sema accepts Rust's hint / lint
+    // attributes there and refuses any other.
+    trait_method_or_doc     <- doc_line_decl / doc_block_decl / annotation / rel_sig / trait_method
+    impl_item_or_doc        <- doc_line_decl / doc_block_decl / annotation / impl_item
 
     // Slice 6 of fn-macros — item-position macro invocation. Brace
     // delimiter only (parens / brackets stay at expression position).
@@ -757,6 +765,14 @@
                => { CODE: ANNOTATION, NAME: $3, VALUE: $5 }
                 / HASH LBRACKET IDENT RBRACKET
                => { CODE: ANNOTATION, NAME: $3 }
+                // Rust 2024's unsafe-attribute wrapper `#[unsafe(no_mangle)]`,
+                // `#[unsafe(export_name = "x")]`: the attribute inside.
+                / HASH LBRACKET KW_UNSAFE LPAREN IDENT LPAREN annot_args RPAREN RPAREN RBRACKET
+               => { CODE: ANNOTATION, NAME: $5, ARGS: $7 }
+                / HASH LBRACKET KW_UNSAFE LPAREN IDENT ASSIGN annot_val RPAREN RBRACKET
+               => { CODE: ANNOTATION, NAME: $5, VALUE: $7 }
+                / HASH LBRACKET KW_UNSAFE LPAREN IDENT RPAREN RBRACKET
+               => { CODE: ANNOTATION, NAME: $5 }
 
     // Three-layer split Phase 3.2: inner attribute `#![name]` — file-level
     // attribute attaching to the enclosing module rather than the next
@@ -926,10 +942,18 @@
     variant_struct_field_list <- variant_struct_field+
                               => { ITEMS: $... }
 
+    // A data variant's explicit discriminant (`A(u8) = 3`) — Rust's
+    // primitive-representation enums; sema refuses it without one (E0732).
+    variant_disc <- ASSIGN expr
+
     variant_def :group variant: <- IDENT LPAREN DOTDOTDOT type_ref RPAREN
                 => { CODE: VARIANT_DEF, NAME: $1, IS_VARIADIC: 1, ITEMS: $4 }
+                 / IDENT LPAREN variant_payload_list RPAREN variant_disc
+                => { CODE: VARIANT_DEF, NAME: $1, ITEMS: $3, BODY: $5 }
                  / IDENT LPAREN variant_payload_list RPAREN
                 => { CODE: VARIANT_DEF, NAME: $1, ITEMS: $3 }
+                 / IDENT LBRACE variant_struct_field_list RBRACE variant_disc
+                => { CODE: VARIANT_DEF, NAME: $1, IS_STRUCT_SHAPE: 1, ITEMS: $3, BODY: $5 }
                  / IDENT LBRACE variant_struct_field_list RBRACE
                 => { CODE: VARIANT_DEF, NAME: $1, IS_STRUCT_SHAPE: 1, ITEMS: $3 }
                  // G139-3: empty struct-like variant `Empty {}` (parallels the
@@ -1640,7 +1664,20 @@
     // syntax (no redundant `extern` keyword, matching Rust). The
     // produced EXTERN_FN node has no VALUE — sema_collect splices it
     // with the block's ABI inherited at the splice site.
-    extern_block_item <- pub_vis? KW_FN IDENT LPAREN param_list COMMA DOTDOTDOT RPAREN ARROW type_ref SEMI
+    // An attribute on a foreign item (`#[link_name = "x"] fn f();`) is an item
+    // of the block, flattened with it, so it attaches to the next item. A
+    // `safe` / `unsafe` qualifier (Rust 2024, `unsafe extern` blocks): REL_KW is
+    // the contextual `safe` (sema checks the text); `unsafe` is the default.
+    extern_block_item <- annotation
+                      / pub_vis? IDENT KW_FN IDENT LPAREN param_list? RPAREN ARROW type_ref SEMI
+                     => { CODE: EXTERN_FN, VIS: $1, REL_KW: $2, NAME: $4, PARAMS: $6, RET_TYPE: $9 }
+                      / pub_vis? IDENT KW_FN IDENT LPAREN param_list? RPAREN SEMI
+                     => { CODE: EXTERN_FN, VIS: $1, REL_KW: $2, NAME: $4, PARAMS: $6 }
+                      / pub_vis? KW_UNSAFE KW_FN IDENT LPAREN param_list? RPAREN ARROW type_ref SEMI
+                     => { CODE: EXTERN_FN, VIS: $1, NAME: $4, PARAMS: $6, RET_TYPE: $9 }
+                      / pub_vis? KW_UNSAFE KW_FN IDENT LPAREN param_list? RPAREN SEMI
+                     => { CODE: EXTERN_FN, VIS: $1, NAME: $4, PARAMS: $6 }
+                      / pub_vis? KW_FN IDENT LPAREN param_list COMMA DOTDOTDOT RPAREN ARROW type_ref SEMI
                      => { CODE: EXTERN_FN, VIS: $1, NAME: $3, PARAMS: $5, RET_TYPE: $10, IS_VARARG: true }
                       / pub_vis? KW_FN IDENT LPAREN param_list? RPAREN ARROW type_ref SEMI
                      => { CODE: EXTERN_FN, VIS: $1, NAME: $3, PARAMS: $5, RET_TYPE: $8 }
@@ -1675,19 +1712,29 @@
     // a TYPE_PARAM carrying TYPE (the `&T` node) instead of NAME; sema's
     // where-clause walker registers a ref-subject bound on the underlying
     // type-param. Plain `T: Bound` falls through to `type_param`.
-    where_pred <- assoc_type_ref COLON trait_bound (PLUS trait_bound)*
+    // `for<'a> S::Batch<'a>: Tr` — Rust's where-predicate binder, scoping the
+    // subject and its bounds; HRTB_BINDERS on the predicate.
+    where_pred <- hrtb_binder assoc_type_ref COLON trait_bound (PLUS trait_bound)*
+               => { CODE: TYPE_PARAM, HRTB_BINDERS: $1, TYPE: $2, ITEMS: $... }
+                / hrtb_binder ref_type COLON trait_bound (PLUS trait_bound)*
+               => { CODE: TYPE_PARAM, HRTB_BINDERS: $1, TYPE: $2, ITEMS: $... }
+                / hrtb_binder IDENT COLON tp_bound (PLUS tp_bound)*
+               => { CODE: TYPE_PARAM, HRTB_BINDERS: $1, NAME: $2, ITEMS: $... }
+                / assoc_type_ref COLON trait_bound (PLUS trait_bound)*
                => { CODE: TYPE_PARAM, TYPE: $1, ITEMS: $... }
                 / ref_type COLON trait_bound (PLUS trait_bound)*
                => { CODE: TYPE_PARAM, TYPE: $1, ITEMS: $... }
                 / type_param
 
-    // Rust's `extern "ABI"` qualifier on a DEFINED fn. A bare `extern "C" fn
-    // f();` declaration is extern_fn_def, tried first. `const fn` is NOT
+    // Rust's `extern "ABI"` qualifier on a DEFINED fn, kept as the FN's ABI
+    // (`extern fn` alone is "C"). A bare `extern "C" fn f();` declaration is
+    // extern_fn_def, tried first. `const fn` is NOT
     // parsed: Logos has no const evaluation (metacall replaces it), and a
     // qualifier read and dropped would give Rust's syntax another meaning.
     // (An action on each: a no-action alt returns its last value capture — an
     // absent optional, null — and a null result reads as a failed rule.)
-    fn_kw     <- KW_EXTERN STRING? KW_FN => { }
+    fn_kw     <- KW_EXTERN STRING KW_FN  => { ABI: $2 }
+               / KW_EXTERN KW_FN         => { ABI: "C" }
                / KW_FN                   => { }
     unsafe_kw <- KW_UNSAFE               => { }
 
@@ -1713,79 +1760,79 @@
              / KW_PUB                       => { }
 
     pub_fn_def <- pub_vis unsafe_kw fn_kw HASH LPAREN expr RPAREN type_param_list? LPAREN param_list? RPAREN ARROW type_ref block
-               => { CODE: FN, IS_PUB: 1, VIS: $1, IS_UNSAFE: 1, NAME_VAR: $6, TYPE_PARAMS: $8, PARAMS: $10, RET_TYPE: $13, BODY: $14 }
+               => { CODE: FN, IS_PUB: 1, VIS: $1, IS_UNSAFE: 1, NAME_VAR: $6, TYPE_PARAMS: $8, PARAMS: $10, RET_TYPE: $13, BODY: $14, ABI: $3 }
                 / pub_vis unsafe_kw fn_kw HASH LPAREN expr RPAREN type_param_list? LPAREN param_list? RPAREN block
-               => { CODE: FN, IS_PUB: 1, VIS: $1, IS_UNSAFE: 1, NAME_VAR: $6, TYPE_PARAMS: $8, PARAMS: $10, BODY: $12 }
+               => { CODE: FN, IS_PUB: 1, VIS: $1, IS_UNSAFE: 1, NAME_VAR: $6, TYPE_PARAMS: $8, PARAMS: $10, BODY: $12, ABI: $3 }
                 / pub_vis fn_kw HASH LPAREN expr RPAREN type_param_list? LPAREN param_list? RPAREN ARROW type_ref block
-               => { CODE: FN, IS_PUB: 1, VIS: $1, NAME_VAR: $5, TYPE_PARAMS: $7, PARAMS: $9, RET_TYPE: $12, BODY: $13 }
+               => { CODE: FN, IS_PUB: 1, VIS: $1, NAME_VAR: $5, TYPE_PARAMS: $7, PARAMS: $9, RET_TYPE: $12, BODY: $13, ABI: $2 }
                 / pub_vis fn_kw HASH LPAREN expr RPAREN type_param_list? LPAREN param_list? RPAREN block
-               => { CODE: FN, IS_PUB: 1, VIS: $1, NAME_VAR: $5, TYPE_PARAMS: $7, PARAMS: $9, BODY: $11 }
+               => { CODE: FN, IS_PUB: 1, VIS: $1, NAME_VAR: $5, TYPE_PARAMS: $7, PARAMS: $9, BODY: $11, ABI: $2 }
                 / pub_vis unsafe_kw fn_kw HASH IDENT type_param_list? LPAREN param_list? RPAREN ARROW type_ref block
-               => { CODE: FN, IS_PUB: 1, VIS: $1, IS_UNSAFE: 1, NAME_VAR: $5, TYPE_PARAMS: $6, PARAMS: $8, RET_TYPE: $11, BODY: $12 }
+               => { CODE: FN, IS_PUB: 1, VIS: $1, IS_UNSAFE: 1, NAME_VAR: $5, TYPE_PARAMS: $6, PARAMS: $8, RET_TYPE: $11, BODY: $12, ABI: $3 }
                 / pub_vis unsafe_kw fn_kw HASH IDENT type_param_list? LPAREN param_list? RPAREN block
-               => { CODE: FN, IS_PUB: 1, VIS: $1, IS_UNSAFE: 1, NAME_VAR: $5, TYPE_PARAMS: $6, PARAMS: $8, BODY: $10 }
+               => { CODE: FN, IS_PUB: 1, VIS: $1, IS_UNSAFE: 1, NAME_VAR: $5, TYPE_PARAMS: $6, PARAMS: $8, BODY: $10, ABI: $3 }
                 / pub_vis fn_kw HASH IDENT type_param_list? LPAREN param_list? RPAREN ARROW type_ref block_body
-               => { CODE: FN, IS_PUB: 1, VIS: $1, NAME_VAR: $4, TYPE_PARAMS: $5, PARAMS: $7, RET_TYPE: $10, BODY: $11 }
+               => { CODE: FN, IS_PUB: 1, VIS: $1, NAME_VAR: $4, TYPE_PARAMS: $5, PARAMS: $7, RET_TYPE: $10, BODY: $11, ABI: $2 }
                 / pub_vis fn_kw HASH IDENT type_param_list? LPAREN param_list? RPAREN block
-               => { CODE: FN, IS_PUB: 1, VIS: $1, NAME_VAR: $4, TYPE_PARAMS: $5, PARAMS: $7, BODY: $9 }
+               => { CODE: FN, IS_PUB: 1, VIS: $1, NAME_VAR: $4, TYPE_PARAMS: $5, PARAMS: $7, BODY: $9, ABI: $2 }
                 / pub_vis unsafe_kw fn_kw IDENT type_param_list? LPAREN param_list? RPAREN ARROW type_ref where_clause? block
-               => { CODE: FN, IS_PUB: 1, VIS: $1, IS_UNSAFE: 1, NAME: $4, TYPE_PARAMS: $5, PARAMS: $7, RET_TYPE: $10, WHERE: $11, BODY: $12 }
+               => { CODE: FN, IS_PUB: 1, VIS: $1, IS_UNSAFE: 1, NAME: $4, TYPE_PARAMS: $5, PARAMS: $7, RET_TYPE: $10, WHERE: $11, BODY: $12, ABI: $3 }
                 / pub_vis unsafe_kw fn_kw IDENT type_param_list? LPAREN param_list? RPAREN where_clause? block
-               => { CODE: FN, IS_PUB: 1, VIS: $1, IS_UNSAFE: 1, NAME: $4, TYPE_PARAMS: $5, PARAMS: $7, WHERE: $9, BODY: $10 }
+               => { CODE: FN, IS_PUB: 1, VIS: $1, IS_UNSAFE: 1, NAME: $4, TYPE_PARAMS: $5, PARAMS: $7, WHERE: $9, BODY: $10, ABI: $3 }
                 / pub_vis fn_kw IDENT type_param_list? LPAREN param_list? RPAREN ARROW type_ref where_clause? block_body
-               => { CODE: FN, IS_PUB: 1, VIS: $1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, RET_TYPE: $9, WHERE: $10, BODY: $11 }
+               => { CODE: FN, IS_PUB: 1, VIS: $1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, RET_TYPE: $9, WHERE: $10, BODY: $11, ABI: $2 }
                 / pub_vis fn_kw IDENT type_param_list? LPAREN param_list? RPAREN where_clause? block
-               => { CODE: FN, IS_PUB: 1, VIS: $1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, WHERE: $8, BODY: $9 }
+               => { CODE: FN, IS_PUB: 1, VIS: $1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, WHERE: $8, BODY: $9, ABI: $2 }
                 / pub_vis fn_kw KW_NEW type_param_list? LPAREN param_list? RPAREN ARROW type_ref where_clause? block
-               => { CODE: FN, IS_PUB: 1, VIS: $1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, RET_TYPE: $9, WHERE: $10, BODY: $11 }
+               => { CODE: FN, IS_PUB: 1, VIS: $1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, RET_TYPE: $9, WHERE: $10, BODY: $11, ABI: $2 }
                 / pub_vis fn_kw KW_NEW type_param_list? LPAREN param_list? RPAREN where_clause? block
-               => { CODE: FN, IS_PUB: 1, VIS: $1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, WHERE: $8, BODY: $9 }
+               => { CODE: FN, IS_PUB: 1, VIS: $1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, WHERE: $8, BODY: $9, ABI: $2 }
                 / pub_vis fn_kw KW_NULL type_param_list? LPAREN param_list? RPAREN ARROW type_ref where_clause? block
-               => { CODE: FN, IS_PUB: 1, VIS: $1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, RET_TYPE: $9, WHERE: $10, BODY: $11 }
+               => { CODE: FN, IS_PUB: 1, VIS: $1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, RET_TYPE: $9, WHERE: $10, BODY: $11, ABI: $2 }
                 / pub_vis fn_kw KW_UNION type_param_list? LPAREN param_list? RPAREN ARROW type_ref where_clause? block
-               => { CODE: FN, IS_PUB: 1, VIS: $1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, RET_TYPE: $9, WHERE: $10, BODY: $11 }
+               => { CODE: FN, IS_PUB: 1, VIS: $1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, RET_TYPE: $9, WHERE: $10, BODY: $11, ABI: $2 }
                 / pub_vis fn_kw KW_NULL type_param_list? LPAREN param_list? RPAREN where_clause? block
-               => { CODE: FN, IS_PUB: 1, VIS: $1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, WHERE: $8, BODY: $9 }
+               => { CODE: FN, IS_PUB: 1, VIS: $1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, WHERE: $8, BODY: $9, ABI: $2 }
                 / pub_vis fn_kw KW_UNION type_param_list? LPAREN param_list? RPAREN where_clause? block
-               => { CODE: FN, IS_PUB: 1, VIS: $1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, WHERE: $8, BODY: $9 }
+               => { CODE: FN, IS_PUB: 1, VIS: $1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, WHERE: $8, BODY: $9, ABI: $2 }
 
     // ── Private function ─────────────────────────────────────────
     fn_def <- unsafe_kw fn_kw HASH LPAREN expr RPAREN type_param_list? LPAREN param_list? RPAREN ARROW type_ref block
-           => { CODE: FN, IS_UNSAFE: 1, NAME_VAR: $5, TYPE_PARAMS: $7, PARAMS: $9, RET_TYPE: $12, BODY: $13 }
+           => { CODE: FN, IS_UNSAFE: 1, NAME_VAR: $5, TYPE_PARAMS: $7, PARAMS: $9, RET_TYPE: $12, BODY: $13, ABI: $2 }
             / unsafe_kw fn_kw HASH LPAREN expr RPAREN type_param_list? LPAREN param_list? RPAREN block
-           => { CODE: FN, IS_UNSAFE: 1, NAME_VAR: $5, TYPE_PARAMS: $7, PARAMS: $9, BODY: $11 }
+           => { CODE: FN, IS_UNSAFE: 1, NAME_VAR: $5, TYPE_PARAMS: $7, PARAMS: $9, BODY: $11, ABI: $2 }
             / fn_kw HASH LPAREN expr RPAREN type_param_list? LPAREN param_list? RPAREN ARROW type_ref block
-           => { CODE: FN, NAME_VAR: $4, TYPE_PARAMS: $6, PARAMS: $8, RET_TYPE: $11, BODY: $12 }
+           => { CODE: FN, NAME_VAR: $4, TYPE_PARAMS: $6, PARAMS: $8, RET_TYPE: $11, BODY: $12, ABI: $1 }
             / fn_kw HASH LPAREN expr RPAREN type_param_list? LPAREN param_list? RPAREN block
-           => { CODE: FN, NAME_VAR: $4, TYPE_PARAMS: $6, PARAMS: $8, BODY: $10 }
+           => { CODE: FN, NAME_VAR: $4, TYPE_PARAMS: $6, PARAMS: $8, BODY: $10, ABI: $1 }
             / unsafe_kw fn_kw HASH IDENT type_param_list? LPAREN param_list? RPAREN ARROW type_ref block
-           => { CODE: FN, IS_UNSAFE: 1, NAME_VAR: $4, TYPE_PARAMS: $5, PARAMS: $7, RET_TYPE: $10, BODY: $11 }
+           => { CODE: FN, IS_UNSAFE: 1, NAME_VAR: $4, TYPE_PARAMS: $5, PARAMS: $7, RET_TYPE: $10, BODY: $11, ABI: $2 }
             / unsafe_kw fn_kw HASH IDENT type_param_list? LPAREN param_list? RPAREN block
-           => { CODE: FN, IS_UNSAFE: 1, NAME_VAR: $4, TYPE_PARAMS: $5, PARAMS: $7, BODY: $9 }
+           => { CODE: FN, IS_UNSAFE: 1, NAME_VAR: $4, TYPE_PARAMS: $5, PARAMS: $7, BODY: $9, ABI: $2 }
             / fn_kw HASH IDENT type_param_list? LPAREN param_list? RPAREN ARROW type_ref block_body
-           => { CODE: FN, NAME_VAR: $3, TYPE_PARAMS: $4, PARAMS: $6, RET_TYPE: $9, BODY: $10 }
+           => { CODE: FN, NAME_VAR: $3, TYPE_PARAMS: $4, PARAMS: $6, RET_TYPE: $9, BODY: $10, ABI: $1 }
             / fn_kw HASH IDENT type_param_list? LPAREN param_list? RPAREN block
-           => { CODE: FN, NAME_VAR: $3, TYPE_PARAMS: $4, PARAMS: $6, BODY: $8 }
+           => { CODE: FN, NAME_VAR: $3, TYPE_PARAMS: $4, PARAMS: $6, BODY: $8, ABI: $1 }
             / unsafe_kw fn_kw IDENT  type_param_list? LPAREN param_list? RPAREN ARROW type_ref where_clause? block
-           => { CODE: FN, IS_UNSAFE: 1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, RET_TYPE: $9, WHERE: $10, BODY: $11 }
+           => { CODE: FN, IS_UNSAFE: 1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, RET_TYPE: $9, WHERE: $10, BODY: $11, ABI: $2 }
             / unsafe_kw fn_kw IDENT  type_param_list? LPAREN param_list? RPAREN where_clause? block
-           => { CODE: FN, IS_UNSAFE: 1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, WHERE: $8, BODY: $9 }
+           => { CODE: FN, IS_UNSAFE: 1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, WHERE: $8, BODY: $9, ABI: $2 }
             / fn_kw IDENT  type_param_list? LPAREN param_list? RPAREN ARROW type_ref where_clause? block_body
-           => { CODE: FN, NAME: $2, TYPE_PARAMS: $3, PARAMS: $5, RET_TYPE: $8, WHERE: $9, BODY: $10 }
+           => { CODE: FN, NAME: $2, TYPE_PARAMS: $3, PARAMS: $5, RET_TYPE: $8, WHERE: $9, BODY: $10, ABI: $1 }
             / fn_kw KW_NEW type_param_list? LPAREN param_list? RPAREN ARROW type_ref where_clause? block
-           => { CODE: FN, NAME: $2, TYPE_PARAMS: $3, PARAMS: $5, RET_TYPE: $8, WHERE: $9, BODY: $10 }
+           => { CODE: FN, NAME: $2, TYPE_PARAMS: $3, PARAMS: $5, RET_TYPE: $8, WHERE: $9, BODY: $10, ABI: $1 }
             / fn_kw KW_NULL type_param_list? LPAREN param_list? RPAREN ARROW type_ref where_clause? block
-           => { CODE: FN, NAME: $2, TYPE_PARAMS: $3, PARAMS: $5, RET_TYPE: $8, WHERE: $9, BODY: $10 }
+           => { CODE: FN, NAME: $2, TYPE_PARAMS: $3, PARAMS: $5, RET_TYPE: $8, WHERE: $9, BODY: $10, ABI: $1 }
             / fn_kw KW_UNION type_param_list? LPAREN param_list? RPAREN ARROW type_ref where_clause? block
-           => { CODE: FN, NAME: $2, TYPE_PARAMS: $3, PARAMS: $5, RET_TYPE: $8, WHERE: $9, BODY: $10 }
+           => { CODE: FN, NAME: $2, TYPE_PARAMS: $3, PARAMS: $5, RET_TYPE: $8, WHERE: $9, BODY: $10, ABI: $1 }
             / fn_kw IDENT  type_param_list? LPAREN param_list? RPAREN where_clause? block
-           => { CODE: FN, NAME: $2, TYPE_PARAMS: $3, PARAMS: $5, WHERE: $7, BODY: $8 }
+           => { CODE: FN, NAME: $2, TYPE_PARAMS: $3, PARAMS: $5, WHERE: $7, BODY: $8, ABI: $1 }
             / fn_kw KW_NEW type_param_list? LPAREN param_list? RPAREN where_clause? block
-           => { CODE: FN, NAME: $2, TYPE_PARAMS: $3, PARAMS: $5, WHERE: $7, BODY: $8 }
+           => { CODE: FN, NAME: $2, TYPE_PARAMS: $3, PARAMS: $5, WHERE: $7, BODY: $8, ABI: $1 }
             / fn_kw KW_NULL type_param_list? LPAREN param_list? RPAREN where_clause? block
-           => { CODE: FN, NAME: $2, TYPE_PARAMS: $3, PARAMS: $5, WHERE: $7, BODY: $8 }
+           => { CODE: FN, NAME: $2, TYPE_PARAMS: $3, PARAMS: $5, WHERE: $7, BODY: $8, ABI: $1 }
             / fn_kw KW_UNION type_param_list? LPAREN param_list? RPAREN where_clause? block
-           => { CODE: FN, NAME: $2, TYPE_PARAMS: $3, PARAMS: $5, WHERE: $7, BODY: $8 }
+           => { CODE: FN, NAME: $2, TYPE_PARAMS: $3, PARAMS: $5, WHERE: $7, BODY: $8, ABI: $1 }
 
     // Trailing comma allowed except when followed by `...` (variadic
     // marker in extern fns).  Negative lookahead avoids the ambiguity
@@ -2023,7 +2070,7 @@
     // AMP; IS_REF (slot 45) is otherwise unused on a DYN_TYPE.
     dyn_auto_bound <- PLUS IDENT    => { CODE: AUTO_TRAIT_BOUND, NAME: $2 }
                    / PLUS LIFETIME => { CODE: AUTO_LIFE_BOUND,  NAME: $2 }
-    dyn_type <- AMP LIFETIME KW_MUT KW_DYN IDENT trait_qual_seg* LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE dyn_auto_bound*
+    dyn_type <- AMP LIFETIME KW_MUT KW_DYN IDENT trait_qual_seg* LT_TYPE bound_arg (COMMA bound_arg)* COMMA? GT_TYPE dyn_auto_bound*
              => { CODE: DYN_TYPE, NAME: $5, QUAL_PARTS: $6, LIFETIME: $2, IS_MUT: true, ITEMS: $..., IS_REF: true }
               / AMP LIFETIME KW_MUT KW_DYN IDENT trait_qual_seg* dyn_auto_bound*
              => { CODE: DYN_TYPE, NAME: $5, QUAL_PARTS: $6, LIFETIME: $2, IS_MUT: true, ITEMS: $..., IS_REF: true }
@@ -2035,11 +2082,11 @@
              => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, LIFETIME: $2, PARAMS: $7, ITEMS: $..., IS_REF: true }
               / AMP LIFETIME KW_DYN IDENT trait_qual_seg* LPAREN RPAREN dyn_auto_bound*
              => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, LIFETIME: $2, ITEMS: $..., IS_REF: true }
-              / AMP LIFETIME KW_DYN IDENT trait_qual_seg* LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE dyn_auto_bound*
+              / AMP LIFETIME KW_DYN IDENT trait_qual_seg* LT_TYPE bound_arg (COMMA bound_arg)* COMMA? GT_TYPE dyn_auto_bound*
              => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, LIFETIME: $2, ITEMS: $..., IS_REF: true }
               / AMP LIFETIME KW_DYN IDENT trait_qual_seg* dyn_auto_bound*
              => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, LIFETIME: $2, ITEMS: $..., IS_REF: true }
-              / AMP KW_MUT KW_DYN hrtb_binder IDENT trait_qual_seg* LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE dyn_auto_bound*
+              / AMP KW_MUT KW_DYN hrtb_binder IDENT trait_qual_seg* LT_TYPE bound_arg (COMMA bound_arg)* COMMA? GT_TYPE dyn_auto_bound*
              => { CODE: DYN_TYPE, NAME: $5, QUAL_PARTS: $6, IS_MUT: true, HRTB_BINDERS: $4, ITEMS: $..., IS_REF: true }
               / AMP KW_MUT KW_DYN hrtb_binder IDENT trait_qual_seg* LPAREN closure_type_args RPAREN ARROW type_ref dyn_auto_bound*
              => { CODE: DYN_TYPE, NAME: $5, QUAL_PARTS: $6, IS_MUT: true, HRTB_BINDERS: $4, PARAMS: $8, RET_TYPE: $11, ITEMS: $..., IS_REF: true }
@@ -2051,7 +2098,7 @@
              => { CODE: DYN_TYPE, NAME: $5, QUAL_PARTS: $6, IS_MUT: true, HRTB_BINDERS: $4, ITEMS: $..., IS_REF: true }
               / AMP KW_MUT KW_DYN hrtb_binder IDENT trait_qual_seg* dyn_auto_bound*
              => { CODE: DYN_TYPE, NAME: $5, QUAL_PARTS: $6, IS_MUT: true, HRTB_BINDERS: $4, ITEMS: $..., IS_REF: true }
-              / AMP KW_DYN hrtb_binder IDENT trait_qual_seg* LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE dyn_auto_bound*
+              / AMP KW_DYN hrtb_binder IDENT trait_qual_seg* LT_TYPE bound_arg (COMMA bound_arg)* COMMA? GT_TYPE dyn_auto_bound*
              => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, HRTB_BINDERS: $3, ITEMS: $..., IS_REF: true }
               / AMP KW_DYN hrtb_binder IDENT trait_qual_seg* LPAREN closure_type_args RPAREN ARROW type_ref dyn_auto_bound*
              => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, HRTB_BINDERS: $3, PARAMS: $7, RET_TYPE: $10, ITEMS: $..., IS_REF: true }
@@ -2071,7 +2118,7 @@
              => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, IS_MUT: true, PARAMS: $7, ITEMS: $..., IS_REF: true }
               / AMP KW_MUT KW_DYN IDENT trait_qual_seg* LPAREN RPAREN dyn_auto_bound*
              => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, IS_MUT: true, ITEMS: $..., IS_REF: true }
-              / AMP KW_MUT KW_DYN IDENT trait_qual_seg* LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE dyn_auto_bound*
+              / AMP KW_MUT KW_DYN IDENT trait_qual_seg* LT_TYPE bound_arg (COMMA bound_arg)* COMMA? GT_TYPE dyn_auto_bound*
              => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, IS_MUT: true, ITEMS: $..., IS_REF: true }
               / AMP KW_MUT KW_DYN IDENT trait_qual_seg* dyn_auto_bound*
              => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, IS_MUT: true, ITEMS: $..., IS_REF: true }
@@ -2083,14 +2130,14 @@
              => { CODE: DYN_TYPE, NAME: $3, QUAL_PARTS: $4, PARAMS: $6, ITEMS: $..., IS_REF: true }
               / AMP KW_DYN IDENT trait_qual_seg* LPAREN RPAREN dyn_auto_bound*
              => { CODE: DYN_TYPE, NAME: $3, QUAL_PARTS: $4, ITEMS: $..., IS_REF: true }
-              / AMP KW_DYN IDENT trait_qual_seg* LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE dyn_auto_bound*
+              / AMP KW_DYN IDENT trait_qual_seg* LT_TYPE bound_arg (COMMA bound_arg)* COMMA? GT_TYPE dyn_auto_bound*
              => { CODE: DYN_TYPE, NAME: $3, QUAL_PARTS: $4, ITEMS: $..., IS_REF: true }
               / AMP KW_DYN IDENT trait_qual_seg* dyn_auto_bound*
              => { CODE: DYN_TYPE, NAME: $3, QUAL_PARTS: $4, ITEMS: $..., IS_REF: true }
               // B63.3: HRTB-quantified `dyn for<'a> Trait<&'a T>` and Fn-family
               // variants. Binders captured into HRTB_BINDERS for future region
               // inference; sema currently treats them as plain bound forms.
-              / KW_DYN hrtb_binder IDENT trait_qual_seg* LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE dyn_auto_bound*
+              / KW_DYN hrtb_binder IDENT trait_qual_seg* LT_TYPE bound_arg (COMMA bound_arg)* COMMA? GT_TYPE dyn_auto_bound*
              => { CODE: DYN_TYPE, NAME: $3, QUAL_PARTS: $4, HRTB_BINDERS: $2, ITEMS: $... }
               / KW_DYN hrtb_binder IDENT trait_qual_seg* LPAREN closure_type_args RPAREN ARROW type_ref dyn_auto_bound*
              => { CODE: DYN_TYPE, NAME: $3, QUAL_PARTS: $4, HRTB_BINDERS: $2, PARAMS: $6, RET_TYPE: $9, ITEMS: $... }
@@ -2114,7 +2161,7 @@
              => { CODE: DYN_TYPE, NAME: $2, QUAL_PARTS: $3, PARAMS: $5, ITEMS: $... }
               / KW_DYN IDENT trait_qual_seg* LPAREN RPAREN dyn_auto_bound*
              => { CODE: DYN_TYPE, NAME: $2, QUAL_PARTS: $3, ITEMS: $... }
-              / KW_DYN IDENT trait_qual_seg* LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE dyn_auto_bound*
+              / KW_DYN IDENT trait_qual_seg* LT_TYPE bound_arg (COMMA bound_arg)* COMMA? GT_TYPE dyn_auto_bound*
              => { CODE: DYN_TYPE, NAME: $2, QUAL_PARTS: $3, ITEMS: $... }
               / KW_DYN IDENT trait_qual_seg* dyn_auto_bound*
              => { CODE: DYN_TYPE, NAME: $2, QUAL_PARTS: $3, ITEMS: $... }
@@ -2189,7 +2236,17 @@
     // VALUE carries the ABI string (mirrors the extern-fn DECL convention);
     // sema tags the FnPtr type with it and threads it to the MLIR calling
     // convention. Placed before the bare/unsafe forms.
-    fn_ptr_type <- KW_UNSAFE KW_EXTERN STRING KW_FN LPAREN fn_ptr_type_args RPAREN ARROW type_ref
+    // A C-variadic fn-pointer TYPE (`extern "C" fn(*const u8, ...) -> i32`): only
+    // an `extern "ABI"` pointer may end in `...` (rustc); IS_VARIADIC marks it.
+    fn_ptr_type <- KW_UNSAFE KW_EXTERN STRING KW_FN LPAREN fn_ptr_type_args COMMA DOTDOTDOT RPAREN ARROW type_ref
+                => { CODE: FN_PTR_TYPE, IS_UNSAFE: 1, VALUE: $3, PARAMS: $6, RET_TYPE: $11, IS_VARIADIC: 1 }
+                 / KW_UNSAFE KW_EXTERN STRING KW_FN LPAREN fn_ptr_type_args COMMA DOTDOTDOT RPAREN
+                => { CODE: FN_PTR_TYPE, IS_UNSAFE: 1, VALUE: $3, PARAMS: $6, IS_VARIADIC: 1 }
+                 / KW_EXTERN STRING KW_FN LPAREN fn_ptr_type_args COMMA DOTDOTDOT RPAREN ARROW type_ref
+                => { CODE: FN_PTR_TYPE, VALUE: $2, PARAMS: $5, RET_TYPE: $10, IS_VARIADIC: 1 }
+                 / KW_EXTERN STRING KW_FN LPAREN fn_ptr_type_args COMMA DOTDOTDOT RPAREN
+                => { CODE: FN_PTR_TYPE, VALUE: $2, PARAMS: $5, IS_VARIADIC: 1 }
+                 / KW_UNSAFE KW_EXTERN STRING KW_FN LPAREN fn_ptr_type_args RPAREN ARROW type_ref
                 => { CODE: FN_PTR_TYPE, IS_UNSAFE: 1, VALUE: $3, PARAMS: $6, RET_TYPE: $9 }
                  / KW_UNSAFE KW_EXTERN STRING KW_FN LPAREN fn_ptr_type_args RPAREN
                 => { CODE: FN_PTR_TYPE, IS_UNSAFE: 1, VALUE: $3, PARAMS: $6 }
@@ -2450,6 +2507,12 @@
                 // block's start) is inert.
                 / annotation
                 / inner_annotation
+                // An inner doc comment at a block's start (`//!`, `/*! */`)
+                // documents the enclosing item; inert here, as rustdoc reads it.
+                / DOC_INNER
+               => { CODE: BLOCK_STMT }
+                / DOC_BLOCK_INNER
+               => { CODE: BLOCK_STMT }
 
     // ── Unsafe block ─────────────────────────────────────────────
     unsafe_block <- KW_UNSAFE block_body
@@ -2616,6 +2679,12 @@
     match_arm <- HASH LPAREN match_arm RPAREN STAR
               => { CODE: REPEAT_GROUP, VALUE: $3, OP: 0 }
               / annotation
+              / pattern KW_IF guard_let_chain FATARROW block COMMA?
+              => { CODE: MATCH_ARM, LHS: $1, GUARD: $3, BODY: $5 }
+              / pattern KW_IF guard_let_chain FATARROW expr COMMA?
+              => { CODE: MATCH_ARM, LHS: $1, GUARD: $3, EXPR: $5 }
+              / pattern KW_IF guard_let_chain FATARROW stmt
+              => { CODE: MATCH_ARM, LHS: $1, GUARD: $3, BODY: $5 }
               / pattern KW_IF expr FATARROW block COMMA?
               => { CODE: MATCH_ARM, LHS: $1, GUARD: $3, BODY: $5 }
               / pattern KW_IF expr FATARROW expr COMMA?
@@ -2919,6 +2988,24 @@
         => { CODE: PAT_RANGE, LHS: $1, RHS: $4, HI_NEG: true, INCLUSIVE: true }
         / INTEGER DOTDOTEQ INTEGER
         => { CODE: PAT_RANGE, LHS: $1, RHS: $3, INCLUSIVE: true }
+        // A bound may name a const (`LO ..= HI`, rustc): the HIR pass puts its
+        // integer in the bound's place.
+        / IDENT DOTDOTEQ IDENT
+        => { CODE: PAT_RANGE, LHS: $1, RHS: $3, INCLUSIVE: true }
+        / IDENT DOTDOTEQ MINUS INTEGER
+        => { CODE: PAT_RANGE, LHS: $1, RHS: $4, HI_NEG: true, INCLUSIVE: true }
+        / IDENT DOTDOTEQ INTEGER
+        => { CODE: PAT_RANGE, LHS: $1, RHS: $3, INCLUSIVE: true }
+        / MINUS INTEGER DOTDOTEQ IDENT
+        => { CODE: PAT_RANGE, LHS: $2, RHS: $4, LO_NEG: true, INCLUSIVE: true }
+        / INTEGER DOTDOTEQ IDENT
+        => { CODE: PAT_RANGE, LHS: $1, RHS: $3, INCLUSIVE: true }
+        / IDENT DOTDOT IDENT
+        => { CODE: PAT_RANGE, LHS: $1, RHS: $3, INCLUSIVE: false }
+        / IDENT DOTDOT INTEGER
+        => { CODE: PAT_RANGE, LHS: $1, RHS: $3, INCLUSIVE: false }
+        / INTEGER DOTDOT IDENT
+        => { CODE: PAT_RANGE, LHS: $1, RHS: $3, INCLUSIVE: false }
         // P4-pm-22: exclusive integer-range patterns (`lo..hi`). Same
         // shape as the inclusive form but INCLUSIVE=false. Codegen
         // adjusts the upper-bound predicate accordingly.
@@ -3141,6 +3228,24 @@
                             => { CODE: DESTRUCTURE_ASSIGN, OP: 1, NAMES: $2, VALUE: $5 }
                              / IDENT LBRACE pat_field_list RBRACE ASSIGN expr SEMI
                             => { CODE: DESTRUCTURE_ASSIGN, OP: 2, NAME: $1, FIELDS: $3, VALUE: $6 }
+                             // Any place as an assignee (`(arr[0], s.f) = e`), after the
+                             // binding forms above: a list holding a place that is no
+                             // bare name. OP 3 tuple, 4 array; the items are places.
+                             / LPAREN da_place_list RPAREN ASSIGN expr SEMI
+                            => { CODE: DESTRUCTURE_ASSIGN, OP: 3, NAMES: $2, VALUE: $5 }
+                             / LBRACKET da_place_list RBRACKET ASSIGN expr SEMI
+                            => { CODE: DESTRUCTURE_ASSIGN, OP: 4, NAMES: $2, VALUE: $5 }
+                             // A tuple struct's fields (`P(a.x, b) = e`), OP 5.
+                             / IDENT LPAREN da_place_list RPAREN ASSIGN expr SEMI
+                            => { CODE: DESTRUCTURE_ASSIGN, OP: 5, NAME: $1, NAMES: $3, VALUE: $6 }
+    // No trailing comma, as pat_binding_list: `(p) = e` is a parenthesized place.
+    da_place_list <- da_place (COMMA da_place)*
+                  => { ITEMS: $... }
+    da_place <- LPAREN da_place_list RPAREN
+                => { CODE: PAT_TUPLE, NAMES: $2 }
+              / DOTDOT
+                => { CODE: PAT_REST }
+              / atom
 
     // Compound assignment over ANY place: `place op= expr`. `atom` is the
     // read-side postfix-chain rule (var / field / index / tuple-field / chain /
@@ -3201,6 +3306,13 @@
     // from swallowing tokens past the if-block opening.
     if_let_chain <- let_chain_let AND let_chain_seg (AND let_chain_seg)* &(LBRACE / HASH)
                  => { ITEMS: $... }
+    // An `if let` match guard (Rust 1.88): `P if let Q = e [&& seg]* =>` — an
+    // IF_LET_CHAIN with no THEN; the HIR pass lowers it over `{ COMMIT; true }`
+    // and `false`.
+    guard_let_chain <- guard_let_items &FATARROW
+                    => { CODE: IF_LET_CHAIN, ITEMS: $1 }
+    guard_let_items <- let_chain_let (AND let_chain_seg)*
+                    => { ITEMS: $... }
     let_chain_let <- KW_LET pattern ASSIGN cmp_expr_ns
                   => { CODE: LET_CHAIN_LET, PAT: $2, VALUE: $4 }
     let_chain_seg <- KW_LET pattern ASSIGN cmp_expr_ns
@@ -3508,6 +3620,8 @@
                 )*
 
     unary_expr <- STAR  unary_expr => { CODE: DEREF,      VALUE: $2 }
+                / AMP IDENT KW_CONST unary_expr => { CODE: RAW_BORROW, REL_KW: $2, VALUE: $4 }
+                / AMP IDENT KW_MUT unary_expr => { CODE: RAW_BORROW, REL_KW: $2, VALUE: $4, MUTPTR: true }
                 / AMP KW_MUT unary_expr => { CODE: ADDR_OF_MUT, VALUE: $3 }
                 / MINUS unary_expr => { CODE: UNARY,  OP: $1, VALUE: $2 }
                 / BANG  unary_expr => { CODE: UNARY,  OP: $1, VALUE: $2 }
@@ -3577,6 +3691,10 @@
                   / block            // { stmts; tail_expr }  — block-as-expression
                   / unsafe_block     // unsafe { ... }  — as expression
                   / loop_expr        // loop { ... }  — as expression (break value)
+                 // `for` / `while` in expression position (`let x = for i in 0..5 {};`):
+                 // Rust's loop expressions of type `()`.
+                 / for_stmt
+                 / while_stmt
                   / if_expr          // if cond { ... } else { ... }  — as expression
                   / match_stmt       // match expr { ... }  — as expression
                   // Diverging control-flow in expression position — value is
@@ -4087,6 +4205,12 @@
 
     bound_arg <- IDENT ASSIGN type_ref
               => { CODE: ASSOC_EQ_BIND, NAME: $1, TYPE: $3 }
+               // A generic associated type's binding `Batch<'a> = &'a [T]`: its
+               // own arguments in TYPE_PARAMS.
+               / IDENT LT_TYPE type_arg_list GT_TYPE ASSIGN type_ref
+              => { CODE: ASSOC_EQ_BIND, NAME: $1, TYPE_PARAMS: $3, TYPE: $6 }
+               / IDENT COLON trait_bound (PLUS trait_bound)*
+              => { CODE: ASSOC_BOUND, NAME: $1, ITEMS: $... }
                / type_or_lt_arg
 
     // B65: outlives lifetime — wraps LIFETIME so $... in lifetime_param /
@@ -4190,10 +4314,23 @@
               => { CODE: GENERIC_CALL, CALLEE: $1, TYPE_PARAMS: $4, ARGS: $7 }
                / KW_NULL COLONCOLON LT_TYPE type_arg_list GT_TYPE LPAREN call_arg_list? RPAREN
               => { CODE: GENERIC_CALL, CALLEE: $1, TYPE_PARAMS: $4, ARGS: $7 }
+               // A projection heading an expression path (Rust): `<D::Elem>::m(args)`,
+               // `<D::Elem as Tr>::m(args)` — the projection in VALUE, the trait (when
+               // written) in TYPE; `D::Elem::m(args)` — RECEIVER `D`, FIELD `Elem`.
+               / LT assoc_type_ref KW_AS simple_type GT_TYPE COLONCOLON IDENT LPAREN call_arg_list? RPAREN
+              => { CODE: STATIC_CALL, VALUE: $2, TYPE: $4, NAME: $7, ARGS: $9 }
+               / LT assoc_type_ref GT_TYPE COLONCOLON IDENT LPAREN call_arg_list? RPAREN
+              => { CODE: STATIC_CALL, VALUE: $2, NAME: $5, ARGS: $7 }
+               / IDENT COLONCOLON IDENT COLONCOLON IDENT LPAREN call_arg_list? RPAREN
+              => { CODE: STATIC_CALL, RECEIVER: $1, FIELD: $3, NAME: $5, ARGS: $7 }
                // G146-2: UFCS qualified-path call `<Type as Trait>::method(...)`.
                // Dispatches on the concrete type; the trait rides in TYPE and
                // disambiguates, as in Rust, when two traits the type implements
                // share the method name.
+               // ... with a generic self type, `<Vec<i64> as Default>::default()`:
+               // the self type's arguments ride in TYPE_PARAMS, as in `Vec::<i64>::m()`.
+               / LT IDENT LT_TYPE type_arg_list GT_TYPE KW_AS simple_type GT_TYPE COLONCOLON IDENT LPAREN call_arg_list? RPAREN
+              => { CODE: STATIC_CALL, RECEIVER: $2, TYPE_PARAMS: $4, TYPE: $7, NAME: $10, ARGS: $12 }
                / LT IDENT KW_AS simple_type GT_TYPE COLONCOLON IDENT LPAREN call_arg_list? RPAREN
               => { CODE: STATIC_CALL, RECEIVER: $2, TYPE: $4, NAME: $7, ARGS: $9 }
                // `Type::method::<T>(args)` — turbofish on the METHOD (its own

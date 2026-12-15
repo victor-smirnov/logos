@@ -109,7 +109,7 @@ const N: u64 = 8u64;
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     let mut c = create_ctr::<typeof(Ded)>(&snap, 1u64);
     // val = 100 - key*7 — strictly DECREASING in key, so `key desc` and
     // `val desc` are exact reverses and no single sequence satisfies both.
@@ -119,12 +119,12 @@ fn main() -> i32 {
     // ── ADMIT, ascending: unchanged by this stage ──────────────────────────
     let a: Vec<(u64, u64)> = match desc_asc(&c)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if a.len() != 8i64 { return 2i32; }
-    let mut i: i64 = 0i64;
-    while i < 8i64 {
+    if a.len() != 8 { return 2i32; }
+    let mut i: usize = 0;
+    while i < 8 {
         if a.get(i).0 != (i as u64) { return 3i32; }
         if a.get(i).1 != 100u64 - (i as u64) * 7u64 { return 4i32; }
-        i = i + 1i64;
+        i = i + 1;
     }
 
     // ── ADMIT, descending: the FULL sequence, every row ────────────────────
@@ -133,22 +133,22 @@ fn main() -> i32 {
     // both ends and wrong in the middle, and this loop is what sees it.
     let d: Vec<(u64, u64)> = match desc_all(&c)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 5i32; } };
-    if d.len() != 8i64 { return 6i32; }
-    let mut j: i64 = 0i64;
-    while j < 8i64 {
-        let want_k: u64 = (7i64 - j) as u64;
+    if d.len() != 8 { return 6i32; }
+    let mut j: usize = 0;
+    while j < 8 {
+        let want_k: u64 = (7 - j) as u64;
         if d.get(j).0 != want_k { return 7i32; }
         if d.get(j).1 != 100u64 - want_k * 7u64 { return 8i32; }
-        j = j + 1i64;
+        j = j + 1;
     }
 
     // ── THE BOUNDED BACKWARD WALK: the three largest keys, in order ────────
     let t3: Vec<(u64, u64)> = match top_three(&c)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 9i32; } };
-    if t3.len() != 3i64 { return 10i32; }
-    if t3.get(0i64).0 != 7u64 || t3.get(0i64).1 != 51u64 { return 11i32; }
-    if t3.get(1i64).0 != 6u64 || t3.get(1i64).1 != 58u64 { return 12i32; }
-    if t3.get(2i64).0 != 5u64 || t3.get(2i64).1 != 65u64 { return 13i32; }
+    if t3.len() != 3 { return 10i32; }
+    if t3.get(0).0 != 7u64 || t3.get(0).1 != 51u64 { return 11i32; }
+    if t3.get(1).0 != 6u64 || t3.get(1).1 != 58u64 { return 12i32; }
+    if t3.get(2).0 != 5u64 || t3.get(2).1 != 65u64 { return 13i32; }
 
     // ── NARROWED + descending: `retreat()` must stop at the LANDING's base ─
     // Keys 3..7 descending and NOTHING below 3. A backward walk that ignored
@@ -156,24 +156,24 @@ fn main() -> i32 {
     // the length check alone is what catches it.
     let tl: Vec<(u64, u64)> = match tail_desc(&c, 3u64)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 14i32; } };
-    if tl.len() != 5i64 { return 15i32; }
-    let mut jt: i64 = 0i64;
-    while jt < 5i64 {
-        let want_k: u64 = (7i64 - jt) as u64;
+    if tl.len() != 5 { return 15i32; }
+    let mut jt: usize = 0;
+    while jt < 5 {
+        let want_k: u64 = (7 - jt) as u64;
         if tl.get(jt).0 != want_k { return 16i32; }
         if tl.get(jt).1 != 100u64 - want_k * 7u64 { return 17i32; }
-        jt = jt + 1i64;
+        jt = jt + 1;
     }
 
     // ── REFUSE, wrong column: `val desc` is `key ASCENDING` ────────────────
     let v: Vec<(u64, u64)> = match desc_val(&c)
     { Result::Ok(vv) => { vv } Result::Err(_e) => { return 18i32; } };
-    if v.len() != 8i64 { return 19i32; }
-    let mut jv: i64 = 0i64;
-    while jv < 8i64 {
+    if v.len() != 8 { return 19i32; }
+    let mut jv: usize = 0;
+    while jv < 8 {
         if v.get(jv).0 != (jv as u64) { return 20i32; }
         if v.get(jv).1 != 100u64 - (jv as u64) * 7u64 { return 21i32; }
-        jv = jv + 1i64;
+        jv = jv + 1;
     }
 
     return 0i32;

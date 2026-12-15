@@ -1,0 +1,8 @@
+// Vertical tab (0x0B) and form feed (0x0C) are whitespace, as in Rust.
+package whitespace_vt_ff;
+use logos.std.fmt;
+fn main() -> i32 {
+ letx = 1; let y = 2;
+ println!("{}", x + y);
+ return 0;
+}

@@ -32,7 +32,7 @@ pub deem org_depts(orgs: &[Org], depts: &[Dept]) {
 
 fn mk_emp(name: &'static str, dept: i64, s1: &'static str) -> Emp {
     let mut sk: Vec<&str> = Vec::<&str>::new();
-    if s1.len() > 0i64 { sk.push(s1); }
+    if s1.len() > 0 { sk.push(s1); }
     return Emp { name: name, dept: dept, skills: sk };
 }
 
@@ -47,11 +47,11 @@ fn main() -> i32 {
     ];
 
     let g: Vec<(&str, &str)> = emp_geo(emps.as_slice(), &depts[..]).unwrap();
-    if g.len() != 2i64 { return 1i32; }
-    let g0: (&str, &str) = g.get(0i64);
+    if g.len() != 2 { return 1i32; }
+    let g0: (&str, &str) = g.get(0);
     if !str_eq(g0.0, "core") { return 2i32; }
     if !str_eq(g0.1, "rust") { return 3i32; }
-    let g1: (&str, &str) = g.get(1i64);
+    let g1: (&str, &str) = g.get(1);
     if !str_eq(g1.0, "data") { return 4i32; }
     if !str_eq(g1.1, "sql")  { return 5i32; }
 
@@ -62,8 +62,8 @@ fn main() -> i32 {
     orgs.push(Org { oname: "acme", emps: o_emps });
 
     let od: Vec<(&str, &str, &str)> = org_depts(orgs.as_slice(), &depts[..]).unwrap();
-    if od.len() != 1i64 { return 6i32; }
-    let od0: (&str, &str, &str) = od.get(0i64);
+    if od.len() != 1 { return 6i32; }
+    let od0: (&str, &str, &str) = od.get(0);
     if !str_eq(od0.0, "acme") { return 7i32; }
     if !str_eq(od0.1, "eve")  { return 8i32; }
     if !str_eq(od0.2, "data") { return 9i32; }

@@ -249,7 +249,7 @@ pub fn sched_set_stack_pool_cap(s: *mut Scheduler, cap: i64) {
         s.stack_pool_len = 0 as i64;
         s.stack_pool_cap = cap;
         if cap > 0 as i64 {
-            let pool_buf: *mut u8 = alloc(cap * 8 as i64);
+            let pool_buf: *mut u8 = alloc(cap as usize * 8);
             s.stack_pool_buf = pool_buf as *mut i64;
         }
     }
@@ -314,7 +314,7 @@ pub fn spawn(f: fn(i64) -> (), arg: i64) {
         fiber.stack_size = total;
 
         // Allocate and zero FLS slot array (64 bytes).
-        let fls_buf: *mut u8 = alloc(FLS_SLOTS * 8 as i64);
+        let fls_buf: *mut u8 = alloc(FLS_SLOTS as usize * 8);
         let fls_i64: *mut i64 = fls_buf as *mut i64;
         let mut k: i64 = 0;
         while k < FLS_SLOTS {

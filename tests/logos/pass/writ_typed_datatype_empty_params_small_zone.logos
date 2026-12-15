@@ -8,7 +8,7 @@ use logos.mem.writ.parser;
 use logos.lang.rc;
 use logos.lang.str;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(256);     // deliberately tiny
     let h: &Writ = rc.deref();
     let a: WAny = parse(h, "@I64=1");
@@ -18,4 +18,4 @@ unsafe fn main() -> i32 {
     if b.is_null() { return 3; }
     if b.as_typed_value().has_params() { return 4; }
     return 0;
-}
+} }

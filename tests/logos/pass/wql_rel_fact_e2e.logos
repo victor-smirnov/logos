@@ -69,27 +69,27 @@ fn main() -> i32 {
     ];
     // (a)
     let a: Vec<i64> = warm(&es[..]).unwrap();
-    if a.len() != 2i64 || a.get(0i64) != 1i64 || a.get(1i64) != 2i64 { return 1i32; }
+    if a.len() != 2 || a.get(0) != 1i64 || a.get(1) != 2i64 { return 1i32; }
     // (b) 2 -> 3 -> 1 -> 2 (a cycle); 7 is not reachable
     let b: Vec<i64> = reach_from(&es[..], 2i64).unwrap();
-    if b.len() != 3i64 || b.get(0i64) != 1i64 || b.get(1i64) != 2i64 || b.get(2i64) != 3i64 { return 2i32; }
+    if b.len() != 3 || b.get(0) != 1i64 || b.get(1) != 2i64 || b.get(2) != 3i64 { return 2i32; }
     let b7: Vec<i64> = reach_from(&es[..], 7i64).unwrap();
-    if b7.len() != 2i64 || b7.get(0i64) != 7i64 || b7.get(1i64) != 8i64 { return 3i32; }
+    if b7.len() != 2 || b7.get(0) != 7i64 || b7.get(1) != 8i64 { return 3i32; }
     // a start no edge leaves: the fact alone
     let b9: Vec<i64> = reach_from(&es[..], 9i64).unwrap();
-    if b9.len() != 1i64 || b9.get(0i64) != 9i64 { return 4i32; }
+    if b9.len() != 1 || b9.get(0) != 9i64 { return 4i32; }
     // (c)
     let c: Vec<i64> = answer(&es[..]).unwrap();
-    if c.len() != 1i64 || c.get(0i64) != 42i64 { return 5i32; }
+    if c.len() != 1 || c.get(0) != 42i64 { return 5i32; }
     // (d) srcs {1,2,3,7} ∪ {1,100} = {1,2,3,7,100}
     let d: Vec<i64> = nodes(&es[..]).unwrap();
-    if d.len() != 5i64 || d.get(0i64) != 1i64 || d.get(4i64) != 100i64 { return 6i32; }
+    if d.len() != 5 || d.get(0) != 1i64 || d.get(4) != 100i64 { return 6i32; }
     // over an EMPTY source the facts still hold
     let none: [Edge; 0] = [];
     let d0: Vec<i64> = nodes(&none[..]).unwrap();
-    if d0.len() != 2i64 { return 7i32; }
+    if d0.len() != 2 { return 7i32; }
     // (e) 100 -> 1 -> 2 -> 3 -> 1
     let e: Vec<i64> = reach_bound(&es[..], 100i64).unwrap();
-    if e.len() != 3i64 || e.get(0i64) != 1i64 || e.get(2i64) != 3i64 { return 8i32; }
+    if e.len() != 3 || e.get(0) != 1i64 || e.get(2) != 3i64 { return 8i32; }
     return 0i32;
 }

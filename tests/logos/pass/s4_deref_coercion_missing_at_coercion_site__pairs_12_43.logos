@@ -25,7 +25,7 @@ use logos.lang.cell;
 use logos.lang.ptr;
 use logos.lang.num.error;
 use logos.lang.num.parse;
-fn l(s: &str) -> i64 { return s.len(); }
+fn l(s: &str) -> i64 { return s.len() as i64; }
 fn main() {
     let a: &str = "abc"; let ra = &a;
     println!("{}", l(ra));

@@ -6,17 +6,17 @@
 //   ordinary arithmetic.
 package const_item_array_len_b163;
 
-const N: i64 = 4i64;
+const N: usize = 4;
 
 fn main() -> i32 {
     let arr: [i64; 4] = [1i64, 2i64, 3i64, 4i64];
     let mut sum: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < N {
         sum = sum + arr[i];
-        i = i + 1i64;
+        i = i + 1;
     }
     if sum != 10i64 { return 1i32; }
-    if N * 3i64 != 12i64 { return 2i32; }
+    if N * 3 != 12 { return 2i32; }
     return 0i32;
 }

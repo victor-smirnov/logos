@@ -8,7 +8,7 @@ struct S { a: i64, b: i64 }
 // Shapes that separate `mangle_type` (ref_/pcst_/pmut_) from
 // `mangle_type_for_name`: a NICHE arm (&S) against a TAGGED arm (raw ptr),
 // and a second niche over a DIFFERENT pointee alignment.
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let s: S = S { a: 1i64, b: 2i64 };
     let c: i8 = 7i8;
     let r: Option<&S> = Option::Some(&s);
@@ -25,4 +25,4 @@ unsafe fn main() -> i32 {
         Option::None => { printi("%d ", 0i32); }
     }
     return 0;
-}
+} }

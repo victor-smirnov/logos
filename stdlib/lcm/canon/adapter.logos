@@ -34,12 +34,12 @@ use logos.mem.string;
 fn ad_is_int(t: &SView) -> bool {
     let names: [&str; 10] = ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64",
                             "usize", "isize"];
-    let mut i: i64 = 0i64;
-    while i < 10i64 {
+    let mut i: usize = 0;
+    while i < 10 {
         if sview_eq_str(t, names[i]) {
             return true;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return false;
 }
@@ -50,7 +50,7 @@ fn sview_eq_str(v: &SView, s: &str) -> bool {
     }
     let mut i: u64 = 0u64;
     while i < v.len {
-        if unsafe { *v.ptr.add(i as u32) } != str_byte_at(s, i as i64) {
+        if unsafe { *v.ptr.add(i as usize) } != str_byte_at(s, i as i64) {
             return false;
         }
         i = i + 1u64;
@@ -61,11 +61,11 @@ fn sview_eq_str(v: &SView, s: &str) -> bool {
 fn ad_err(prefix: &str, nm: &SView, field: &SView, detail: &str) {
     let mut msg: String = String::new();
     msg.push_str("batch_entry: struct '");
-    msg.push_bytes(nm.ptr, nm.len as i64);
+    msg.push_bytes(nm.ptr, nm.len as usize);
     msg.push_str("'");
     if field.len > 0u64 {
         msg.push_str(", field '");
-        msg.push_bytes(field.ptr, field.len as i64);
+        msg.push_bytes(field.ptr, field.len as usize);
         msg.push_str("'");
     }
     msg.push_str(": ");
@@ -165,10 +165,10 @@ fn batch_entry_hook(target_offset: u32) -> () {
                     return self.#kf as u64;
                 }
                 fn val_run(self: &#nm, out: &mut Vec<u64>) {
-                    let mut i: i64 = 0i64;
+                    let mut i: usize = 0;
                     while i < self.#vf.length() {
                         out.push(self.#vf.get(i));
-                        i = i + 1i64;
+                        i = i + 1;
                     }
                 }
             }

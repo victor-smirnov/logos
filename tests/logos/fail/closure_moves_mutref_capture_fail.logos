@@ -1,0 +1,11 @@
+// `let bar = b` in a closure body moves the captured `&mut` `b`: the closure takes it by
+// value, so `*b` after it is a use of a moved value (rustc E0382).
+package closure_moves_mutref_capture_fail;
+fn main() -> i32 {
+    let mut t: bool = true;
+    let b: &mut bool = &mut t;
+    let c = || { let bar = b; *bar = false; };
+    c();
+    *b = true;
+    return 0i32;
+}

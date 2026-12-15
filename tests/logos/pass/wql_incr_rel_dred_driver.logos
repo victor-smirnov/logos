@@ -129,47 +129,47 @@ pub deem sq(es: &[E]) {
 
 // ══ THE ORACLES — no delta, no round, no SCC, no phase ═════════════════
 fn pair_uniq(p: &mut Vec<(i64, i64)>, a: i64, b: i64) -> bool {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < p.len() {
         let c: (i64, i64) = p.get(i);
         if c.0 == a && c.1 == b { return false; }
-        i = i + 1i64;
+        i = i + 1;
     }
     p.push((a, b));
     return true;
 }
 
 fn pair_has(p: &Vec<(i64, i64)>, a: i64, b: i64) -> bool {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < p.len() {
         let c: (i64, i64) = p.get(i);
         if c.0 == a && c.1 == b { return true; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return false;
 }
 
 fn naive_closure(es: &[E]) -> Vec<(i64, i64)> {
     let mut p: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < es.len() {
         pair_uniq(&mut p, es[i].a, es[i].b);
-        i = i + 1i64;
+        i = i + 1;
     }
     let mut grew: bool = true;
     while grew {
         grew = false;
-        let mut k: i64 = 0i64;
+        let mut k: usize = 0;
         while k < p.len() {
             let pr: (i64, i64) = p.get(k);
-            let mut j: i64 = 0i64;
+            let mut j: usize = 0;
             while j < es.len() {
                 if pr.1 == es[j].a {
                     if pair_uniq(&mut p, pr.0, es[j].b) { grew = true; }
                 }
-                j = j + 1i64;
+                j = j + 1;
             }
-            k = k + 1i64;
+            k = k + 1;
         }
     }
     return p;
@@ -181,19 +181,19 @@ fn naive_closure(es: &[E]) -> Vec<(i64, i64)> {
 fn groups_of(cl: &Vec<(i64, i64)>) -> Vec<(i64, i64)> {
     let mut ks: Vec<i64> = vec_new::<i64>();
     let mut cs: Vec<i64> = vec_new::<i64>();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < cl.len() {
         let p: (i64, i64) = cl.get(i);
-        let mut f: i64 = -1i64;
-        let mut j: i64 = 0i64;
-        while j < ks.len() { if ks.get(j) == p.0 { f = j; } j = j + 1i64; }
-        if f < 0i64 { ks.push(p.0); cs.push(1i64); }
-        else { cs.set(f, cs.get(f) + 1i64); }
-        i = i + 1i64;
+        let mut f: Option<usize> = None;
+        let mut j: usize = 0;
+        while j < ks.len() { if ks.get(j) == p.0 { f = Some(j); } j = j + 1; }
+        if f.is_none() { ks.push(p.0); cs.push(1i64); }
+        else { let f: usize = f.unwrap(); cs.set(f, cs.get(f) + 1i64); }
+        i = i + 1;
     }
     let mut o: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
-    let mut k: i64 = 0i64;
-    while k < ks.len() { o.push((ks.get(k), cs.get(k))); k = k + 1i64; }
+    let mut k: usize = 0;
+    while k < ks.len() { o.push((ks.get(k), cs.get(k))); k = k + 1; }
     return o;
 }
 
@@ -201,41 +201,41 @@ fn groups_of(cl: &Vec<(i64, i64)>) -> Vec<(i64, i64)> {
 fn sums_of(cl: &Vec<(i64, i64)>) -> Vec<(i64, i64)> {
     let mut ks: Vec<i64> = vec_new::<i64>();
     let mut cs: Vec<i64> = vec_new::<i64>();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < cl.len() {
         let p: (i64, i64) = cl.get(i);
-        let mut f: i64 = -1i64;
-        let mut j: i64 = 0i64;
-        while j < ks.len() { if ks.get(j) == p.0 { f = j; } j = j + 1i64; }
-        if f < 0i64 { ks.push(p.0); cs.push(p.1); }
-        else { cs.set(f, cs.get(f) + p.1); }
-        i = i + 1i64;
+        let mut f: Option<usize> = None;
+        let mut j: usize = 0;
+        while j < ks.len() { if ks.get(j) == p.0 { f = Some(j); } j = j + 1; }
+        if f.is_none() { ks.push(p.0); cs.push(p.1); }
+        else { let f: usize = f.unwrap(); cs.set(f, cs.get(f) + p.1); }
+        i = i + 1;
     }
     let mut o: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
-    let mut k: i64 = 0i64;
-    while k < ks.len() { o.push((ks.get(k), cs.get(k))); k = k + 1i64; }
+    let mut k: usize = 0;
+    while k < ks.len() { o.push((ks.get(k), cs.get(k))); k = k + 1; }
     return o;
 }
 
 fn ed(a: i64, b: i64) -> E { return E { a: a, b: b }; }
 
 fn edge_has(v: &[E], a: i64, b: i64) -> bool {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < v.len() {
         let e: E = v[i];
         if e.a == a && e.b == b { return true; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return false;
 }
 
 fn survivors(all: &[E], de: &[E]) -> Vec<E> {
     let mut out: Vec<E> = vec_new::<E>();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < all.len() {
         let e: E = all[i];
         if !edge_has(de, e.a, e.b) { out.push(e); }
-        i = i + 1i64;
+        i = i + 1;
     }
     return out;
 }
@@ -252,18 +252,18 @@ fn reach(cl: &Vec<(i64, i64)>, x: i64, u: i64) -> bool {
 fn od_oracle(all: &[E], de: &[E]) -> Vec<(i64, i64)> {
     let cl: Vec<(i64, i64)> = naive_closure(all);
     let mut o: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < cl.len() {
         let p: (i64, i64) = cl.get(i);
         let mut hit: bool = false;
-        let mut j: i64 = 0i64;
+        let mut j: usize = 0;
         while j < de.len() {
             let d: E = de[j];
             if reach(&cl, p.0, d.a) && reach(&cl, d.b, p.1) { hit = true; }
-            j = j + 1i64;
+            j = j + 1;
         }
         if hit { o.push((p.0, p.1)); }
-        i = i + 1i64;
+        i = i + 1;
     }
     return o;
 }
@@ -273,28 +273,28 @@ fn od_oracle(all: &[E], de: &[E]) -> Vec<(i64, i64)> {
 // row present at weight exactly 1.
 fn zsame(z: &ZSet<(i64, i64)>, want: &Vec<(i64, i64)>) -> bool {
     if z.len() != want.len() { return false; }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < want.len() {
         if z.weight(&want.get(i)) != 1i64 { return false; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
 
-fn tc_step(h: &mut TcCircuit, de: &[E], w: i64) -> Result<i64, ElError> {
+fn tc_step(h: &mut TcCircuit, de: &[E], w: i64) -> Result<usize, ElError> {
     let mut d: TcDeltaIn = TcDeltaIn::new();
-    let mut i: i64 = 0i64;
-    while i < de.len() { d.es.insert(tc_row_es(&de[i]), w); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < de.len() { d.es.insert(tc_row_es(&de[i]), w); i = i + 1; }
     match h.step(&d) {
         Result::Ok(o) => { return Result::Ok(o.len()); }
         Result::Err(e) => { return Result::Err(e); }
     }
 }
 
-fn sq_step(h: &mut SqCircuit, de: &[E], w: i64) -> Result<i64, ElError> {
+fn sq_step(h: &mut SqCircuit, de: &[E], w: i64) -> Result<usize, ElError> {
     let mut d: SqDeltaIn = SqDeltaIn::new();
-    let mut i: i64 = 0i64;
-    while i < de.len() { d.es.insert(sq_row_es(&de[i]), w); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < de.len() { d.es.insert(sq_row_es(&de[i]), w); i = i + 1; }
     match h.step(&d) {
         Result::Ok(o) => { return Result::Ok(o.len()); }
         Result::Err(e) => { return Result::Err(e); }
@@ -315,14 +315,14 @@ fn check(h: &TcCircuit, cur: &[E]) -> i32 {
 // ── ONE RETRACTION TICK. The cell's hand-computed triple is checked against
 // `od_oracle` (independent) first. Codes 2 from `check`, 10..13 here.
 fn retract_tick(h: &mut TcCircuit, cur: &mut Vec<E>, de: &[E],
-                w_od: i64, w_s: i64, w_rd: i64) -> i32 {
+                w_od: usize, w_s: usize, w_rd: usize) -> i32 {
     let od: Vec<(i64, i64)> = od_oracle(cur.as_slice(), de);
     let t_all: Vec<(i64, i64)> = naive_closure(cur.as_slice());
     let pres: Vec<E> = survivors(cur.as_slice(), de);
     let cl_pres: Vec<(i64, i64)> = naive_closure(pres.as_slice());
-    let o_od: i64 = od.len();
-    let o_s:  i64 = t_all.len() - od.len();
-    let o_rd: i64 = cl_pres.len() - o_s;
+    let o_od: usize = od.len();
+    let o_s:  usize = t_all.len() - od.len();
+    let o_rd: usize = cl_pres.len() - o_s;
     // ⚠ THE HAND-COMPUTED TRIPLE IS CHECKED AGAINST THE ORACLE BEFORE THE
     // CIRCUIT IS ASKED ANYTHING: a cell whose shape was misread is caught in the
     // fixture rather than blamed on the emitter.
@@ -336,8 +336,8 @@ fn retract_tick(h: &mut TcCircuit, cur: &mut Vec<E>, de: &[E],
     // `cur` follows the circuit only after the step returned Ok.
     let nc: Vec<E> = survivors(cur.as_slice(), de);
     cur.clear();
-    let mut ci: i64 = 0i64;
-    while ci < nc.len() { let e: E = nc.get(ci); cur.push(ed(e.a, e.b)); ci = ci + 1i64; }
+    let mut ci: usize = 0;
+    while ci < nc.len() { let e: E = nc.get(ci); cur.push(ed(e.a, e.b)); ci = ci + 1; }
     return check(h, cur.as_slice());
 }
 
@@ -345,11 +345,11 @@ fn insert_tick(h: &mut TcCircuit, cur: &mut Vec<E>, de: &[E]) -> i32 {
     match tc_step(h, de, 1i64) {
         Result::Ok(_n) => { } Result::Err(_e) => { return 19i32; }
     }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < de.len() {
         let e: E = de[i];
         if !edge_has(cur.as_slice(), e.a, e.b) { cur.push(ed(e.a, e.b)); }
-        i = i + 1i64;
+        i = i + 1;
     }
     return check(h, cur.as_slice());
 }
@@ -370,7 +370,7 @@ fn main() -> i32 {
     if a1 != 0i32 { return 20i32 + a1; }
     let mut r1: Vec<E> = vec_new::<E>();
     r1.push(ed(2i64, 4i64));
-    let b1: i32 = retract_tick(&mut h1, &mut c1, r1.as_slice(), 2i64, 3i64, 1i64);
+    let b1: i32 = retract_tick(&mut h1, &mut c1, r1.as_slice(), 2, 3, 1);
     if b1 != 0i32 { return 40i32 + b1; }
     // ⚠ AND NOW INSERT AGAIN ON THE SURVIVOR CIRCUIT. If the retracted edge were
     // still integrated, this tick re-derives `(2,4)` and the retraction silently
@@ -393,7 +393,7 @@ fn main() -> i32 {
     if a2 != 0i32 { return 80i32 + a2; }
     let mut r2: Vec<E> = vec_new::<E>();
     r2.push(ed(3i64, 4i64));
-    let b2: i32 = retract_tick(&mut h2, &mut c2, r2.as_slice(), 6i64, 4i64, 0i64);
+    let b2: i32 = retract_tick(&mut h2, &mut c2, r2.as_slice(), 6, 4, 0);
     if b2 != 0i32 { return 100i32 + b2; }
     let mut d2b: Vec<E> = vec_new::<E>();
     d2b.push(ed(3i64, 4i64));
@@ -414,7 +414,7 @@ fn main() -> i32 {
     if a3 != 0i32 { return 140i32 + a3; }
     let mut r3: Vec<E> = vec_new::<E>();
     r3.push(ed(3i64, 1i64));
-    let b3: i32 = retract_tick(&mut h3, &mut c3, r3.as_slice(), 9i64, 0i64, 3i64);
+    let b3: i32 = retract_tick(&mut h3, &mut c3, r3.as_slice(), 9, 0, 3);
     if b3 != 0i32 { return 160i32 + b3; }
     let mut d3b: Vec<E> = vec_new::<E>();
     d3b.push(ed(3i64, 1i64));

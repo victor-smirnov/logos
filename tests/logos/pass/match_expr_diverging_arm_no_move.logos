@@ -6,7 +6,7 @@
 // fix that previously had only an incidental stdlib guard (canon.logos).
 package match_expr_diverging_arm_no_move;
 
-fn take(s: String) -> i64 { return s.len(); }
+fn take(s: String) -> i64 { return s.len() as i64; }
 
 fn pick(r: Result<i64, i64>, doc: String) -> i64 {
     let v: i64 = match r {

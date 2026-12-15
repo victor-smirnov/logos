@@ -23,7 +23,7 @@ impl Sibling for Beta {
     pub unsafe fn sib_value(self: *const Beta) -> i32 { return self.v + self.w; }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Codes are distinct, both registered (>=129 user range).
     let ta: u64 = type_code_of::<Alpha>();
     let tb: u64 = type_code_of::<Beta>();
@@ -47,4 +47,4 @@ unsafe fn main() -> i32 {
     if got != 42 { return 5; }
     free(buf);
     return 0;
-}
+} }

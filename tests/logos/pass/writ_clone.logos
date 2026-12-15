@@ -29,7 +29,7 @@ unsafe fn check_clone(src: WAny) -> bool {
     return true;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // 1. Scalar integer (Pod copies verbatim).
     let s1: WritStatic = @42;
     if !check_clone(root_of(&s1)) { return 1; }
@@ -57,4 +57,4 @@ unsafe fn main() -> i32 {
     if !h6.root().is_null() { return 6; }
 
     return 0;
-}
+} }

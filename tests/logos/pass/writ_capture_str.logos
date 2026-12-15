@@ -9,7 +9,7 @@ use logos.lang.rc;
 use logos.mem.string;
 use logos.lang.str;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Capture a string into a map.
     let s: &str = "hello";
     let doc: Rc<Writ> = @{"msg": $s};
@@ -40,4 +40,4 @@ unsafe fn main() -> i32 {
     if !t3.eq_str("{\"id\": 7, \"label\": \"item\"}") { return 6; }
 
     return 0;
-}
+} }

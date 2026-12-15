@@ -1,0 +1,1 @@
+same bytes leave every block in place; same-length and other-length replacements match the model; a fork's overwrites leave its parent alone; 4000 splices that grow and shrink match the model and leave the parent alone

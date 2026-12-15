@@ -14,7 +14,7 @@ struct Node { next: RP<i64>, tag: i64 }
 fn main() -> i32 {
     unsafe {
         let mem: *mut u8 = malloc(64i64);
-        let target: *mut i64 = mem.byte_add(24i64) as *mut i64;
+        let target: *mut i64 = mem.byte_add(24) as *mut i64;
         *target = 777i64;
 
         let nd: *mut Node = malloc(16i64) as *mut Node;
@@ -27,7 +27,7 @@ fn main() -> i32 {
         if *slot != (target as i64) - (slot as i64) { return 2i32; }
 
         // re-point + re-read (overwrite path):
-        let t2: *mut i64 = mem.byte_add(40i64) as *mut i64;
+        let t2: *mut i64 = mem.byte_add(40) as *mut i64;
         *t2 = 555i64;
         nd.next = t2;
         let b2: *mut i64 = nd.next;

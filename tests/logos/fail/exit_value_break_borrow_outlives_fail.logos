@@ -1,0 +1,13 @@
+package exit_value_break_borrow_outlives_fail;
+// `break` carries a value whose destructor reads `x` out of `x`'s scope, past a
+// Drop local of the loop body: the value is the exit's, and `w`'s drop at the
+// end of `main` still reads the dead `x`. rustc 1.98.1: E0597.
+struct W<'a> { r: &'a i64 }
+impl<'a> Drop for W<'a> { fn drop(self: &mut W<'a>) { let v: i64 = *self.r; } }
+struct G { n: i64 }
+impl Drop for G { fn drop(self: &mut G) { } }
+fn main() -> i32 {
+    let w: W;
+    { let x: i64 = 5i64; w = loop { let g: G = G { n: 1i64 }; break W { r: &x }; }; }
+    return 0i32;
+}

@@ -18,7 +18,7 @@ unsafe fn root_of(hs: &WritStatic) -> WAny {
     return unsafe { WAny::ref_to((base as i64 + w) as *const u8) };
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // 1. Null root validates.
     if !writ_check(WAny::null()) { return 1; }
 
@@ -50,4 +50,4 @@ unsafe fn main() -> i32 {
     if writ_check(unsafe { WAny::ref_to(obj as *const u8) }) { return 8; }
 
     return 0;
-}
+} }

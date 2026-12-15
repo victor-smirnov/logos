@@ -259,12 +259,15 @@ impl ColRef {
     pub fn find_gt(self: &ColRef, column: u32, v: u64) -> PdtFind {
         return self.buf().find_gt(column, v);
     }
+    pub fn find_ge(self: &ColRef, column: u32, v: u64) -> PdtFind {
+        return self.buf().find_ge(column, v);
+    }
     pub fn check(self: &ColRef) -> i32 { return self.buf().check(); }
     /// A row's payload BYTE at `i` — the span pieces stay inside the view,
     /// because a `&[u8]` derived from the freshly resolved buffer would be a
     /// reference to a temporary (the borrow checker says so, and it is right).
     pub fn row_byte(self: &ColRef, column: u32, dim: u32, row: u64, i: u64) -> u8 {
-        return self.buf().row_span(column, dim, row)[i as i64];
+        return self.buf().row_span(column, dim, row)[i as usize];
     }
     /// Byte size of the slot backing this column.
     pub fn element_size(self: &ColRef) -> u32 {

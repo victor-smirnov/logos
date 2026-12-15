@@ -8,10 +8,10 @@
 package nul_char_equivalence_b160;
 use logos.lang.str;
 fn main() -> i32 {
-    if "\0\x00".len() != 2i64 { return 1i32; }
-    if "a\nb".len() != 3i64 { return 2i32; }
-    if "\u{41}".len() != 1i64 { return 3i32; }   // 'A' = 1 byte
-    if "\u{2764}".len() != 3i64 { return 4i32; } // heart = 3 UTF-8 bytes
-    if "\x41".len() != 1i64 { return 5i32; }
+    if "\0\x00".len() != 2 { return 1i32; }
+    if "a\nb".len() != 3 { return 2i32; }
+    if "\u{41}".len() != 1 { return 3i32; }   // 'A' = 1 byte
+    if "\u{2764}".len() != 3 { return 4i32; } // heart = 3 UTF-8 bytes
+    if "\x41".len() != 1 { return 5i32; }
     return 0i32;
 }

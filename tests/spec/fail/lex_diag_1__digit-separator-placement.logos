@@ -2,7 +2,7 @@
 package lex_diag_1_digit_separator_placement;
 
 fn main() -> i32 {
-    // Consecutive `__` digit separators are forbidden.
-    let _x = 1__000i32;
+    // A digit group made only of `_` separators has no digit (rustc E0768).
+    let _x = 0x__i32;
     return 0i32;
 }

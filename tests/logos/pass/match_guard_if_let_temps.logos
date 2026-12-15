@@ -1,0 +1,30 @@
+// An `if let` guard's scrutinee temporaries: dropped when the guard fails (before the
+// next arm runs), kept to the end of the arm when it holds (a `ref` binding into one is
+// valid in the arm body); log and value from rustc 1.98.1.
+package match_guard_if_let_temps;
+use logos.std.fmt;
+use logos.mem.string;
+struct D { id: i64, log: *mut i64 }
+impl Drop for D { fn drop(self: &mut D) { unsafe { *self.log = *self.log * 10i64 + self.id; } } }
+fn mk(id: i64, log: *mut i64) -> Option<D> { return Option::Some(D { id: id, log: log }); }
+fn main() -> i32 {
+    let mut log: i64 = 0i64;
+    let lp: *mut i64 = &mut log;
+    {
+        let k = match 1 {
+            _ if let Option::Some(ref d) = mk(1i64, lp) && d.id > 5i64 => 0,
+            _ => { unsafe { *lp = *lp * 10i64 + 9i64; } 1 }
+        };
+        unsafe { *lp = *lp * 10i64 + 8i64; }
+    }
+    {
+        let k = match 1 {
+            _ if let Option::Some(ref d) = mk(3i64, lp) => { unsafe { *lp = *lp * 10i64 + 7i64; } d.id }
+            _ => 1,
+        };
+        unsafe { *lp = *lp * 10i64 + 6i64; }
+    }
+    let r = match 1 { 1 if let Option::Some(ref s) = Option::Some(String::from("ab")) => s.len(), _ => 0 };
+    println!("{} {}", log, r);
+    return 0i32;
+}

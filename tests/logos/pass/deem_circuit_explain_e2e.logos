@@ -92,16 +92,16 @@ const NN: i64 = 6;
 // ── the independent side: the inputs as the test holds them, fixpoints by iteration ──
 
 fn has(es: &Vec<(i64, i64)>, a: i64, b: i64) -> bool {
-    let mut i: i64 = 0i64;
-    while i < es.len() { if es[i].0 == a && es[i].1 == b { return true; } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < es.len() { if es[i].0 == a && es[i].1 == b { return true; } i = i + 1; }
     return false;
 }
 fn blocked(ns: &Vec<i64>, v: i64) -> bool {
-    let mut i: i64 = 0i64;
-    while i < ns.len() { if ns[i] == v { return true; } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < ns.len() { if ns[i] == v { return true; } i = i + 1; }
     return false;
 }
-// m[a * NN + b]: (a, b) reached by a path of >= 1 edges whose interior nodes
+// m[(a * NN + b) as usize]: (a, b) reached by a path of >= 1 edges whose interior nodes
 // are not blocked (`par` 0), or of odd / even length (`par` 1 / 2)
 fn closure(es: &Vec<(i64, i64)>, ns: &Vec<i64>, par: i64) -> Vec<bool> {
     let mut odd: Vec<bool> = Vec::new();
@@ -111,23 +111,23 @@ fn closure(es: &Vec<(i64, i64)>, ns: &Vec<i64>, par: i64) -> Vec<bool> {
     let mut moved: bool = true;
     while moved {
         moved = false;
-        let mut k: i64 = 0i64;
+        let mut k: usize = 0;
         while k < es.len() {
             let a: i64 = es[k].0; let b: i64 = es[k].1;
             {
-                if !odd[a * NN + b] { odd.set(a * NN + b, true); moved = true; }
+                if !odd[(a * NN + b) as usize] { odd.set((a * NN + b) as usize, true); moved = true; }
                 let mut s: i64 = 0i64;
                 while s < NN {
                     if par == 0i64 {
-                        if odd[s * NN + a] && !blocked(ns, a) && !odd[s * NN + b] { odd.set(s * NN + b, true); moved = true; }
+                        if odd[(s * NN + a) as usize] && !blocked(ns, a) && !odd[(s * NN + b) as usize] { odd.set((s * NN + b) as usize, true); moved = true; }
                     } else {
-                        if even[s * NN + a] && !odd[s * NN + b] { odd.set(s * NN + b, true); moved = true; }
-                        if odd[s * NN + a] && !even[s * NN + b] { even.set(s * NN + b, true); moved = true; }
+                        if even[(s * NN + a) as usize] && !odd[(s * NN + b) as usize] { odd.set((s * NN + b) as usize, true); moved = true; }
+                        if odd[(s * NN + a) as usize] && !even[(s * NN + b) as usize] { even.set((s * NN + b) as usize, true); moved = true; }
                     }
                     s = s + 1i64;
                 }
             }
-            k = k + 1i64;
+            k = k + 1;
         }
     }
     return if par == 2i64 { even } else { odd };
@@ -139,11 +139,11 @@ fn dist(ns: &Vec<i64>, ws: &Vec<(i64, i64, i64)>) -> Vec<i64> {
     while i < NN { d.push(if blocked(ns, i) { 0i64 } else { -1i64 }); i = i + 1i64; }
     let mut r: i64 = 0i64;
     while r < NN + 1i64 {
-        let mut k: i64 = 0i64;
+        let mut k: usize = 0;
         while k < ws.len() {
             let w: (i64, i64, i64) = ws[k];
-            if d[w.0] >= 0i64 && (d[w.1] < 0i64 || d[w.0] + w.2 < d[w.1]) { d.set(w.1, d[w.0] + w.2); }
-            k = k + 1i64;
+            if d[w.0 as usize] >= 0i64 && (d[w.1 as usize] < 0i64 || d[w.0 as usize] + w.2 < d[w.1 as usize]) { d.set(w.1 as usize, d[w.0 as usize] + w.2); }
+            k = k + 1;
         }
         r = r + 1i64;
     }
@@ -152,11 +152,11 @@ fn dist(ns: &Vec<i64>, ws: &Vec<(i64, i64, i64)>) -> Vec<i64> {
 
 // a tree's shape: the root last, every kid before its node; 0 or a code
 fn shape(kids: &Vec<Vec<i64>>) -> i64 {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < kids.len() {
-        let mut k: i64 = 0i64;
-        while k < kids[i].len() { if kids[i][k] < 0i64 || kids[i][k] >= i { return 1i64; } k = k + 1i64; }
-        i = i + 1i64;
+        let mut k: usize = 0;
+        while k < kids[i].len() { if kids[i][k] < 0i64 || kids[i][k] >= i as i64 { return 1i64; } k = k + 1; }
+        i = i + 1;
     }
     return 0i64;
 }
@@ -164,197 +164,197 @@ fn shape(kids: &Vec<Vec<i64>>) -> i64 {
 // ── each deem's rules, as written above, over a node's kids ──
 
 fn ck1(ws: &Vec<X1Why>, es: &Vec<(i64, i64)>, m: &Vec<bool>, want: (i64, i64)) -> i64 {
-    if !m[want.0 * NN + want.1] { return if ws.len() == 0i64 { 0i64 } else { 2i64 }; }
-    if ws.len() == 0i64 { return 3i64; }
+    if !m[(want.0 * NN + want.1) as usize] { return if ws.len() == 0 { 0i64 } else { 2i64 }; }
+    if ws.len() == 0 { return 3i64; }
     let mut kids: Vec<Vec<i64>> = Vec::new();
-    let mut i: i64 = 0i64;
-    while i < ws.len() { kids.push(ws[i].kids.clone()); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < ws.len() { kids.push(ws[i].kids.clone()); i = i + 1; }
     if shape(&kids) != 0i64 { return 4i64; }
-    i = 0i64;
+    i = 0;
     while i < ws.len() {
         let w: &X1Why = &ws[i];
         let k: &Vec<i64> = &w.kids;
         if w.rule == -1i64 {
             let e: (i64, i64) = match w.es { Option::Some(x) => x, Option::None => { return 5i64; } };
-            if !has(es, e.0, e.1) || k.len() != 0i64 { return 6i64; }
+            if !has(es, e.0, e.1) || k.len() != 0 { return 6i64; }
         } else {
             let r: (i64, i64) = match w.path { Option::Some(x) => x, Option::None => { return 7i64; } };
-            if !m[r.0 * NN + r.1] { return 8i64; }
+            if !m[(r.0 * NN + r.1) as usize] { return 8i64; }
             if w.rule == 0i64 {
-                if k.len() != 1i64 { return 9i64; }
-                match ws[k[0]].es { Option::Some(e) => { if e.0 != r.0 || e.1 != r.1 { return 10i64; } } Option::None => { return 11i64; } }
+                if k.len() != 1 { return 9i64; }
+                match ws[k[0] as usize].es { Option::Some(e) => { if e.0 != r.0 || e.1 != r.1 { return 10i64; } } Option::None => { return 11i64; } }
             } else if w.rule == 1i64 {
-                if k.len() != 2i64 { return 12i64; }
-                let p: (i64, i64) = match ws[k[0]].path { Option::Some(x) => x, Option::None => { return 13i64; } };
-                let e: (i64, i64) = match ws[k[1]].es { Option::Some(x) => x, Option::None => { return 14i64; } };
+                if k.len() != 2 { return 12i64; }
+                let p: (i64, i64) = match ws[k[0] as usize].path { Option::Some(x) => x, Option::None => { return 13i64; } };
+                let e: (i64, i64) = match ws[k[1] as usize].es { Option::Some(x) => x, Option::None => { return 14i64; } };
                 if p.1 != e.0 || p.0 != r.0 || e.1 != r.1 { return 15i64; }
             } else { return 16i64; }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
-    match ws[ws.len() - 1i64].path { Option::Some(r) => { if r.0 != want.0 || r.1 != want.1 { return 17i64; } } Option::None => { return 18i64; } }
+    match ws[ws.len() - 1].path { Option::Some(r) => { if r.0 != want.0 || r.1 != want.1 { return 17i64; } } Option::None => { return 18i64; } }
     return 0i64;
 }
 
 fn ck2(ws: &Vec<X2Why>, es: &Vec<(i64, i64)>, m: &Vec<bool>, want: (i64, i64)) -> i64 {
-    if !m[want.0 * NN + want.1] { return if ws.len() == 0i64 { 0i64 } else { 2i64 }; }
-    if ws.len() == 0i64 { return 3i64; }
+    if !m[(want.0 * NN + want.1) as usize] { return if ws.len() == 0 { 0i64 } else { 2i64 }; }
+    if ws.len() == 0 { return 3i64; }
     let mut kids: Vec<Vec<i64>> = Vec::new();
-    let mut i: i64 = 0i64;
-    while i < ws.len() { kids.push(ws[i].kids.clone()); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < ws.len() { kids.push(ws[i].kids.clone()); i = i + 1; }
     if shape(&kids) != 0i64 { return 4i64; }
-    i = 0i64;
+    i = 0;
     while i < ws.len() {
         let w: &X2Why = &ws[i];
         let k: &Vec<i64> = &w.kids;
         if w.rule == -1i64 {
             let e: (i64, i64) = match w.es { Option::Some(x) => x, Option::None => { return 5i64; } };
-            if !has(es, e.0, e.1) || k.len() != 0i64 { return 6i64; }
+            if !has(es, e.0, e.1) || k.len() != 0 { return 6i64; }
         } else {
             let r: (i64, i64) = match w.tc { Option::Some(x) => x, Option::None => { return 7i64; } };
-            if !m[r.0 * NN + r.1] { return 8i64; }
+            if !m[(r.0 * NN + r.1) as usize] { return 8i64; }
             if w.rule == 0i64 {
-                if k.len() != 1i64 { return 9i64; }
-                match ws[k[0]].es { Option::Some(e) => { if e.0 != r.0 || e.1 != r.1 { return 10i64; } } Option::None => { return 11i64; } }
+                if k.len() != 1 { return 9i64; }
+                match ws[k[0] as usize].es { Option::Some(e) => { if e.0 != r.0 || e.1 != r.1 { return 10i64; } } Option::None => { return 11i64; } }
             } else if w.rule == 1i64 {
-                if k.len() != 2i64 { return 12i64; }
-                let p: (i64, i64) = match ws[k[0]].tc { Option::Some(x) => x, Option::None => { return 13i64; } };
-                let q: (i64, i64) = match ws[k[1]].tc { Option::Some(x) => x, Option::None => { return 14i64; } };
+                if k.len() != 2 { return 12i64; }
+                let p: (i64, i64) = match ws[k[0] as usize].tc { Option::Some(x) => x, Option::None => { return 13i64; } };
+                let q: (i64, i64) = match ws[k[1] as usize].tc { Option::Some(x) => x, Option::None => { return 14i64; } };
                 if p.1 != q.0 || p.0 != r.0 || q.1 != r.1 { return 15i64; }
             } else { return 16i64; }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
-    match ws[ws.len() - 1i64].tc { Option::Some(r) => { if r.0 != want.0 || r.1 != want.1 { return 17i64; } } Option::None => { return 18i64; } }
+    match ws[ws.len() - 1].tc { Option::Some(r) => { if r.0 != want.0 || r.1 != want.1 { return 17i64; } } Option::None => { return 18i64; } }
     return 0i64;
 }
 
 // x3: `wo` / `we` the odd / even fixpoints; `ev` the row asked is an even one
 fn ck3(ws: &Vec<X3Why>, es: &Vec<(i64, i64)>, wo: &Vec<bool>, we: &Vec<bool>, want: (i64, i64), ev: bool) -> i64 {
-    let inm: bool = if ev { we[want.0 * NN + want.1] } else { wo[want.0 * NN + want.1] };
-    if !inm { return if ws.len() == 0i64 { 0i64 } else { 2i64 }; }
-    if ws.len() == 0i64 { return 3i64; }
+    let inm: bool = if ev { we[(want.0 * NN + want.1) as usize] } else { wo[(want.0 * NN + want.1) as usize] };
+    if !inm { return if ws.len() == 0 { 0i64 } else { 2i64 }; }
+    if ws.len() == 0 { return 3i64; }
     let mut kids: Vec<Vec<i64>> = Vec::new();
-    let mut i: i64 = 0i64;
-    while i < ws.len() { kids.push(ws[i].kids.clone()); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < ws.len() { kids.push(ws[i].kids.clone()); i = i + 1; }
     if shape(&kids) != 0i64 { return 4i64; }
-    i = 0i64;
+    i = 0;
     while i < ws.len() {
         let w: &X3Why = &ws[i];
         let k: &Vec<i64> = &w.kids;
         if w.rule == -1i64 {
             let e: (i64, i64) = match w.es { Option::Some(x) => x, Option::None => { return 5i64; } };
-            if !has(es, e.0, e.1) || k.len() != 0i64 { return 6i64; }
+            if !has(es, e.0, e.1) || k.len() != 0 { return 6i64; }
         } else if str_eq(w.rel, "odd") {
             let r: (i64, i64) = match w.odd { Option::Some(x) => x, Option::None => { return 7i64; } };
-            if !wo[r.0 * NN + r.1] { return 8i64; }
+            if !wo[(r.0 * NN + r.1) as usize] { return 8i64; }
             if w.rule == 0i64 {
-                if k.len() != 1i64 { return 9i64; }
-                match ws[k[0]].es { Option::Some(e) => { if e.0 != r.0 || e.1 != r.1 { return 10i64; } } Option::None => { return 11i64; } }
+                if k.len() != 1 { return 9i64; }
+                match ws[k[0] as usize].es { Option::Some(e) => { if e.0 != r.0 || e.1 != r.1 { return 10i64; } } Option::None => { return 11i64; } }
             } else if w.rule == 1i64 {
-                if k.len() != 2i64 { return 12i64; }
-                let p: (i64, i64) = match ws[k[0]].even { Option::Some(x) => x, Option::None => { return 13i64; } };
-                let e: (i64, i64) = match ws[k[1]].es { Option::Some(x) => x, Option::None => { return 14i64; } };
+                if k.len() != 2 { return 12i64; }
+                let p: (i64, i64) = match ws[k[0] as usize].even { Option::Some(x) => x, Option::None => { return 13i64; } };
+                let e: (i64, i64) = match ws[k[1] as usize].es { Option::Some(x) => x, Option::None => { return 14i64; } };
                 if p.1 != e.0 || p.0 != r.0 || e.1 != r.1 { return 15i64; }
             } else { return 16i64; }
         } else {
             let r: (i64, i64) = match w.even { Option::Some(x) => x, Option::None => { return 19i64; } };
-            if !we[r.0 * NN + r.1] || w.rule != 0i64 || k.len() != 2i64 { return 20i64; }
-            let p: (i64, i64) = match ws[k[0]].odd { Option::Some(x) => x, Option::None => { return 21i64; } };
-            let e: (i64, i64) = match ws[k[1]].es { Option::Some(x) => x, Option::None => { return 22i64; } };
+            if !we[(r.0 * NN + r.1) as usize] || w.rule != 0i64 || k.len() != 2 { return 20i64; }
+            let p: (i64, i64) = match ws[k[0] as usize].odd { Option::Some(x) => x, Option::None => { return 21i64; } };
+            let e: (i64, i64) = match ws[k[1] as usize].es { Option::Some(x) => x, Option::None => { return 22i64; } };
             if p.1 != e.0 || p.0 != r.0 || e.1 != r.1 { return 23i64; }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
-    let root: &X3Why = &ws[ws.len() - 1i64];
+    let root: &X3Why = &ws[ws.len() - 1];
     let rr: Option<(i64, i64)> = if ev { root.even } else { root.odd };
     match rr { Option::Some(r) => { if r.0 != want.0 || r.1 != want.1 { return 17i64; } } Option::None => { return 18i64; } }
     return 0i64;
 }
 
 fn ck4(ws: &Vec<X4Why>, es: &Vec<(i64, i64)>, ns: &Vec<i64>, m: &Vec<bool>, want: (i64, i64)) -> i64 {
-    if !m[want.0 * NN + want.1] { return if ws.len() == 0i64 { 0i64 } else { 2i64 }; }
-    if ws.len() == 0i64 { return 3i64; }
+    if !m[(want.0 * NN + want.1) as usize] { return if ws.len() == 0 { 0i64 } else { 2i64 }; }
+    if ws.len() == 0 { return 3i64; }
     let mut kids: Vec<Vec<i64>> = Vec::new();
-    let mut i: i64 = 0i64;
-    while i < ws.len() { kids.push(ws[i].kids.clone()); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < ws.len() { kids.push(ws[i].kids.clone()); i = i + 1; }
     if shape(&kids) != 0i64 { return 4i64; }
-    i = 0i64;
+    i = 0;
     while i < ws.len() {
         let w: &X4Why = &ws[i];
         let k: &Vec<i64> = &w.kids;
         if w.rule == -1i64 {
             // the negated slice is no support: a leaf is an edge
             let e: (i64, i64) = match w.es { Option::Some(x) => x, Option::None => { return 5i64; } };
-            if !has(es, e.0, e.1) || k.len() != 0i64 { return 6i64; }
+            if !has(es, e.0, e.1) || k.len() != 0 { return 6i64; }
         } else {
             let r: (i64, i64) = match w.reach { Option::Some(x) => x, Option::None => { return 7i64; } };
-            if !m[r.0 * NN + r.1] { return 8i64; }
+            if !m[(r.0 * NN + r.1) as usize] { return 8i64; }
             if w.rule == 0i64 {
-                if k.len() != 1i64 { return 9i64; }
-                match ws[k[0]].es { Option::Some(e) => { if e.0 != r.0 || e.1 != r.1 { return 10i64; } } Option::None => { return 11i64; } }
+                if k.len() != 1 { return 9i64; }
+                match ws[k[0] as usize].es { Option::Some(e) => { if e.0 != r.0 || e.1 != r.1 { return 10i64; } } Option::None => { return 11i64; } }
             } else if w.rule == 1i64 {
-                if k.len() != 2i64 { return 12i64; }
-                let p: (i64, i64) = match ws[k[0]].reach { Option::Some(x) => x, Option::None => { return 13i64; } };
-                let e: (i64, i64) = match ws[k[1]].es { Option::Some(x) => x, Option::None => { return 14i64; } };
+                if k.len() != 2 { return 12i64; }
+                let p: (i64, i64) = match ws[k[0] as usize].reach { Option::Some(x) => x, Option::None => { return 13i64; } };
+                let e: (i64, i64) = match ws[k[1] as usize].es { Option::Some(x) => x, Option::None => { return 14i64; } };
                 if p.1 != e.0 || p.0 != r.0 || e.1 != r.1 { return 15i64; }
                 if blocked(ns, p.1) { return 20i64; }
             } else { return 16i64; }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
-    match ws[ws.len() - 1i64].reach { Option::Some(r) => { if r.0 != want.0 || r.1 != want.1 { return 17i64; } } Option::None => { return 18i64; } }
+    match ws[ws.len() - 1].reach { Option::Some(r) => { if r.0 != want.0 || r.1 != want.1 { return 17i64; } } Option::None => { return 18i64; } }
     return 0i64;
 }
 
 // x5: each d row in a tree is the best distance of its node (costs are
 // positive, so a support is never a superseded value)
 fn ck5(ws: &Vec<X5Why>, ns: &Vec<i64>, wl: &Vec<(i64, i64, i64)>, bd: &Vec<i64>, want: (i64, i64)) -> i64 {
-    if bd[want.0] != want.1 { return if ws.len() == 0i64 { 0i64 } else { 2i64 }; }
-    if ws.len() == 0i64 { return 3i64; }
+    if bd[want.0 as usize] != want.1 { return if ws.len() == 0 { 0i64 } else { 2i64 }; }
+    if ws.len() == 0 { return 3i64; }
     let mut kids: Vec<Vec<i64>> = Vec::new();
-    let mut i: i64 = 0i64;
-    while i < ws.len() { kids.push(ws[i].kids.clone()); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < ws.len() { kids.push(ws[i].kids.clone()); i = i + 1; }
     if shape(&kids) != 0i64 { return 4i64; }
-    i = 0i64;
+    i = 0;
     while i < ws.len() {
         let w: &X5Why = &ws[i];
         let k: &Vec<i64> = &w.kids;
         if w.rule == -1i64 {
-            match w.ns { Option::Some(s) => { if !blocked(ns, s) || k.len() != 0i64 { return 5i64; } } Option::None => {
+            match w.ns { Option::Some(s) => { if !blocked(ns, s) || k.len() != 0 { return 5i64; } } Option::None => {
                 match w.ws { Option::Some(e) => {
                     let mut f: bool = false;
-                    let mut q: i64 = 0i64;
-                    while q < wl.len() { if wl[q].0 == e.0 && wl[q].1 == e.1 && wl[q].2 == e.2 { f = true; } q = q + 1i64; }
-                    if !f || k.len() != 0i64 { return 6i64; }
+                    let mut q: usize = 0;
+                    while q < wl.len() { if wl[q].0 == e.0 && wl[q].1 == e.1 && wl[q].2 == e.2 { f = true; } q = q + 1; }
+                    if !f || k.len() != 0 { return 6i64; }
                 } Option::None => { return 7i64; } }
             } }
         } else {
             let r: (i64, i64) = match w.d { Option::Some(x) => x, Option::None => { return 8i64; } };
-            if bd[r.0] != r.1 { return 9i64; }
+            if bd[r.0 as usize] != r.1 { return 9i64; }
             if w.rule == 0i64 {
-                if k.len() != 1i64 || r.1 != 0i64 { return 10i64; }
-                match ws[k[0]].ns { Option::Some(s) => { if s != r.0 { return 11i64; } } Option::None => { return 12i64; } }
+                if k.len() != 1 || r.1 != 0i64 { return 10i64; }
+                match ws[k[0] as usize].ns { Option::Some(s) => { if s != r.0 { return 11i64; } } Option::None => { return 12i64; } }
             } else if w.rule == 1i64 {
-                if k.len() != 2i64 { return 13i64; }
-                let x: (i64, i64) = match ws[k[0]].d { Option::Some(y) => y, Option::None => { return 14i64; } };
-                let e: (i64, i64, i64) = match ws[k[1]].ws { Option::Some(y) => y, Option::None => { return 15i64; } };
+                if k.len() != 2 { return 13i64; }
+                let x: (i64, i64) = match ws[k[0] as usize].d { Option::Some(y) => y, Option::None => { return 14i64; } };
+                let e: (i64, i64, i64) = match ws[k[1] as usize].ws { Option::Some(y) => y, Option::None => { return 15i64; } };
                 if e.0 != x.0 || e.1 != r.0 || x.1 + e.2 != r.1 { return 16i64; }
             } else { return 17i64; }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
-    match ws[ws.len() - 1i64].d { Option::Some(r) => { if r.0 != want.0 || r.1 != want.1 { return 18i64; } } Option::None => { return 19i64; } }
+    match ws[ws.len() - 1].d { Option::Some(r) => { if r.0 != want.0 || r.1 != want.1 { return 18i64; } } Option::None => { return 19i64; } }
     return 0i64;
 }
 
 // ── drivers ──
 
 fn d_es(ins: &Vec<(i64, i64)>, del: &Vec<(i64, i64)>, z: &mut ZSet<(i64, i64)>) {
-    let mut i: i64 = 0i64;
-    while i < ins.len() { z.insert(ins[i], 1i64); i = i + 1i64; }
-    i = 0i64;
-    while i < del.len() { z.insert(del[i], -1i64); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < ins.len() { z.insert(ins[i], 1i64); i = i + 1; }
+    i = 0;
+    while i < del.len() { z.insert(del[i], -1i64); i = i + 1; }
 }
 
 fn x1_step(c: &mut X1Circuit, ins: &Vec<(i64, i64)>, del: &Vec<(i64, i64)>) -> bool {
@@ -364,8 +364,8 @@ fn x1_step(c: &mut X1Circuit, ins: &Vec<(i64, i64)>, del: &Vec<(i64, i64)>) -> b
 }
 
 fn uses_edge(ws: &Vec<X1Why>, a: i64, b: i64) -> bool {
-    let mut i: i64 = 0i64;
-    while i < ws.len() { match ws[i].es { Option::Some(e) => { if e.0 == a && e.1 == b { return true; } } Option::None => {} } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < ws.len() { match ws[i].es { Option::Some(e) => { if e.0 == a && e.1 == b { return true; } } Option::None => {} } i = i + 1; }
     return false;
 }
 
@@ -382,8 +382,8 @@ fn main() -> i32 {
         if !x1_step(&mut c, &es, &none) { return 40i32; }
         let w: Vec<X1Why> = c.explain_path(&(1i64, 4i64));
         // path(1,4) <- path(1,3) es(3,4) <- path(1,2) es(2,3) <- es(1,2)
-        if w.len() != 6i64 || ck1(&w, &es, &closure(&es, &nb, 0i64), (1i64, 4i64)) != 0i64 { return 41i32; }
-        if c.explain_path(&(4i64, 1i64)).len() != 0i64 { return 42i32; }
+        if w.len() != 6 || ck1(&w, &es, &closure(&es, &nb, 0i64), (1i64, 4i64)) != 0i64 { return 41i32; }
+        if c.explain_path(&(4i64, 1i64)).len() != 0 { return 42i32; }
     }
     {
         let mut c: X1Circuit = X1Circuit::new();
@@ -391,19 +391,19 @@ fn main() -> i32 {
         es.push((1i64, 2i64)); es.push((1i64, 3i64)); es.push((2i64, 4i64)); es.push((3i64, 4i64));
         if !x1_step(&mut c, &es, &none) { return 43i32; }
         let w: Vec<X1Why> = c.explain_path(&(1i64, 4i64));
-        if w.len() != 4i64 || ck1(&w, &es, &closure(&es, &nb, 0i64), (1i64, 4i64)) != 0i64 { return 44i32; }
+        if w.len() != 4 || ck1(&w, &es, &closure(&es, &nb, 0i64), (1i64, 4i64)) != 0i64 { return 44i32; }
         // the branch the tree took loses its first edge: the other one witnesses
         let mid: i64 = if uses_edge(&w, 1i64, 2i64) { 2i64 } else { 3i64 };
         if !uses_edge(&w, 1i64, mid) || !uses_edge(&w, mid, 4i64) { return 45i32; }
         if !x1_step(&mut c, &none, &one((1i64, mid))) { return 46i32; }
         let mut es2: Vec<(i64, i64)> = Vec::new();
-        let mut i: i64 = 0i64;
-        while i < es.len() { if es[i].1 != mid || es[i].0 != 1i64 { es2.push(es[i]); } i = i + 1i64; }
+        let mut i: usize = 0;
+        while i < es.len() { if es[i].1 != mid || es[i].0 != 1i64 { es2.push(es[i]); } i = i + 1; }
         let w2: Vec<X1Why> = c.explain_path(&(1i64, 4i64));
-        if ck1(&w2, &es2, &closure(&es2, &nb, 0i64), (1i64, 4i64)) != 0i64 || uses_edge(&w2, 1i64, mid) || w2.len() != 4i64 { return 47i32; }
+        if ck1(&w2, &es2, &closure(&es2, &nb, 0i64), (1i64, 4i64)) != 0i64 || uses_edge(&w2, 1i64, mid) || w2.len() != 4 { return 47i32; }
         let oth: i64 = 5i64 - mid;
         if !x1_step(&mut c, &none, &one((1i64, oth))) { return 48i32; }
-        if c.explain_path(&(1i64, 4i64)).len() != 0i64 { return 49i32; }
+        if c.explain_path(&(1i64, 4i64)).len() != 0 { return 49i32; }
     }
     {
         let mut c: X1Circuit = X1Circuit::new();
@@ -418,7 +418,7 @@ fn main() -> i32 {
             a = a + 1i64;
         }
         // path(1,1) <- path(1,3) es(3,1) <- path(1,2) es(2,3) <- es(1,2): finite through the cycle
-        if c.explain_path(&(1i64, 1i64)).len() != 6i64 { return 52i32; }
+        if c.explain_path(&(1i64, 1i64)).len() != 6 { return 52i32; }
     }
     // ── random ticks: every pair explained after every tick ──
     let mut rng: Lcg = Lcg { s: 23u64 };
@@ -436,18 +436,18 @@ fn main() -> i32 {
     while t < 60i64 {
         let mut ie: Vec<(i64, i64)> = Vec::new();
         let mut de: Vec<(i64, i64)> = Vec::new();
-        let mut j: i64 = 0i64;
-        while j < 3i64 {
+        let mut j: usize = 0;
+        while j < 3 {
             let e: (i64, i64) = ((rng.next() % (NN as u64)) as i64, (rng.next() % (NN as u64)) as i64);
             if has(&es, e.0, e.1) { if !has(&de, e.0, e.1) { de.push(e); } }
             else if !has(&ie, e.0, e.1) { ie.push(e); }
-            j = j + 1i64;
+            j = j + 1;
         }
         let mut es2: Vec<(i64, i64)> = Vec::new();
-        j = 0i64;
-        while j < es.len() { if !has(&de, es[j].0, es[j].1) { es2.push(es[j]); } j = j + 1i64; }
-        j = 0i64;
-        while j < ie.len() { es2.push(ie[j]); j = j + 1i64; }
+        j = 0;
+        while j < es.len() { if !has(&de, es[j].0, es[j].1) { es2.push(es[j]); } j = j + 1; }
+        j = 0;
+        while j < ie.len() { es2.push(ie[j]); j = j + 1; }
         es = es2;
         // one blocked node toggles
         let bv: i64 = (rng.next() % (NN as u64)) as i64;
@@ -455,26 +455,26 @@ fn main() -> i32 {
         let mut db: Vec<i64> = Vec::new();
         if blocked(&ns, bv) { db.push(bv); } else { ib.push(bv); }
         let mut ns2: Vec<i64> = Vec::new();
-        j = 0i64;
-        while j < ns.len() { if ns[j] != bv { ns2.push(ns[j]); } j = j + 1i64; }
-        if ib.len() > 0i64 { ns2.push(bv); }
+        j = 0;
+        while j < ns.len() { if ns[j] != bv { ns2.push(ns[j]); } j = j + 1; }
+        if ib.len() > 0 { ns2.push(bv); }
         ns = ns2;
         // weighted edges: one in or out; a source toggles every 7 ticks
         let we: (i64, i64, i64) = ((rng.next() % (NN as u64)) as i64, (rng.next() % (NN as u64)) as i64, 1i64 + (rng.next() % 4u64) as i64);
         let mut iw: i64 = 1i64;
-        j = 0i64;
-        while j < wl.len() { if wl[j].0 == we.0 && wl[j].1 == we.1 && wl[j].2 == we.2 { iw = -1i64; } j = j + 1i64; }
+        j = 0;
+        while j < wl.len() { if wl[j].0 == we.0 && wl[j].1 == we.1 && wl[j].2 == we.2 { iw = -1i64; } j = j + 1; }
         let mut wl2: Vec<(i64, i64, i64)> = Vec::new();
-        j = 0i64;
-        while j < wl.len() { if !(wl[j].0 == we.0 && wl[j].1 == we.1 && wl[j].2 == we.2) { wl2.push(wl[j]); } j = j + 1i64; }
+        j = 0;
+        while j < wl.len() { if !(wl[j].0 == we.0 && wl[j].1 == we.1 && wl[j].2 == we.2) { wl2.push(wl[j]); } j = j + 1; }
         if iw > 0i64 { wl2.push(we); }
         wl = wl2;
         let sv: i64 = (t / 7i64) % NN;
         let mut is: i64 = 0i64;
         if t % 7i64 == 0i64 { is = if blocked(&src, sv) { -1i64 } else { 1i64 }; }
         let mut src2: Vec<i64> = Vec::new();
-        j = 0i64;
-        while j < src.len() { if !(is != 0i64 && src[j] == sv) { src2.push(src[j]); } j = j + 1i64; }
+        j = 0;
+        while j < src.len() { if !(is != 0i64 && src[j] == sv) { src2.push(src[j]); } j = j + 1; }
         if is > 0i64 { src2.push(sv); }
         src = src2;
 
@@ -484,8 +484,8 @@ fn main() -> i32 {
         { let mut d: X3DeltaIn = X3DeltaIn::new(); d_es(&ie, &de, &mut d.es); match c3.step(&d) { Result::Ok(_o) => {} Result::Err(_) => { return 62i32; } } }
         {
             let mut d: X4DeltaIn = X4DeltaIn::new(); d_es(&ie, &de, &mut d.es);
-            j = 0i64; while j < ib.len() { d.ns.insert(ib[j], 1i64); j = j + 1i64; }
-            j = 0i64; while j < db.len() { d.ns.insert(db[j], -1i64); j = j + 1i64; }
+            j = 0; while j < ib.len() { d.ns.insert(ib[j], 1i64); j = j + 1; }
+            j = 0; while j < db.len() { d.ns.insert(db[j], -1i64); j = j + 1; }
             match c4.step(&d) { Result::Ok(_o) => {} Result::Err(_) => { return 63i32; } }
         }
         {
@@ -516,11 +516,11 @@ fn main() -> i32 {
                 b = b + 1i64;
             }
             // the best distance explains; a worse value does not
-            if bd[a] >= 0i64 {
-                let r5: i64 = ck5(&c5.explain_d(&(a, bd[a])), &src, &wl, &bd, (a, bd[a]));
+            if bd[a as usize] >= 0i64 {
+                let r5: i64 = ck5(&c5.explain_d(&(a, bd[a as usize])), &src, &wl, &bd, (a, bd[a as usize]));
                 if r5 != 0i64 { return (220i64 + r5) as i32; }
-                if c5.explain_d(&(a, bd[a] + 1i64)).len() != 0i64 { return 250i32; }
-            } else if c5.explain_d(&(a, 0i64)).len() != 0i64 { return 251i32; }
+                if c5.explain_d(&(a, bd[a as usize] + 1i64)).len() != 0 { return 250i32; }
+            } else if c5.explain_d(&(a, 0i64)).len() != 0 { return 251i32; }
             a = a + 1i64;
         }
         t = t + 1i64;

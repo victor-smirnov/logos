@@ -16,7 +16,7 @@ fn main() -> i32 {
     let h: Writ = writ_new(256i64);
     let p: Person = h.make::<Person>();
     // absent → empty
-    if p.name.len() != 0i64 { return 10i32; }
+    if p.name.len() != 0 { return 10i32; }
     // write + read back
     p.name = "Ada";
     p.note = "pioneer";

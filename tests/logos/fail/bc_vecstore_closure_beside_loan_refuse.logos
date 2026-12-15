@@ -10,8 +10,8 @@ fn main() -> i32 {
     let mut w: Vec<i64> = Vec::new();
     v.push(1i64); v.push(2i64);
     w.push(3i64); w.push(4i64);
-    let k: i64 = takes_imm(&v[0u64], || { v[1u64] = 4i64; });
-    let t: i64 = k + v[1u64];
+    let k: i64 = takes_imm(&v[0], || { v[1] = 4i64; });
+    let t: i64 = k + v[1];
     show("t=%lld", t);
     return t as i32;
 }

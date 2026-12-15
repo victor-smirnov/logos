@@ -25,22 +25,22 @@ struct Ledger { pub rows: Vec<(i64, i64, bool)>, pub n_rows: Cell<i64>, pub n_at
 pub fn ledger_rows(l: &Ledger) -> Vec<(i64, i64, bool)> {
     l.n_rows.set(l.n_rows.get() + 1i64);
     let mut out: Vec<(i64, i64, bool)> = vec_new::<(i64, i64, bool)>();
-    let mut i: i64 = 0i64;
-    while i < l.rows.len() { out.push(l.rows.get(i)); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < l.rows.len() { out.push(l.rows.get(i)); i = i + 1; }
     return out;
 }
 pub fn ledger_at(l: &Ledger, k: i64) -> Vec<(i64, i64, bool)> {
     l.n_at.set(l.n_at.get() + 1i64);
     let mut out: Vec<(i64, i64, bool)> = vec_new::<(i64, i64, bool)>();
-    let mut i: i64 = 0i64;
-    while i < l.rows.len() { if l.rows.get(i).0 == k { out.push(l.rows.get(i)); } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < l.rows.len() { if l.rows.get(i).0 == k { out.push(l.rows.get(i)); } i = i + 1; }
     return out;
 }
 pub fn ledger_from(l: &Ledger, lo: i64) -> Vec<(i64, i64, bool)> {
     l.n_from.set(l.n_from.get() + 1i64);
     let mut out: Vec<(i64, i64, bool)> = vec_new::<(i64, i64, bool)>();
-    let mut i: i64 = 0i64;
-    while i < l.rows.len() { if l.rows.get(i).0 >= lo { out.push(l.rows.get(i)); } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < l.rows.len() { if l.rows.get(i).0 >= lo { out.push(l.rows.get(i)); } i = i + 1; }
     return out;
 }
 
@@ -73,23 +73,23 @@ fn main() -> i32 {
     // ids >= 2 that are ok: 3 (4), 4 (9), 5 (6)
     reset(&l);
     let a: Vec<(i64, i64)> = range_ok(&l).unwrap();
-    if a.len() != 3i64 || a.get(0i64).0 != 3i64 || a.get(1i64).0 != 4i64 || a.get(2i64).1 != 6i64 { return 1i32; }
+    if a.len() != 3 || a.get(0).0 != 3i64 || a.get(1).0 != 4i64 || a.get(2).1 != 6i64 { return 1i32; }
     if !calls(&l, 0i64, 1i64) { return 2i32; }
 
     reset(&l);
     let b: Vec<(i64, i64)> = ok_at(&l).unwrap();
-    if b.len() != 1i64 || b.get(0i64).1 != 4i64 { return 3i32; }
+    if b.len() != 1 || b.get(0).1 != 4i64 { return 3i32; }
     if !calls(&l, 1i64, 0i64) { return 4i32; }
 
     reset(&l);
     let c: Vec<(i64, i64)> = both(&l).unwrap();
-    if c.len() != 1i64 || c.get(0i64).0 != 3i64 { return 5i32; }
+    if c.len() != 1 || c.get(0).0 != 3i64 { return 5i32; }
     if !calls(&l, 1i64, 0i64) { return 6i32; }
 
     // ok, 4 < amt < 9: 1 (5), 5 (6) — id 3 has 4, id 4 has 9
     reset(&l);
     let d: Vec<i64> = none(&l).unwrap();
-    if d.len() != 2i64 || d.get(0i64) != 1i64 || d.get(1i64) != 5i64 { return 7i32; }
+    if d.len() != 2 || d.get(0) != 1i64 || d.get(1) != 5i64 { return 7i32; }
     if !calls(&l, 0i64, 0i64) { return 8i32; }
     return 0i32;
 }

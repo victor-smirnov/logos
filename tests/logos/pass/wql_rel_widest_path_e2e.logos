@@ -43,24 +43,24 @@ pub deem widest(src: &[Node], edges: &[Edge]) {
 fn ref_widest(edges: &[Edge], source: i64, maxid: i64, big: i64) -> Vec<(i64, i64)> {
     let neg: i64 = -1i64;
     let mut cap: [i64; 32] = [-1i64; 32];
-    cap[source] = big;
+    cap[source as usize] = big;
     let mut it: i64 = 0i64;
     while it < maxid {
-        let mut e: i64 = 0i64;
+        let mut e: usize = 0;
         while e < edges.len() {
             let ed: &Edge = &edges[e];
-            if cap[ed.src] > neg {
-                let thr: i64 = if cap[ed.src] < ed.cap { cap[ed.src] } else { ed.cap };
-                if thr > cap[ed.dst] { cap[ed.dst] = thr; }
+            if cap[ed.src as usize] > neg {
+                let thr: i64 = if cap[ed.src as usize] < ed.cap { cap[ed.src as usize] } else { ed.cap };
+                if thr > cap[ed.dst as usize] { cap[ed.dst as usize] = thr; }
             }
-            e = e + 1i64;
+            e = e + 1;
         }
         it = it + 1i64;
     }
     let mut out: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     let mut i: i64 = 1i64;
     while i <= maxid {
-        if cap[i] > neg { out.push((i, cap[i])); }
+        if cap[i as usize] > neg { out.push((i, cap[i as usize])); }
         i = i + 1i64;
     }
     return out;
@@ -82,19 +82,19 @@ fn main() -> i32 {
     let want: Vec<(i64, i64)> = ref_widest(&edges[..], 1i64, 5i64, 1000i64);
 
     if got.len() != want.len() { return 1i32; }
-    let mut k: i64 = 0i64;
+    let mut k: usize = 0;
     while k < got.len() {
         let g: (i64, i64) = got.get(k);
         let w: (i64, i64) = want.get(k);
         if g.0 != w.0 { return 2i32; }
         if g.1 != w.1 { return 3i32; }
-        k = k + 1i64;
+        k = k + 1;
     }
     // Known widest capacities from node 1: {1:1000, 2:5, 3:5, 4:4, 5:4}.
-    let n5: (i64, i64) = got.get(4i64);
+    let n5: (i64, i64) = got.get(4);
     if n5.0 != 5i64 { return 4i32; }
     if n5.1 != 4i64 { return 5i32; }
-    let n2: (i64, i64) = got.get(1i64);
+    let n2: (i64, i64) = got.get(1);
     if n2.0 != 2i64 { return 6i32; }
     if n2.1 != 5i64 { return 7i32; }
     return 0i32;

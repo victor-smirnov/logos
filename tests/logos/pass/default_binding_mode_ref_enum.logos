@@ -11,7 +11,7 @@ use logos.mem.string;
 // move-only payload (String): plain `Some(a)` over `&Option<String>` → a: &String
 fn slen(o: &Option<String>) -> i64 {
     match o {
-        Option::Some(a) => { return a.len(); }   // a is &String — borrow, no move
+        Option::Some(a) => { return a.len() as i64; }   // a is &String — borrow, no move
         Option::None => { return -1; }
     }
 }

@@ -25,9 +25,9 @@ fn main() -> i32 {
         let a: &str = "Alpha";
         let b: &str = "Bravo";
         let c: &str = "Charlie!";
-        if cw.write(a.as_ptr(), a.len()) < 0 as i64 { return 2; }
-        if cw.write(b.as_ptr(), b.len()) < 0 as i64 { return 3; }
-        if cw.write(c.as_ptr(), c.len()) < 0 as i64 { return 4; }
+        if cw.write(a.as_ptr(), a.len() as i64) < 0 as i64 { return 2; }
+        if cw.write(b.as_ptr(), b.len() as i64) < 0 as i64 { return 3; }
+        if cw.write(c.as_ptr(), c.len() as i64) < 0 as i64 { return 4; }
         if cw.finish() < 0 as i64 { return 5; }
         p.close_write();
 
@@ -50,8 +50,8 @@ fn main() -> i32 {
         if total != 18 as i64 { return 7; }
         let expected: &str = "AlphaBravoCharlie!";
         let ep: *const u8 = expected.as_ptr();
-        let mut i: i64 = 0 as i64;
-        while i < 18 as i64 {
+        let mut i: usize = 0;
+        while i < 18 {
             if out[i] != ep[i] { return 8; }
             i = i + 1;
         }
@@ -91,8 +91,8 @@ fn main() -> i32 {
 
         let want: &str = "Hello";
         let wp: *const u8 = want.as_ptr();
-        let mut i: i64 = 0 as i64;
-        while i < 5 as i64 {
+        let mut i: usize = 0;
+        while i < 5 {
             if out[i] != wp[i] { return 13; }
             i = i + 1;
         }

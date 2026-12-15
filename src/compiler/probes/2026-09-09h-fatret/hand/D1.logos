@@ -20,7 +20,7 @@ unsafe fn read(b: &Buf) -> i32 {
     while i < s.len() { acc = acc + (s[i] as i32); i = i + 1; }
     return acc;
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let buf: [u8; 8] = [100u8,0u8,0u8,0u8, 1u8,2u8,3u8,4u8];
     let raw: *const u8 = &buf as *const [u8] as *const u8;
     let f: &Buf = mk(raw);
@@ -28,4 +28,4 @@ unsafe fn main() -> i32 {
     if junk == 0i64 { return 9i32; }
     if read(f) != 110i32 { return 1i32; }
     return 0i32;
-}
+} }

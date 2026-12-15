@@ -67,14 +67,14 @@ pub struct ActionField {
 // One grammar item (rule/token ref, literal, or a quantified/grouped wrapper).
 // Children are held by INDEX into a flat item pool (`Item` cannot hold a Vec<Item>
 // by value — recursive sized type). `sub` = index of the single child (OPT / REP /
-// LOOKAHEAD / NEG_AHEAD), -1 if none. `alts` = indices into the alt pool (GROUP).
+// LOOKAHEAD / NEG_AHEAD), None if none. `alts` = indices into the alt pool (GROUP).
 pub struct Item {
     pub kind:  i64,
     pub name:  String,
     pub min:   i64,
     pub max:   i64,
-    pub sub:   i64,        // index into Codegen.items, -1 = none
-    pub alts:  Vec<i64>,   // indices into Codegen.alts (for GROUP)
+    pub sub:   Option<usize>,  // index into Codegen.items
+    pub alts:  Vec<usize>, // indices into Codegen.alts (for GROUP)
     // Cross-grammar RULE_REF: the `%import` alias qualifying the name (`el` in
     // `el::parse_expr`), empty for a plain in-grammar rule ref. A ref with a
     // non-empty `gram` is emitted as an EMBEDDED-parser call (T2): scan the raw
@@ -90,7 +90,7 @@ pub struct ImportDecl { pub alias: String, pub path: String }
 
 // One alternative: a sequence of item indices + an optional action.
 pub struct Alt {
-    pub seq:        Vec<i64>,          // indices into Codegen.items
+    pub seq:        Vec<usize>,        // indices into Codegen.items
     pub has_action: bool,
     pub fields:     Vec<ActionField>,
 }
@@ -98,7 +98,7 @@ pub struct Alt {
 pub struct Rule {
     pub name:  String,
     pub group: String,
-    pub alts:  Vec<i64>,   // indices into Codegen.alts
+    pub alts:  Vec<usize>, // indices into Codegen.alts
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -116,9 +116,10 @@ pub fn code_writer_new() -> CodeWriter {
 
 /// True iff `s` holds `pat` at byte `at`.
 fn bytes_at(s: &str, at: i64, pat: &str) -> bool {
-    if at < 0i64 || at + pat.len() > s.len() { return false; }
+    let pn: i64 = pat.len() as i64;
+    if at < 0i64 || at + pn > s.len() as i64 { return false; }
     let mut k: i64 = 0i64;
-    while k < pat.len() {
+    while k < pn {
         if str_byte_at(s, at + k) != str_byte_at(pat, k) { return false; }
         k = k + 1i64;
     }
@@ -137,10 +138,10 @@ fn bytes_at(s: &str, at: i64, pat: &str) -> bool {
 fn push_wrapping_ref_to(buf: &mut String, text: &str) {
     let pat: &str = "WAny::ref_to(";
     let pre: &str = "unsafe { ";
-    let n: i64 = text.len();
+    let n: i64 = text.len() as i64;
     let mut i: i64 = 0i64;
     while i < n {
-        if bytes_at(text, i, pat) && !bytes_at(text, i - pre.len(), pre) {
+        if bytes_at(text, i, pat) && !bytes_at(text, i - pre.len() as i64, pre) {
             buf.push_str(pre);
             // Copy through the call's matching `)`.
             let mut depth: i64 = 0i64;
@@ -168,7 +169,7 @@ fn push_wrapping_ref_to(buf: &mut String, text: &str) {
 impl CodeWriter {
     // Emit one line at the current indent (empty `text` → a blank line, no indent).
     pub fn line(self: &mut CodeWriter, text: &str) {
-        if text.len() > 0i64 {
+        if text.len() > 0 {
             let mut i: i64 = 0i64;
             while i < self.indent { self.buf.push_str("    "); i = i + 1i64; }
             push_wrapping_ref_to(&mut self.buf, text);
@@ -217,7 +218,7 @@ fn to_pascal(snake: &str) -> String {
     let mut out: String = String::new();
     let mut cap: bool = true;
     let mut i: i64 = 0i64;
-    let n: i64 = snake.len();
+    let n: i64 = snake.len() as i64;
     while i < n {
         let c: u8 = str_byte_at(snake, i);
         if c == 95u8 {            // '_'
@@ -237,7 +238,7 @@ fn to_pascal(snake: &str) -> String {
 fn to_upper(s: &str) -> String {
     let mut out: String = String::new();
     let mut i: i64 = 0i64;
-    let n: i64 = s.len();
+    let n: i64 = s.len() as i64;
     while i < n {
         let c: u8 = str_byte_at(s, i);
         if c >= 97u8 && c <= 122u8 { out.push_u8(c - 32u8); } else { out.push_u8(c); }
@@ -248,16 +249,16 @@ fn to_upper(s: &str) -> String {
 
 // First byte (or 0 for empty) — used for the UPPERCASE token-ref convention.
 fn first_byte(s: &str) -> u8 {
-    if s.len() == 0i64 { return 0u8; }
+    if s.len() == 0 { return 0u8; }
     return str_byte_at(s, 0i64);
 }
 
 // Strip surrounding double quotes (a literal token pattern keeps its quotes in
 // the doc; the lexer wants the inner text).
 fn unquote(s: &str) -> &str {
-    let n: i64 = s.len();
+    let n: i64 = s.len() as i64;
     if n >= 2i64 && str_byte_at(s, 0i64) == 34u8 && str_byte_at(s, n - 1i64) == 34u8 {
-        return unsafe { str_from_raw((s.as_ptr() as i64 + 1i64) as *const u8, n - 2i64) };
+        return unsafe { str_from_raw((s.as_ptr() as i64 + 1i64) as *const u8, (n - 2i64) as usize) };
     }
     return s;
 }
@@ -385,15 +386,15 @@ pub fn codegen_new() -> Codegen {
     };
 }
 
-// Look up the SchemaDecl for a %nodes/action node name; returns index or -1.
-fn find_schema(cg: &Codegen, name: &str) -> i64 {
-    let n: i64 = cg.schemas.len();
-    let mut i: i64 = 0i64;
+// Look up the SchemaDecl for a %nodes/action node name; returns its index.
+fn find_schema(cg: &Codegen, name: &str) -> Option<usize> {
+    let n: usize = cg.schemas.len();
+    let mut i: usize = 0;
     while i < n {
-        if str_eq(cg.schemas.borrow(i).name.as_str(), name) { return i; }
-        i = i + 1i64;
+        if str_eq(cg.schemas.borrow(i).name.as_str(), name) { return Option::Some(i); }
+        i = i + 1;
     }
-    return -1i64;
+    return Option::None;
 }
 
 // The field-type string for schema `sidx`'s field `fname` (empty if not found).
@@ -402,7 +403,7 @@ fn find_schema(cg: &Codegen, name: &str) -> i64 {
 // and single characters are excluded.
 fn tok_pattern_is_word(pat: &str) -> bool {
     // Patterns arrive quoted ("fn") — compare the inside.
-    let n: i64 = pat.len();
+    let n: i64 = pat.len() as i64;
     let mut i: i64 = 0i64;
     let mut lo: i64 = 0i64;
     let mut hi: i64 = n;
@@ -419,15 +420,18 @@ fn tok_pattern_is_word(pat: &str) -> bool {
     return true;
 }
 
-fn schema_field_type(cg: &Codegen, sidx: i64, fname: &str) -> String {
-    if sidx < 0i64 { return String::new(); }
-    let nf: i64 = cg.schemas.borrow(sidx).fields.len();
-    let mut i: i64 = 0i64;
+fn schema_field_type(cg: &Codegen, sidx_opt: Option<usize>, fname: &str) -> String {
+    let sidx: usize = match sidx_opt {
+        Option::Some(x) => { x }
+        Option::None => { return String::new(); }
+    };
+    let nf: usize = cg.schemas.borrow(sidx).fields.len();
+    let mut i: usize = 0;
     while i < nf {
         if str_eq(cg.schemas.borrow(sidx).fields.borrow(i).name.as_str(), fname) {
             return String::from(cg.schemas.borrow(sidx).fields.borrow(i).ftype.as_str());
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return String::new();
 }
@@ -438,11 +442,11 @@ fn schema_field_type(cg: &Codegen, sidx: i64, fname: &str) -> String {
 // `cap<capidx>`. Used by the schema action's token->i64 hook: an INTEGER-token
 // capture into a WAny/scalar field is DECODED to its numeric value, not stored as
 // a WString ref. General over any token name.
-fn capture_is_token_named(cg: &Codegen, alt_idx: i64, capidx: i64, tok: &str) -> bool {
+fn capture_is_token_named(cg: &Codegen, alt_idx: usize, capidx: i64, tok: &str) -> bool {
     if capidx < 1i64 { return false; }
-    let n: i64 = cg.alts.borrow(alt_idx).seq.len();
-    if capidx > n { return false; }
-    let it: i64 = cg.alts.borrow(alt_idx).seq.get(capidx - 1i64);
+    let n: usize = cg.alts.borrow(alt_idx).seq.len();
+    if capidx as usize > n { return false; }
+    let it: usize = cg.alts.borrow(alt_idx).seq.get(capidx as usize - 1);
     if cg.items.borrow(it).kind != TOKEN_REF { return false; }
     return str_eq(cg.items.borrow(it).name.as_str(), tok);
 }
@@ -451,24 +455,24 @@ fn capture_is_token_named(cg: &Codegen, alt_idx: i64, capidx: i64, tok: &str) ->
 // (e.g. `trait_kw <- KW_TRAIT / KW_GENOS`). The caller treats it like a token, so
 // its result must NOT be pushed into a parent's $... ITEMS list.
 fn is_token_alias(cg: &Codegen, name: &str) -> bool {
-    let nr: i64 = cg.rules.len();
-    let mut ri: i64 = 0i64;
+    let nr: usize = cg.rules.len();
+    let mut ri: usize = 0;
     while ri < nr {
         if str_eq(cg.rules.borrow(ri).name.as_str(), name) {
-            let na: i64 = cg.rules.borrow(ri).alts.len();
-            if na == 0i64 { return false; }
-            let mut ai: i64 = 0i64;
+            let na: usize = cg.rules.borrow(ri).alts.len();
+            if na == 0 { return false; }
+            let mut ai: usize = 0;
             while ai < na {
-                let altx: i64 = cg.rules.borrow(ri).alts.get(ai);
+                let altx: usize = cg.rules.borrow(ri).alts.get(ai);
                 if cg.alts.borrow(altx).has_action { return false; }
-                if cg.alts.borrow(altx).seq.len() != 1i64 { return false; }
-                let it: i64 = cg.alts.borrow(altx).seq.get(0i64);
+                if cg.alts.borrow(altx).seq.len() != 1 { return false; }
+                let it: usize = cg.alts.borrow(altx).seq.get(0);
                 if cg.items.borrow(it).kind != TOKEN_REF { return false; }
-                ai = ai + 1i64;
+                ai = ai + 1;
             }
             return true;
         }
-        ri = ri + 1i64;
+        ri = ri + 1;
     }
     return false;
 }
@@ -484,64 +488,66 @@ fn is_token_alias(cg: &Codegen, name: &str) -> bool {
 // nullable_R Y` fails whenever `nullable_R` legitimately matches empty — e.g. an
 // `if` with no `else`.)
 fn rule_is_nullable(cg: &Codegen, name: &str) -> bool {
-    let nr: i64 = cg.rules.len();
-    let mut ri: i64 = 0i64;
+    let nr: usize = cg.rules.len();
+    let mut ri: usize = 0;
     while ri < nr {
         if str_eq(cg.rules.borrow(ri).name.as_str(), name) {
-            let na: i64 = cg.rules.borrow(ri).alts.len();
-            let mut ai: i64 = 0i64;
+            let na: usize = cg.rules.borrow(ri).alts.len();
+            let mut ai: usize = 0;
             while ai < na {
-                let altx: i64 = cg.rules.borrow(ri).alts.get(ai);
+                let altx: usize = cg.rules.borrow(ri).alts.get(ai);
                 if alt_is_nullable(cg, altx) { return true; }
-                ai = ai + 1i64;
+                ai = ai + 1;
             }
             return false;
         }
-        ri = ri + 1i64;
+        ri = ri + 1;
     }
     return false;
 }
 
 // An alt matches empty iff every item is an OPT / REP(min 0) / lookahead (none of
 // which consume input on the empty path).
-fn alt_is_nullable(cg: &Codegen, alt_idx: i64) -> bool {
-    let n: i64 = cg.alts.borrow(alt_idx).seq.len();
-    if n == 0i64 { return true; }
-    let mut i: i64 = 0i64;
+fn alt_is_nullable(cg: &Codegen, alt_idx: usize) -> bool {
+    let n: usize = cg.alts.borrow(alt_idx).seq.len();
+    if n == 0 { return true; }
+    let mut i: usize = 0;
     while i < n {
-        let it: i64 = cg.alts.borrow(alt_idx).seq.get(i);
+        let it: usize = cg.alts.borrow(alt_idx).seq.get(i);
         let k: i64 = cg.items.borrow(it).kind;
         let mn: i64 = cg.items.borrow(it).min;
         let nullable_item: bool = k == OPT || k == LOOKAHEAD || k == NEG_AHEAD
             || (k == REP && mn == 0i64);
         if !nullable_item { return false; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
 
 // Does the item subtree rooted at `item_idx` contain a RULE_REF to `target`?
 // Walks the child item (OPT/REP/LOOKAHEAD) and any group alternatives.
-fn item_refs_rule(cg: &Codegen, item_idx: i64, target: &str) -> bool {
-    if item_idx < 0i64 { return false; }
+fn item_refs_rule(cg: &Codegen, item_idx: usize, target: &str) -> bool {
     if cg.items.borrow(item_idx).kind == RULE_REF
         && str_eq(cg.items.borrow(item_idx).name.as_str(), target) { return true; }
-    if item_refs_rule(cg, cg.items.borrow(item_idx).sub, target) { return true; }
-    let na: i64 = cg.items.borrow(item_idx).alts.len();
-    let mut i: i64 = 0i64;
+    match cg.items.borrow(item_idx).sub {
+        Option::Some(sub) => { if item_refs_rule(cg, sub, target) { return true; } }
+        Option::None => {}
+    }
+    let na: usize = cg.items.borrow(item_idx).alts.len();
+    let mut i: usize = 0;
     while i < na {
         if alt_refs_rule(cg, cg.items.borrow(item_idx).alts.get(i), target) { return true; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return false;
 }
 
-fn alt_refs_rule(cg: &Codegen, alt_idx: i64, target: &str) -> bool {
-    let n: i64 = cg.alts.borrow(alt_idx).seq.len();
-    let mut i: i64 = 0i64;
+fn alt_refs_rule(cg: &Codegen, alt_idx: usize, target: &str) -> bool {
+    let n: usize = cg.alts.borrow(alt_idx).seq.len();
+    let mut i: usize = 0;
     while i < n {
         if item_refs_rule(cg, cg.alts.borrow(alt_idx).seq.get(i), target) { return true; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return false;
 }
@@ -552,39 +558,39 @@ fn alt_refs_rule(cg: &Codegen, alt_idx: i64, target: &str) -> bool {
 // rules referenced once do not. Drives selective packrat memoization — only
 // high-fan-in rules carry a memo cache, matching the C++ generator's policy of
 // memoizing the ~12 expr/type rules (it hardcodes names; we derive from structure).
-fn rule_fanin(cg: &Codegen, target: &str) -> i64 {
-    let mut cnt: i64 = 0i64;
-    let nr: i64 = cg.rules.len();
-    let mut ri: i64 = 0i64;
+fn rule_fanin(cg: &Codegen, target: &str) -> usize {
+    let mut cnt: usize = 0;
+    let nr: usize = cg.rules.len();
+    let mut ri: usize = 0;
     while ri < nr {
-        let nalts: i64 = cg.rules.borrow(ri).alts.len();
+        let nalts: usize = cg.rules.borrow(ri).alts.len();
         let mut found: bool = false;
-        let mut ai: i64 = 0i64;
+        let mut ai: usize = 0;
         while ai < nalts {
             if alt_refs_rule(cg, cg.rules.borrow(ri).alts.get(ai), target) { found = true; break; }
-            ai = ai + 1i64;
+            ai = ai + 1;
         }
-        if found { cnt = cnt + 1i64; }
-        ri = ri + 1i64;
+        if found { cnt = cnt + 1; }
+        ri = ri + 1;
     }
     return cnt;
 }
 
 // True if the REP child `sub` is a fold-mode group: a GROUP whose any alt action
 // references $0 (FOLD_CAPTURE) — i.e. `(OP rhs => { …LHS: $0… })*`.
-fn rep_is_fold(cg: &Codegen, sub: i64) -> bool {
+fn rep_is_fold(cg: &Codegen, sub: usize) -> bool {
     if cg.items.borrow(sub).kind != GROUP { return false; }
-    let nalts: i64 = cg.items.borrow(sub).alts.len();
-    let mut gi: i64 = 0i64;
+    let nalts: usize = cg.items.borrow(sub).alts.len();
+    let mut gi: usize = 0;
     while gi < nalts {
-        let galt: i64 = cg.items.borrow(sub).alts.get(gi);
+        let galt: usize = cg.items.borrow(sub).alts.get(gi);
         let a: &Alt = cg.alts.borrow(galt);
-        let mut fi: i64 = 0i64;
+        let mut fi: usize = 0;
         while fi < a.fields.len() {
             if a.fields.borrow(fi).ekind == FOLD_CAPTURE { return true; }
-            fi = fi + 1i64;
+            fi = fi + 1;
         }
-        gi = gi + 1i64;
+        gi = gi + 1;
     }
     return false;
 }
@@ -599,23 +605,23 @@ fn is_raw_group_name(name: &str) -> bool {
 
 // True if any number token's regex pattern lists the `usize`/`isize` suffix.
 fn grammar_has_usize_suffix(cg: &Codegen) -> bool {
-    let n: i64 = cg.tokens.len();
-    let mut i: i64 = 0i64;
+    let n: usize = cg.tokens.len();
+    let mut i: usize = 0;
     while i < n {
         let t: &TokenDecl = cg.tokens.borrow(i);
         if t.kind == TOKEN_REGEX && str_contains(t.pattern.as_str(), "usize") { return true; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return false;
 }
 
 // True if the grammar declares a token named `name`.
 fn tok_present(cg: &Codegen, name: &str) -> bool {
-    let n: i64 = cg.tokens.len();
-    let mut i: i64 = 0i64;
+    let n: usize = cg.tokens.len();
+    let mut i: usize = 0;
     while i < n {
         if str_eq(cg.tokens.borrow(i).name.as_str(), name) { return true; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return false;
 }
@@ -623,8 +629,8 @@ fn tok_present(cg: &Codegen, name: &str) -> bool {
 // Scan the item pool for pseudo-token TOKEN_REFs and set the cg.uses_* flags,
 // so emit_runtime emits only the helpers the grammar actually needs.
 fn detect_pseudo_tokens(cg: &mut Codegen) {
-    let n: i64 = cg.items.len();
-    let mut i: i64 = 0i64;
+    let n: usize = cg.items.len();
+    let mut i: usize = 0;
     while i < n {
         let it: &Item = cg.items.borrow(i);
         if it.kind == TOKEN_REF {
@@ -632,21 +638,21 @@ fn detect_pseudo_tokens(cg: &mut Codegen) {
             if str_eq(nm, "GT_TYPE") { cg.uses_gt_type = true; }
             else if str_eq(nm, "LT_TYPE") { cg.uses_lt_type = true; }
             else if is_raw_group_name(nm) { cg.uses_raw_group = true; }
-        } else if it.kind == RULE_REF && it.gram.len() > 0i64 {
+        } else if it.kind == RULE_REF && it.gram.len() > 0 {
             // A cross-grammar `alias::rule` ref — needs the embedded-parser seam.
             cg.uses_embed = true;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     // Template grammar detection: a raw-text token (`/[^X]+/`) → two-mode lexer.
-    let nt: i64 = cg.tokens.len();
-    let mut j: i64 = 0i64;
+    let nt: usize = cg.tokens.len();
+    let mut j: usize = 0;
     while j < nt {
         let t: &TokenDecl = cg.tokens.borrow(j);
         if t.kind == TOKEN_REGEX && regex_shape(t.pattern.as_str()) == 4i64 {
             cg.uses_raw_text = true;
         }
-        j = j + 1i64;
+        j = j + 1;
     }
     // A cross-grammar embed with NO raw-text token → a KEYWORD-DELIMITED embed
     // (the wql! surface): the embedded clause body ends at a structural keyword /
@@ -658,11 +664,11 @@ fn detect_pseudo_tokens(cg: &mut Codegen) {
 // set): a LITERAL whose pattern is a non-empty run of identifier bytes starting
 // with a letter/underscore (`fn`/`where`/`select`/…). Punctuation literals (`:`,
 // `,`, `[`) are NOT keywords (they are handled specially by the close-finder).
-fn is_keyword_literal(cg: &Codegen, i: i64) -> bool {
+fn is_keyword_literal(cg: &Codegen, i: usize) -> bool {
     let t: &TokenDecl = cg.tokens.borrow(i);
     if t.kind != TOKEN_LITERAL { return false; }
     let pat: &str = unquote(t.pattern.as_str());
-    let n: i64 = pat.len();
+    let n: i64 = pat.len() as i64;
     if n == 0i64 { return false; }
     let c0: u8 = str_byte_at(pat, 0i64);
     let alpha0: bool = (c0 >= 65u8 && c0 <= 90u8) || (c0 >= 97u8 && c0 <= 122u8) || c0 == 95u8;
@@ -687,7 +693,7 @@ pub fn codegen_logos(grammar: &Writ) -> String {
     read_grammar(&mut cg, grammar);
     detect_pseudo_tokens(&mut cg);
     let out: String = emit_all(&mut cg);
-    if cg.gp.len() == 0i64 { return out; }
+    if cg.gp.len() == 0 { return out; }
     // Prefix the module-GLOBAL emitted identifiers so two generated parsers can
     // coexist in ONE module (Logos `const`s + trait impls share one module
     // namespace; structs/fns are package-scoped and untouched). This is a whole-
@@ -711,8 +717,8 @@ fn gp_ident_byte(c: u8) -> bool {
 // correctly prefixes the whole `TK_...` family via the 3-byte `TK_` token.
 fn gp_match_at(src: &str, i: i64, prev_is_ident: bool, name: &str) -> bool {
     if prev_is_ident { return false; }
-    let n: i64 = name.len();
-    if i + n > src.len() { return false; }
+    let n: i64 = name.len() as i64;
+    if i + n > src.len() as i64 { return false; }
     let mut k: i64 = 0i64;
     while k < n {
         if str_byte_at(src, i + k) != str_byte_at(name, k) { return false; }
@@ -724,7 +730,7 @@ fn gp_match_at(src: &str, i: i64, prev_is_ident: bool, name: &str) -> bool {
 // Whole-identifier textual prefixing of the four module-global names.
 fn apply_gprefix(src: &str, gp: &str) -> String {
     let mut out: String = String::new();
-    let n: i64 = src.len();
+    let n: i64 = src.len() as i64;
     let mut i: i64 = 0i64;
     let mut prev_ident: bool = false;
     while i < n {
@@ -775,8 +781,8 @@ pub fn codegen_output_name(grammar: &Writ) -> String {
 // Append one Item built from a node WAny; returns its pool index. Recurses into
 // children (ITEM / ALTS), so an item subtree is fully read before the parent is
 // finalized (children get LOWER indices, which is fine — references are by index).
-fn read_item(cg: &mut Codegen, v: WAny) -> i64 {
-    if v.is_null() || !v.is_tinymap() { return -1i64; }
+fn read_item(cg: &mut Codegen, v: WAny) -> Option<usize> {
+    if v.is_null() || !v.is_tinymap() { return Option::None; }
     let node: &WMap<Wu6, WAny> = as_tinymap(v);
     let kind: i64 = fld_int(node, CODE);
     let name: String = fld_str(node, NAME);
@@ -785,19 +791,19 @@ fn read_item(cg: &mut Codegen, v: WAny) -> i64 {
 
     // Child item (OPT / REP / LOOKAHEAD / NEG_AHEAD): read it first, capture index.
     let sub_v: WAny = node.get(ITEM);
-    let mut sub_idx: i64 = -1i64;
+    let mut sub_idx: Option<usize> = Option::None;
     if !sub_v.is_null() && sub_v.is_tinymap() {
         sub_idx = read_item(cg, sub_v);
     }
 
     // Group alternatives.
-    let mut alt_idxs: Vec<i64> = vec_new::<i64>();
+    let mut alt_idxs: Vec<usize> = vec_new::<usize>();
     let alts_v: WAny = node.get(ALTS);
     if !alts_v.is_null() && alts_v.is_array() {
         let arr: &WArray<WAny> = alts_v.as_array();
         let mut i: i64 = 0i64;
         while i < arr.len() {
-            let a_idx: i64 = read_alt(cg, arr.get(i));
+            let a_idx: usize = read_alt(cg, arr.get(i));
             alt_idxs.push(a_idx);
             i = i + 1i64;
         }
@@ -810,14 +816,14 @@ fn read_item(cg: &mut Codegen, v: WAny) -> i64 {
         kind: kind, name: name, min: mn, max: mx, sub: sub_idx, alts: alt_idxs,
         gram: gram,
     };
-    let idx: i64 = cg.items.len();
+    let idx: usize = cg.items.len();
     cg.items.push(item);
-    return idx;
+    return Option::Some(idx);
 }
 
 // Append one Alt built from an ALT node WAny; returns its pool index.
-fn read_alt(cg: &mut Codegen, v: WAny) -> i64 {
-    let mut seq: Vec<i64> = vec_new::<i64>();
+fn read_alt(cg: &mut Codegen, v: WAny) -> usize {
+    let mut seq: Vec<usize> = vec_new::<usize>();
     let mut fields: Vec<ActionField> = vec_new::<ActionField>();
     let mut has_action: bool = false;
 
@@ -830,8 +836,10 @@ fn read_alt(cg: &mut Codegen, v: WAny) -> i64 {
             let arr: &WArray<WAny> = seq_v.as_array();
             let mut i: i64 = 0i64;
             while i < arr.len() {
-                let it_idx: i64 = read_item(cg, arr.get(i));
-                if it_idx >= 0i64 { seq.push(it_idx); }
+                match read_item(cg, arr.get(i)) {
+                    Option::Some(it_idx) => { seq.push(it_idx); }
+                    Option::None => {}
+                }
                 i = i + 1i64;
             }
         }
@@ -857,7 +865,7 @@ fn read_alt(cg: &mut Codegen, v: WAny) -> i64 {
     }
 
     let alt: Alt = Alt { seq: seq, has_action: has_action, fields: fields };
-    let idx: i64 = cg.alts.len();
+    let idx: usize = cg.alts.len();
     cg.alts.push(alt);
     return idx;
 }
@@ -900,9 +908,9 @@ fn read_grammar(cg: &mut Codegen, grammar: &Writ) {
         cg.pkg    = fld_str(m, PACKAGE);
         cg.gp     = fld_str(m, GPREFIX);
     }
-    if cg.output.len() == 0i64 { cg.output = String::from("parser"); }
+    if cg.output.len() == 0 { cg.output = String::from("parser"); }
     // `package` defaults to the output basename when not given.
-    if cg.pkg.len() == 0i64 { cg.pkg = String::from(cg.output.as_str()); }
+    if cg.pkg.len() == 0 { cg.pkg = String::from(cg.output.as_str()); }
     cg.pclass = to_pascal(cg.name.as_str());
     cg.pclass.push_str("Parser");
 
@@ -973,13 +981,13 @@ fn read_grammar(cg: &mut Codegen, grammar: &Writ) {
                 let node: &WMap<Wu6, WAny> = as_tinymap(rv);
                 let rname: String = fld_str(node, NAME);
                 let rgroup: String = fld_str(node, GROUP_NAME);
-                let mut ralts: Vec<i64> = vec_new::<i64>();
+                let mut ralts: Vec<usize> = vec_new::<usize>();
                 let alts_v: WAny = node.get(ALTS);
                 if !alts_v.is_null() && alts_v.is_array() {
                     let aarr: &WArray<WAny> = alts_v.as_array();
                     let mut j: i64 = 0i64;
                     while j < aarr.len() {
-                        let aidx: i64 = read_alt(cg, aarr.get(j));
+                        let aidx: usize = read_alt(cg, aarr.get(j));
                         ralts.push(aidx);
                         j = j + 1i64;
                     }
@@ -1023,12 +1031,12 @@ fn read_grammar(cg: &mut Codegen, grammar: &Writ) {
             i = i + 1i64;
         }
     }
-    if cg.schemas.len() > 0i64 { cg.schema_mode = true; }
+    if cg.schemas.len() > 0 { cg.schema_mode = true; }
     cg.schema_use = fld_str_smap(rootm, "schema_use");
     let ae: WAny = rootm.get("schema_arena_ext");
     if !ae.is_null() && ae.is_int() && ae.as_i64() != 0i64 { cg.arena_ext = true; }
     cg.ref_wrap = fld_str_smap(rootm, "schema_ref_wrap");
-    if cg.ref_wrap.len() == 0i64 { cg.ref_wrap = String::from("WRef"); }
+    if cg.ref_wrap.len() == 0 { cg.ref_wrap = String::from("WRef"); }
 }
 
 // Read a string value from the string-keyed root map (empty if absent).
@@ -1090,7 +1098,7 @@ fn read_name_decls(cg: &mut Codegen, root: &WMap<WString, WAny>, key: &str, into
 // C++ backend (which DOES read the patterns) would then disagree with it.
 // Refuse anything the hardcoded matcher cannot honour, rather than lie.
 fn skip_is_ws_class(inner: &str) -> bool {
-    let n: i64 = inner.len();
+    let n: i64 = inner.len() as i64;
     if n < 3i64 { return false; }
     if str_byte_at(inner, 0i64) != 91u8 { return false; }              // [
     if str_byte_at(inner, n - 2i64) != 93u8 { return false; }          // ]
@@ -1113,12 +1121,12 @@ fn skip_is_ws_class(inner: &str) -> bool {
 }
 
 fn validate_skips(cg: &Codegen) {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < cg.tokens.len() {
         let t: &TokenDecl = cg.tokens.borrow(i);
         if t.kind == TOKEN_SKIP {
             let inner: &str = unquote_slash(t.pattern.as_str());
-            let n: i64 = inner.len();
+            let n: i64 = inner.len() as i64;
             // `//…` / `/*…` — either spelled bare or with the slashes escaped
             // (`\/\/…`). A bare leading backslash is NOT enough: `\s+` starts
             // with one too, and used to slip through.
@@ -1135,7 +1143,7 @@ fn validate_skips(cg: &Codegen) {
                 panic(m.as_str());
             }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
@@ -1168,14 +1176,14 @@ fn emit_prologue(cg: &mut Codegen, w: &mut CodeWriter) {
     w.line("use logos.mem.collections.vec;");
     // SCHEMA-EMISSION mode: import the IR schema types (from the grammar's
     // `%schema use:` directive) + the allocator (WRef<T>'s WritField needs it).
-    if cg.schema_mode && cg.schema_use.len() > 0i64 {
+    if cg.schema_mode && cg.schema_use.len() > 0 {
         w.line("use logos.lang.writ.allocator;");
         // `schema_use` is a space-separated list (one or more `use:` entries) —
         // emit one `use <module>;` per module so a parser building nodes whose
         // fields span several modules (e.g. Trama's TStmt with `WRef<SExpr>` edges
         // into the `ir` module) resolves every referenced type.
         let su: &str = cg.schema_use.as_str();
-        let n: i64 = cg.schema_use.len();
+        let n: i64 = su.len() as i64;
         let mut start: i64 = 0i64;
         let mut j: i64 = 0i64;
         while j <= n {
@@ -1200,40 +1208,40 @@ fn emit_prologue(cg: &mut Codegen, w: &mut CodeWriter) {
     // `Lexer`/`Token`/`lexer_new`, which then collide. The qualified call resolves
     // the cross-package fn without importing the colliding type names. (Recorded
     // for documentation; no `use` emitted.)
-    if cg.imports.len() > 0i64 {
+    if cg.imports.len() > 0 {
         let mut c: String = String::new();
         c.push_str("// Cross-grammar embedded parser(s), called by qualified path:");
         w.line(c.as_str());
-        let mut ii: i64 = 0i64;
+        let mut ii: usize = 0;
         while ii < cg.imports.len() {
             let imp: &ImportDecl = cg.imports.borrow(ii);
             let mut u: String = String::new();
             u.push_str("//   "); u.push_str(imp.path.as_str()); u.push_str(" (as "); u.push_str(imp.alias.as_str()); u.push_str(")");
             w.line(u.as_str());
-            ii = ii + 1i64;
+            ii = ii + 1;
         }
     }
     w.blank();
     w.line("// ── AST field keys (%fields) ───────────────────────────────────────────────");
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < cg.fields.len() {
         let f: &NameDecl = cg.fields.borrow(i);
         let mut s: String = String::new();
         s.push_str("pub const F_"); s.push_str(f.name.as_str());
         s.push_str(": u8 = "); s.push_i64(f.code); s.push_str("u8;");
         w.line(s.as_str());
-        i = i + 1i64;
+        i = i + 1;
     }
     w.blank();
     w.line("// ── AST node codes (%nodes) ────────────────────────────────────────────────");
-    i = 0i64;
+    i = 0;
     while i < cg.nodes.len() {
         let n: &NameDecl = cg.nodes.borrow(i);
         let mut s: String = String::new();
         s.push_str("pub const N_"); s.push_str(n.name.as_str());
         s.push_str(": i32 = "); s.push_i64(n.code); s.push_str("i32;");
         w.line(s.as_str());
-        i = i + 1i64;
+        i = i + 1;
     }
     w.blank();
 }
@@ -1246,7 +1254,7 @@ fn emit_token_consts(cg: &mut Codegen, w: &mut CodeWriter) {
     w.line("pub const TK_EOF:     i32 = 0i32;");
     w.line("pub const TK_INVALID: i32 = 1i32;");
     let mut next: i64 = 2i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < cg.tokens.len() {
         let t: &TokenDecl = cg.tokens.borrow(i);
         if t.kind != TOKEN_SKIP {
@@ -1256,7 +1264,7 @@ fn emit_token_consts(cg: &mut Codegen, w: &mut CodeWriter) {
             w.line(s.as_str());
             next = next + 1i64;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     w.blank();
 }
@@ -1273,22 +1281,22 @@ fn emit_runtime(cg: &mut Codegen, w: &mut CodeWriter) {
     {
         let mut pred: String = String::new();
         pred.push_str("fn is_soft_ident(k: i32) -> bool { return k == TK_IDENT");
-        let nt: i64 = cg.tokens.len();
-        let mut ti: i64 = 0i64;
+        let nt: usize = cg.tokens.len();
+        let mut ti: usize = 0;
         while ti < nt {
             let tname: String = String::from(cg.tokens.borrow(ti).name.as_str());
             let pat: String = String::from(cg.tokens.borrow(ti).pattern.as_str());
             if tok_pattern_is_word(pat.as_str()) {
                 pred.push_str(" || k == TK_"); pred.push_str(tname.as_str());
             }
-            ti = ti + 1i64;
+            ti = ti + 1;
         }
         pred.push_str("; }");
         w.line(pred.as_str());
     }
     w.line("impl Token {");
     w.line("    pub fn text<'a>(self: &Token, src: &'a str) -> &'a str {");
-    w.line("        return unsafe { str_from_raw((src.as_ptr() as i64 + self.start) as *const u8, self.len) };");
+    w.line("        return unsafe { str_from_raw((src.as_ptr() as i64 + self.start) as *const u8, self.len as usize) };");
     w.line("    }");
     w.line("}");
     w.blank();
@@ -1330,8 +1338,8 @@ fn emit_runtime(cg: &mut Codegen, w: &mut CodeWriter) {
     } else {
         w.line("    let sent: TokCell = TokCell { tk: 0i32, tstart: 0i64, tlen: 0i64, tline: 0i64, endpos: 0i64 - 1i64, endline: 0i64 };");
     }
-    w.line("    let mut i: i64 = 0i64;");
-    w.line("    while i <= src.len() { tb.push(sent); i = i + 1i64; }");
+    w.line("    let mut i: usize = 0;");
+    w.line("    while i <= src.len() { tb.push(sent); i = i + 1; }");
     if cg.uses_raw_text {
         w.line("    return Lexer { far: Token { kind: TK_EOF, start: 0i64, len: 0i64, line: 0i64 }, src: src, pos: 0i64, line: 1i64,");
         w.line("        la: Token { kind: TK_EOF, start: 0i64, len: 0i64, line: 0i64 }, have_la: false, in_tag: false,");
@@ -1351,7 +1359,7 @@ fn emit_runtime(cg: &mut Codegen, w: &mut CodeWriter) {
     w.line("impl Lexer<'_> {");
     w.line("    fn cur(self: &Self, off: i64) -> u8 {");
     w.line("        let p: i64 = self.pos + off;");
-    w.line("        if p < 0i64 || p >= self.src.len() { return 0u8; }");
+    w.line("        if p < 0i64 || p >= (self.src.len() as i64) { return 0u8; }");
     w.line("        return unsafe { self.src.as_ptr()[p] };");
     w.line("    }");
     w.line("    // Consume and return the next token, tracking the FURTHEST");
@@ -1403,7 +1411,7 @@ fn emit_runtime(cg: &mut Codegen, w: &mut CodeWriter) {
         w.line("        }");
     }
     w.line("        // Other suffixes: i/u/s/f/d/l + digits (i8…i128, u8…u128, f32/f64, ull/ul/ll/u, _u8…_s64).");
-    w.line("        while self.pos < self.src.len() {");
+    w.line("        while self.pos < (self.src.len() as i64) {");
     w.line("            let sc: u8 = self.cur(0i64);");
     w.line("            if sc == 105u8 || sc == 117u8 || sc == 115u8 || sc == 102u8 || sc == 100u8 || sc == 108u8 || lx_is_digit(sc) { self.pos = self.pos + 1i64; } else { break; }");
     w.line("        }");
@@ -1412,7 +1420,7 @@ fn emit_runtime(cg: &mut Codegen, w: &mut CodeWriter) {
     // Token-stream cache wrapper around the real scanner (lex_one_raw). On a cache
     // hit, restore the post-token (pos,line) and rebuild the Token — no re-scan.
     w.line("    fn lex_one(self: &mut Self) -> Token {");
-    w.line("        let k: i64 = self.pos;");
+    w.line("        let k: usize = self.pos as usize;");
     w.line("        let c: TokCell = self.tbuf.get(k);");
     if cg.uses_raw_text {
         w.line("        if c.endpos >= 0i64 {");
@@ -1469,7 +1477,7 @@ fn emit_runtime(cg: &mut Codegen, w: &mut CodeWriter) {
         w.line("// action uses to fill a numeric literal field (mirrors el.logos parse_int).");
         w.line("fn wstr_decode_i64(p: *const u8) -> i64 {");
         w.line("    let s: &str = wstr_as_str(p);");
-        w.line("    let n: i64 = s.len();");
+        w.line("    let n: i64 = s.len() as i64;");
         w.line("    let mut v: i64 = 0i64;");
         w.line("    let mut i: i64 = 0i64;");
         w.line("    let mut ovf: bool = false;");
@@ -1500,7 +1508,7 @@ fn emit_runtime(cg: &mut Codegen, w: &mut CodeWriter) {
         w.line("// give the correctly-rounded double for short decimal literals.");
         w.line("fn wstr_decode_f64(p: *const u8) -> f64 {");
         w.line("    let s: &str = wstr_as_str(p);");
-        w.line("    let n: i64 = s.len();");
+        w.line("    let n: i64 = s.len() as i64;");
         w.line("    let mut mant: i64 = 0i64;");
         w.line("    let mut frac: i64 = 0i64;");
         w.line("    let mut in_frac: bool = false;");
@@ -1527,9 +1535,9 @@ fn emit_runtime(cg: &mut Codegen, w: &mut CodeWriter) {
         w.line("// content. (No escape processing — MVP EL, as in the hand parser.)");
         w.line("fn wstr_unquote(doc: &Writ, p: *const u8) -> *const u8 {");
         w.line("    let s: &str = wstr_as_str(p);");
-        w.line("    let n: i64 = s.len();");
+        w.line("    let n: i64 = s.len() as i64;");
         w.line("    if n < 2i64 { return wstr_p(doc, s); }");
-        w.line("    let inner: &str = unsafe { str_from_raw((s.as_ptr() as i64 + 1i64) as *const u8, n - 2i64) };");
+        w.line("    let inner: &str = unsafe { str_from_raw((s.as_ptr() as i64 + 1i64) as *const u8, (n - 2i64) as usize) };");
         w.line("    return wstr_p(doc, inner);");
         w.line("}");
         if cg.uses_embed { emit_embed_helper(cg, w); }
@@ -1555,7 +1563,7 @@ fn emit_runtime(cg: &mut Codegen, w: &mut CodeWriter) {
 // find_close_expr/find_close_stmt). Trim variants (`-}}`/`-%}`) are handled by
 // the emitted scan noticing a preceding `-`.
 fn is_close_delim_pat(p: &str) -> bool {
-    return p.len() == 2i64 && str_byte_at(p, 1i64) == 125u8;   // second byte '}'
+    return p.len() == 2 && str_byte_at(p, 1i64) == 125u8;   // second byte '}'
 }
 
 // Emit the runtime embedded-expression helper: `embed_find_close(src, pos, len)`
@@ -1564,12 +1572,12 @@ fn is_close_delim_pat(p: &str) -> bool {
 // byte-pairs come from the 2-byte `}`-ending literal tokens.
 // Resolve a `%import` alias to its qualified package path (empty if unknown).
 fn import_path_of(cg: &Codegen, alias: &str) -> String {
-    let n: i64 = cg.imports.len();
-    let mut i: i64 = 0i64;
+    let n: usize = cg.imports.len();
+    let mut i: usize = 0;
     while i < n {
         let imp: &ImportDecl = cg.imports.borrow(i);
         if str_eq(imp.alias.as_str(), alias) { return String::from(imp.path.as_str()); }
-        i = i + 1i64;
+        i = i + 1;
     }
     return String::new();
 }
@@ -1597,7 +1605,7 @@ fn emit_embed_call(cg: &mut Codegen, w: &mut CodeWriter, iname: &str, gram: &str
     let mut ec: String = String::new();
     ec.push_str("let ecl_"); ec.push_str(sfx);
     ec.push_str(": i64 = embed_find_close(lex.src, est_"); ec.push_str(sfx);
-    ec.push_str(", lex.src.len());");
+    ec.push_str(", lex.src.len() as i64);");
     w.line(ec.as_str());
     // No close delimiter found ⇒ malformed tag: fail this alt.
     let mut ck: String = String::new();
@@ -1616,15 +1624,15 @@ fn emit_embed_call(cg: &mut Codegen, w: &mut CodeWriter, iname: &str, gram: &str
     let mut esl: String = String::new();
     esl.push_str("let esub_"); esl.push_str(sfx);
     esl.push_str(": &str = unsafe { str_from_raw((lex.src.as_ptr() as i64 + est_");
-    esl.push_str(sfx); esl.push_str(") as *const u8, eend_"); esl.push_str(sfx);
-    esl.push_str(" - est_"); esl.push_str(sfx); esl.push_str(") };");
+    esl.push_str(sfx); esl.push_str(") as *const u8, (eend_"); esl.push_str(sfx);
+    esl.push_str(" - est_"); esl.push_str(sfx); esl.push_str(") as usize) };");
     w.line(esl.as_str());
     let mut ep: String = String::new();
     // Called by its qualified path (the file imports nothing from the other
     // grammar: its `Lexer`/`Token` would collide), as generated code names
     // what it did not import.
     ep.push_str("let eroot_"); ep.push_str(sfx); ep.push_str(": WAny = ");
-    if path.len() > 0i64 { ep.push_str(path.as_str()); ep.push_str("::"); }
+    if path.len() > 0 { ep.push_str(path.as_str()); ep.push_str("::"); }
     ep.push_str("parse_"); ep.push_str(iname);
     ep.push_str("_at(esub_"); ep.push_str(sfx); ep.push_str(", doc, lex.base + est_"); ep.push_str(sfx); ep.push_str(");");
     w.line(ep.as_str());
@@ -1661,12 +1669,12 @@ fn emit_kw_embed_helper(cg: &mut Codegen, w: &mut CodeWriter) {
     w.line("    if lx_is_alnum(before) { return false; }");
     // One `kw_try` block per keyword literal: match the bytes + a trailing word
     // boundary; return true on a hit.
-    let n: i64 = cg.tokens.len();
-    let mut i: i64 = 0i64;
+    let n: usize = cg.tokens.len();
+    let mut i: usize = 0;
     while i < n {
         if is_keyword_literal(cg, i) {
             let pat: &str = unquote(cg.tokens.borrow(i).pattern.as_str());
-            let kn: i64 = pat.len();
+            let kn: i64 = pat.len() as i64;
             let mut c: String = String::new();
             c.push_str("    if p + "); c.push_i64(kn); c.push_str("i64 <= len");
             let mut b: i64 = 0i64;
@@ -1680,7 +1688,7 @@ fn emit_kw_embed_helper(cg: &mut Codegen, w: &mut CodeWriter) {
             c.push_i64(kn); c.push_str("i64))) { return true; }");
             w.line(c.as_str());
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     w.line("    return false;");
     w.line("}");
@@ -1751,8 +1759,8 @@ fn emit_embed_helper(cg: &mut Codegen, w: &mut CodeWriter) {
     w.line("    while p + 1i64 < len {");
     // Build the disjunction of close pairs from the grammar's 2-byte `}`-literals.
     let mut cond: String = String::new();
-    let n: i64 = cg.tokens.len();
-    let mut i: i64 = 0i64;
+    let n: usize = cg.tokens.len();
+    let mut i: usize = 0;
     let mut any: bool = false;
     while i < n {
         let t: &TokenDecl = cg.tokens.borrow(i);
@@ -1768,7 +1776,7 @@ fn emit_embed_helper(cg: &mut Codegen, w: &mut CodeWriter) {
                 any = true;
             }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     if !any { cond.push_str("false"); }
     let mut cl: String = String::new();
@@ -1851,7 +1859,7 @@ fn emit_one_raw_group(w: &mut CodeWriter, kind: &str, open_tok: &str) {
     w.line("                let ic: u8 = unsafe { self.src.as_ptr()[t.start] };");
     // (a) Backslash escape: consume `\` + the escaped char; neither counts.
     w.line("                if ic == 92u8 {");
-    w.line("                    let nx: u8 = if t.start + 1i64 < self.src.len() { unsafe { self.src.as_ptr()[t.start + 1i64] } } else { 0u8 };");
+    w.line("                    let nx: u8 = if t.start + 1i64 < (self.src.len() as i64) { unsafe { self.src.as_ptr()[t.start + 1i64] } } else { 0u8 };");
     w.line("                    if nx == 123u8 || nx == 125u8 || nx == 96u8 || nx == 92u8 {");
     w.line("                        let mut nl: i64 = if nx == 10u8 { 1i64 } else { 0i64 };");
     w.line("                        self.reset(t.start + 2i64, t.line + nl);");
@@ -1862,11 +1870,11 @@ fn emit_one_raw_group(w: &mut CodeWriter, kind: &str, open_tok: &str) {
     w.line("                if ic == 96u8 {");
     w.line("                    let mut j: i64 = t.start + 1i64;");
     w.line("                    let mut nl2: i64 = 0i64;");
-    w.line("                    while j < self.src.len() && unsafe { self.src.as_ptr()[j] } != 96u8 {");
+    w.line("                    while j < (self.src.len() as i64) && unsafe { self.src.as_ptr()[j] } != 96u8 {");
     w.line("                        if unsafe { self.src.as_ptr()[j] } == 10u8 { nl2 = nl2 + 1i64; }");
     w.line("                        j = j + 1i64;");
     w.line("                    }");
-    w.line("                    if j < self.src.len() {");
+    w.line("                    if j < (self.src.len() as i64) {");
     w.line("                        self.reset(j + 1i64, t.line + nl2);");
     w.line("                        continue;");
     w.line("                    }");
@@ -1909,7 +1917,7 @@ fn emit_lex_one(cg: &mut Codegen, w: &mut CodeWriter) {
     if tok_present(cg, "DOC_INNER") { linec.push_str(" && self.cur(2i64) != 33u8"); }
     linec.push_str(" {");
     w.line(linec.as_str());
-    w.line("                while self.pos < self.src.len() && self.cur(0i64) != 10u8 { self.pos = self.pos + 1i64; }");
+    w.line("                while self.pos < (self.src.len() as i64) && self.cur(0i64) != 10u8 { self.pos = self.pos + 1i64; }");
     // Block-comment skip — but NOT a doc block (DOC_BLOCK `/**`+[^*/], DOC_BLOCK_INNER `/*!`).
     let mut blockc: String = String::new();
     blockc.push_str("            } else if c == 47u8 && self.cur(1i64) == 42u8");
@@ -1919,14 +1927,14 @@ fn emit_lex_one(cg: &mut Codegen, w: &mut CodeWriter) {
     w.line(blockc.as_str());
     w.line("                self.pos = self.pos + 2i64;");
     w.line("                let mut bdepth: i64 = 1i64;   // block comments nest (Rust-style)");
-    w.line("                while self.pos < self.src.len() && bdepth > 0i64 {");
+    w.line("                while self.pos < (self.src.len() as i64) && bdepth > 0i64 {");
     w.line("                    if self.cur(0i64) == 47u8 && self.cur(1i64) == 42u8 { self.pos = self.pos + 2i64; bdepth = bdepth + 1i64; }");
     w.line("                    else if self.cur(0i64) == 42u8 && self.cur(1i64) == 47u8 { self.pos = self.pos + 2i64; bdepth = bdepth - 1i64; }");
     w.line("                    else { if self.cur(0i64) == 10u8 { self.line = self.line + 1i64; } self.pos = self.pos + 1i64; }");
     w.line("                }");
     w.line("            } else { break; }");
     w.line("        }");
-    w.line("        if self.pos >= self.src.len() { return Token { kind: TK_EOF, start: self.pos, len: 0i64, line: self.line }; }");
+    w.line("        if self.pos >= (self.src.len() as i64) { return Token { kind: TK_EOF, start: self.pos, len: 0i64, line: self.line }; }");
     w.line("        let start: i64 = self.pos;");
     w.line("        let sl: i64 = self.line;");
     w.line("        let c: u8 = self.cur(0i64);");
@@ -1949,22 +1957,22 @@ fn emit_lex_one(cg: &mut Codegen, w: &mut CodeWriter) {
 // A tag-OPEN literal: its first byte is the raw-text negated char X (`{`) — it
 // opens a `{{`/`{%` tag (incl. the `{{-`/`{%-` trim variants).
 fn lit_is_open(pat: &str, x: u8) -> bool {
-    return pat.len() >= 1i64 && str_byte_at(pat, 0i64) == x;
+    return pat.len() >= 1 && str_byte_at(pat, 0i64) == x;
 }
 // A tag-CLOSE literal: its LAST byte is `}` — `}}` / `%}` (and the `-}}`/`-%}`
 // whitespace-control variants). Exiting a close returns the lexer to TEXT mode.
 fn lit_is_close(pat: &str) -> bool {
-    return pat.len() >= 1i64 && str_byte_at(pat, pat.len() - 1i64) == 125u8;
+    return pat.len() >= 1 && str_byte_at(pat, pat.len() as i64 - 1i64) == 125u8;
 }
 // A whitespace-control trim-CLOSE (`-%}` / `-}}`): a close whose FIRST byte is `-`.
 // Its `-` marker drops the FOLLOWING text run's LEADING whitespace (jinja).
 fn lit_is_trim_close(pat: &str) -> bool {
-    return lit_is_close(pat) && pat.len() >= 1i64 && str_byte_at(pat, 0i64) == 45u8;
+    return lit_is_close(pat) && pat.len() >= 1 && str_byte_at(pat, 0i64) == 45u8;
 }
 // A whitespace-control trim-OPEN (`{%-` / `{{-`): an open whose LAST byte is `-`.
 // Its `-` marker drops the PRECEDING text run's TRAILING whitespace (jinja).
 fn lit_is_trim_open(pat: &str, x: u8) -> bool {
-    return lit_is_open(pat, x) && pat.len() >= 1i64 && str_byte_at(pat, pat.len() - 1i64) == 45u8;
+    return lit_is_open(pat, x) && pat.len() >= 1 && str_byte_at(pat, pat.len() as i64 - 1i64) == 45u8;
 }
 
 // TEMPLATE lexer body (T1): a two-mode scanner. In TEXT mode only tag-OPEN
@@ -1979,21 +1987,21 @@ fn emit_lex_one_template(cg: &mut Codegen, w: &mut CodeWriter) {
     w.line("        if self.in_tag {");
     // ── TAG mode ──
     w.line("            // TAG mode: skip tag-interior whitespace, then match tokens.");
-    w.line("            while self.pos < self.src.len() {");
+    w.line("            while self.pos < (self.src.len() as i64) {");
     w.line("                let wc: u8 = self.cur(0i64);");
     w.line("                if wc == 32u8 || wc == 9u8 || wc == 13u8 || wc == 10u8 { if wc == 10u8 { self.line = self.line + 1i64; } self.pos = self.pos + 1i64; } else { break; }");
     w.line("            }");
-    w.line("            if self.pos >= self.src.len() { return Token { kind: TK_EOF, start: self.pos, len: 0i64, line: self.line }; }");
+    w.line("            if self.pos >= (self.src.len() as i64) { return Token { kind: TK_EOF, start: self.pos, len: 0i64, line: self.line }; }");
     w.line("            let start: i64 = self.pos;");
     w.line("            let sl: i64 = self.line;");
     // Emit CLOSE + interior literals (longest-first), each flipping mode on close.
     emit_template_tag_literals(cg, w);
     // IDENT inside tags.
     let idn: &str = template_ident_name(cg);
-    if idn.len() > 0i64 {
+    if idn.len() > 0 {
         w.line("            if lx_is_alpha(self.cur(0i64)) {");
         w.line("                self.pos = self.pos + 1i64;");
-        w.line("                while self.pos < self.src.len() && lx_is_alnum(self.cur(0i64)) { self.pos = self.pos + 1i64; }");
+        w.line("                while self.pos < (self.src.len() as i64) && lx_is_alnum(self.cur(0i64)) { self.pos = self.pos + 1i64; }");
         let mut ir: String = String::new();
         ir.push_str("                return Token { kind: TK_"); ir.push_str(idn);
         ir.push_str(", start: start, len: self.pos - start, line: sl };");
@@ -2005,7 +2013,7 @@ fn emit_lex_one_template(cg: &mut Codegen, w: &mut CodeWriter) {
     w.line("        }");
     // ── TEXT mode ──
     w.line("        // TEXT mode: a tag OPEN delimiter, or a raw-text run to the next tag.");
-    w.line("        if self.pos >= self.src.len() { return Token { kind: TK_EOF, start: self.pos, len: 0i64, line: self.line }; }");
+    w.line("        if self.pos >= (self.src.len() as i64) { return Token { kind: TK_EOF, start: self.pos, len: 0i64, line: self.line }; }");
     w.line("        let start: i64 = self.pos;");
     w.line("        let sl: i64 = self.line;");
     w.line("        let c: u8 = self.cur(0i64);");
@@ -2018,23 +2026,23 @@ fn emit_lex_one_template(cg: &mut Codegen, w: &mut CodeWriter) {
 
 // The raw-text (shape-4) token name in the grammar (empty if none).
 fn template_raw_text_name(cg: &Codegen) -> &str {
-    let n: i64 = cg.tokens.len();
-    let mut i: i64 = 0i64;
+    let n: usize = cg.tokens.len();
+    let mut i: usize = 0;
     while i < n {
         let t: &TokenDecl = cg.tokens.borrow(i);
         if t.kind == TOKEN_REGEX && regex_shape(t.pattern.as_str()) == 4i64 { return t.name.as_str(); }
-        i = i + 1i64;
+        i = i + 1;
     }
     return "";
 }
 // The IDENT-shaped (shape-3) token name in the grammar (empty if none).
 fn template_ident_name(cg: &Codegen) -> &str {
-    let n: i64 = cg.tokens.len();
-    let mut i: i64 = 0i64;
+    let n: usize = cg.tokens.len();
+    let mut i: usize = 0;
     while i < n {
         let t: &TokenDecl = cg.tokens.borrow(i);
         if t.kind == TOKEN_REGEX && regex_shape(t.pattern.as_str()) == 3i64 { return t.name.as_str(); }
-        i = i + 1i64;
+        i = i + 1;
     }
     return "";
 }
@@ -2043,33 +2051,33 @@ fn template_ident_name(cg: &Codegen) -> &str {
 // first, each flipping `in_tag = true`.
 fn emit_template_open_literals(cg: &mut Codegen, w: &mut CodeWriter) {
     let x: u8 = template_neg_char(cg);
-    let order: Vec<i64> = literals_by_len_desc(cg);
-    let m: i64 = order.len();
-    let mut k: i64 = 0i64;
+    let order: Vec<usize> = literals_by_len_desc(cg);
+    let m: usize = order.len();
+    let mut k: usize = 0;
     while k < m {
-        let ti: i64 = order.get(k);
+        let ti: usize = order.get(k);
         let t: &TokenDecl = cg.tokens.borrow(ti);
         let pat: &str = unquote(t.pattern.as_str());
         if lit_is_open(pat, x) {
             emit_template_literal(w, t.name.as_str(), pat, true, "true");
         }
-        k = k + 1i64;
+        k = k + 1;
     }
 }
 
 // Emit the TAG-mode literal matchers: tag CLOSE delimiters (flip to TEXT) + the
 // interior keyword/punct literals (mode unchanged), longest-first.
 fn emit_template_tag_literals(cg: &mut Codegen, w: &mut CodeWriter) {
-    let order: Vec<i64> = literals_by_len_desc(cg);
+    let order: Vec<usize> = literals_by_len_desc(cg);
     let x: u8 = template_neg_char(cg);
-    let m: i64 = order.len();
-    let mut k: i64 = 0i64;
+    let m: usize = order.len();
+    let mut k: usize = 0;
     while k < m {
-        let ti: i64 = order.get(k);
+        let ti: usize = order.get(k);
         let t: &TokenDecl = cg.tokens.borrow(ti);
         let pat: &str = unquote(t.pattern.as_str());
         // Opens never occur inside a tag (an open would have flipped us out); skip.
-        if lit_is_open(pat, x) { k = k + 1i64; continue; }
+        if lit_is_open(pat, x) { k = k + 1; continue; }
         if lit_is_close(pat) {
             // A trim-close (`-%}`/`-}}`) additionally CONSUMES the following text
             // run's leading whitespace (jinja `-` marker) — faithful to the hand
@@ -2079,7 +2087,7 @@ fn emit_template_tag_literals(cg: &mut Codegen, w: &mut CodeWriter) {
             // Interior keyword / punctuation — mode unchanged; word-boundary for kw.
             emit_template_literal(w, t.name.as_str(), pat, false, "");
         }
-        k = k + 1i64;
+        k = k + 1;
     }
 }
 
@@ -2094,7 +2102,7 @@ fn emit_template_literal(w: &mut CodeWriter, name: &str, pat: &str, tag_ctx: boo
 // As `emit_template_literal`, plus (when `trim_close`) a whitespace-skip after the
 // pos advance so a `-%}`/`-}}` drops the following text run's LEADING whitespace.
 fn emit_template_literal_ex(w: &mut CodeWriter, name: &str, pat: &str, tag_ctx: bool, set_mode: &str, trim_close: bool) {
-    let plen: i64 = pat.len();
+    let plen: i64 = pat.len() as i64;
     let is_word: bool = pat_is_word(pat);
     let mut cond: String = String::new();
     let mut i: i64 = 0i64;
@@ -2118,10 +2126,10 @@ fn emit_template_literal_ex(w: &mut CodeWriter, name: &str, pat: &str, tag_ctx: 
         // ws belongs to this close token's span → deterministic + token-cache-safe.
         let mut ws: String = String::new();
         ws.push_str(ind);
-        ws.push_str("    while self.pos < self.src.len() { let tc: u8 = self.cur(0i64); if tc == 32u8 || tc == 9u8 || tc == 13u8 || tc == 10u8 { if tc == 10u8 { self.line = self.line + 1i64; } self.pos = self.pos + 1i64; } else { break; } }");
+        ws.push_str("    while self.pos < (self.src.len() as i64) { let tc: u8 = self.cur(0i64); if tc == 32u8 || tc == 9u8 || tc == 13u8 || tc == 10u8 { if tc == 10u8 { self.line = self.line + 1i64; } self.pos = self.pos + 1i64; } else { break; } }");
         w.line(ws.as_str());
     }
-    if set_mode.len() > 0i64 {
+    if set_mode.len() > 0 {
         let mut sm: String = String::new();
         sm.push_str(ind); sm.push_str("    self.in_tag = "); sm.push_str(set_mode); sm.push_str(";");
         w.line(sm.as_str());
@@ -2143,20 +2151,20 @@ fn emit_template_raw_text(cg: &mut Codegen, w: &mut CodeWriter) {
     // Stop condition: at a byte X that begins one of the open delimiters — keyed
     // on the DISTINCT second bytes (`{{`/`{{-` share `{`; `{%`/`{%-` share `%`).
     let mut stopcond: String = String::new();
-    let order: Vec<i64> = literals_by_len_desc(cg);
-    let m: i64 = order.len();
+    let order: Vec<usize> = literals_by_len_desc(cg);
+    let m: usize = order.len();
     let mut seen: Vec<i64> = vec_new::<i64>();
-    let mut k: i64 = 0i64;
+    let mut k: usize = 0;
     let mut any: bool = false;
     while k < m {
-        let ti: i64 = order.get(k);
+        let ti: usize = order.get(k);
         let t: &TokenDecl = cg.tokens.borrow(ti);
         let pat: &str = unquote(t.pattern.as_str());
-        if lit_is_open(pat, x) && pat.len() >= 2i64 {
+        if lit_is_open(pat, x) && pat.len() >= 2 {
             let b1: i64 = str_byte_at(pat, 1i64) as i64;
             let mut dup: bool = false;
-            let mut s: i64 = 0i64;
-            while s < seen.len() { if seen.get(s) == b1 { dup = true; } s = s + 1i64; }
+            let mut s: usize = 0;
+            while s < seen.len() { if seen.get(s) == b1 { dup = true; } s = s + 1; }
             if !dup {
                 seen.push(b1);
                 if any { stopcond.push_str(" || "); }
@@ -2164,7 +2172,7 @@ fn emit_template_raw_text(cg: &mut Codegen, w: &mut CodeWriter) {
                 any = true;
             }
         }
-        k = k + 1i64;
+        k = k + 1;
     }
     if !any { stopcond.push_str("false"); }
     w.l3("        // RAW-TEXT run ", name, " — bytes up to the next tag-open delimiter.");
@@ -2186,7 +2194,7 @@ fn emit_template_raw_text(cg: &mut Codegen, w: &mut CodeWriter) {
     w.line("        } else {");
     w.line("            self.pos = self.pos + 1i64;");
     w.line("        }");
-    w.line("        while self.pos < self.src.len() {");
+    w.line("        while self.pos < (self.src.len() as i64) {");
     w.line("            if self.cur(0i64) == 92u8 {");
     w.line("                let e2: u8 = self.cur(1i64);");
     w.line("                if e2 == 123u8 || e2 == 125u8 || e2 == 96u8 || e2 == 92u8 { self.pos = self.pos + 2i64; continue; }");
@@ -2204,7 +2212,7 @@ fn emit_template_raw_text(cg: &mut Codegen, w: &mut CodeWriter) {
     // token-cache-safe) — mirrors the hand parser's `tag_opens_trim` peek.
     if template_has_trim_open(cg) {
         w.line("        let mut tlen: i64 = self.pos - start;");
-        w.line("        if self.pos + 2i64 < self.src.len() && self.cur(2i64) == 45u8 {");
+        w.line("        if self.pos + 2i64 < (self.src.len() as i64) && self.cur(2i64) == 45u8 {");
         w.line("            while tlen > 0i64 { let tw: u8 = str_byte_at(self.src, start + tlen - 1i64); if tw == 32u8 || tw == 9u8 || tw == 13u8 || tw == 10u8 { tlen = tlen - 1i64; } else { break; } }");
         w.line("        }");
         w.l3("        return Token { kind: TK_", name, ", start: start, len: tlen, line: sl };");
@@ -2216,60 +2224,60 @@ fn emit_template_raw_text(cg: &mut Codegen, w: &mut CodeWriter) {
 // Does the grammar declare a whitespace-control trim-OPEN (`{%-`/`{{-`)?
 fn template_has_trim_open(cg: &Codegen) -> bool {
     let x: u8 = template_neg_char(cg);
-    let n: i64 = cg.tokens.len();
-    let mut i: i64 = 0i64;
+    let n: usize = cg.tokens.len();
+    let mut i: usize = 0;
     while i < n {
         let t: &TokenDecl = cg.tokens.borrow(i);
         if t.kind == TOKEN_LITERAL && lit_is_trim_open(unquote(t.pattern.as_str()), x) { return true; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return false;
 }
 
 // The raw-text negated char X (the `{` of `/[^{]+/`), or `{` default.
 fn template_neg_char(cg: &Codegen) -> u8 {
-    let n: i64 = cg.tokens.len();
-    let mut i: i64 = 0i64;
+    let n: usize = cg.tokens.len();
+    let mut i: usize = 0;
     while i < n {
         let t: &TokenDecl = cg.tokens.borrow(i);
         if t.kind == TOKEN_REGEX && regex_shape(t.pattern.as_str()) == 4i64 {
             return neg_class_char(unquote_slash(t.pattern.as_str()));
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return 123u8;
 }
 
 // Literal token indices sorted by unquoted pattern length descending (longest-
 // match-first), shared by the template literal emitters.
-fn literals_by_len_desc(cg: &Codegen) -> Vec<i64> {
-    let n: i64 = cg.tokens.len();
-    let mut order: Vec<i64> = vec_new::<i64>();
-    let mut i: i64 = 0i64;
+fn literals_by_len_desc(cg: &Codegen) -> Vec<usize> {
+    let n: usize = cg.tokens.len();
+    let mut order: Vec<usize> = vec_new::<usize>();
+    let mut i: usize = 0;
     while i < n {
         let t: &TokenDecl = cg.tokens.borrow(i);
         if t.kind == TOKEN_LITERAL { order.push(i); }
-        i = i + 1i64;
+        i = i + 1;
     }
-    let m: i64 = order.len();
-    let mut a: i64 = 0i64;
+    let m: usize = order.len();
+    let mut a: usize = 0;
     while a < m {
-        let mut best: i64 = a;
-        let mut b: i64 = a + 1i64;
+        let mut best: usize = a;
+        let mut b: usize = a + 1;
         while b < m {
-            let oi: i64 = order.get(best);
-            let oj: i64 = order.get(b);
-            let li: i64 = unquote(cg.tokens.borrow(oi).pattern.as_str()).len();
-            let lj: i64 = unquote(cg.tokens.borrow(oj).pattern.as_str()).len();
+            let oi: usize = order.get(best);
+            let oj: usize = order.get(b);
+            let li: usize = unquote(cg.tokens.borrow(oi).pattern.as_str()).len();
+            let lj: usize = unquote(cg.tokens.borrow(oj).pattern.as_str()).len();
             if lj > li { best = b; }
-            b = b + 1i64;
+            b = b + 1;
         }
         if best != a {
-            let tmp: i64 = order.get(a);
+            let tmp: usize = order.get(a);
             order.set(a, order.get(best));
             order.set(best, tmp);
         }
-        a = a + 1i64;
+        a = a + 1;
     }
     return order;
 }
@@ -2279,53 +2287,53 @@ fn literals_by_len_desc(cg: &Codegen) -> Vec<i64> {
 fn emit_lex_literals(cg: &mut Codegen, w: &mut CodeWriter) {
     w.line("        // Keyword / punctuation literals (longest match first).");
     // Selection sort by unquoted pattern length, descending — over a small token set.
-    let n: i64 = cg.tokens.len();
-    let mut order: Vec<i64> = vec_new::<i64>();
-    let mut i: i64 = 0i64;
+    let n: usize = cg.tokens.len();
+    let mut order: Vec<usize> = vec_new::<usize>();
+    let mut i: usize = 0;
     while i < n {
         let t: &TokenDecl = cg.tokens.borrow(i);
         if t.kind == TOKEN_LITERAL { order.push(i); }
-        i = i + 1i64;
+        i = i + 1;
     }
     // Sort `order` by descending pattern length.
-    let m: i64 = order.len();
-    let mut a: i64 = 0i64;
+    let m: usize = order.len();
+    let mut a: usize = 0;
     while a < m {
-        let mut best: i64 = a;
-        let mut b: i64 = a + 1i64;
+        let mut best: usize = a;
+        let mut b: usize = a + 1;
         while b < m {
-            let oi: i64 = order.get(best);
-            let oj: i64 = order.get(b);
-            let li: i64 = unquote(cg.tokens.borrow(oi).pattern.as_str()).len();
-            let lj: i64 = unquote(cg.tokens.borrow(oj).pattern.as_str()).len();
+            let oi: usize = order.get(best);
+            let oj: usize = order.get(b);
+            let li: usize = unquote(cg.tokens.borrow(oi).pattern.as_str()).len();
+            let lj: usize = unquote(cg.tokens.borrow(oj).pattern.as_str()).len();
             if lj > li { best = b; }
-            b = b + 1i64;
+            b = b + 1;
         }
         if best != a {
-            let tmp: i64 = order.get(a);
+            let tmp: usize = order.get(a);
             order.set(a, order.get(best));
             order.set(best, tmp);
         }
-        a = a + 1i64;
+        a = a + 1;
     }
 
-    let mut k: i64 = 0i64;
+    let mut k: usize = 0;
     while k < m {
-        let ti: i64 = order.get(k);
+        let ti: usize = order.get(k);
         let t: &TokenDecl = cg.tokens.borrow(ti);
         let pat: &str = unquote(t.pattern.as_str());
-        let plen: i64 = pat.len();
+        let plen: i64 = pat.len() as i64;
         // Word-like (all alnum/underscore) keywords need a trailing word-boundary
         // check so `true` doesn't match a prefix of `trueish`.
         let is_word: bool = pat_is_word(pat);
         emit_one_literal(w, t.name.as_str(), pat, plen, is_word);
-        k = k + 1i64;
+        k = k + 1;
     }
     w.blank();
 }
 
 fn pat_is_word(p: &str) -> bool {
-    let n: i64 = p.len();
+    let n: i64 = p.len() as i64;
     if n == 0i64 { return false; }
     let mut i: i64 = 0i64;
     while i < n {
@@ -2388,7 +2396,7 @@ fn emit_block_doc_body(w: &mut CodeWriter, name: &str, open_len: i64) {
     let mut adv: String = String::new();
     adv.push_str("            self.pos = self.pos + "); adv.push_i64(open_len); adv.push_str("i64;");
     w.line(adv.as_str());
-    w.line("            while self.pos < self.src.len() {");
+    w.line("            while self.pos < (self.src.len() as i64) {");
     w.line("                if self.cur(0i64) == 42u8 && self.cur(1i64) == 47u8 { self.pos = self.pos + 2i64; break; }");
     w.line("                if self.cur(0i64) == 10u8 { self.line = self.line + 1i64; }");
     w.line("                self.pos = self.pos + 1i64;");
@@ -2407,14 +2415,14 @@ fn emit_lex_doc_char(cg: &mut Codegen, w: &mut CodeWriter) {
     if tok_present(cg, "DOC_LINE") {
         w.line("        if c == 47u8 && self.cur(1i64) == 47u8 && self.cur(2i64) == 47u8 && self.cur(3i64) != 47u8 {");
         w.line("            self.pos = self.pos + 3i64;");
-        w.line("            while self.pos < self.src.len() && self.cur(0i64) != 10u8 { self.pos = self.pos + 1i64; }");
+        w.line("            while self.pos < (self.src.len() as i64) && self.cur(0i64) != 10u8 { self.pos = self.pos + 1i64; }");
         w.line("            return Token { kind: TK_DOC_LINE, start: start, len: self.pos - start, line: sl };");
         w.line("        }");
     }
     if tok_present(cg, "DOC_INNER") {
         w.line("        if c == 47u8 && self.cur(1i64) == 47u8 && self.cur(2i64) == 33u8 {");
         w.line("            self.pos = self.pos + 3i64;");
-        w.line("            while self.pos < self.src.len() && self.cur(0i64) != 10u8 { self.pos = self.pos + 1i64; }");
+        w.line("            while self.pos < (self.src.len() as i64) && self.cur(0i64) != 10u8 { self.pos = self.pos + 1i64; }");
         w.line("            return Token { kind: TK_DOC_INNER, start: start, len: self.pos - start, line: sl };");
         w.line("        }");
     }
@@ -2434,8 +2442,8 @@ fn emit_lex_doc_char(cg: &mut Codegen, w: &mut CodeWriter) {
         w.line("                if self.cur(2i64) == 117u8 && self.cur(3i64) == 123u8 {");
         w.line("                    // '\\u{...}'  — scan to '}' then expect closing quote.");
         w.line("                    let mut up: i64 = self.pos + 4i64;");
-        w.line("                    while up < self.src.len() && unsafe { self.src.as_ptr()[up] } != 125u8 { up = up + 1i64; }");
-        w.line("                    if up < self.src.len() && (up + 1i64) < self.src.len() && unsafe { self.src.as_ptr()[up + 1i64] } == 39u8 {");
+        w.line("                    while up < (self.src.len() as i64) && unsafe { self.src.as_ptr()[up] } != 125u8 { up = up + 1i64; }");
+        w.line("                    if up < (self.src.len() as i64) && (up + 1i64) < (self.src.len() as i64) && unsafe { self.src.as_ptr()[up + 1i64] } == 39u8 {");
         w.line("                        self.pos = up + 2i64;");
         w.line("                        return Token { kind: TK_CHAR_LIT, start: start, len: self.pos - start, line: sl };");
         w.line("                    }");
@@ -2460,7 +2468,7 @@ fn emit_lex_doc_char(cg: &mut Codegen, w: &mut CodeWriter) {
         // /'[a-z_][a-z0-9_]*/: first byte after ' is [a-z_], rest [a-z0-9_].
         w.line("        if c == 39u8 && ((self.cur(1i64) >= 97u8 && self.cur(1i64) <= 122u8) || self.cur(1i64) == 95u8) {");
         w.line("            self.pos = self.pos + 1i64;");
-        w.line("            while self.pos < self.src.len() && (lx_is_alnum(self.cur(0i64)) || self.cur(0i64) == 95u8) { self.pos = self.pos + 1i64; }");
+        w.line("            while self.pos < (self.src.len() as i64) && (lx_is_alnum(self.cur(0i64)) || self.cur(0i64) == 95u8) { self.pos = self.pos + 1i64; }");
         w.line("            return Token { kind: TK_LIFETIME, start: start, len: self.pos - start, line: sl };");
         w.line("        }");
     }
@@ -2471,7 +2479,7 @@ fn emit_lex_doc_char(cg: &mut Codegen, w: &mut CodeWriter) {
 // a TODO comment (so the gap is visible in the generated source).
 fn emit_lex_regex(cg: &mut Codegen, w: &mut CodeWriter) {
     w.line("        // Regex tokens (matched by hand-coded recognisers).");
-    let n: i64 = cg.tokens.len();
+    let n: usize = cg.tokens.len();
     // Identify the INTEGER- and FLOAT-shaped number tokens (by name): a number
     // matcher must scan the maximal run ONCE and choose FLOAT (a '.' / exponent
     // present) vs INTEGER, otherwise the integer matcher would greedily eat the
@@ -2480,22 +2488,22 @@ fn emit_lex_regex(cg: &mut Codegen, w: &mut CodeWriter) {
     // the first number-shaped token).
     let mut int_name: String = String::new();
     let mut flt_name: String = String::new();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < n {
         let t: &TokenDecl = cg.tokens.borrow(i);
         if t.kind == TOKEN_REGEX && regex_shape(t.pattern.as_str()) == 2i64 {
             // FLOAT-shaped patterns contain `\.` (a literal dot); INTEGER does not.
             if str_contains(unquote_slash(t.pattern.as_str()), "\\.") {
-                if flt_name.len() == 0i64 { flt_name = String::from(t.name.as_str()); }
+                if flt_name.len() == 0 { flt_name = String::from(t.name.as_str()); }
             } else {
-                if int_name.len() == 0i64 { int_name = String::from(t.name.as_str()); }
+                if int_name.len() == 0 { int_name = String::from(t.name.as_str()); }
             }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 
     let mut emitted_num: bool = false;
-    i = 0i64;
+    i = 0;
     while i < n {
         let t: &TokenDecl = cg.tokens.borrow(i);
         if t.kind == TOKEN_REGEX && !is_doc_char_token(t.name.as_str()) {
@@ -2520,7 +2528,7 @@ fn emit_lex_regex(cg: &mut Codegen, w: &mut CodeWriter) {
                 w.line("        //       (unrecognised pattern shape — add a hand-coded matcher)");
             }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
@@ -2552,7 +2560,7 @@ fn regex_shape(p: &str) -> i64 {
 // A negated single-char class `[^X]+`: the raw-text-run shape (T1). Exactly
 // `[`, `^`, one char, `]`, `+` — the jinja text run `/[^{]+/`.
 fn is_neg_class_plus(inner: &str) -> bool {
-    return inner.len() == 5i64
+    return inner.len() == 5
         && str_byte_at(inner, 0i64) == 91u8    // '['
         && str_byte_at(inner, 1i64) == 94u8    // '^'
         && str_byte_at(inner, 3i64) == 93u8    // ']'
@@ -2564,9 +2572,9 @@ fn neg_class_char(inner: &str) -> u8 { return str_byte_at(inner, 2i64); }
 
 // Strip a leading and trailing '/'.
 fn unquote_slash(s: &str) -> &str {
-    let n: i64 = s.len();
+    let n: i64 = s.len() as i64;
     if n >= 2i64 && str_byte_at(s, 0i64) == 47u8 && str_byte_at(s, n - 1i64) == 47u8 {
-        return unsafe { str_from_raw((s.as_ptr() as i64 + 1i64) as *const u8, n - 2i64) };
+        return unsafe { str_from_raw((s.as_ptr() as i64 + 1i64) as *const u8, (n - 2i64) as usize) };
     }
     return s;
 }
@@ -2578,8 +2586,8 @@ fn unquote_slash(s: &str) -> &str {
 // RAW_STRING and broke every rule wanting exactly TK_STRING (e.g. extern "C").
 fn emit_lex_string(w: &mut CodeWriter, name: &str, pat: &str) {
     let inner: &str = unquote_slash(pat);
-    let b0: u8 = if inner.len() > 0i64 { str_byte_at(inner, 0i64) } else { 34u8 };
-    let b1: u8 = if inner.len() > 1i64 { str_byte_at(inner, 1i64) } else { 0u8 };
+    let b0: u8 = if inner.len() > 0 { str_byte_at(inner, 0i64) } else { 34u8 };
+    let b1: u8 = if inner.len() > 1 { str_byte_at(inner, 1i64) } else { 0u8 };
     if b0 == 114u8 && b1 == 34u8 {
         // Raw string: `r"…"` AND `r#"…"#`, `r##"…"##`, … The grammar's pattern
         // (`/r"[^"]*"/`) describes only the hash-less form — the hash-counting
@@ -2587,20 +2595,20 @@ fn emit_lex_string(w: &mut CodeWriter, name: &str, pat: &str) {
         // this backend did not. Every source using `r#"…"#` therefore failed to
         // parse here: all 22 of the cross-backend oracle's 2273-file corpus
         // mismatches were exactly this, and nothing else.
-        w.line("        if c == 114u8 && self.pos + 1i64 < self.src.len()");
+        w.line("        if c == 114u8 && self.pos + 1i64 < (self.src.len() as i64)");
         w.line("        && (self.cur(1i64) == 34u8 || self.cur(1i64) == 35u8) {");
         w.line("            let mut hashes: i64 = 0i64;");
         w.line("            let mut p: i64 = self.pos + 1i64;");
-        w.line("            while p < self.src.len() && str_byte_at(self.src, p) == 35u8 {");
+        w.line("            while p < (self.src.len() as i64) && str_byte_at(self.src, p) == 35u8 {");
         w.line("                hashes = hashes + 1i64; p = p + 1i64;");
         w.line("            }");
-        w.line("            if p < self.src.len() && str_byte_at(self.src, p) == 34u8 {");
+        w.line("            if p < (self.src.len() as i64) && str_byte_at(self.src, p) == 34u8 {");
         w.line("                self.pos = p + 1i64;");
         w.line("                let mut found: bool = false;");
-        w.line("                while !found && self.pos < self.src.len() {");
+        w.line("                while !found && self.pos < (self.src.len() as i64) {");
         w.line("                    if self.cur(0i64) == 34u8 {");
         w.line("                        let mut h: i64 = 0i64;");
-        w.line("                        while h < hashes && self.pos + 1i64 + h < self.src.len()");
+        w.line("                        while h < hashes && self.pos + 1i64 + h < (self.src.len() as i64)");
         w.line("                              && str_byte_at(self.src, self.pos + 1i64 + h) == 35u8 {");
         w.line("                            h = h + 1i64;");
         w.line("                        }");
@@ -2621,11 +2629,11 @@ fn emit_lex_string(w: &mut CodeWriter, name: &str, pat: &str) {
         // b"…"  byte string: like STRING (with \ escapes), but a `b` prefix.
         w.line("        if c == 98u8 && self.cur(1i64) == 34u8 {");
         w.line("            self.pos = self.pos + 2i64;");
-        w.line("            while self.pos < self.src.len() && self.cur(0i64) != 34u8 {");
+        w.line("            while self.pos < (self.src.len() as i64) && self.cur(0i64) != 34u8 {");
         w.line("                if self.cur(0i64) == 92u8 { self.pos = self.pos + 1i64; }");
         w.line("                self.pos = self.pos + 1i64;");
         w.line("            }");
-        w.line("            if self.pos < self.src.len() { self.pos = self.pos + 1i64; }");
+        w.line("            if self.pos < (self.src.len() as i64) { self.pos = self.pos + 1i64; }");
         w.l3("            return Token { kind: TK_", name, ", start: start, len: self.pos - start, line: sl };");
         w.line("        }");
         return;
@@ -2633,11 +2641,11 @@ fn emit_lex_string(w: &mut CodeWriter, name: &str, pat: &str) {
     // plain "…" with \ escapes
     w.line("        if c == 34u8 {");
     w.line("            self.pos = self.pos + 1i64;");
-    w.line("            while self.pos < self.src.len() && self.cur(0i64) != 34u8 {");
+    w.line("            while self.pos < (self.src.len() as i64) && self.cur(0i64) != 34u8 {");
     w.line("                if self.cur(0i64) == 92u8 { self.pos = self.pos + 1i64; }");
     w.line("                self.pos = self.pos + 1i64;");
     w.line("            }");
-    w.line("            if self.pos < self.src.len() { self.pos = self.pos + 1i64; }");
+    w.line("            if self.pos < (self.src.len() as i64) { self.pos = self.pos + 1i64; }");
     w.l3("            return Token { kind: TK_", name, ", start: start, len: self.pos - start, line: sl };");
     w.line("        }");
 }
@@ -2652,10 +2660,10 @@ fn emit_lex_number(w: &mut CodeWriter, int_name: &str, flt_name: &str) {
     // Effective kinds: if one is missing, both branches use the present one.
     let mut ik: String = String::new();
     let mut fk: String = String::new();
-    if int_name.len() > 0i64 { ik.push_str("TK_"); ik.push_str(int_name); }
-    else if flt_name.len() > 0i64 { ik.push_str("TK_"); ik.push_str(flt_name); }
+    if int_name.len() > 0 { ik.push_str("TK_"); ik.push_str(int_name); }
+    else if flt_name.len() > 0 { ik.push_str("TK_"); ik.push_str(flt_name); }
     else { ik.push_str("TK_INVALID"); }
-    if flt_name.len() > 0i64 { fk.push_str("TK_"); fk.push_str(flt_name); }
+    if flt_name.len() > 0 { fk.push_str("TK_"); fk.push_str(flt_name); }
     else { fk.push_str(ik.as_str()); }
 
     w.line("        // NUMBER (chooses FLOAT vs INTEGER by a '.' / exponent in the run).");
@@ -2664,25 +2672,25 @@ fn emit_lex_number(w: &mut CodeWriter, int_name: &str, flt_name: &str) {
     w.line("            // Radix-prefixed integers: 0x.. 0b.. 0o.. (always INTEGER).");
     w.line("            if self.cur(0i64) == 48u8 && (self.cur(1i64) == 120u8 || self.cur(1i64) == 88u8 || self.cur(1i64) == 98u8 || self.cur(1i64) == 66u8 || self.cur(1i64) == 111u8 || self.cur(1i64) == 79u8) {");
     w.line("                self.pos = self.pos + 2i64;");
-    w.line("                while self.pos < self.src.len() && (lx_is_hex(self.cur(0i64)) || self.cur(0i64) == 95u8) { self.pos = self.pos + 1i64; }");
+    w.line("                while self.pos < (self.src.len() as i64) && (lx_is_hex(self.cur(0i64)) || self.cur(0i64) == 95u8) { self.pos = self.pos + 1i64; }");
     w.line("                self.scan_num_suffix();");
     w.l3("                return Token { kind: ", ik.as_str(), ", start: start, len: self.pos - start, line: sl };");
     w.line("            }");
     w.line("            // Decimal integer part.");
-    w.line("            while self.pos < self.src.len() && (lx_is_digit(self.cur(0i64)) || self.cur(0i64) == 95u8) { self.pos = self.pos + 1i64; }");
+    w.line("            while self.pos < (self.src.len() as i64) && (lx_is_digit(self.cur(0i64)) || self.cur(0i64) == 95u8) { self.pos = self.pos + 1i64; }");
     w.line("            let mut is_float: bool = false;");
     // A number starting right after a `.` is a tuple-index continuation (`t.1.0` =>
     // `1` `.` `0`, not the float `1.0`), so don't extend it into a float there.
     w.line("            if self.cur(0i64) == 46u8 && lx_is_digit(self.cur(1i64)) && (start == 0i64 || unsafe { self.src.as_ptr()[start - 1i64] } != 46u8) {");
     w.line("                is_float = true;");
     w.line("                self.pos = self.pos + 1i64;");
-    w.line("                while self.pos < self.src.len() && (lx_is_digit(self.cur(0i64)) || self.cur(0i64) == 95u8) { self.pos = self.pos + 1i64; }");
+    w.line("                while self.pos < (self.src.len() as i64) && (lx_is_digit(self.cur(0i64)) || self.cur(0i64) == 95u8) { self.pos = self.pos + 1i64; }");
     w.line("            }");
     w.line("            if self.cur(0i64) == 101u8 || self.cur(0i64) == 69u8 {");
     w.line("                is_float = true;");
     w.line("                self.pos = self.pos + 1i64;");
     w.line("                if self.cur(0i64) == 43u8 || self.cur(0i64) == 45u8 { self.pos = self.pos + 1i64; }");
-    w.line("                while self.pos < self.src.len() && (lx_is_digit(self.cur(0i64)) || self.cur(0i64) == 95u8) { self.pos = self.pos + 1i64; }");
+    w.line("                while self.pos < (self.src.len() as i64) && (lx_is_digit(self.cur(0i64)) || self.cur(0i64) == 95u8) { self.pos = self.pos + 1i64; }");
     w.line("            }");
     w.line("            self.scan_num_suffix();");
     w.l3("            if is_float { return Token { kind: ", fk.as_str(), ", start: start, len: self.pos - start, line: sl }; }");
@@ -2694,7 +2702,7 @@ fn emit_lex_ident(w: &mut CodeWriter, name: &str) {
     w.l3("        // IDENT token ", name, ".");
     w.line("        if lx_is_alpha(c) {");
     w.line("            self.pos = self.pos + 1i64;");
-    w.line("            while self.pos < self.src.len() && lx_is_alnum(self.cur(0i64)) { self.pos = self.pos + 1i64; }");
+    w.line("            while self.pos < (self.src.len() as i64) && lx_is_alnum(self.cur(0i64)) { self.pos = self.pos + 1i64; }");
     w.l3("            return Token { kind: TK_", name, ", start: start, len: self.pos - start, line: sl };");
     w.line("        }");
 }
@@ -2723,47 +2731,47 @@ fn emit_rules(cg: &mut Codegen, w: &mut CodeWriter) {
     w.line("// ── Grammar rules ──────────────────────────────────────────────────────────");
     w.blank();
     // Emit each rule's alternative fns first, then the dispatcher fn.
-    let nrules: i64 = cg.rules.len();
-    let mut r: i64 = 0i64;
+    let nrules: usize = cg.rules.len();
+    let mut r: usize = 0;
     while r < nrules {
         emit_rule(cg, w, r);
-        r = r + 1i64;
+        r = r + 1;
     }
 }
 
 // Emit one rule. CONVENTION (see runtime note): a rule fn returns `*const u8`
 // (0 = no match). Each alternative is its own `alt_<rule>_<i>` fn (same return);
 // the `rule_<name>` dispatcher tries them in order, returning the first hit.
-fn emit_rule(cg: &mut Codegen, w: &mut CodeWriter, ridx: i64) {
+fn emit_rule(cg: &mut Codegen, w: &mut CodeWriter, ridx: usize) {
     cg.lc = 0i64;
     let rname: String = String::from(cg.rules.borrow(ridx).name.as_str());
     let group: String = String::from(cg.rules.borrow(ridx).group.as_str());
-    let nalts: i64 = cg.rules.borrow(ridx).alts.len();
+    let nalts: usize = cg.rules.borrow(ridx).alts.len();
 
-    let mut ai: i64 = 0i64;
+    let mut ai: usize = 0;
     while ai < nalts {
-        let alt_idx: i64 = cg.rules.borrow(ridx).alts.get(ai);
+        let alt_idx: usize = cg.rules.borrow(ridx).alts.get(ai);
         emit_alt_fn(cg, w, rname.as_str(), group.as_str(), ai, alt_idx);
-        ai = ai + 1i64;
+        ai = ai + 1;
     }
 
     // Token-alias rules (single-token, no action) are cheap — emit a plain
     // dispatcher. All other rules get packrat memoization: the alt dispatch moves
     // to rule_<name>_impl and rule_<name> is a memo wrapper keyed by position.
-    let memoize: bool = !is_token_alias(cg, rname.as_str()) && rule_fanin(cg, rname.as_str()) >= 2i64;
+    let memoize: bool = !is_token_alias(cg, rname.as_str()) && rule_fanin(cg, rname.as_str()) >= 2;
     let mut dispatch_name: String = String::new();
     dispatch_name.push_str("rule_"); dispatch_name.push_str(rname.as_str());
     if memoize { dispatch_name.push_str("_impl"); }
 
     w.l3("fn ", dispatch_name.as_str(), "(lex: &mut Lexer, doc: &Writ) -> *const u8 {");
-    ai = 0i64;
+    ai = 0;
     while ai < nalts {
         let mut calll: String = String::new();
         calll.push_str("    { let r: *const u8 = alt_"); calll.push_str(rname.as_str());
-        calll.push_str("_"); calll.push_i64(ai);
+        calll.push_str("_"); calll.push_u64(ai as u64);
         calll.push_str("(lex, doc); if r != NULLP { return r; } }");
         w.line(calll.as_str());
-        ai = ai + 1i64;
+        ai = ai + 1;
     }
     w.line("    return NULLP;");
     w.line("}");
@@ -2773,7 +2781,7 @@ fn emit_rule(cg: &mut Codegen, w: &mut CodeWriter, ridx: i64) {
         // and return the cached result (incl. cached failure = NULLP).
         w.l3("fn rule_", rname.as_str(), "(lex: &mut Lexer, doc: &Writ) -> *const u8 {");
         let mut mk: String = String::new();
-        mk.push_str("    let mk: i64 = lex.save_pos() * 1024i64 + "); mk.push_i64(ridx); mk.push_str("i64;");
+        mk.push_str("    let mk: i64 = lex.save_pos() * 1024i64 + "); mk.push_u64(ridx as u64); mk.push_str("i64;");
         w.line(mk.as_str());
         w.line("    let mut hok: bool = false; let mut hr: *const u8 = NULLP; let mut hep: i64 = 0i64; let mut hel: i64 = 0i64;");
         w.line("    match lex.memo.get(&mk) {");
@@ -2794,9 +2802,9 @@ fn emit_rule(cg: &mut Codegen, w: &mut CodeWriter, ridx: i64) {
 
 // Emit one alternative fn returning `*const u8` (0 = no match). Saves the lexer
 // position on entry; on an item failure resets the lexer and returns NULLP.
-fn emit_alt_fn(cg: &mut Codegen, w: &mut CodeWriter, rname: &str, group: &str, ai: i64, alt_idx: i64) {
+fn emit_alt_fn(cg: &mut Codegen, w: &mut CodeWriter, rname: &str, group: &str, ai: usize, alt_idx: usize) {
     let mut hdr: String = String::new();
-    hdr.push_str("fn alt_"); hdr.push_str(rname); hdr.push_str("_"); hdr.push_i64(ai);
+    hdr.push_str("fn alt_"); hdr.push_str(rname); hdr.push_str("_"); hdr.push_u64(ai as u64);
     hdr.push_str("(lex: &mut Lexer, doc: &Writ) -> *const u8 {");
     w.line(hdr.as_str());
     w.ind();
@@ -2811,7 +2819,7 @@ fn emit_alt_fn(cg: &mut Codegen, w: &mut CodeWriter, rname: &str, group: &str, a
     // offset there), so the offset stamped is the outer text's.
     w.line("let fstart: i64 = lex.peek().start + lex.base;");
 
-    let seq_len: i64 = cg.alts.borrow(alt_idx).seq.len();
+    let seq_len: usize = cg.alts.borrow(alt_idx).seq.len();
     let has_action: bool = cg.alts.borrow(alt_idx).has_action;
     let uses_arrcap: bool = alt_uses_arraycapture(cg, alt_idx);
 
@@ -2819,18 +2827,18 @@ fn emit_alt_fn(cg: &mut Codegen, w: &mut CodeWriter, rname: &str, group: &str, a
         w.line("let rcap: &mut WArray<WAny> = doc.array(4i64);");
     }
 
-    let mut si: i64 = 0i64;
+    let mut si: usize = 0;
     while si < seq_len {
-        let item_idx: i64 = cg.alts.borrow(alt_idx).seq.get(si);
-        emit_item(cg, w, item_idx, si + 1i64, uses_arrcap);
-        si = si + 1i64;
+        let item_idx: usize = cg.alts.borrow(alt_idx).seq.get(si);
+        emit_item(cg, w, item_idx, si + 1, uses_arrcap);
+        si = si + 1;
     }
 
     if has_action {
         emit_action(cg, w, alt_idx, group, seq_len, uses_arrcap);
-    } else if seq_len == 1i64 {
+    } else if seq_len == 1 {
         w.line("return cap1;");
-    } else if seq_len == 0i64 {
+    } else if seq_len == 0 {
         w.line("return NULLP;");
     } else {
         // No action + multiple items → return the last VALUE-carrying capture. For a
@@ -2839,9 +2847,9 @@ fn emit_alt_fn(cg: &mut Codegen, w: &mut CodeWriter, rname: &str, group: &str, a
         // delimiter TOKEN and the value is the inner rule-ref — returning the last
         // TOKEN capture (a WString ptr) would corrupt the handle currency, so return
         // the last capture whose item is NOT a plain token/literal.
-        let ret_idx: i64 = last_value_capture(cg, alt_idx, seq_len);
+        let ret_idx: usize = last_value_capture(cg, alt_idx, seq_len);
         let mut rl: String = String::new();
-        rl.push_str("return cap"); rl.push_i64(ret_idx); rl.push_str(";");
+        rl.push_str("return cap"); rl.push_u64(ret_idx as u64); rl.push_str(";");
         w.line(rl.as_str());
     }
     w.ded();
@@ -2857,24 +2865,24 @@ fn emit_alt_fn(cg: &mut Codegen, w: &mut CodeWriter, rname: &str, group: &str, a
 // inner expr, not the `)` token, while leaving fold-chain rules (last item = REP)
 // exactly as before — so logos.peg output is byte-identical (its no-action
 // multi-item alts already end in a value-carrying item).
-fn last_value_capture(cg: &Codegen, alt_idx: i64, seq_len: i64) -> i64 {
-    let mut si: i64 = seq_len - 1i64;
-    while si >= 0i64 {
-        let item_idx: i64 = cg.alts.borrow(alt_idx).seq.get(si);
+fn last_value_capture(cg: &Codegen, alt_idx: usize, seq_len: usize) -> usize {
+    let mut si: usize = seq_len;
+    while si > 0 {
+        let item_idx: usize = cg.alts.borrow(alt_idx).seq.get(si - 1);
         let k: i64 = cg.items.borrow(item_idx).kind;
-        if k != TOKEN_REF && k != LITERAL { return si + 1i64; }
-        si = si - 1i64;
+        if k != TOKEN_REF && k != LITERAL { return si; }
+        si = si - 1;
     }
     return seq_len;
 }
 
 // Does this alt's action contain a $... ARRAY_CAPTURE field?
-fn alt_uses_arraycapture(cg: &Codegen, alt_idx: i64) -> bool {
+fn alt_uses_arraycapture(cg: &Codegen, alt_idx: usize) -> bool {
     let a: &Alt = cg.alts.borrow(alt_idx);
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < a.fields.len() {
         if a.fields.borrow(i).ekind == ARRAY_CAPTURE { return true; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return false;
 }
@@ -2921,14 +2929,17 @@ fn emit_pseudo_match(w: &mut CodeWriter, iname: &str, cap: &str, fail_body: &str
     return false;
 }
 
-fn emit_item(cg: &mut Codegen, w: &mut CodeWriter, item_idx: i64, capn: i64, uses_arrcap: bool) {
+fn item_sub(cg: &Codegen, item_idx: usize) -> usize {
+    return cg.items.borrow(item_idx).sub.unwrap();
+}
+
+fn emit_item(cg: &mut Codegen, w: &mut CodeWriter, item_idx: usize, capn: usize, uses_arrcap: bool) {
     let kind: i64 = cg.items.borrow(item_idx).kind;
     let iname: String = String::from(cg.items.borrow(item_idx).name.as_str());
-    let sub: i64 = cg.items.borrow(item_idx).sub;
     let imin: i64 = cg.items.borrow(item_idx).min;
 
     let mut cap: String = String::new();
-    cap.push_str("cap"); cap.push_i64(capn);
+    cap.push_str("cap"); cap.push_u64(capn as u64);
 
     if kind == TOKEN_REF {
         if !emit_pseudo_match(w, iname.as_str(), cap.as_str(), "lex.reset(sp, sln); return NULLP;") {
@@ -2947,16 +2958,16 @@ fn emit_item(cg: &mut Codegen, w: &mut CodeWriter, item_idx: i64, capn: i64, use
             cond.push_str(" { lex.reset(sp, sln); return NULLP; }");
             w.line(cond.as_str());
             let mut tl: String = String::new();
-            tl.push_str("let tk"); tl.push_i64(capn); tl.push_str(": Token = lex.next();");
+            tl.push_str("let tk"); tl.push_u64(capn as u64); tl.push_str(": Token = lex.next();");
             w.line(tl.as_str());
             let mut cl: String = String::new();
             cl.push_str("let "); cl.push_str(cap.as_str());
-            cl.push_str(": *const u8 = wstr_p(doc, tk"); cl.push_i64(capn); cl.push_str(".text(lex.src));");
+            cl.push_str(": *const u8 = wstr_p(doc, tk"); cl.push_u64(capn as u64); cl.push_str(".text(lex.src));");
             w.line(cl.as_str());
         }
     } else if kind == RULE_REF {
         let gram: String = String::from(cg.items.borrow(item_idx).gram.as_str());
-        if gram.len() > 0i64 {
+        if gram.len() > 0 {
             // Cross-grammar `alias::rule` — embedded-parser call (T2).
             emit_embed_call(cg, w, iname.as_str(), gram.as_str(), cap.as_str(),
                             "lex.reset(sp, sln); return NULLP;");
@@ -2987,20 +2998,22 @@ fn emit_item(cg: &mut Codegen, w: &mut CodeWriter, item_idx: i64, capn: i64, use
     } else if kind == LITERAL {
         emit_item_literal(w, iname.as_str(), cap.as_str());
     } else if kind == OPT {
+        let sub: usize = item_sub(cg, item_idx);
         if rep_is_fold(cg, sub) {
             // `lhs ( OP rhs => { LHS: $0, … } )?` — single-step fold; result is the
             // built node if it matches, else the preceding item (fold_init).
             let mut prev: String = String::new();
-            prev.push_str("cap"); prev.push_i64(capn - 1i64);
+            prev.push_str("cap"); prev.push_i64(capn as i64 - 1i64);
             emit_item_opt_fold(cg, w, sub, cap.as_str(), prev.as_str());
         } else {
             emit_item_opt(cg, w, sub, cap.as_str(), uses_arrcap);
         }
     } else if kind == REP {
+        let sub: usize = item_sub(cg, item_idx);
         if rep_is_fold(cg, sub) {
             // Fold accumulator starts from the preceding sequence item (cap<capn-1>).
             let mut prev: String = String::new();
-            prev.push_str("cap"); prev.push_i64(capn - 1i64);
+            prev.push_str("cap"); prev.push_i64(capn as i64 - 1i64);
             emit_item_rep_fold(cg, w, sub, cap.as_str(), prev.as_str(), imin);
         } else {
             emit_item_rep(cg, w, sub, cap.as_str(), imin, uses_arrcap);
@@ -3008,8 +3021,10 @@ fn emit_item(cg: &mut Codegen, w: &mut CodeWriter, item_idx: i64, capn: i64, use
     } else if kind == GROUP {
         emit_item_group(cg, w, item_idx, cap.as_str(), uses_arrcap);
     } else if kind == LOOKAHEAD {
+        let sub: usize = item_sub(cg, item_idx);
         emit_lookahead(cg, w, sub, cap.as_str(), false, "lex.reset(sp, sln); return NULLP;");
     } else if kind == NEG_AHEAD {
+        let sub: usize = item_sub(cg, item_idx);
         emit_lookahead(cg, w, sub, cap.as_str(), true, "lex.reset(sp, sln); return NULLP;");
     } else {
         let mut tl: String = String::new();
@@ -3022,7 +3037,7 @@ fn emit_item(cg: &mut Codegen, w: &mut CodeWriter, item_idx: i64, capn: i64, use
 
 // LITERAL: match a fixed byte string at the lexer's current pos (bypass tokens).
 fn emit_item_literal(w: &mut CodeWriter, lit: &str, cap: &str) {
-    let n: i64 = lit.len();
+    let n: i64 = lit.len() as i64;
     let mut cond: String = String::new();
     cond.push_str("if !(");
     let mut i: i64 = 0i64;
@@ -3047,7 +3062,7 @@ fn emit_item_literal(w: &mut CodeWriter, lit: &str, cap: &str) {
 // lexer afterwards unconditionally; cap is always NULLP. `negate=false` (&) fails
 // the alt when the sub does NOT match; `negate=true` (!) fails when it DOES.
 // `fail_action` is the enclosing alt's miss action (return NULLP / reset-break).
-fn emit_lookahead(cg: &mut Codegen, w: &mut CodeWriter, sub: i64, cap: &str, negate: bool, fail_action: &str) {
+fn emit_lookahead(cg: &mut Codegen, w: &mut CodeWriter, sub: usize, cap: &str, negate: bool, fail_action: &str) {
     let id: i64 = fresh(cg);
     let mut sp: String = String::new();   sp.push_str("lasp"); sp.push_i64(id);
     let mut sl: String = String::new();   sl.push_str("lasln"); sl.push_i64(id);
@@ -3087,7 +3102,7 @@ fn emit_lookahead(cg: &mut Codegen, w: &mut CodeWriter, sub: i64, cap: &str, neg
 }
 
 // OPT: try the sub-item; cap = NULLP if it does not match (never fails the alt).
-fn emit_item_opt(cg: &mut Codegen, w: &mut CodeWriter, sub: i64, cap: &str, parent_arrcap: bool) {
+fn emit_item_opt(cg: &mut Codegen, w: &mut CodeWriter, sub: usize, cap: &str, parent_arrcap: bool) {
     let mut decl: String = String::new();
     decl.push_str("let mut "); decl.push_str(cap); decl.push_str(": *const u8 = NULLP;");
     w.line(decl.as_str());
@@ -3101,7 +3116,7 @@ fn emit_item_opt(cg: &mut Codegen, w: &mut CodeWriter, sub: i64, cap: &str, pare
 
 // REP: loop the sub-item, accumulate non-null results in a fresh WArray; cap = the
 // array (raw ptr). Enforces min if > 0 (fails the alt on too few iterations).
-fn emit_item_rep(cg: &mut Codegen, w: &mut CodeWriter, sub: i64, cap: &str, imin: i64, parent_arrcap: bool) {
+fn emit_item_rep(cg: &mut Codegen, w: &mut CodeWriter, sub: usize, cap: &str, imin: i64, parent_arrcap: bool) {
     let id: i64 = fresh(cg);
     let mut arrn: String = String::new();
     arrn.push_str("arr"); arrn.push_i64(id);
@@ -3153,7 +3168,7 @@ fn emit_item_rep(cg: &mut Codegen, w: &mut CodeWriter, sub: i64, cap: &str, imin
 // whose action builds a node with $0 bound (via cg.cur_fold) to the accumulator —
 // then the accumulator becomes that node. cap = the final accumulator (== fold_init
 // when zero iterations). Mirrors the C++ fold path (cur_fold_var_ / fold_init_cap_).
-fn emit_item_rep_fold(cg: &mut Codegen, w: &mut CodeWriter, sub: i64, cap: &str, fold_init: &str, imin: i64) {
+fn emit_item_rep_fold(cg: &mut Codegen, w: &mut CodeWriter, sub: usize, cap: &str, fold_init: &str, imin: i64) {
     let id: i64 = fresh(cg);
     let mut acc: String = String::new();  acc.push_str("foldacc"); acc.push_i64(id);
     let mut mt: String = String::new();   mt.push_str("foldm"); mt.push_i64(id);
@@ -3204,7 +3219,7 @@ fn emit_item_rep_fold(cg: &mut Codegen, w: &mut CodeWriter, sub: i64, cap: &str,
 // Single-step fold (OPT body, `lhs ( … => { LHS: $0, … } )?`). acc starts at
 // fold_init; one optional GROUP match (its action sees $0 = acc) updates acc.
 // cap = acc — i.e. the built node if matched, else the bare fold_init.
-fn emit_item_opt_fold(cg: &mut Codegen, w: &mut CodeWriter, sub: i64, cap: &str, fold_init: &str) {
+fn emit_item_opt_fold(cg: &mut Codegen, w: &mut CodeWriter, sub: usize, cap: &str, fold_init: &str) {
     let id: i64 = fresh(cg);
     let mut acc: String = String::new();  acc.push_str("foldacc"); acc.push_i64(id);
     let mut tmp: String = String::new();  tmp.push_str("foldtmp"); tmp.push_i64(id);
@@ -3243,7 +3258,7 @@ fn emit_item_opt_fold(cg: &mut Codegen, w: &mut CodeWriter, sub: i64, cap: &str,
 // done; if none match, the group fails the enclosing alt via `fail_action`
 // (top-level sequence: "lex.reset(sp, sln); return NULLP;"; inside a group alt:
 // "lex.reset(gsp, gsln); break;").
-fn emit_group_choice(cg: &mut Codegen, w: &mut CodeWriter, item_idx: i64, cap: &str, uses_arrcap: bool, fail_action: &str) {
+fn emit_group_choice(cg: &mut Codegen, w: &mut CodeWriter, item_idx: usize, cap: &str, uses_arrcap: bool, fail_action: &str) {
     let id: i64 = fresh(cg);
     let mut donen: String = String::new();
     donen.push_str("gdone"); donen.push_i64(id);
@@ -3255,10 +3270,10 @@ fn emit_group_choice(cg: &mut Codegen, w: &mut CodeWriter, item_idx: i64, cap: &
     ddecl.push_str("let mut "); ddecl.push_str(donen.as_str()); ddecl.push_str(": bool = false;");
     w.line(ddecl.as_str());
 
-    let nalts: i64 = cg.items.borrow(item_idx).alts.len();
-    let mut gi: i64 = 0i64;
+    let nalts: usize = cg.items.borrow(item_idx).alts.len();
+    let mut gi: usize = 0;
     while gi < nalts {
-        let galt: i64 = cg.items.borrow(item_idx).alts.get(gi);
+        let galt: usize = cg.items.borrow(item_idx).alts.get(gi);
         let mut guard: String = String::new();
         guard.push_str("if !"); guard.push_str(donen.as_str()); guard.push_str(" {");
         w.line(guard.as_str());
@@ -3266,7 +3281,7 @@ fn emit_group_choice(cg: &mut Codegen, w: &mut CodeWriter, item_idx: i64, cap: &
         emit_group_alt(cg, w, galt, cap, donen.as_str(), uses_arrcap);
         w.ded();
         w.line("}");
-        gi = gi + 1i64;
+        gi = gi + 1;
     }
     let mut chk: String = String::new();
     chk.push_str("if !"); chk.push_str(donen.as_str());
@@ -3274,7 +3289,7 @@ fn emit_group_choice(cg: &mut Codegen, w: &mut CodeWriter, item_idx: i64, cap: &
     w.line(chk.as_str());
 }
 
-fn emit_item_group(cg: &mut Codegen, w: &mut CodeWriter, item_idx: i64, cap: &str, uses_arrcap: bool) {
+fn emit_item_group(cg: &mut Codegen, w: &mut CodeWriter, item_idx: usize, cap: &str, uses_arrcap: bool) {
     emit_group_choice(cg, w, item_idx, cap, uses_arrcap, "lex.reset(sp, sln); return NULLP;");
 }
 
@@ -3282,8 +3297,8 @@ fn emit_item_group(cg: &mut Codegen, w: &mut CodeWriter, item_idx: i64, cap: &st
 // failing item resets to (gsp,gsln) and `break`s, leaving done=false; a full match
 // sets cap (single-item passthrough, else built node) and done=true. The once-loop
 // gives a single early-exit target in lieu of goto.
-fn emit_group_alt(cg: &mut Codegen, w: &mut CodeWriter, galt: i64, cap: &str, done: &str, parent_arrcap: bool) {
-    let seq_len: i64 = cg.alts.borrow(galt).seq.len();
+fn emit_group_alt(cg: &mut Codegen, w: &mut CodeWriter, galt: usize, cap: &str, done: &str, parent_arrcap: bool) {
+    let seq_len: usize = cg.alts.borrow(galt).seq.len();
     let has_action: bool = cg.alts.borrow(galt).has_action;
     let uses_arrcap: bool = alt_uses_arraycapture(cg, galt);
     let id: i64 = fresh(cg);
@@ -3294,15 +3309,15 @@ fn emit_group_alt(cg: &mut Codegen, w: &mut CodeWriter, galt: i64, cap: &str, do
     if uses_arrcap {
         w.line("let rcap: &mut WArray<WAny> = doc.array(4i64);");
     }
-    let mut si: i64 = 0i64;
+    let mut si: usize = 0;
     while si < seq_len {
-        let item_idx: i64 = cg.alts.borrow(galt).seq.get(si);
-        emit_group_item(cg, w, item_idx, cap, si + 1i64, id, uses_arrcap || parent_arrcap);
-        si = si + 1i64;
+        let item_idx: usize = cg.alts.borrow(galt).seq.get(si);
+        emit_group_item(cg, w, item_idx, cap, si + 1, id, uses_arrcap || parent_arrcap);
+        si = si + 1;
     }
     if has_action {
         emit_group_action(cg, w, galt, cap, id, seq_len, uses_arrcap);
-    } else if seq_len == 1i64 {
+    } else if seq_len == 1 {
         let mut cl: String = String::new();
         cl.push_str(cap); cl.push_str(" = g"); cl.push_str(cap); cl.push_str("_1_");
         cl.push_i64(id); cl.push_str(";");
@@ -3313,8 +3328,8 @@ fn emit_group_alt(cg: &mut Codegen, w: &mut CodeWriter, galt: i64, cap: &str, do
         // delimiters — so `( stmt_open KW_ELSE stmt_close tpl )` yields the `tpl`
         // handle, not a discarded NULLP. Mirrors last_value_capture at rule level;
         // logos.peg's no-action group alts already end in a value item → unchanged.
-        let retn: i64 = last_value_capture(cg, galt, seq_len);
-        let ri: i64 = cg.alts.borrow(galt).seq.get(retn - 1i64);
+        let retn: usize = last_value_capture(cg, galt, seq_len);
+        let ri: usize = cg.alts.borrow(galt).seq.get(retn - 1);
         let rk: i64 = cg.items.borrow(ri).kind;
         let mut cl: String = String::new();
         if rk == TOKEN_REF || rk == LITERAL {
@@ -3322,7 +3337,7 @@ fn emit_group_alt(cg: &mut Codegen, w: &mut CodeWriter, galt: i64, cap: &str, do
             cl.push_str(cap); cl.push_str(" = NULLP;");
         } else {
             cl.push_str(cap); cl.push_str(" = g"); cl.push_str(cap); cl.push_str("_");
-            cl.push_i64(retn); cl.push_str("_"); cl.push_i64(id); cl.push_str(";");
+            cl.push_u64(retn as u64); cl.push_str("_"); cl.push_i64(id); cl.push_str(";");
         }
         w.line(cl.as_str());
     }
@@ -3336,14 +3351,13 @@ fn emit_group_alt(cg: &mut Codegen, w: &mut CodeWriter, galt: i64, cap: &str, do
 
 // Match one item inside a group alt; bind `g<cap>_<n>_<id>: *const u8`. On failure
 // reset to (gsp,gsln) and `break`.
-fn emit_group_item(cg: &mut Codegen, w: &mut CodeWriter, item_idx: i64, cap: &str, n: i64, id: i64, uses_arrcap: bool) {
+fn emit_group_item(cg: &mut Codegen, w: &mut CodeWriter, item_idx: usize, cap: &str, n: usize, id: i64, uses_arrcap: bool) {
     let kind: i64 = cg.items.borrow(item_idx).kind;
     let iname: String = String::from(cg.items.borrow(item_idx).name.as_str());
-    let sub: i64 = cg.items.borrow(item_idx).sub;
     let imin: i64 = cg.items.borrow(item_idx).min;
 
     let mut gcap: String = String::new();
-    gcap.push_str("g"); gcap.push_str(cap); gcap.push_str("_"); gcap.push_i64(n);
+    gcap.push_str("g"); gcap.push_str(cap); gcap.push_str("_"); gcap.push_u64(n as u64);
     gcap.push_str("_"); gcap.push_i64(id);
 
     let resetbreak: &str = "{ lex.reset(gsp, gsln); break; }";
@@ -3380,7 +3394,7 @@ fn emit_group_item(cg: &mut Codegen, w: &mut CodeWriter, item_idx: i64, cap: &st
             w.line(pl.as_str());
         }
     } else if kind == LITERAL {
-        let ln: i64 = iname.len();
+        let ln: i64 = iname.as_str().len() as i64;
         let mut cond: String = String::new();
         cond.push_str("if !(");
         let mut i: i64 = 0i64;
@@ -3400,6 +3414,7 @@ fn emit_group_item(cg: &mut Codegen, w: &mut CodeWriter, item_idx: i64, cap: &st
         cl.push_str(": *const u8 = wstr_p(doc, \""); cl.push_str(iname.as_str()); cl.push_str("\");");
         w.line(cl.as_str());
     } else if kind == OPT {
+        let sub: usize = item_sub(cg, item_idx);
         let mut decl: String = String::new();
         decl.push_str("let mut "); decl.push_str(gcap.as_str()); decl.push_str(": *const u8 = NULLP;");
         w.line(decl.as_str());
@@ -3410,6 +3425,7 @@ fn emit_group_item(cg: &mut Codegen, w: &mut CodeWriter, item_idx: i64, cap: &st
         w.ded();
         w.line("}");
     } else if kind == REP {
+        let sub: usize = item_sub(cg, item_idx);
         // REP inside a group alt: same array-accumulation, but reset-break on min.
         emit_group_rep(cg, w, sub, gcap.as_str(), imin, uses_arrcap);
     } else if kind == GROUP {
@@ -3417,8 +3433,10 @@ fn emit_group_item(cg: &mut Codegen, w: &mut CodeWriter, item_idx: i64, cap: &st
         // total miss resets to (gsp,gsln) and breaks the enclosing once-loop.
         emit_group_choice(cg, w, item_idx, gcap.as_str(), uses_arrcap, "lex.reset(gsp, gsln); break;");
     } else if kind == LOOKAHEAD {
+        let sub: usize = item_sub(cg, item_idx);
         emit_lookahead(cg, w, sub, gcap.as_str(), false, "lex.reset(gsp, gsln); break;");
     } else if kind == NEG_AHEAD {
+        let sub: usize = item_sub(cg, item_idx);
         emit_lookahead(cg, w, sub, gcap.as_str(), true, "lex.reset(gsp, gsln); break;");
     } else {
         let mut tl: String = String::new();
@@ -3432,7 +3450,7 @@ fn emit_group_item(cg: &mut Codegen, w: &mut CodeWriter, item_idx: i64, cap: &st
 // REP within a group alt (e.g. `(COMMA map_entry)*` is itself the group body, but
 // `(value (COMMA value)*)` nests a REP inside a group alt). Like emit_item_rep but
 // a min-failure does reset-break instead of returning.
-fn emit_group_rep(cg: &mut Codegen, w: &mut CodeWriter, sub: i64, cap: &str, imin: i64, parent_arrcap: bool) {
+fn emit_group_rep(cg: &mut Codegen, w: &mut CodeWriter, sub: usize, cap: &str, imin: i64, parent_arrcap: bool) {
     let id: i64 = fresh(cg);
     let mut arrn: String = String::new();
     arrn.push_str("garr"); arrn.push_i64(id);
@@ -3478,7 +3496,7 @@ fn emit_group_rep(cg: &mut Codegen, w: &mut CodeWriter, sub: i64, cap: &str, imi
 // Inline a sub-item matcher (used by OPT) writing to `dst` (a `mut *const u8`). On
 // match sets dst; on no-match resets to (sp_var,sln_var), leaves dst NULLP (OPT
 // never fails). Supports TOKEN_REF / RULE_REF / GROUP / LITERAL.
-fn emit_inline_subitem(cg: &mut Codegen, w: &mut CodeWriter, sub: i64, dst: &str, sp_var: &str, sln_var: &str, parent_arrcap: bool) {
+fn emit_inline_subitem(cg: &mut Codegen, w: &mut CodeWriter, sub: usize, dst: &str, sp_var: &str, sln_var: &str, parent_arrcap: bool) {
     let kind: i64 = cg.items.borrow(sub).kind;
     let iname: String = String::from(cg.items.borrow(sub).name.as_str());
 
@@ -3504,7 +3522,7 @@ fn emit_inline_subitem(cg: &mut Codegen, w: &mut CodeWriter, sub: i64, dst: &str
     } else if kind == GROUP {
         emit_inline_opt_group(cg, w, sub, dst, parent_arrcap);
     } else if kind == LITERAL {
-        let n: i64 = iname.len();
+        let n: i64 = iname.as_str().len() as i64;
         let mut cond: String = String::new();
         cond.push_str("if ");
         let mut i: i64 = 0i64;
@@ -3527,17 +3545,17 @@ fn emit_inline_subitem(cg: &mut Codegen, w: &mut CodeWriter, sub: i64, dst: &str
 
 // Inline an OPT(GROUP): try each group sub-alt; the first full match sets `dst`
 // (passthrough or built node) and stops. No match → dst stays NULLP.
-fn emit_inline_opt_group(cg: &mut Codegen, w: &mut CodeWriter, gitem: i64, dst: &str, parent_arrcap: bool) {
-    let nalts: i64 = cg.items.borrow(gitem).alts.len();
+fn emit_inline_opt_group(cg: &mut Codegen, w: &mut CodeWriter, gitem: usize, dst: &str, parent_arrcap: bool) {
+    let nalts: usize = cg.items.borrow(gitem).alts.len();
     let id: i64 = fresh(cg);
     let mut donen: String = String::new();
     donen.push_str("ogdone"); donen.push_i64(id);
     let mut ddecl: String = String::new();
     ddecl.push_str("let mut "); ddecl.push_str(donen.as_str()); ddecl.push_str(": bool = false;");
     w.line(ddecl.as_str());
-    let mut gi: i64 = 0i64;
+    let mut gi: usize = 0;
     while gi < nalts {
-        let galt: i64 = cg.items.borrow(gitem).alts.get(gi);
+        let galt: usize = cg.items.borrow(gitem).alts.get(gi);
         let mut guard: String = String::new();
         guard.push_str("if !"); guard.push_str(donen.as_str()); guard.push_str(" {");
         w.line(guard.as_str());
@@ -3545,13 +3563,13 @@ fn emit_inline_opt_group(cg: &mut Codegen, w: &mut CodeWriter, gitem: i64, dst: 
         emit_group_alt(cg, w, galt, dst, donen.as_str(), parent_arrcap);
         w.ded();
         w.line("}");
-        gi = gi + 1i64;
+        gi = gi + 1;
     }
 }
 
 // Inline a sub-item matcher for a REP loop body, binding `dst: *const u8`. On
 // failure resets to (sp_var,sln_var) and `break`s the REP loop.
-fn emit_inline_subitem_break(cg: &mut Codegen, w: &mut CodeWriter, sub: i64, dst: &str, sp_var: &str, sln_var: &str, parent_arrcap: bool) {
+fn emit_inline_subitem_break(cg: &mut Codegen, w: &mut CodeWriter, sub: usize, dst: &str, sp_var: &str, sln_var: &str, parent_arrcap: bool) {
     let kind: i64 = cg.items.borrow(sub).kind;
     let iname: String = String::from(cg.items.borrow(sub).name.as_str());
 
@@ -3598,10 +3616,10 @@ fn emit_inline_subitem_break(cg: &mut Codegen, w: &mut CodeWriter, sub: i64, dst
         let mut okd: String = String::new();
         okd.push_str("let mut "); okd.push_str(okn.as_str()); okd.push_str(": bool = false;");
         w.line(okd.as_str());
-        let nalts: i64 = cg.items.borrow(sub).alts.len();
-        let mut gi: i64 = 0i64;
+        let nalts: usize = cg.items.borrow(sub).alts.len();
+        let mut gi: usize = 0;
         while gi < nalts {
-            let galt: i64 = cg.items.borrow(sub).alts.get(gi);
+            let galt: usize = cg.items.borrow(sub).alts.get(gi);
             let mut guard: String = String::new();
             guard.push_str("if !"); guard.push_str(okn.as_str()); guard.push_str(" {");
             w.line(guard.as_str());
@@ -3609,14 +3627,14 @@ fn emit_inline_subitem_break(cg: &mut Codegen, w: &mut CodeWriter, sub: i64, dst
             emit_group_alt(cg, w, galt, dst, okn.as_str(), parent_arrcap);
             w.ded();
             w.line("}");
-            gi = gi + 1i64;
+            gi = gi + 1;
         }
         let mut chk: String = String::new();
         chk.push_str("if !"); chk.push_str(okn.as_str()); chk.push_str(" ");
         chk.push_str(resetbreak.as_str());
         w.line(chk.as_str());
     } else if kind == LITERAL {
-        let n: i64 = iname.len();
+        let n: i64 = iname.as_str().len() as i64;
         let mut cond: String = String::new();
         cond.push_str("if !(");
         let mut i: i64 = 0i64;
@@ -3658,19 +3676,19 @@ fn node_const(name: &str) -> String {
 // True if the alt's action explicitly sets a CODE field. When false the node is a
 // bare tinymap with no CODE (mirrors the C++ parser, which only stamps CODE when
 // the action names it — e.g. path_dot_ident `=> { NAME: $2 }`).
-fn action_has_code(cg: &Codegen, alt_idx: i64) -> bool {
+fn action_has_code(cg: &Codegen, alt_idx: usize) -> bool {
     let a: &Alt = cg.alts.borrow(alt_idx);
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < a.fields.len() {
         if str_eq(a.fields.borrow(i).name.as_str(), "CODE") { return true; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return false;
 }
 
-fn action_code_const(cg: &Codegen, alt_idx: i64) -> String {
+fn action_code_const(cg: &Codegen, alt_idx: usize) -> String {
     let a: &Alt = cg.alts.borrow(alt_idx);
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < a.fields.len() {
         let f: &ActionField = a.fields.borrow(i);
         if str_eq(f.name.as_str(), "CODE") {
@@ -3681,7 +3699,7 @@ fn action_code_const(cg: &Codegen, alt_idx: i64) -> String {
                 return s;
             }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return String::from("0i32");
 }
@@ -3689,15 +3707,15 @@ fn action_code_const(cg: &Codegen, alt_idx: i64) -> String {
 // The schema-type NAME an alt's CODE field names (the STR_LIT text, e.g. "SBin"),
 // or "" if the action has no CODE / a non-string CODE. In schema-emission mode
 // this IS the schema type built by `h.make::<name>()`.
-fn action_code_name(cg: &Codegen, alt_idx: i64) -> String {
+fn action_code_name(cg: &Codegen, alt_idx: usize) -> String {
     let a: &Alt = cg.alts.borrow(alt_idx);
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < a.fields.len() {
         let f: &ActionField = a.fields.borrow(i);
         if str_eq(f.name.as_str(), "CODE") && f.ekind == STR_LIT {
             return String::from(f.sval.as_str());
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return String::new();
 }
@@ -3710,16 +3728,16 @@ fn action_code_name(cg: &Codegen, alt_idx: i64) -> String {
 // True if any field of alt `alt_idx` under schema `sidx` needs a MUTABLE node
 // binding — i.e. its write calls a `&mut self` method (a list field's setter and
 // set_len) rather than a plain `node.field = …` assignment.
-fn alt_needs_mut_node(cg: &Codegen, alt_idx: i64, sidx: i64) -> bool {
-    let nf: i64 = cg.alts.borrow(alt_idx).fields.len();
-    let mut fi: i64 = 0i64;
+fn alt_needs_mut_node(cg: &Codegen, alt_idx: usize, sidx: Option<usize>) -> bool {
+    let nf: usize = cg.alts.borrow(alt_idx).fields.len();
+    let mut fi: usize = 0;
     while fi < nf {
         let fname: String = String::from(cg.alts.borrow(alt_idx).fields.borrow(fi).name.as_str());
         if !str_eq(fname.as_str(), "CODE") {
             let ftype: String = schema_field_type(cg, sidx, fname.as_str());
             if ftype_is_list(ftype.as_str()) { return true; }
         }
-        fi = fi + 1i64;
+        fi = fi + 1;
     }
     return false;
 }
@@ -3727,7 +3745,7 @@ fn alt_needs_mut_node(cg: &Codegen, alt_idx: i64, sidx: i64) -> bool {
 // A list field type `"list <method>"`: the $... ARRAY_CAPTURE held whole (a
 // Writ array behind the schema's own setter) — no slot cap.
 fn ftype_is_list(ftype: &str) -> bool {
-    return ftype.len() >= 5i64
+    return ftype.len() >= 5
         && str_byte_at(ftype, 0i64) == 108u8   // 'l'
         && str_byte_at(ftype, 1i64) == 105u8   // 'i'
         && str_byte_at(ftype, 2i64) == 115u8   // 's'
@@ -3737,23 +3755,23 @@ fn ftype_is_list(ftype: &str) -> bool {
 
 // The setter method name from a list field type: `"list set_rel"` → `set_rel`.
 fn list_method(ftype: &str) -> String {
-    let n: i64 = ftype.len();
+    let n: i64 = ftype.len() as i64;
     let mut i: i64 = 5i64;   // past "list "
     let mut out: String = String::new();
     while i < n && str_byte_at(ftype, i) != 32u8 { out.push_u8(str_byte_at(ftype, i)); i = i + 1i64; }
     return out;
 }
 
-fn emit_schema_action(cg: &mut Codegen, w: &mut CodeWriter, alt_idx: i64, node_var: &str, cap_stem: &str, ret_via_cap: &str) {
+fn emit_schema_action(cg: &mut Codegen, w: &mut CodeWriter, alt_idx: usize, node_var: &str, cap_stem: &str, ret_via_cap: &str) {
     let sname: String = action_code_name(cg, alt_idx);
-    if sname.len() == 0i64 {
+    if sname.len() == 0 {
         // No CODE ⇒ no schema type to build. A schema grammar should always name
         // CODE on a node-producing alt; emit a diagnostic marker so it's caught.
         w.line("// ERROR: schema-emission alt has no CODE field naming a schema type");
         w.line("return NULLP;");
         return;
     }
-    let sidx: i64 = find_schema(cg, sname.as_str());
+    let sidx: Option<usize> = find_schema(cg, sname.as_str());
     // `let [mut] node: S = doc.make::<S>();` — `mut` only when a field write calls
     // a `&mut self` method (a list field); plain field-assign needs no mut.
     let mut mk: String = String::new();
@@ -3764,8 +3782,8 @@ fn emit_schema_action(cg: &mut Codegen, w: &mut CodeWriter, alt_idx: i64, node_v
     mk.push_str(sname.as_str()); mk.push_str(">();");
     w.line(mk.as_str());
 
-    let nf: i64 = cg.alts.borrow(alt_idx).fields.len();
-    let mut fi: i64 = 0i64;
+    let nf: usize = cg.alts.borrow(alt_idx).fields.len();
+    let mut fi: usize = 0;
     while fi < nf {
         let fname: String = String::from(cg.alts.borrow(alt_idx).fields.borrow(fi).name.as_str());
         let ekind: i64 = cg.alts.borrow(alt_idx).fields.borrow(fi).ekind;
@@ -3786,20 +3804,20 @@ fn emit_schema_action(cg: &mut Codegen, w: &mut CodeWriter, alt_idx: i64, node_v
             emit_schema_field(w, node_var, capvar.as_str(), fname.as_str(), ftype.as_str(),
                               ekind, sval.as_str(), ival, "", cg.ref_wrap.as_str(), is_int_tok, is_str_tok, is_flt_tok);
         }
-        fi = fi + 1i64;
+        fi = fi + 1;
     }
     // SOURCE POSITION — stamped exactly when the schema DECLARES `soff`, so a
     // grammar with no use for positions pays no slot and no write. The offset is
     // the alt's first token: a diagnostic points at where the construct BEGINS,
     // which is what a caret under a query needs.
-    if schema_field_type(cg, sidx, "soff").len() > 0i64 {
+    if schema_field_type(cg, sidx, "soff").len() > 0 {
         let mut sl: String = String::new();
         sl.push_str(node_var); sl.push_str(".soff = fstart;");
         w.line(sl.as_str());
     }
     // Return the node's edge handle as a raw word (no borrow) → *const u8.
     let mut rl: String = String::new();
-    if ret_via_cap.len() > 0i64 {
+    if ret_via_cap.len() > 0 {
         // Group sub-alt: assign the result into the parent's capture var.
         rl.push_str(ret_via_cap); rl.push_str(" = ");
         rl.push_str(node_var); rl.push_str(".as_ref().raw() as *const u8;");
@@ -3812,16 +3830,16 @@ fn emit_schema_action(cg: &mut Codegen, w: &mut CodeWriter, alt_idx: i64, node_v
 // Group sub-alt in schema mode: build `gnode: S = doc.make::<S>()`, write typed
 // fields (group cap stem `g<cap>_<n>_<id>`, $0 → the fold accumulator var), then
 // assign the parent capture `cap = gnode.as_ref().raw() as *const u8`.
-fn emit_schema_group_action(cg: &mut Codegen, w: &mut CodeWriter, galt: i64, cap: &str, id: i64) {
+fn emit_schema_group_action(cg: &mut Codegen, w: &mut CodeWriter, galt: usize, cap: &str, id: i64) {
     let sname: String = action_code_name(cg, galt);
-    if sname.len() == 0i64 {
+    if sname.len() == 0 {
         w.line("// ERROR: schema-emission group alt has no CODE naming a schema type");
         let mut rl: String = String::new();
         rl.push_str(cap); rl.push_str(" = NULLP;");
         w.line(rl.as_str());
         return;
     }
-    let sidx: i64 = find_schema(cg, sname.as_str());
+    let sidx: Option<usize> = find_schema(cg, sname.as_str());
     let mut mk: String = String::new();
     mk.push_str("let ");
     if alt_needs_mut_node(cg, galt, sidx) { mk.push_str("mut "); }
@@ -3830,8 +3848,8 @@ fn emit_schema_group_action(cg: &mut Codegen, w: &mut CodeWriter, galt: i64, cap
     w.line(mk.as_str());
 
     let foldv: String = String::from(cg.cur_fold.as_str());   // $0 target ("" if none)
-    let nf: i64 = cg.alts.borrow(galt).fields.len();
-    let mut fi: i64 = 0i64;
+    let nf: usize = cg.alts.borrow(galt).fields.len();
+    let mut fi: usize = 0;
     while fi < nf {
         let fname: String = String::from(cg.alts.borrow(galt).fields.borrow(fi).name.as_str());
         let ekind: i64 = cg.alts.borrow(galt).fields.borrow(fi).ekind;
@@ -3853,12 +3871,12 @@ fn emit_schema_group_action(cg: &mut Codegen, w: &mut CodeWriter, galt: i64, cap
             emit_schema_field(w, "gnode", capvar.as_str(), fname.as_str(), ftype.as_str(),
                               ekind, sval.as_str(), ival, foldv.as_str(), cg.ref_wrap.as_str(), is_int_tok, is_str_tok, is_flt_tok);
         }
-        fi = fi + 1i64;
+        fi = fi + 1;
     }
     // Same opt-in stamp as the rule-level action. A fold node (`a ('+' b)*`)
     // takes the position of the WHOLE expression, not of the operator: `fstart`
     // is the alt's first token, which is where the construct begins.
-    if schema_field_type(cg, sidx, "soff").len() > 0i64 {
+    if schema_field_type(cg, sidx, "soff").len() > 0 {
         w.line("gnode.soff = fstart;");
     }
     let mut rl: String = String::new();
@@ -3892,7 +3910,7 @@ fn emit_schema_field(w: &mut CodeWriter, node_var: &str, capvar: &str, fname: &s
                      cap_is_int_tok: bool, cap_is_str_tok: bool, cap_is_flt_tok: bool) {
     // A field the %schema block never declared: schema_field_type returned "".
     // This used to fall silently into the scalar-cast branch.
-    if ftype.len() == 0i64 {
+    if ftype.len() == 0 {
         let mut m: String = String::new();
         m.push_str("%schema: action writes field '");
         m.push_str(fname);
@@ -4039,7 +4057,7 @@ fn emit_schema_field(w: &mut CodeWriter, node_var: &str, capvar: &str, fname: &s
 
 // True if a %schema field type is a WRef edge ("ref TARGET").
 fn ftype_is_ref(ftype: &str) -> bool {
-    return ftype.len() >= 4i64
+    return ftype.len() >= 4
         && str_byte_at(ftype, 0i64) == 114u8   // 'r'
         && str_byte_at(ftype, 1i64) == 101u8   // 'e'
         && str_byte_at(ftype, 2i64) == 102u8   // 'f'
@@ -4049,7 +4067,7 @@ fn ftype_is_ref(ftype: &str) -> bool {
 // The TARGET name from a "ref TARGET" field type (the text after "ref ").
 fn ftype_ref_target(ftype: &str) -> String {
     let mut out: String = String::new();
-    let n: i64 = ftype.len();
+    let n: i64 = ftype.len() as i64;
     let mut i: i64 = 4i64;
     while i < n { out.push_u8(str_byte_at(ftype, i)); i = i + 1i64; }
     return out;
@@ -4057,7 +4075,7 @@ fn ftype_ref_target(ftype: &str) -> String {
 
 // Rule-level alt action: build a node, set each field (skip the CODE field — mk_node
 // already stamped it), set SRC_LINE, return the node as *const u8.
-fn emit_action(cg: &mut Codegen, w: &mut CodeWriter, alt_idx: i64, group: &str, seq_len: i64, uses_arrcap: bool) {
+fn emit_action(cg: &mut Codegen, w: &mut CodeWriter, alt_idx: usize, group: &str, seq_len: usize, uses_arrcap: bool) {
     if cg.schema_mode {
         let _ = seq_len; let _ = group; let _ = uses_arrcap;
         emit_schema_action(cg, w, alt_idx, "node", "cap", "");
@@ -4067,22 +4085,22 @@ fn emit_action(cg: &mut Codegen, w: &mut CodeWriter, alt_idx: i64, group: &str, 
     // either one of the fields (skipped in the loop, set by mk_node) or absent, so
     // nf already accounts for it. +2 safety margin (cheap; avoids silent overflow
     // no-op if a field count is ever miscounted — the oracle would catch it anyway).
-    let nf: i64 = cg.alts.borrow(alt_idx).fields.len();
-    let cap_lit: i64 = nf + 2i64;
+    let nf: usize = cg.alts.borrow(alt_idx).fields.len();
+    let cap_lit: usize = nf + 2;
     if action_has_code(cg, alt_idx) {
         let code_str: String = action_code_const(cg, alt_idx);
         let mut nl: String = String::new();
         nl.push_str("let node: &mut WMap<Wu6, WAny> = mk_node(doc, "); nl.push_str(code_str.as_str());
-        nl.push_str(", "); nl.push_i64(cap_lit); nl.push_str("i64);");
+        nl.push_str(", "); nl.push_u64(cap_lit as u64); nl.push_str("i64);");
         w.line(nl.as_str());
     } else {
         // No CODE field → bare node (no F_CODE / schema), matching the C++ parser.
         let mut bn: String = String::new();
-        bn.push_str("let node: &mut WMap<Wu6, WAny> = doc.tinymap("); bn.push_i64(cap_lit); bn.push_str("i64);");
+        bn.push_str("let node: &mut WMap<Wu6, WAny> = doc.tinymap("); bn.push_u64(cap_lit as u64); bn.push_str("i64);");
         w.line(bn.as_str());
     }
 
-    let mut fi: i64 = 0i64;
+    let mut fi: usize = 0;
     while fi < nf {
         let fname: String = String::from(cg.alts.borrow(alt_idx).fields.borrow(fi).name.as_str());
         let ekind: i64 = cg.alts.borrow(alt_idx).fields.borrow(fi).ekind;
@@ -4092,7 +4110,7 @@ fn emit_action(cg: &mut Codegen, w: &mut CodeWriter, alt_idx: i64, group: &str, 
         if !str_eq(fname.as_str(), "CODE") {
             emit_action_field(w, "node", "cap", fname.as_str(), ekind, index, sval.as_str(), ival);
         }
-        fi = fi + 1i64;
+        fi = fi + 1;
     }
     let _ = seq_len; let _ = group; let _ = uses_arrcap;
     w.line("node.set(F_SRC_LINE, WAny::from(fline as i56));");
@@ -4139,28 +4157,28 @@ fn emit_action_field(w: &mut CodeWriter, node_var: &str, cap_stem: &str, fname: 
 
 // Group sub-alt action: build `gnode`, fields use the group-cap stem
 // `g<cap>_<n>_<id>` for $n; assign cap = the node ptr.
-fn emit_group_action(cg: &mut Codegen, w: &mut CodeWriter, galt: i64, cap: &str, id: i64, seq_len: i64, uses_arrcap: bool) {
+fn emit_group_action(cg: &mut Codegen, w: &mut CodeWriter, galt: usize, cap: &str, id: i64, seq_len: usize, uses_arrcap: bool) {
     if cg.schema_mode {
         emit_schema_group_action(cg, w, galt, cap, id);
         let _ = seq_len; let _ = uses_arrcap;
         return;
     }
-    let nf: i64 = cg.alts.borrow(galt).fields.len();
-    let cap_lit: i64 = nf + 2i64;   // fields + SRC_LINE (+ margin); see emit_action
+    let nf: usize = cg.alts.borrow(galt).fields.len();
+    let cap_lit: usize = nf + 2;   // fields + SRC_LINE (+ margin); see emit_action
     if action_has_code(cg, galt) {
         let code_str: String = action_code_const(cg, galt);
         let mut nl: String = String::new();
         nl.push_str("let gnode: &mut WMap<Wu6, WAny> = mk_node(doc, "); nl.push_str(code_str.as_str());
-        nl.push_str(", "); nl.push_i64(cap_lit); nl.push_str("i64);");
+        nl.push_str(", "); nl.push_u64(cap_lit as u64); nl.push_str("i64);");
         w.line(nl.as_str());
     } else {
         let mut bn: String = String::new();
-        bn.push_str("let gnode: &mut WMap<Wu6, WAny> = doc.tinymap("); bn.push_i64(cap_lit); bn.push_str("i64);");
+        bn.push_str("let gnode: &mut WMap<Wu6, WAny> = doc.tinymap("); bn.push_u64(cap_lit as u64); bn.push_str("i64);");
         w.line(bn.as_str());
     }
 
     let foldv: String = String::from(cg.cur_fold.as_str());   // $0 target ("" if none)
-    let mut fi: i64 = 0i64;
+    let mut fi: usize = 0;
     while fi < nf {
         let fname: String = String::from(cg.alts.borrow(galt).fields.borrow(fi).name.as_str());
         let ekind: i64 = cg.alts.borrow(galt).fields.borrow(fi).ekind;
@@ -4170,7 +4188,7 @@ fn emit_group_action(cg: &mut Codegen, w: &mut CodeWriter, galt: i64, cap: &str,
         if !str_eq(fname.as_str(), "CODE") {
             emit_group_action_field(w, fname.as_str(), ekind, index, sval.as_str(), ival, cap, id, foldv.as_str());
         }
-        fi = fi + 1i64;
+        fi = fi + 1;
     }
     let _ = seq_len; let _ = uses_arrcap;
     w.line("gnode.set(F_SRC_LINE, WAny::from(fline as i56));");
@@ -4225,8 +4243,8 @@ fn emit_group_action_field(w: &mut CodeWriter, fname: &str, ekind: i64, index: i
 fn emit_public_entries(cg: &mut Codegen, w: &mut CodeWriter) {
     w.line("// ── Public entry points (one per %export rule) ─────────────────────────────");
     w.blank();
-    let n: i64 = cg.exports.len();
-    let mut i: i64 = 0i64;
+    let n: usize = cg.exports.len();
+    let mut i: usize = 0;
     while i < n {
         let e: String = String::from(cg.exports.borrow(i).as_str());
         if cg.schema_mode && cg.arena_ext {
@@ -4274,6 +4292,6 @@ fn emit_public_entries(cg: &mut Codegen, w: &mut CodeWriter) {
             w.line("}");
         }
         w.blank();
-        i = i + 1i64;
+        i = i + 1;
     }
 }

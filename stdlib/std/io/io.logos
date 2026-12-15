@@ -11,7 +11,7 @@ extern fn write(fd: i32, buf: *const u8, n: i64) -> i64;
 ///
 /// Unbuffered; write errors are silently ignored.
 pub fn print(s: &str) {
-    unsafe { write(1, s.as_ptr(), s.len()); }
+    unsafe { write(1, s.as_ptr(), s.len() as i64); }
 }
 
 /// Writes `s` followed by a newline to standard output.
@@ -19,7 +19,7 @@ pub fn print(s: &str) {
 /// Unbuffered; write errors are silently ignored.
 pub fn println(s: &str) {
     unsafe {
-        write(1, s.as_ptr(), s.len());
+        write(1, s.as_ptr(), s.len() as i64);
         let nl: &str = "\n";
         write(1, nl.as_ptr(), 1);
     }
@@ -29,7 +29,7 @@ pub fn println(s: &str) {
 ///
 /// Unbuffered; write errors are silently ignored.
 pub fn eprint(s: &str) {
-    unsafe { write(2, s.as_ptr(), s.len()); }
+    unsafe { write(2, s.as_ptr(), s.len() as i64); }
 }
 
 /// Writes `s` followed by a newline to standard error.
@@ -37,7 +37,7 @@ pub fn eprint(s: &str) {
 /// Unbuffered; write errors are silently ignored.
 pub fn eprintln(s: &str) {
     unsafe {
-        write(2, s.as_ptr(), s.len());
+        write(2, s.as_ptr(), s.len() as i64);
         let nl: &str = "\n";
         write(2, nl.as_ptr(), 1);
     }
@@ -47,7 +47,7 @@ pub fn eprintln(s: &str) {
 ///
 /// `String` counterpart of `print`. Unbuffered; write errors are silently ignored.
 pub fn print_string(s: &String) {
-    unsafe { write(1, s.as_ptr(), s.len()); }
+    unsafe { write(1, s.as_ptr(), s.len() as i64); }
 }
 
 /// Writes `s` followed by a newline to standard output.
@@ -55,7 +55,7 @@ pub fn print_string(s: &String) {
 /// `String` counterpart of `println`. Unbuffered; write errors are silently ignored.
 pub fn println_string(s: &String) {
     unsafe {
-        write(1, s.as_ptr(), s.len());
+        write(1, s.as_ptr(), s.len() as i64);
         let nl: &str = "\n";
         write(1, nl.as_ptr(), 1);
     }
@@ -65,7 +65,7 @@ pub fn println_string(s: &String) {
 ///
 /// `String` counterpart of `eprint`. Unbuffered; write errors are silently ignored.
 pub fn eprint_string(s: &String) {
-    unsafe { write(2, s.as_ptr(), s.len()); }
+    unsafe { write(2, s.as_ptr(), s.len() as i64); }
 }
 
 /// Writes `s` followed by a newline to standard error.
@@ -73,7 +73,7 @@ pub fn eprint_string(s: &String) {
 /// `String` counterpart of `eprintln`. Unbuffered; write errors are silently ignored.
 pub fn eprintln_string(s: &String) {
     unsafe {
-        write(2, s.as_ptr(), s.len());
+        write(2, s.as_ptr(), s.len() as i64);
         let nl: &str = "\n";
         write(2, nl.as_ptr(), 1);
     }

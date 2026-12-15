@@ -71,7 +71,7 @@ pub deem tagq(rs: &[T]) { from rs r group by r.g aggregate s = sum(r.v) select (
 // THE CENSUS: `chk` counts predicates that executed, `rows` counts rows the
 // circuits held, and `.expected` pins the printed line, so deleting an
 // assertion turns this file red instead of leaving it silently green.
-struct Tally { pub chk: i64, pub rows: i64 }
+struct Tally { pub chk: i64, pub rows: usize }
 fn bad(t: &mut Tally, c: bool) -> bool { t.chk = t.chk + 1i64; return c; }
 fn arm_ok(t: &mut Tally) { t.chk = t.chk + 1i64; }
 
@@ -101,7 +101,7 @@ fn checks(t: &mut Tally) -> i32 {
         Result::Err(e1) => { if !absent(t, e1) { return 21i32; } }
     }
     t.rows = t.rows + h1.snapshot().len();
-    if bad(t, h1.snapshot().len() != 1i64 || h1.snapshot().weight(&(1i64, 5i64)) != 1i64) { println!("§1: rows {}", h1.snapshot().len()); return 22i32; }
+    if bad(t, h1.snapshot().len() != 1 || h1.snapshot().weight(&(1i64, 5i64)) != 1i64) { println!("§1: rows {}", h1.snapshot().len()); return 22i32; }
     // …and the row that WAS inserted retracts.
     let mut r1b: SumqDeltaIn = SumqDeltaIn::new();
     r1b.rs.insert(sumq_row_rs(&S { g: 1i64, v: 5i64, nm: "y" }), -1i64);
@@ -109,7 +109,7 @@ fn checks(t: &mut Tally) -> i32 {
         Result::Ok(_o)  => { arm_ok(t); }
         Result::Err(_e) => { println!("§1: the inserted row was refused"); return 22i32; }
     }
-    if bad(t, h1.snapshot().len() != 0i64) { println!("§1: rows after {}", h1.snapshot().len()); return 22i32; }
+    if bad(t, h1.snapshot().len() != 0) { println!("§1: rows after {}", h1.snapshot().len()); return 22i32; }
 
     // ══ §1b. THE FIELDS IT DOES READ ARE PART OF IT TOO ══════════════════════
     let mut h2: SumqCircuit = SumqCircuit::new();
@@ -123,7 +123,7 @@ fn checks(t: &mut Tally) -> i32 {
         Result::Err(e2) => { if !absent(t, e2) { return 23i32; } }
     }
     t.rows = t.rows + h2.snapshot().len();
-    if bad(t, h2.snapshot().len() != 1i64)                       { println!("§1b: rows {}", h2.snapshot().len()); return 24i32; }
+    if bad(t, h2.snapshot().len() != 1)                       { println!("§1b: rows {}", h2.snapshot().len()); return 24i32; }
     if bad(t, h2.snapshot().weight(&(1i64, 5i64)) != 1i64)       { println!("§1b: the sum moved"); return 24i32; }
 
     // ══ §2. A `count` SEES THE ROW, NOT ONLY ITS GROUP ═══════════════════════
@@ -144,7 +144,7 @@ fn checks(t: &mut Tally) -> i32 {
     let b3: Vec<(i64, i64)> = match cntq(&held) { Result::Ok(v) => { v } Result::Err(_e) => { return 3i32; } };
     t.rows = t.rows + h3.snapshot().len();
     if bad(t, h3.snapshot().weight(&(1i64, 2i64)) != 1i64) { println!("§2: the count moved"); return 26i32; }
-    if bad(t, b3.len() != 1i64 || h3.snapshot().weight(&b3.get(0i64)) != 1i64) { println!("§2: circuit vs batch"); return 27i32; }
+    if bad(t, b3.len() != 1 || h3.snapshot().weight(&b3.get(0)) != 1i64) { println!("§2: circuit vs batch"); return 27i32; }
 
     // ══ §3. A MULTI-ROW TICK IS ATOMIC ═══════════════════════════════════════
     // Insert (1,5,"a"), (1,10,"b"); then one tick retracting (1,10,"b") — held —
@@ -162,7 +162,7 @@ fn checks(t: &mut Tally) -> i32 {
         Result::Err(e4) => { if !absent(t, e4) { return 28i32; } }
     }
     t.rows = t.rows + h4.snapshot().len();
-    if bad(t, h4.snapshot().len() != 1i64)                 { println!("§3: rows {}", h4.snapshot().len()); return 29i32; }
+    if bad(t, h4.snapshot().len() != 1)                 { println!("§3: rows {}", h4.snapshot().len()); return 29i32; }
     if bad(t, h4.snapshot().weight(&(1i64, 15i64)) != 1i64) { println!("§3: the sum after a refused tick moved"); return 29i32; }
     let mut r4b: SumqDeltaIn = SumqDeltaIn::new();
     r4b.rs.insert(sumq_row_rs(&S { g: 1i64, v: 10i64, nm: "b" }), -1i64);
@@ -170,7 +170,7 @@ fn checks(t: &mut Tally) -> i32 {
         Result::Ok(_o)  => { arm_ok(t); }
         Result::Err(_e) => { println!("§3: the circuit after a refused tick refused a legal retraction"); return 29i32; }
     }
-    if bad(t, h4.snapshot().len() != 1i64 || h4.snapshot().weight(&(1i64, 5i64)) != 1i64) { println!("§3: the sum after the legal retraction"); return 29i32; }
+    if bad(t, h4.snapshot().len() != 1 || h4.snapshot().weight(&(1i64, 5i64)) != 1i64) { println!("§3: the sum after the legal retraction"); return 29i32; }
 
     // ══ §4. THE KEY IS PART OF THE IDENTITY ══════════════════════════════════
     // Insert (1,5,"a") and (2,5,"a") — two rows that differ ONLY in the key.
@@ -183,7 +183,7 @@ fn checks(t: &mut Tally) -> i32 {
     i5.rs.insert(twoq_row_rs(&S { g: 2i64, v: 5i64, nm: "a" }), 1i64);
     match h5.step(&i5) { Result::Ok(_o) => {} Result::Err(_e) => { return 5i32; } }
     t.rows = t.rows + h5.snapshot().len();
-    if bad(t, h5.snapshot().len() != 2i64) { println!("§4: rows {}", h5.snapshot().len()); return 30i32; }
+    if bad(t, h5.snapshot().len() != 2) { println!("§4: rows {}", h5.snapshot().len()); return 30i32; }
     // the ARGUMENT is `r.v * 2`, so each group's sum is 10, not 5
     if bad(t, h5.snapshot().weight(&(1i64, 1i64, 10i64)) != 1i64) { println!("§4: the sum is not the argument's"); return 30i32; }
     let mut r5: TwoqDeltaIn = TwoqDeltaIn::new();
@@ -197,7 +197,7 @@ fn checks(t: &mut Tally) -> i32 {
         Result::Err(e5b) => { if !absent(t, e5b) { return 32i32; } }
     }
     t.rows = t.rows + h5.snapshot().len();
-    if bad(t, h5.snapshot().len() != 1i64)                         { println!("§4: rows after {}", h5.snapshot().len()); return 33i32; }
+    if bad(t, h5.snapshot().len() != 1)                         { println!("§4: rows after {}", h5.snapshot().len()); return 33i32; }
     if bad(t, h5.snapshot().weight(&(2i64, 1i64, 10i64)) != 1i64)  { println!("§4: the surviving group"); return 33i32; }
 
     // ══ §5. A FLOAT FIELD IS HELD BY `f64_canon_bits` ════════════════════════
@@ -221,7 +221,7 @@ fn checks(t: &mut Tally) -> i32 {
         Result::Err(_e) => { println!("§5: +0.0 did not retract the -0.0 row (canonical identity)"); return 35i32; }
     }
     t.rows = t.rows + h6.snapshot().len();
-    if bad(t, h6.snapshot().len() != 0i64) { println!("§5: rows after {}", h6.snapshot().len()); return 35i32; }
+    if bad(t, h6.snapshot().len() != 0) { println!("§5: rows after {}", h6.snapshot().len()); return 35i32; }
 
     // ══ §7. A NAMED `Copy` FIELD WITH `Eq` IS PART OF THE IDENTITY ═══════════
     let mut h8: Nm2qCircuit = Nm2qCircuit::new();
@@ -241,7 +241,7 @@ fn checks(t: &mut Tally) -> i32 {
         Result::Err(_e) => { println!("§7: the inserted row was refused"); return 39i32; }
     }
     t.rows = t.rows + h8.snapshot().len();
-    if bad(t, h8.snapshot().len() != 0i64) { println!("§7: rows after {}", h8.snapshot().len()); return 39i32; }
+    if bad(t, h8.snapshot().len() != 0) { println!("§7: rows after {}", h8.snapshot().len()); return 39i32; }
 
     // ══ §8. A NAMED `Clone`-ONLY FIELD (OWNING A String) IS CLONED IN ════════
     // Two retractions in one tick, the second absent: refused whole, and the
@@ -264,13 +264,13 @@ fn checks(t: &mut Tally) -> i32 {
         Result::Err(_e) => { println!("§8: the inserted row was refused after a refused tick"); return 41i32; }
     }
     t.rows = t.rows + h9.snapshot().len();
-    if bad(t, h9.snapshot().len() != 0i64) { println!("§8: rows after {}", h9.snapshot().len()); return 41i32; }
+    if bad(t, h9.snapshot().len() != 0) { println!("§8: rows after {}", h9.snapshot().len()); return 41i32; }
 
     return 0i32;
 }
 
 fn main() -> i32 {
-    let mut t: Tally = Tally { chk: 0i64, rows: 0i64 };
+    let mut t: Tally = Tally { chk: 0i64, rows: 0 };
     let r: i32 = checks(&mut t);
     if r != 0i32 { return r; }
     println!("footprint residue ok chk={} rows={}", t.chk, t.rows);

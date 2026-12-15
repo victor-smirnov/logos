@@ -17,7 +17,7 @@ use logos.mem.sync;
 use logos.mem.collections.vec;
 use logos.std.fmt;
 
-fn digest(s: &Arc<dyn Snapshot>, id: u64) -> u64 {
+fn digest(s: &Rc<dyn Snapshot>, id: u64) -> u64 {
     let h = open_ctr::<typeof(Multimap::<u64, u64>)>(s, id);
     let mut d: u64 = 0u64;
     let mut k: u64 = 0u64;
@@ -25,8 +25,8 @@ fn digest(s: &Arc<dyn Snapshot>, id: u64) -> u64 {
         let mut got: Vec<u64> = Vec::new();
         if h.find(k, &mut got) {
             d = d + k + 1u64;
-            let mut j: i64 = 0i64;
-            while j < got.len() { d = d + (k + 3u64) * (j as u64 + 1u64) * got.get(j); j = j + 1i64; }
+            let mut j: usize = 0;
+            while j < got.len() { d = d + (k + 3u64) * (j as u64 + 1u64) * got.get(j); j = j + 1; }
         }
         k = k + 1u64;
     }
@@ -41,7 +41,7 @@ fn three(k: u64) -> Vec<u64> {
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let s1: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     let mut id: u64 = 1u64;
     while id <= 4u64 {
         let h = create_ctr::<typeof(Multimap::<u64, u64>)>(&s1, id);
@@ -53,7 +53,7 @@ fn main() -> i32 {
     let before: u64 = digest(&s1, 1u64);
     let mut w: u64 = 0u64;
     while w < 4u64 {
-        let s2: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+        let s2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
         {
             let mut h2 = open_ctr::<typeof(Multimap::<u64, u64>)>(&s2, w + 1u64);
             if w == 0u64 { let v: Vec<u64> = three(1001u64); h2.insert(1001u64, &v); }

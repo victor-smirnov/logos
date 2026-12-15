@@ -21,7 +21,7 @@ fn build_outer() -> ExprBlob {
     return quote_expr! { #inner + 1 };
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let r: i32 = metacall build_outer();
     return r - 35;
-}
+} }

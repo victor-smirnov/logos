@@ -1,0 +1,9 @@
+package assert_eq_mismatch_located_fail;
+// A type mismatch the expansion of `assert_eq!` hits is reported at the
+// invocation (rustc 1.98.1: E0308 at the call), not at a line of the macro's
+// own source.
+use logos.std.fmt;
+fn main() {
+    let v: Vec<i32> = Vec::new();
+    assert_eq!(v.len(), 3i64);
+}

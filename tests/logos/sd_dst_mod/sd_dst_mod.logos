@@ -26,13 +26,13 @@ impl<T: Copy> SelfDescribing for SdArr<T> {
 
 impl<T: Copy> SdArr<T> {
     // private helpers — reachable ONLY through cloned method bodies
-    fn me(self: &SdArr<T>) -> i64 {
+    fn me(self: &SdArr<T>) -> usize {
         let sp: *const SdArr<T> = self as *const SdArr<T>;
-        return sp as i64;
+        return sp as usize;
     }
     unsafe fn at(self: &SdArr<T>, i: u32) -> *mut T {
-        return (self.me() + (sizeof::<SdArr<T>>() as i64)
-                          + (i as i64) * sizeof::<T>()) as *mut T;
+        return (self.me() + sizeof::<SdArr<T>>()
+                          + (i as usize) * sizeof::<T>()) as *mut T;
     }
     pub unsafe fn get(self: &SdArr<T>, i: u32) -> T { return *self.at(i); }
     pub unsafe fn set(self: &SdArr<T>, i: u32, v: T) { *self.at(i) = v; }
@@ -77,12 +77,12 @@ impl<T: Copy> SdVle<T> {
 }
 
 impl<E> SdVle<[E]> {
-    unsafe fn base(self: &SdVle<[E]>) -> i64 {
+    unsafe fn base(self: &SdVle<[E]>) -> usize {
         let sp: *const SdVle<[E]> = self as *const SdVle<[E]>;
-        return sp as i64;
+        return sp as usize;
     }
     pub unsafe fn count(self: &SdVle<[E]>) -> u32 {
-        let _b: i64 = self.base();
+        let _b: usize = self.base();
         return self.cnt;
     }
     pub unsafe fn bump(self: &mut SdVle<[E]>, d: u32) -> u32 {

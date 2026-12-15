@@ -17,7 +17,7 @@ unsafe fn kind(d: &WritStatic) -> i32 {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let i32_arr: WritStatic = @<I32>[1, 2, 3];
     let u64_arr: WritStatic = @<U64>[10, 20];
     let any_arr: WritStatic = @[1, "two", 3];
@@ -34,4 +34,4 @@ unsafe fn main() -> i32 {
         kind(&i32_map) +
         kind(&scalar);
     return s + 103;
-}
+} }

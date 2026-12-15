@@ -1,0 +1,9 @@
+// `pub` on an enum variant's field (rustc E0449).
+package enum_variant_field_pub_fail;
+
+enum E { V { pub x: i64 } }
+
+fn main() -> i32 {
+    let e: E = E::V { x: 7i64 };
+    return 0i32;
+}

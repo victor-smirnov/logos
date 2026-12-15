@@ -75,11 +75,11 @@ fn rows() -> Vec<S> {
     // ⚠ GROUP 4 EXISTS ONLY FOR THE BIT ASSERTION, and it is the case that makes
     // code 14/15 non-dominated. `pg_eq` calls -0.0 and +0.0 EQUAL (that is the
     // PostgreSQL rule, written out), so codes 10/11 cannot see which of the two
-    // came out. The keys are equal too, so the STRICT improve keeps the FIRST
-    // row: min and max must BOTH answer -0.0, bit pattern 0x8000000000000000.
-    // An engine that kept the last row instead, or normalised the sign, would
-    // pass 10/11 and fail here — which is the whole reason a bit check earns
-    // its place beside a value check.
+    // came out. Since ADR 0033 I5 (User) min and max answer the
+    // CANONICAL value of the winning key's class, so both must answer +0.0, bit
+    // pattern 0, whichever row came first. An engine that kept the first row
+    // (-0.0, the rule until then) passes 10/11 and fails here — which is the
+    // whole reason a bit check earns its place beside a value check.
     v.push(S { g: 4i64, v: -0.0f64 });
     v.push(S { g: 4i64, v:  0.0f64 });
     return v;
@@ -136,19 +136,19 @@ fn pg_eq(a: f64, b: f64) -> bool {
 }
 fn same(got: &Vec<f64>, want: &Vec<f64>) -> bool {
     if got.len() != want.len() { return false; }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < want.len() {
         if !pg_eq(got.get(i), want.get(i)) { return false; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
 fn same_bits(got: &Vec<f64>, want: &Vec<f64>) -> bool {
     if got.len() != want.len() { return false; }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < want.len() {
         if f64_to_bits(got.get(i)) != f64_to_bits(want.get(i)) { return false; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
@@ -159,7 +159,7 @@ fn same_bits(got: &Vec<f64>, want: &Vec<f64>) -> bool {
 // exactly `same_bits` and rejects -0.0 vs +0.0, which `pg_eq` accepts.
 fn bits_or_canon(got: &Vec<f64>, want: &Vec<f64>) -> bool {
     if got.len() != want.len() { return false; }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < want.len() {
         let w: f64 = want.get(i);
         let g: f64 = got.get(i);
@@ -168,7 +168,7 @@ fn bits_or_canon(got: &Vec<f64>, want: &Vec<f64>) -> bool {
         } else {
             if f64_to_bits(g) != f64_to_bits(w) { return false; }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
@@ -183,11 +183,11 @@ fn main() -> i32 {
     let ss: Vec<S> = rows();
 
     // group order is first-occurrence: g = 0, 1, 2, 3, 4.
-    //   min: +inf, -inf, NaN, 1.0, -0.0  (NaN is the greatest, so 1.0 wins in g=3;
-    //                                      g=4's two rows tie, so the FIRST wins)
-    //   max: +inf, -inf, NaN, NaN, -0.0 (g=4 ties under the key, first wins again)
-    let want_min: Vec<f64> = v5(pinf_(), ninf_(), nan_(), 1.0f64, -0.0f64);
-    let want_max: Vec<f64> = v5(pinf_(), ninf_(), nan_(), nan_(), -0.0f64);
+    //   min: +inf, -inf, NaN, 1.0, +0.0  (NaN is the greatest, so 1.0 wins in g=3;
+    //                                      g=4's two rows tie: the canonical +0.0)
+    //   max: +inf, -inf, NaN, NaN, +0.0 (g=4 ties under the key: canonical again)
+    let want_min: Vec<f64> = v5(pinf_(), ninf_(), nan_(), 1.0f64, 0.0f64);
+    let want_max: Vec<f64> = v5(pinf_(), ninf_(), nan_(), nan_(), 0.0f64);
 
     let gmin: Vec<f64> = q_min(ss.as_slice()).unwrap();
     let gmax: Vec<f64> = q_max(ss.as_slice()).unwrap();
@@ -228,18 +228,18 @@ fn main() -> i32 {
     // and the payload divergence itself, named: the NaN cells carry the SEED's
     // payload, not the data's. If this ever stops holding, the note above has
     // been answered and must be rewritten — it is not a silent expectation.
-    if f64_to_bits(gmin.get(2i64)) != f64_to_bits(seed_nan_()) { return 16i32; }
+    if f64_to_bits(gmin.get(2)) != f64_to_bits(seed_nan_()) { return 16i32; }
     if f64_to_bits(nan_()) == f64_to_bits(seed_nan_()) { return 17i32; }
 
     // ⚠ The sentinel itself, asserted directly: f64::MAX must not appear in any
     // answer. This is the assertion that fails loudest if a seed ever leaks
     // again — it names the wrong value rather than only the right one.
     let mx: f64 = 1.7976931348623157e308f64;
-    let mut i: i64 = 0i64;
-    while i < 5i64 {
+    let mut i: usize = 0;
+    while i < 5 {
         if gmin.get(i) == mx || gmin.get(i) == -mx { return 20i32; }
         if gmax.get(i) == mx || gmax.get(i) == -mx { return 21i32; }
-        i = i + 1i64;
+        i = i + 1;
     }
 
     // …and f64::MAX as an actual DATUM must still come back: the fix must make
@@ -250,15 +250,15 @@ fn main() -> i32 {
     // ⚠ AND A NaN WITH A PAYLOAD, which is what makes codes 32/33 non-dominated.
     // Without it they restate 30/31: over {MAX, -MAX} bit identity and value
     // identity coincide, so `same_bits` could not fail where `same` passed.
-    // With it, `max`'s seed (-inf) IS improved by the NaN row, so the answer's
-    // payload must be the ROW's `0xABC` — the file's "a value FROM THE GROUP"
-    // claim asserted at the only place a payload can carry it. An engine that
-    // answered the canonical NaN here would be returning its own constant, and
-    // 31 (value equality, all NaNs one value) could never tell.
+    // With it, `max`'s seed (-inf) IS improved by the NaN row. Since ADR 0033 I5
+    // (User) the answer is the CANONICAL NaN (0x7FF8000000000000),
+    // not the row's `0xABC`: min/max answer the canonical value of the winning
+    // class, so no row order decides a payload. An engine still returning the
+    // row's bits fails 33; one leaking the seed (-inf) fails 31 and 33.
     t.push(S { g: 0i64, v: nan_() });
     let mut w2: Vec<f64> = vec_new::<f64>(); w2.push(-mx);
     if !same(&q_min(t.as_slice()).unwrap(), &w2) { return 30i32; }
-    let mut w3: Vec<f64> = vec_new::<f64>(); w3.push(nan_());
+    let mut w3: Vec<f64> = vec_new::<f64>(); w3.push(seed_nan_());
     if !same(&q_max(t.as_slice()).unwrap(), &w3) { return 31i32; }
     if !same_bits(&q_min(t.as_slice()).unwrap(), &w2) { return 32i32; }
     if !same_bits(&q_max(t.as_slice()).unwrap(), &w3) { return 33i32; }

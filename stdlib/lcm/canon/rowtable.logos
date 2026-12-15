@@ -1,0 +1,642 @@
+// Logos standard library — logos.lcm.canon.rowtable
+//
+// The two tables of ADR 0027 D1 as LIBRARY wrappers over a Writ-valued base map
+// (D8: Memoria stores `Map<K, Writ>` and does not know it is a table). Both are
+// one shape: stream 0 is an ordered key, and only its supplier differs.
+//
+//   ClusteredTable<K, M>  the key is the user's primary key (slice S6);
+//   HeapTable<M>          the key is a system OID, `u64`, from the table's
+//                         metadata, so a deleted identity is never reused (S7).
+//
+// `M` is the family handle of a container declared
+// `entry { key: K, val: WritObjectData }`, bounded or `value unbounded`, seen
+// through `WritMap<K>`. The table's schema is a `TableMetadata` document in the
+// container's client metadata (`ctrmeta`, any size), decoded once per snapshot
+// wrapper into the container's instance (S13) and dropped from it by a write.
+// A row is a `WRow` object; INSERT checks it against the schema (`check`), and
+// a read hands back the owning `RowBuf`.
+
+package logos.lcm.canon.rowtable;
+
+use logos.lang.marker;
+use logos.lcm.canon.writcell;
+use logos.lcm.canon.rowindex;   // RowIndex (S12(b))
+use logos.lcm.canon.metaclass;    // InsertError
+use logos.mem.bt.map;             // Snapshot
+use logos.mem.bt.memstore;        // MemorySnapshot, CtrInstance
+use logos.mem.bt.ctrmeta;
+use logos.mem.writ.table;
+use logos.lang.writ.objdata;
+use logos.lang.writ.row;
+use logos.lang.writ.anyval;       // W_ROW
+use logos.lang.writ.container;    // Writ, writ_new
+use logos.lang.writ.compactify;   // try_clone
+use logos.lang.rc;
+use logos.mem.boxed;
+use logos.lang.any;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.panic;
+use logos.lang.clone;
+use logos.lang.iter;
+use logos.lang.stream;           // OrderedBy
+use logos.std.wql.source;        // OrderedMapSource
+use logos.mem.collections.vec;
+use logos.mem.string;
+
+fn rterr(what: &str) -> TableError {
+    let mut m: String = String::new();
+    m.push_str("table: ");
+    m.push_str(what);
+    return TableError { message: m };
+}
+
+/// A table's schema as decoded for one snapshot wrapper; shared by every reader
+/// of that wrapper until the schema is written again.
+pub struct TableMetaRef { r: Rc<dyn Any> }
+
+impl TableMetaRef {
+    pub fn get(self: &TableMetaRef) -> &TableMetadata {
+        return match downcast_ref::<TableMetadata>(&*self.r) {
+            Option::Some(m) => m,
+            Option::None => { panic("table metadata: the instance slot holds another type") }
+        };
+    }
+    /// The same decoded schema as `other`?
+    pub fn same(self: &TableMetaRef, other: &TableMetaRef) -> bool { return Rc::ptr_eq(&self.r, &other.r); }
+}
+
+fn ms_of(snap: &Rc<dyn Snapshot>) -> &MemorySnapshot { return memory_snapshot_of(&**snap); }
+
+/// The schema of container `ctr_id`, from the instance when cached there.
+pub fn table_meta(ms: &MemorySnapshot, ctr_id: u64) -> Result<TableMetaRef, TableError> {
+    let inst: Rc<CtrInstance> = ms.ctr_instance(ctr_id);
+    match inst.slot::<TableMetadata>() {
+        Option::Some(r) => { return Result::Ok(TableMetaRef { r: r }); }
+        Option::None => {}
+    }
+    if !ctr_meta_has(ms, ctr_id) { return Result::Err(rterr("the container holds no table metadata")); }
+    let t: TableMetadata = from_writ(ctr_meta_get(ms, ctr_id).view().root())?;
+    let r: Rc<dyn Any> = rc_new::<TableMetadata>(t) as Rc<dyn Any>;
+    inst.put_slot::<TableMetadata>(r.clone_ref());
+    return Result::Ok(TableMetaRef { r: r });
+}
+
+/// Writes the schema; the container's instance is emptied by the write.
+fn table_meta_write(ms: &MemorySnapshot, ctr_id: u64, t: &TableMetadata) -> Result<(), TableError> {
+    let b: Vec<u8> = t.blob()?;
+    ctr_meta_set(ms, ctr_id, ((b.as_ptr() as i64) + 8i64) as *const u8);
+    return Result::Ok(());
+}
+
+/// A fresh, owned copy of the stored schema, for a change to write back.
+fn table_meta_load(ms: &MemorySnapshot, ctr_id: u64) -> Result<TableMetadata, TableError> {
+    if !ctr_meta_has(ms, ctr_id) { return Result::Err(rterr("the container holds no table metadata")); }
+    return from_writ(ctr_meta_get(ms, ctr_id).view().root());
+}
+
+fn want_kind(t: &TableMetadata, heap: bool) -> Result<(), TableError> {
+    let is_heap: bool = match t.kind { TableKind::Heap => true, TableKind::Clustered => false };
+    if is_heap != heap {
+        return Result::Err(rterr(if heap { "a clustered table opened as a heap table" } else { "a heap table opened as a clustered table" }));
+    }
+    return Result::Ok(());
+}
+
+/// The row an object holds, checked against the schema.
+fn row_checked(t: &TableMetadata, v: &WritObjectData) -> Result<(), TableError> {
+    if v.tag() != W_ROW { return Result::Err(rterr("the object is not a row")); }
+    return t.check(unsafe { &*(v.as_ptr() as *const WRow) });
+}
+
+fn put_err(e: InsertError) -> TableError {
+    return match e {
+        InsertError::FrameLimit => rterr("the row is over the container's frame limit"),
+        InsertError::KeyType => rterr("the key is outside the container's key type"),
+        InsertError::ValueType => rterr("the row is outside the container's value type"),
+    };
+}
+
+fn row_of(o: Option<WritObjectData>) -> Option<RowBuf> {
+    return match o {
+        Option::Some(v) => RowBuf::from_obj(v),
+        Option::None => Option::None,
+    };
+}
+
+// ── the schema operations both tables share ─────────────────────────────────
+
+fn tbl_add_column(ms: &MemorySnapshot, id: u64, name: &str, ty: ColType, nullable: bool) -> Result<i64, TableError> {
+    let mut t: TableMetadata = table_meta_load(ms, id)?;
+    let c: i64 = t.add_column(name, ty, nullable)?;
+    table_meta_write(ms, id, &t)?;
+    return Result::Ok(c);
+}
+
+fn tbl_drop_column(ms: &MemorySnapshot, id: u64, col: i64) -> Result<(), TableError> {
+    let mut t: TableMetadata = table_meta_load(ms, id)?;
+    t.drop_column(col)?;
+    return table_meta_write(ms, id, &t);
+}
+
+fn tbl_retype(ms: &MemorySnapshot, id: u64, col: i64, ty: ColType, nullable: bool) -> Result<i64, TableError> {
+    let mut t: TableMetadata = table_meta_load(ms, id)?;
+    let c: i64 = t.retype(col, ty, nullable)?;
+    table_meta_write(ms, id, &t)?;
+    return Result::Ok(c);
+}
+
+// ── S12(b): the indexes a table keeps ───────────────────────────────────────
+//
+// A table holds its attached indexes as `Box<dyn RowIndex<K>>`, `K` its
+// identity. Every write refuses while an index the schema defines is not
+// attached; a unique index is asked before anything is written, and after the
+// row is written each index drops the old row's value and adds the new one's.
+
+fn wrow(v: &WritObjectData) -> &WRow { return unsafe { &*(v.as_ptr() as *const WRow) }; }
+
+fn ixs_ready<K>(ixs: &Vec<Box<dyn RowIndex<K>>>, t: &TableMetadata) -> Result<(), TableError> {
+    if ixs.len() != t.indexes().len() { return Result::Err(rterr("an index the schema defines is not attached")); }
+    return Result::Ok(());
+}
+
+fn ixs_admit<K: Clone>(ixs: &Vec<Box<dyn RowIndex<K>>>, t: &TableMetadata, row: &WritObjectData, id: &K) -> Result<(), TableError> {
+    let mut i: usize = 0;
+    while i < ixs.len() {
+        if !ixs[i].ix_admits(t.get(wrow(row), ixs[i].ix_col()), id.clone()) {
+            return Result::Err(rterr("a unique index holds this value for another row"));
+        }
+        i = i + 1;
+    }
+    return Result::Ok(());
+}
+
+fn ixs_apply<K: Clone>(ixs: &mut Vec<Box<dyn RowIndex<K>>>, t: &TableMetadata, old: &Option<WritObjectData>, now: Option<&WritObjectData>, id: &K) {
+    let mut i: usize = 0;
+    while i < ixs.len() {
+        let c: i64 = ixs[i].ix_col();
+        match old { Option::Some(o) => { ixs[i].ix_drop(t.get(wrow(o), c), id.clone()); } Option::None => {} }
+        match now { Option::Some(n) => { ixs[i].ix_add(t.get(wrow(n), c), id.clone()); } Option::None => {} }
+        i = i + 1;
+    }
+}
+
+/// Re-attaches an index the schema defines, checked against its definition.
+fn ixs_attach<K>(ixs: &mut Vec<Box<dyn RowIndex<K>>>, t: &TableMetadata, ix: Box<dyn RowIndex<K>>) -> Result<(), TableError> {
+    let mut i: usize = 0;
+    while i < ixs.len() {
+        if ixs[i].ix_ctr() == ix.ix_ctr() { return Result::Err(rterr("the index is already attached")); }
+        i = i + 1;
+    }
+    let ds: &Vec<IndexDef> = t.indexes();
+    i = 0;
+    while i < ds.len() {
+        if ds[i].ctr == ix.ix_ctr() {
+            if ds[i].col != ix.ix_col() || ds[i].unique != ix.ix_unique() { return Result::Err(rterr("the index does not match its definition")); }
+            ixs.push(ix);
+            return Result::Ok(());
+        }
+        i = i + 1;
+    }
+    return Result::Err(rterr("the schema defines no index in this container"));
+}
+
+fn ixs_on<K>(ixs: &Vec<Box<dyn RowIndex<K>>>, col: i64) -> Option<usize> {
+    let mut i: usize = 0;
+    while i < ixs.len() { if ixs[i].ix_col() == col { return Option::Some(i); } i = i + 1; }
+    return Option::None;
+}
+
+/// The identities an attached index on `col` gives for cell `v`.
+fn ixs_lookup<K>(ixs: &Vec<Box<dyn RowIndex<K>>>, col: i64, v: WAny) -> Result<Vec<K>, TableError> {
+    match ixs_on(ixs, col) {
+        Option::Some(i) => { return Result::Ok(ixs[i].ix_lookup(v)); }
+        Option::None => { return Result::Err(rterr("no index is attached on this column")); }
+    }
+}
+
+/// How many entries the attached index on `col` holds.
+fn ixs_len<K>(ixs: &Vec<Box<dyn RowIndex<K>>>, col: i64) -> Option<u64> {
+    match ixs_on(ixs, col) {
+        Option::Some(i) => { return Option::Some(ixs[i].ix_len()); }
+        Option::None => { return Option::None; }
+    }
+}
+
+/// Defines a new index in `t`: its column live and of the type it reads, its
+/// container empty.
+fn ixs_define<K>(t: &mut TableMetadata, ix: &Box<dyn RowIndex<K>>) -> Result<(), TableError> {
+    match t.column(ix.ix_col()) {
+        Option::Some(c) => { if c.ty.name() != ix.ix_domain().name() { return Result::Err(rterr("the index reads another type than its column's")); } }
+        Option::None => {}
+    }
+    if ix.ix_len() != 0u64 { return Result::Err(rterr("an index is made over an empty container")); }
+    return t.add_index(ix.ix_col(), ix.ix_unique(), ix.ix_ctr());
+}
+
+/// Fills a new index from the rows present; a unique index meeting a value
+/// twice is emptied again and refused.
+fn ixs_fill<K: Clone, M: WritMap<K>>(m: &M, t: &TableMetadata, ix: &mut Box<dyn RowIndex<K>>) -> Result<(), TableError> {
+    let c: i64 = ix.ix_col();
+    let mut n: u64 = 0u64;
+    let mut ks = m.wm_keys();
+    let mut clash: bool = false;
+    while !clash {
+        let nk: Option<K> = ks.next();
+        match nk {
+            Option::Some(k) => {
+                let row: Option<WritObjectData> = m.wm_get(k.clone());
+                match row {
+                    Option::Some(o) => {
+                        if ix.ix_admits(t.get(wrow(&o), c), k.clone()) { ix.ix_add(t.get(wrow(&o), c), k); n = n + 1u64; } else { clash = true; }
+                    }
+                    Option::None => { panic("table: a key walked has no row"); }
+                }
+            }
+            Option::None => { return Result::Ok(()); }
+        }
+    }
+    let mut back = m.wm_keys();
+    while n > 0u64 {
+        let bk: Option<K> = back.next();
+        match bk {
+            Option::Some(k) => {
+                let row: Option<WritObjectData> = m.wm_get(k.clone());
+                match row { Option::Some(o) => { ix.ix_drop(t.get(wrow(&o), c), k); } Option::None => {} }
+            }
+            Option::None => { n = 1u64; }
+        }
+        n = n - 1u64;
+    }
+    return Result::Err(rterr("a unique index meets a value twice in the rows present"));
+}
+
+// ── S6: the clustered table ─────────────────────────────────────────────────
+
+/// A table keyed by the user's primary key: the base map's key.
+pub struct ClusteredTable<K, M> { m: M, ixs: Vec<Box<dyn RowIndex<K>>> }
+
+/// Makes a clustered table over an empty container: writes `t` as its schema.
+pub fn clustered_new<K, M: WritMap<K>>(m: M, t: &TableMetadata) -> Result<ClusteredTable<K, M>, TableError> {
+    want_kind(t, false)?;
+    if m.wm_len() != 0u64 { return Result::Err(rterr("a table is made over an empty container")); }
+    table_meta_write(ms_of(m.wm_snap()), m.wm_ctr_id(), t)?;
+    return Result::Ok(ClusteredTable { m: m, ixs: Vec::new() });
+}
+
+/// Opens a clustered table: refuses a container with no schema or a heap table.
+pub fn clustered_open<K, M: WritMap<K>>(m: M) -> Result<ClusteredTable<K, M>, TableError> {
+    {
+        let r: TableMetaRef = table_meta(ms_of(m.wm_snap()), m.wm_ctr_id())?;
+        want_kind(r.get(), false)?;
+    }
+    return Result::Ok(ClusteredTable { m: m, ixs: Vec::new() });
+}
+
+impl<K: Clone, M: WritMap<K>> ClusteredTable<K, M> {
+    fn ms(self: &Self) -> &MemorySnapshot { return ms_of(self.m.wm_snap()); }
+    /// The schema, decoded once per snapshot wrapper.
+    pub fn meta(self: &Self) -> TableMetaRef {
+        return match table_meta(self.ms(), self.m.wm_ctr_id()) {
+            Result::Ok(r) => r,
+            Result::Err(e) => { panic(e.message.as_str()) }
+        };
+    }
+    /// Insert or replace the row at `key`. The row must pass the schema and
+    /// every unique index.
+    pub fn insert(self: &mut Self, key: K, row: &WritObjectData) -> Result<(), TableError> {
+        let r: TableMetaRef = self.meta();
+        ixs_ready(&self.ixs, r.get())?;
+        row_checked(r.get(), row)?;
+        ixs_admit(&self.ixs, r.get(), row, &key)?;
+        let old: Option<WritObjectData> = if self.ixs.len() > 0 { self.m.wm_get(key.clone()) } else { Option::None };
+        match self.m.wm_put(key.clone(), row) {
+            Result::Ok(_u) => {}
+            Result::Err(e) => { return Result::Err(put_err(e)); }
+        }
+        ixs_apply(&mut self.ixs, r.get(), &old, Option::Some(row), &key);
+        return Result::Ok(());
+    }
+    /// The row at `key`, owned; None when absent.
+    pub fn get(self: &Self, key: K) -> Option<RowBuf> { return row_of(self.m.wm_get(key)); }
+    pub fn contains(self: &Self, key: K) -> bool { return self.m.wm_has(key); }
+    /// False when absent. Panics while a defined index is not attached.
+    pub fn remove(self: &mut Self, key: K) -> bool {
+        let r: TableMetaRef = self.meta();
+        match ixs_ready(&self.ixs, r.get()) { Result::Ok(_u) => {} Result::Err(e) => { panic(e.message.as_str()) } }
+        let old: Option<WritObjectData> = if self.ixs.len() > 0 { self.m.wm_get(key.clone()) } else { Option::None };
+        if !self.m.wm_remove(key.clone()) { return false; }
+        ixs_apply(&mut self.ixs, r.get(), &old, Option::None, &key);
+        return true;
+    }
+    pub fn len(self: &Self) -> u64 { return self.m.wm_len(); }
+    /// Defines an index over the table and fills it from the rows present; its
+    /// container must be empty.
+    pub fn add_index(self: &mut Self, ix: Box<dyn RowIndex<K>>) -> Result<(), TableError> {
+        let mut t: TableMetadata = table_meta_load(self.ms(), self.m.wm_ctr_id())?;
+        ixs_ready(&self.ixs, &t)?;
+        ixs_define(&mut t, &ix)?;
+        let mut ix2: Box<dyn RowIndex<K>> = ix;
+        ixs_fill(&self.m, &t, &mut ix2)?;
+        table_meta_write(self.ms(), self.m.wm_ctr_id(), &t)?;
+        self.ixs.push(ix2);
+        return Result::Ok(());
+    }
+    /// Re-attaches, after open, an index the schema defines.
+    pub fn attach_index(self: &mut Self, ix: Box<dyn RowIndex<K>>) -> Result<(), TableError> {
+        let r: TableMetaRef = self.meta();
+        return ixs_attach(&mut self.ixs, r.get(), ix);
+    }
+    /// The keys whose column `col` holds `v`, through the index attached on it.
+    pub fn lookup(self: &Self, col: i64, v: WAny) -> Result<Vec<K>, TableError> { return ixs_lookup(&self.ixs, col, v); }
+    /// Entries of the index attached on `col`: pairs, or distinct values.
+    pub fn index_len(self: &Self, col: i64) -> Option<u64> { return ixs_len(&self.ixs, col); }
+    pub fn add_column(self: &mut Self, name: &str, ty: ColType, nullable: bool) -> Result<i64, TableError> {
+        return tbl_add_column(self.ms(), self.m.wm_ctr_id(), name, ty, nullable);
+    }
+    pub fn drop_column(self: &mut Self, col: i64) -> Result<(), TableError> {
+        return tbl_drop_column(self.ms(), self.m.wm_ctr_id(), col);
+    }
+    pub fn retype(self: &mut Self, col: i64, ty: ColType, nullable: bool) -> Result<i64, TableError> {
+        return tbl_retype(self.ms(), self.m.wm_ctr_id(), col, ty, nullable);
+    }
+    /// The base map.
+    pub fn base(self: &Self) -> &M { return &self.m; }
+}
+
+// ── S7: the heap table ──────────────────────────────────────────────────────
+
+/// A table keyed by a system identity: `Map<u64, Row>`, the next OID kept in
+/// the schema document (D1), so emptying the table does not restart it.
+pub struct HeapTable<M> { m: M, ixs: Vec<Box<dyn RowIndex<u64>>> }
+
+/// Makes a heap table over an empty container: writes `t` as its schema.
+pub fn heap_new<M: WritMap<u64>>(m: M, t: &TableMetadata) -> Result<HeapTable<M>, TableError> {
+    want_kind(t, true)?;
+    if m.wm_len() != 0u64 { return Result::Err(rterr("a table is made over an empty container")); }
+    table_meta_write(ms_of(m.wm_snap()), m.wm_ctr_id(), t)?;
+    return Result::Ok(HeapTable { m: m, ixs: Vec::new() });
+}
+
+/// Opens a heap table: refuses a container with no schema or a clustered table.
+pub fn heap_open<M: WritMap<u64>>(m: M) -> Result<HeapTable<M>, TableError> {
+    {
+        let r: TableMetaRef = table_meta(ms_of(m.wm_snap()), m.wm_ctr_id())?;
+        want_kind(r.get(), true)?;
+    }
+    return Result::Ok(HeapTable { m: m, ixs: Vec::new() });
+}
+
+impl<M: WritMap<u64>> HeapTable<M> {
+    fn ms(self: &Self) -> &MemorySnapshot { return ms_of(self.m.wm_snap()); }
+    pub fn meta(self: &Self) -> TableMetaRef {
+        return match table_meta(self.ms(), self.m.wm_ctr_id()) {
+            Result::Ok(r) => r,
+            Result::Err(e) => { panic(e.message.as_str()) }
+        };
+    }
+    /// Appends a row under the next OID and returns it. The OID is taken, and
+    /// the schema written back, only when the row passes the schema and fits.
+    pub fn insert(self: &mut Self, row: &WritObjectData) -> Result<u64, TableError> {
+        let mut t: TableMetadata = table_meta_load(self.ms(), self.m.wm_ctr_id())?;
+        ixs_ready(&self.ixs, &t)?;
+        row_checked(&t, row)?;
+        let oid: u64 = t.take_oid()?;
+        ixs_admit(&self.ixs, &t, row, &oid)?;
+        match self.m.wm_put(oid, row) {
+            Result::Ok(_u) => {}
+            Result::Err(e) => { return Result::Err(put_err(e)); }
+        }
+        table_meta_write(self.ms(), self.m.wm_ctr_id(), &t)?;
+        let none: Option<WritObjectData> = Option::None;
+        ixs_apply(&mut self.ixs, &t, &none, Option::Some(row), &oid);
+        return Result::Ok(oid);
+    }
+    /// Replaces the row at an existing `oid`; refuses an OID with no row.
+    pub fn update(self: &mut Self, oid: u64, row: &WritObjectData) -> Result<(), TableError> {
+        let old: Option<WritObjectData> = self.m.wm_get(oid);
+        if old.is_none() { return Result::Err(rterr("no row at this oid")); }
+        let r: TableMetaRef = self.meta();
+        ixs_ready(&self.ixs, r.get())?;
+        row_checked(r.get(), row)?;
+        ixs_admit(&self.ixs, r.get(), row, &oid)?;
+        match self.m.wm_put(oid, row) {
+            Result::Ok(_u) => {}
+            Result::Err(e) => { return Result::Err(put_err(e)); }
+        }
+        ixs_apply(&mut self.ixs, r.get(), &old, Option::Some(row), &oid);
+        return Result::Ok(());
+    }
+    pub fn get(self: &Self, oid: u64) -> Option<RowBuf> { return row_of(self.m.wm_get(oid)); }
+    pub fn contains(self: &Self, oid: u64) -> bool { return self.m.wm_has(oid); }
+    /// False when absent. Panics while a defined index is not attached.
+    pub fn remove(self: &mut Self, oid: u64) -> bool {
+        let r: TableMetaRef = self.meta();
+        match ixs_ready(&self.ixs, r.get()) { Result::Ok(_u) => {} Result::Err(e) => { panic(e.message.as_str()) } }
+        let old: Option<WritObjectData> = if self.ixs.len() > 0 { self.m.wm_get(oid) } else { Option::None };
+        if !self.m.wm_remove(oid) { return false; }
+        ixs_apply(&mut self.ixs, r.get(), &old, Option::None, &oid);
+        return true;
+    }
+    pub fn len(self: &Self) -> u64 { return self.m.wm_len(); }
+    pub fn add_index(self: &mut Self, ix: Box<dyn RowIndex<u64>>) -> Result<(), TableError> {
+        let mut t: TableMetadata = table_meta_load(self.ms(), self.m.wm_ctr_id())?;
+        ixs_ready(&self.ixs, &t)?;
+        ixs_define(&mut t, &ix)?;
+        let mut ix2: Box<dyn RowIndex<u64>> = ix;
+        ixs_fill(&self.m, &t, &mut ix2)?;
+        table_meta_write(self.ms(), self.m.wm_ctr_id(), &t)?;
+        self.ixs.push(ix2);
+        return Result::Ok(());
+    }
+    pub fn attach_index(self: &mut Self, ix: Box<dyn RowIndex<u64>>) -> Result<(), TableError> {
+        let r: TableMetaRef = self.meta();
+        return ixs_attach(&mut self.ixs, r.get(), ix);
+    }
+    pub fn lookup(self: &Self, col: i64, v: WAny) -> Result<Vec<u64>, TableError> { return ixs_lookup(&self.ixs, col, v); }
+    pub fn index_len(self: &Self, col: i64) -> Option<u64> { return ixs_len(&self.ixs, col); }
+    pub fn add_column(self: &mut Self, name: &str, ty: ColType, nullable: bool) -> Result<i64, TableError> {
+        return tbl_add_column(self.ms(), self.m.wm_ctr_id(), name, ty, nullable);
+    }
+    pub fn drop_column(self: &mut Self, col: i64) -> Result<(), TableError> {
+        return tbl_drop_column(self.ms(), self.m.wm_ctr_id(), col);
+    }
+    pub fn retype(self: &mut Self, col: i64, ty: ColType, nullable: bool) -> Result<i64, TableError> {
+        return tbl_retype(self.ms(), self.m.wm_ctr_id(), col, ty, nullable);
+    }
+    pub fn base(self: &Self) -> &M { return &self.m; }
+}
+
+// ── S11: column edits ───────────────────────────────────────────────────────
+//
+// A row edit is built OUTSIDE the container (ADR 0027 note S11): a fresh arena
+// takes a deep copy of every other present column and the new value, the row
+// is serialized, and the table installs it through its checked put, which the
+// base map receives as one sized value update (a bounded map) or one splice of
+// the run (an unbounded map). An edit that keeps the row's length, such as a
+// `Pod` column overwritten, therefore lands on the same bytes.
+
+/// `old` with column `col` set to `v`.
+fn row_with(old: &RowBuf, col: i64, v: WAny) -> Result<WritObjectData, TableError> {
+    if col < 0i64 { return Result::Err(rterr("a column id is never negative")); }
+    let span0: i64 = old.span();
+    let span: i64 = if col + 1i64 > span0 { col + 1i64 } else { span0 };
+    let w: Writ = writ_new(4096i64 + old.row().byte_len());
+    let mut b: WRowBuilder = w.row_builder(span);
+    let mut c: i64 = 0i64;
+    while c < span0 {
+        if c != col && old.contains(c) {
+            match try_clone(&w, old.get(c)) {
+                Result::Ok(x) => { b.set(c, x); }
+                Result::Err(_) => { return Result::Err(rterr("a column value could not be copied")); }
+            }
+        }
+        c = c + 1i64;
+    }
+    match try_clone(&w, v) {
+        Result::Ok(y) => { b.set(col, y); }
+        Result::Err(_) => { return Result::Err(rterr("the new value could not be copied")); }
+    }
+    let r: &mut WRow = w.row_finish(&b);
+    return match wod_serialize(WAny::from(&*r)) {
+        Result::Ok(d) => Result::Ok(d),
+        Result::Err(_) => Result::Err(rterr("the edited row could not be serialized")),
+    };
+}
+
+impl<K: Copy, M: WritMap<K>> ClusteredTable<K, M> {
+    /// Sets column `col` of the row at `key` to `v`; the edited row must pass
+    /// the schema, or the row is left as it was.
+    pub fn set_col(self: &mut Self, key: K, col: i64, v: WAny) -> Result<(), TableError> {
+        let old: RowBuf = match self.get(key) {
+            Option::Some(r) => r,
+            Option::None => { return Result::Err(rterr("no row at this key")); }
+        };
+        let nd: WritObjectData = row_with(&old, col, v)?;
+        return self.insert(key, &nd);
+    }
+    /// Sets column `col` of the row at `key` to a present null (SQL NULL),
+    /// which only a nullable column admits. An ABSENT column means something
+    /// else, that the column is not in this row's era (D2), and is never an
+    /// edit's result.
+    pub fn clear_col(self: &mut Self, key: K, col: i64) -> Result<(), TableError> {
+        let old: RowBuf = match self.get(key) {
+            Option::Some(r) => r,
+            Option::None => { return Result::Err(rterr("no row at this key")); }
+        };
+        let nd: WritObjectData = row_with(&old, col, WAny::null())?;
+        return self.insert(key, &nd);
+    }
+}
+
+impl<M: WritMap<u64>> HeapTable<M> {
+    /// Sets column `col` of the row at `oid` to `v`; the edited row must pass
+    /// the schema, or the row is left as it was.
+    pub fn set_col(self: &mut Self, oid: u64, col: i64, v: WAny) -> Result<(), TableError> {
+        let old: RowBuf = match self.get(oid) {
+            Option::Some(r) => r,
+            Option::None => { return Result::Err(rterr("no row at this oid")); }
+        };
+        let nd: WritObjectData = row_with(&old, col, v)?;
+        return self.update(oid, &nd);
+    }
+    /// Sets column `col` of the row at `oid` to a present null (SQL NULL),
+    /// which only a nullable column admits.
+    pub fn clear_col(self: &mut Self, oid: u64, col: i64) -> Result<(), TableError> {
+        let old: RowBuf = match self.get(oid) {
+            Option::Some(r) => r,
+            Option::None => { return Result::Err(rterr("no row at this oid")); }
+        };
+        let nd: WritObjectData = row_with(&old, col, WAny::null())?;
+        return self.update(oid, &nd);
+    }
+}
+
+// ── the scan: rows in key order, each read on demand ────────────────────────
+
+/// One row of a scan: the map and the key. The row is read only when asked
+/// for, by one descent by key, as the base's own value handle does.
+pub struct TableRow<'a, K, M> { m: &'a M, k: K }
+impl<'a, K: Copy, M> Clone for TableRow<'a, K, M> {
+    fn clone(self: &TableRow<'a, K, M>) -> TableRow<'a, K, M> { return TableRow { m: self.m, k: self.k }; }
+}
+impl<'a, K: Copy, M> Copy for TableRow<'a, K, M> { }
+impl<'a, K: Copy, M: WritMap<K>> TableRow<'a, K, M> {
+    pub fn key(self: &TableRow<'a, K, M>) -> K { return self.k; }
+    /// The row, owned.
+    pub fn row(self: &TableRow<'a, K, M>) -> RowBuf {
+        return match row_of(self.m.wm_get(self.k)) {
+            Option::Some(r) => r,
+            Option::None => { panic("table row: the key is gone") }
+        };
+    }
+}
+
+/// `(key, row)` in key order, over a key walk of the base; reads no row.
+pub struct TableRows<'a, K, M: WritMap<K>> { m: &'a M, ks: M::Keys, _t: PhantomData<*mut K> }
+impl<'a, K: Copy, M: WritMap<K>> Iterator for TableRows<'a, K, M> {
+    type Item = (K, TableRow<'a, K, M>);
+    fn next(self: &mut TableRows<'a, K, M>) -> Option<(K, TableRow<'a, K, M>)> {
+        return match self.ks.next() {
+            Option::Some(k) => Option::Some((k, TableRow { m: self.m, k: k })),
+            Option::None => Option::None,
+        };
+    }
+}
+impl<'a, K: Copy, M: WritMap<K>> OrderedBy<K> for TableRows<'a, K, M> { }
+
+impl<K: Copy, M: WritMap<K>> ClusteredTable<K, M> {
+    /// Every row, in key order.
+    pub fn rows<'a>(self: &'a Self) -> TableRows<'a, K, M> { return TableRows { m: &self.m, ks: self.m.wm_keys(), _t: PhantomData {} }; }
+    /// The row at `key`, or none.
+    pub fn rows_eq<'a>(self: &'a Self, key: K) -> TableRows<'a, K, M> { return TableRows { m: &self.m, ks: self.m.wm_keys_eq(key), _t: PhantomData {} }; }
+    /// The rows with a key `>= lo`.
+    pub fn rows_ge<'a>(self: &'a Self, lo: K) -> TableRows<'a, K, M> { return TableRows { m: &self.m, ks: self.m.wm_keys_ge(lo), _t: PhantomData {} }; }
+    /// The rows with a key `<= hi`.
+    pub fn rows_le<'a>(self: &'a Self, hi: K) -> TableRows<'a, K, M> { return TableRows { m: &self.m, ks: self.m.wm_keys_le(hi), _t: PhantomData {} }; }
+}
+
+impl<M: WritMap<u64>> HeapTable<M> {
+    /// Every row, in OID order.
+    pub fn rows<'a>(self: &'a Self) -> TableRows<'a, u64, M> { return TableRows { m: &self.m, ks: self.m.wm_keys(), _t: PhantomData {} }; }
+    pub fn rows_eq<'a>(self: &'a Self, oid: u64) -> TableRows<'a, u64, M> { return TableRows { m: &self.m, ks: self.m.wm_keys_eq(oid), _t: PhantomData {} }; }
+    pub fn rows_ge<'a>(self: &'a Self, lo: u64) -> TableRows<'a, u64, M> { return TableRows { m: &self.m, ks: self.m.wm_keys_ge(lo), _t: PhantomData {} }; }
+    pub fn rows_le<'a>(self: &'a Self, hi: u64) -> TableRows<'a, u64, M> { return TableRows { m: &self.m, ks: self.m.wm_keys_le(hi), _t: PhantomData {} }; }
+}
+
+// ── the Deem source (D8): a table is an ordered map of rows ─────────────────
+//
+// The rel is the scan above; each landing is exact, and the rows arrive in key
+// order, one per key. The value column is the row handle, read on demand.
+
+pub fn clustered_rows<'a, K: Copy, M: WritMap<K>>(t: &'a ClusteredTable<K, M>) -> TableRows<'a, K, M> { return t.rows(); }
+pub fn clustered_rows_eq<'a, K: Copy, M: WritMap<K>>(t: &'a ClusteredTable<K, M>, k: K) -> TableRows<'a, K, M> { return t.rows_eq(k); }
+pub fn clustered_rows_ge<'a, K: Copy, M: WritMap<K>>(t: &'a ClusteredTable<K, M>, lo: K) -> TableRows<'a, K, M> { return t.rows_ge(lo); }
+pub fn clustered_rows_le<'a, K: Copy, M: WritMap<K>>(t: &'a ClusteredTable<K, M>, hi: K) -> TableRows<'a, K, M> { return t.rows_le(hi); }
+pub fn clustered_size<K: Copy, M: WritMap<K>>(t: &ClusteredTable<K, M>) -> u64 { return t.len(); }
+
+impl<'a, K: Copy, M: WritMap<K>> OrderedMapSource<K, TableRow<'a, K, M>> for ClusteredTable<K, M> {
+    rel entry = clustered_rows;
+    op entry.key eq = clustered_rows_eq exact;
+    op entry.key ge = clustered_rows_ge exact;
+    op entry.key le = clustered_rows_le exact;
+    size entry = clustered_size;
+    unique entry = key;
+    order entry = key;
+}
+
+pub fn heap_rows<'a, M: WritMap<u64>>(t: &'a HeapTable<M>) -> TableRows<'a, u64, M> { return t.rows(); }
+pub fn heap_rows_eq<'a, M: WritMap<u64>>(t: &'a HeapTable<M>, oid: u64) -> TableRows<'a, u64, M> { return t.rows_eq(oid); }
+pub fn heap_rows_ge<'a, M: WritMap<u64>>(t: &'a HeapTable<M>, lo: u64) -> TableRows<'a, u64, M> { return t.rows_ge(lo); }
+pub fn heap_rows_le<'a, M: WritMap<u64>>(t: &'a HeapTable<M>, hi: u64) -> TableRows<'a, u64, M> { return t.rows_le(hi); }
+pub fn heap_size<M: WritMap<u64>>(t: &HeapTable<M>) -> u64 { return t.len(); }
+
+impl<'a, M: WritMap<u64>> OrderedMapSource<u64, TableRow<'a, u64, M>> for HeapTable<M> {
+    rel entry = heap_rows;
+    op entry.key eq = heap_rows_eq exact;
+    op entry.key ge = heap_rows_ge exact;
+    op entry.key le = heap_rows_le exact;
+    size entry = heap_size;
+    unique entry = key;
+    order entry = key;
+}

@@ -30,7 +30,7 @@ pub fn cache_root() -> String {
         Option::Some(h) => { h }
         Option::None    => { return String::new(); }
     };
-    if home.len() == 0 as i64 { return String::new(); }
+    if home.len() == 0 { return String::new(); }
     let mut out: String = String::new();
     out.push_str(home.as_str());
     append_path(&mut out, ".cache");
@@ -56,13 +56,13 @@ pub fn compute_key(project: &str, sha: &str, module: &str, profile: &str,
     buf.push_str(module);  buf.push_u8(0 as u8);
     buf.push_str(profile); buf.push_u8(0 as u8);
     buf.push_i64(mtime_ns_val); buf.push_u8(0 as u8);
-    let n: i64 = dep_keys.length();
-    let mut i: i64 = 0 as i64;
+    let n: usize = dep_keys.length();
+    let mut i: usize = 0;
     while i < n {
         let s: &String = dep_keys.borrow(i);
         buf.push_str(s.as_str());
         buf.push_u8(1 as u8);
-        i = i + 1 as i64;
+        i = i + 1;
     }
     let mut out: String = String::new();
     sha256_hex(buf.as_ptr(), buf.len(), &mut out);
@@ -71,7 +71,7 @@ pub fn compute_key(project: &str, sha: &str, module: &str, profile: &str,
 
 pub fn cache_dir_for(key: &str) -> String {
     let root: String = cache_root();
-    if root.len() == 0 as i64 { return String::new(); }
+    if root.len() == 0 { return String::new(); }
     let mut out: String = String::new();
     out.push_str(root.as_str());
     append_path(&mut out, key);
@@ -81,7 +81,7 @@ pub fn cache_dir_for(key: &str) -> String {
 // Returns absolute path of the cached archive on hit, or empty string on miss.
 pub fn cache_lookup(key: &str, archive_basename: &str) -> String {
     let dir: String = cache_dir_for(key);
-    if dir.len() == 0 as i64 { return String::new(); }
+    if dir.len() == 0 { return String::new(); }
     let mut p: String = String::new();
     p.push_str(dir.as_str());
     append_path(&mut p, archive_basename);
@@ -96,7 +96,7 @@ pub fn cache_populate(key: &str, src_archive: &String, archive_basename: &str,
                              project: &str, sha: &str, module: &str, profile: &str,
                              mtime_ns_val: i64) -> i32 {
     let dir: String = cache_dir_for(key);
-    if dir.len() == 0 as i64 { return 0 - 1; }
+    if dir.len() == 0 { return 0 - 1; }
     match mkdir_p(dir.as_str()) {
         Result::Err(_) => { return 0 - 1; }
         Result::Ok(_)  => { }

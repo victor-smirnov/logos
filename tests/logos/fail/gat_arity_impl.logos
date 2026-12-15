@@ -4,4 +4,4 @@ struct Foo {}
 impl Map for Foo {
     type Out = i32;
 }
-unsafe fn main() -> i32 { return 0; }
+fn main() -> i32 { unsafe { return 0; } }

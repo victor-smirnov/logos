@@ -99,8 +99,8 @@ fn rows() -> Vec<S> {
 
 fn eq_v(got: &Vec<i64>, want: &Vec<i64>) -> bool {
     if got.len() != want.len() { return false; }
-    let mut i: i64 = 0i64;
-    while i < want.len() { if got.get(i) != want.get(i) { return false; } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < want.len() { if got.get(i) != want.get(i) { return false; } i = i + 1; }
     return true;
 }
 fn v8(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) -> Vec<i64> {
@@ -114,25 +114,25 @@ fn v8(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) -> Vec<i64
 // comparator by construction. Stable, so equal keys keep row order — which is
 // the tie-break both engines implement, and the pool below is full of ties.
 fn oracle_ids(ss: &Vec<S>, desc: bool) -> Vec<i64> {
-    let n: i64 = ss.len();
-    let mut ord: Vec<i64> = vec_new::<i64>();
-    let mut i: i64 = 0i64;
+    let n: usize = ss.len();
+    let mut ord: Vec<usize> = vec_new::<usize>();
+    let mut i: usize = 0;
     while i < n {
         ord.push(i);
-        let mut j: i64 = ord.len() - 1i64;
-        while j > 0i64 {
+        let mut j: usize = ord.len() - 1;
+        while j > 0 {
             let ka: i64 = f64_data_key(ss.get(ord.get(j)).k);
-            let kb: i64 = f64_data_key(ss.get(ord.get(j - 1i64)).k);
+            let kb: i64 = f64_data_key(ss.get(ord.get(j - 1)).k);
             let swap: bool = if desc { ka > kb } else { ka < kb };
             if !swap { break; }
-            ord.swap(j, j - 1i64);
-            j = j - 1i64;
+            ord.swap(j, j - 1);
+            j = j - 1;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     let mut out: Vec<i64> = vec_new::<i64>();
-    let mut k: i64 = 0i64;
-    while k < ord.len() { out.push(ss.get(ord.get(k)).id); k = k + 1i64; }
+    let mut k: usize = 0;
+    while k < ord.len() { out.push(ss.get(ord.get(k)).id); k = k + 1; }
     return out;
 }
 

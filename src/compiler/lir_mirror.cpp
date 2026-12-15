@@ -168,6 +168,9 @@ public:
         if (p.owning_box_dyn) put(map_off, pmk::P_OWNING_BOX_DYN, put_bool(true));
         if (p.slot != 0xFFFFFFFFu) put(map_off, pmk::P_SLOT, put_i64((int64_t)p.slot));
         if (p.decl_type)      put(map_off, pmk::P_DECL_TYPE,      type_av(p.decl_type));
+        if (p.capture_mode >= 0) put(map_off, pmk::P_CAPTURE_MODE, put_i64((int64_t)p.capture_mode));
+        if (p.capture_repr >= 0) put(map_off, pmk::P_CAPTURE_REPR, put_i64((int64_t)p.capture_repr));
+        if (p.is_env) put(map_off, pmk::P_IS_ENV, put_bool(true));
         return mref_addr(map_off);
     }
     // FTP_BOUNDS array element (TraitBound sub-map). Own key space.
@@ -650,6 +653,75 @@ public:
         if (ty) put(map_off, ec::TYPE, type_av(ty));
         return map_off;
     }
+    // ADR 0029 S3.2 R2: a capture's VarRef in its closure body becomes, IN
+    // PLACE, the env projection that holds it — `EnvField{i}` for a field that
+    // holds the value, `*EnvField{i}` (a Deref over a fresh EnvField typed
+    // `ref_ty`) for one that holds a reference. Its name and slot go: the body
+    // names no capture any more. The node keeps its type and address, so every
+    // parent's pointer to it stays valid.
+    void morph_var_ref_to_env_field(const uint8_t* addr, uint32_t index, TypeRef ref_ty) {
+        auto* m = reinterpret_cast<writ::TinyObjectMap*>(const_cast<uint8_t*>(addr));
+        m->remove(ek::NAME.code);
+        m->remove(ek::VAR_SLOT.code);
+        if (!ref_ty) {
+            m->set_schema_type_code(writ::schema::lir_expr(lir_schema::expr::Code::EnvField));
+            put(addr, ek::TUPLE_INDEX_VAL, put_u32(index));
+            return;
+        }
+        auto f = emit_env_field_direct(ref_ty, index);
+        m->set_schema_type_code(writ::schema::lir_expr(lir_schema::expr::Code::Deref));
+        put(addr, ek::OPERAND, mref_addr(f));
+    }
+    // R2: an assignment to a capture, `x = v`, becomes IN PLACE the place
+    // write sema spells for any non-variable place: `*(&mut P) = v`, the
+    // borrow stamped Desugar (BIR reads it as the assignment, no loan), where
+    // P is the capture's env projection. Its value, line and drop-old stay.
+    void morph_assign_to_env_write(const uint8_t* addr, uint32_t index, TypeRef ref_ty,
+                                   TypeRef cap_ty, TypeRef mut_ref_ty) {
+        auto* m = reinterpret_cast<writ::TinyObjectMap*>(const_cast<uint8_t*>(addr));
+        const auto* arena = pool_->arena();
+        lir_view::ExprRef place;
+        if (!ref_ty) {
+            place = lir_view::ExprRef(arena, emit_env_field_direct(cap_ty, index));
+        } else {
+            auto f = lir_view::ExprRef(arena, emit_env_field_direct(ref_ty, index));
+            place = lir_view::ExprRef(arena, emit_deref_direct(cap_ty, f));
+        }
+        auto ptr = emit_addr_of_temp_direct(mut_ref_ty, place, /*is_mut=*/true,
+                                            lir_schema::expr::BorrowOrigin::Desugar);
+        m->remove(sk::NAME.code);
+        m->remove(sk::ROOT_SLOT.code);
+        m->set_schema_type_code(writ::schema::lir_stmt(lir_schema::stmt::Code::DerefWrite));
+        put(addr, sk::PTR, mref_addr(ptr));
+    }
+    // R2: `&x` / `&mut x` of a capture becomes IN PLACE the borrow of its env
+    // projection — an AddrOfTemp of `EnvField{i}` / `*EnvField{i}`, mutable as
+    // the reference type says; the node keeps its type and borrow origin.
+    void morph_addr_of_to_env_borrow(const uint8_t* addr, uint32_t index, TypeRef ref_ty, TypeRef cap_ty) {
+        auto* m = reinterpret_cast<writ::TinyObjectMap*>(const_cast<uint8_t*>(addr));
+        const auto* arena = pool_->arena();
+        lir_view::ExprRef place;
+        if (!ref_ty) {
+            place = lir_view::ExprRef(arena, emit_env_field_direct(cap_ty, index));
+        } else {
+            auto f = lir_view::ExprRef(arena, emit_env_field_direct(ref_ty, index));
+            place = lir_view::ExprRef(arena, emit_deref_direct(cap_ty, f));
+        }
+        lir_view::ExprRef self(arena, addr);
+        const TypeRef t = self.type(pool_->impl());
+        const bool is_mut = t && (t.kind() == LogosType::Kind::MutRef || t.mut_ptr());
+        m->remove(ek::NAME.code);
+        m->remove(ek::VAR_SLOT.code);
+        m->set_schema_type_code(writ::schema::lir_expr(lir_schema::expr::Code::AddrOfTemp));
+        put(addr, ek::INNER, mref_addr(place.addr()));
+        put(addr, ek::IS_MUT, put_bool(is_mut));
+    }
+    const uint8_t* emit_env_field_direct(TypeRef ty, uint32_t index) {
+        auto map_off = make_map(writ::schema::lir_expr(lir_schema::expr::Code::EnvField));
+        put(map_off, ek::TUPLE_INDEX_VAL, put_u32(index));
+        if (ty) put(map_off, ec::TYPE, type_av(ty));
+        return map_off;
+    }
     const uint8_t* emit_tuple_index_direct(TypeRef ty,
                                                     lir_view::ExprRef receiver,
                                                     uint32_t index) {
@@ -767,7 +839,8 @@ public:
                                             bool is_mut, uint32_t slot = 0xFFFFFFFFu,
                                             bool compiler_glue = false,
                                             bool destructure_tmp = false,
-                                            bool annot_lifetime = false) {
+                                            bool annot_lifetime = false,
+                                            bool exit_value = false) {
         auto name_av = put_string(name);
         auto val_av  = expr_av(value);
         auto map_off = make_map(writ::schema::lir_stmt(lir_schema::stmt::Code::Let));
@@ -779,6 +852,7 @@ public:
         if (compiler_glue) put(map_off, sk::COMPILER_GLUE, put_bool(true));
         if (destructure_tmp) put(map_off, sk::DESTRUCTURE_TMP, put_bool(true));
         if (annot_lifetime) put(map_off, sk::ANNOT_LIFETIME, put_bool(true));
+        if (exit_value) put(map_off, sk::EXIT_VALUE, put_bool(true));
         put_line(map_off, line);
         return map_off;
     }
@@ -1642,6 +1716,8 @@ const uint8_t* LirMirrorEmitter::emit_closure(const EClosure& c) {
         put(map_off, ck::NAME, put_string(c.closure_id));
     put(map_off, ck::CAPTURE_TYPES, cap_types_av);
     put(map_off, ck::CAPTURE_NAMES, captures_av);
+    if (c.capture_sources.size() == c.captures.size() && !c.captures.empty())
+        put(map_off, ck::CAPTURE_SOURCES, expr_array(c.capture_sources));
     put(map_off, ck::PARAM_NAMES,   param_names_av);
     put(map_off, ck::PARAM_TYPES,   param_types_av);
     if (c.ret_type) put(map_off, ck::RET_TYPE, type_av(c.ret_type));
@@ -1681,6 +1757,16 @@ const uint8_t* LirMirrorEmitter::emit_closure(const EClosure& c) {
         auto ps_off = make_array(c.param_slots.size());
         for (uint32_t sl : c.param_slots) array_push(ps_off, put_u32(sl));
         put(map_off, ck::PARAM_SLOTS, mref_addr(ps_off));
+    }
+    if (c.capture_binding_stored.size() == c.captures.size() && !c.captures.empty()) {
+        auto bs_off = make_array(c.capture_binding_stored.size());
+        for (uint8_t b : c.capture_binding_stored) array_push(bs_off, put_u8(b));
+        put(map_off, ck::CAPTURE_BINDING_STORED, mref_addr(bs_off));
+    }
+    if (c.capture_field_reprs.size() == c.captures.size() && !c.captures.empty()) {
+        auto fr_off = make_array(c.capture_field_reprs.size());
+        for (uint8_t r : c.capture_field_reprs) array_push(fr_off, put_u8(r));
+        put(map_off, ck::CAPTURE_FIELD_REPRS, mref_addr(fr_off));
     }
     if (c.capture_widened.size() == c.captures.size() && !c.captures.empty()) {
         auto wd_off = make_array(c.capture_widened.size());
@@ -2196,6 +2282,11 @@ const uint8_t* lir_mirror_emit_tuple_lit(lir::LProgram& prog, TypeRef ty, const 
     LirMirrorEmitter em(ctr, *prog.mirror_table, prog.type_pool);
     return em.emit_tuple_lit_direct(ty, elems);
 }
+const uint8_t* lir_mirror_emit_env_field(lir::LProgram& prog, TypeRef ty, uint32_t index) {
+    auto& ctr = prog.type_pool.ctr_or_init();
+    LirMirrorEmitter em(ctr, *prog.mirror_table, prog.type_pool);
+    return em.emit_env_field_direct(ty, index);
+}
 const uint8_t* lir_mirror_emit_tuple_index(lir::LProgram& prog, TypeRef ty, lir_view::ExprRef receiver, uint32_t index) {
     auto& ctr = prog.type_pool.ctr_or_init();
     LirMirrorEmitter em(ctr, *prog.mirror_table, prog.type_pool);
@@ -2243,10 +2334,10 @@ const uint8_t* lir_mirror_emit_closure_box(lir::LProgram& prog, TypeRef ty, cons
 }
 
 // ── Stage B.6 — LStmt direct mirror writers ──────────────────────────────
-const uint8_t* lir_mirror_emit_let(lir::LProgram& prog, uint32_t line, std::string_view name, TypeRef ty, lir_view::ExprRef value, bool is_mut, uint32_t slot, bool compiler_glue, bool destructure_tmp, bool annot_lifetime) {
+const uint8_t* lir_mirror_emit_let(lir::LProgram& prog, uint32_t line, std::string_view name, TypeRef ty, lir_view::ExprRef value, bool is_mut, uint32_t slot, bool compiler_glue, bool destructure_tmp, bool annot_lifetime, bool exit_value) {
     auto& ctr = prog.type_pool.ctr_or_init();
     LirMirrorEmitter em(ctr, *prog.mirror_table, prog.type_pool);
-    return em.emit_let_direct(line, name, ty, value, is_mut, slot, compiler_glue, destructure_tmp, annot_lifetime);
+    return em.emit_let_direct(line, name, ty, value, is_mut, slot, compiler_glue, destructure_tmp, annot_lifetime, exit_value);
 }
 const uint8_t* lir_mirror_emit_assign(lir::LProgram& prog, uint32_t line, std::string_view name, lir_view::ExprRef value, bool drop_old) {
     auto& ctr = prog.type_pool.ctr_or_init();
@@ -2517,4 +2608,166 @@ const uint8_t* lir_mirror_emit_hv_node(lir::LProgram& prog, const lir::WritVal& 
     return em.emit_hv_public(v);
 }
 
+} // namespace logos::compiler
+
+namespace logos::compiler {
+lir_view::FunctionView lir_emit_closure_body_fn(lir::LProgram& prog, lir_view::ExprRef box,
+                                                std::string_view parent, std::string_view pkg,
+                                                std::string_view source_file, std::string_view unit_key) {
+    namespace dk = lir_schema::decl_keys;
+    const TypePoolImpl* pool = prog.type_pool.impl();
+    lir_view::EClosureBoxView v{box};
+    DeclBuilder f(prog, lir_schema::decl::Code::Func, /*cap=*/40);
+    f.str_always(dk::NAME, v.closure_id());
+    f.str(dk::PKG, pkg);
+    f.str(dk::SOURCE_FILE, source_file);
+    f.str(dk::UNIT_KEY, unit_key);
+    f.str_always(dk::CLOSURE_OF, parent);
+    f.flag(dk::CLOSURE_RET_TIED, v.ret_tied());
+    f.type(dk::RET_TYPE, v.ret_type(pool));
+    {
+        // R3: the captures are the env's fields, not parameters.
+        auto ca = f.array(dk::CLOSURE_CAPTURES);
+        uint64_t ci = 0;
+        v.each_capture(pool, [&](std::string_view n, TypeRef t) {
+            lir::LParam p{std::string(n), t};
+            p.capture_mode = int(v.capture_mode(ci));
+            p.capture_repr = int(v.capture_field_repr(ci));
+            ++ci;
+            ca.push_param(p);
+        });
+    }
+    {
+        auto pa = f.array(dk::PARAMS);
+        // The env, the body's first parameter: the literal's own value.
+        lir::LParam env{"__env", box.type(pool)};
+        env.is_env = true;
+        pa.push_param(env);
+        uint64_t pi = 0;
+        v.each_param(pool, [&](std::string_view n, TypeRef t) {
+            lir::LParam p{std::string(n), t};
+            p.slot = v.param_slot(pi++);
+            pa.push_param(p);
+        });
+    }
+    f.block(dk::BODY, v.body());
+    auto fv = f.view<lir_view::FunctionView>();
+    prog.closure_bodies.push_back(fv);
+    return fv;
+}
+} // namespace logos::compiler
+
+namespace logos::compiler {
+// ADR 0029 S3.2 R2 — see LirMirrorEmitter::morph_var_ref_to_env_field. Walks
+// the closure body's expressions, statements and patterns (never a type);
+// inside a nested literal it visits the capture SOURCES but not the body,
+// which its own literal already rewrote.
+void lir_mirror_rewrite_capture_refs(lir::LProgram& prog, lir_view::BlockRef body,
+                                     const std::vector<CaptureRefRewrite>& caps) {
+    if (!body || caps.empty()) return;
+    auto& ctr = prog.type_pool.ctr_or_init();
+    LirMirrorEmitter em(ctr, *prog.mirror_table, prog.type_pool);
+    const uint64_t var_ref_code = writ::schema::lir_expr(lir_schema::expr::Code::VarRef);
+    const uint64_t box_code = writ::schema::lir_expr(lir_schema::expr::Code::ClosureBox);
+    const uint64_t assign_code = writ::schema::lir_stmt(lir_schema::stmt::Code::Assign);
+    const uint64_t addr_of_code = writ::schema::lir_expr(lir_schema::expr::Code::AddrOf);
+    std::unordered_set<const uint8_t*> seen;
+    std::function<void(writ::AnyVal, int)> walk = [&](writ::AnyVal v, int depth) {
+        if (depth > 4096 || v.is_null() || !v.is_pointer()) return;
+        const uint8_t* p = v.resolve();
+        if (!p) return;
+        const auto tc = writ::TypeTag::read_before(p).type_code();
+        if (tc == writ::type_hash::Array) {
+            writ::ArrayView a(v, nullptr);
+            for (uint64_t i = 0; i < a.size(); ++i) walk(a.get(i), depth + 1);
+            return;
+        }
+        if (tc != writ::type_hash::TinyObjectMap) return;
+        auto* m = reinterpret_cast<const writ::TinyObjectMap*>(p);
+        const uint64_t sc = m->schema_type_code();
+        const uint64_t cat = sc & ~((1ULL << 48) - 1);
+        if (cat != writ::schema::CAT_LIR_EXPR && cat != writ::schema::CAT_LIR_STMT &&
+            cat != writ::schema::CAT_LIR_PAT) return;
+        if (!seen.insert(p).second) return;
+        if (sc == var_ref_code) {
+            lir_view::EVarRefView vr{lir_view::ExprRef(prog.type_pool.arena(), p)};
+            for (auto& c : caps)
+                if (vr.name() == c.name && vr.var_slot() == c.slot) {
+                    em.morph_var_ref_to_env_field(p, c.index, c.ref_type);
+                    return;
+                }
+            return;
+        }
+        if (sc == addr_of_code) {
+            lir_view::ExprRef er(prog.type_pool.arena(), p);
+            auto sl = lir_view::detail::read_i64_opt(er, lir_schema::expr_keys::VAR_SLOT.code);
+            if (sl)
+                for (auto& c : caps)
+                    if (uint32_t(*sl) == c.slot && lir_view::EAddrOfView{er}.var_name() == c.name) {
+                        em.morph_addr_of_to_env_borrow(p, c.index, c.ref_type, c.type);
+                        return;
+                    }
+            return;
+        }
+        if (sc == assign_code) {
+            auto rs = m->get(lir_schema::stmt_keys::ROOT_SLOT.code);
+            if (!rs.is_null()) {
+                const uint32_t slot = uint32_t(*rs.as_ptr<const int64_t>());
+                lir_view::SAssignView av{lir_view::StmtRef(prog.type_pool.arena(), p)};
+                for (auto& c : caps)
+                    if (c.slot == slot && av.name() == c.name) {
+                        em.morph_assign_to_env_write(p, c.index, c.ref_type, c.type, c.mut_ref_type);
+                        break;
+                    }
+            }
+            // fall through: the value is walked below (PTR is fresh)
+        }
+        const bool is_box = sc == box_code;
+        const uint64_t bits = m->bitmap();
+        for (uint8_t k = 0; k < writ::TinyObjectMap::MAX_KEYS; ++k) {
+            if (!(bits & (1ull << k))) continue;
+            writ::AnyVal cv = m->get(k);
+            if (is_box && k == lir_schema::expr_keys::CLOSURE.code) {
+                // The nested literal's own map: its sources, not its body.
+                if (cv.is_null() || !cv.is_pointer()) continue;
+                auto* cm = reinterpret_cast<const writ::TinyObjectMap*>(cv.resolve());
+                if (!cm) continue;
+                walk(cm->get(lir_schema::closure_keys::CAPTURE_SOURCES.code), depth + 1);
+                continue;
+            }
+            walk(cv, depth + 1);
+        }
+    };
+    {
+        writ::AnyVal root;
+        root.set_ref(body.addr());
+        walk(root, 0);
+    }
+}
+} // namespace logos::compiler
+
+namespace logos::compiler {
+void lir_mirror_set_root_slot(lir::LProgram& prog, const uint8_t* stmt_addr, uint32_t slot) {
+    if (!stmt_addr || slot == 0xFFFFFFFFu) return;
+    auto& ctr = prog.type_pool.ctr_or_init();
+    auto tom = writ::TinyMapView(
+        reinterpret_cast<writ::TinyObjectMap*>(const_cast<uint8_t*>(stmt_addr)), ctr.holder());
+    auto boxed = ctr.box<int64_t>((int64_t)slot);
+    LOGOS_ASSERT(boxed.has_value(), "LIR-MIRROR-002", "i64 anyval put failed");
+    auto r = tom.put(lir_schema::stmt_keys::ROOT_SLOT.code, *boxed);
+    LOGOS_ASSERT(r.has_value(), "LIR-MIRROR-007", "set_root_slot put failed (stmt map full)");
+}
+} // namespace logos::compiler
+
+namespace logos::compiler {
+void lir_mirror_set_var_slot(lir::LProgram& prog, const uint8_t* expr_addr, uint32_t slot) {
+    if (!expr_addr || slot == 0xFFFFFFFFu) return;
+    auto& ctr = prog.type_pool.ctr_or_init();
+    auto tom = writ::TinyMapView(
+        reinterpret_cast<writ::TinyObjectMap*>(const_cast<uint8_t*>(expr_addr)), ctr.holder());
+    auto boxed = ctr.box<int64_t>((int64_t)slot);
+    LOGOS_ASSERT(boxed.has_value(), "LIR-MIRROR-002", "i64 anyval put failed");
+    auto r = tom.put(lir_schema::expr_keys::VAR_SLOT.code, *boxed);
+    LOGOS_ASSERT(r.has_value(), "LIR-MIRROR-007", "set_var_slot put failed (expr map full)");
+}
 } // namespace logos::compiler

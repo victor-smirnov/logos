@@ -44,12 +44,29 @@ using writ::AnyVal;
 // Helpers
 // ---------------------------------------------------------------------------
 
+// Rust's source prelude: a leading UTF-8 BOM is dropped, and a first line that
+// starts `#!` (but not `#![`, an inner attribute) is a shebang, ignored. The
+// shebang line is blanked rather than removed so line numbers stay true.
+static void strip_bom_and_shebang(std::string& src) {
+    if (src.size() >= 3 && uint8_t(src[0]) == 0xEF && uint8_t(src[1]) == 0xBB && uint8_t(src[2]) == 0xBF)
+        src.erase(0, 3);
+    if (src.size() >= 2 && src[0] == '#' && src[1] == '!') {
+        size_t k = 2;
+        while (k < src.size() && (src[k] == ' ' || src[k] == '\t')) ++k;
+        if (k < src.size() && src[k] == '[') return;
+        size_t eol = src.find('\n');
+        src.erase(0, eol == std::string::npos ? src.size() : eol);
+    }
+}
+
 static std::string read_file(const std::string& path) {
     std::ifstream f(path);
     if (!f) return {};
     std::ostringstream ss;
     ss << f.rdbuf();
-    return ss.str();
+    std::string src = ss.str();
+    strip_bom_and_shebang(src);
+    return src;
 }
 
 // Extract use declarations from a parsed module AST.
@@ -57,6 +74,27 @@ static std::string read_file(const std::string& path) {
 // Three-layer split Phase 3.4: scan a parsed AST for the file-level inner
 // attribute `#![no_implicit_prelude]`. Returns true if present. Walks
 // root.ITEMS for any INNER_ANNOTATION node with NAME="no_implicit_prelude".
+static bool file_has_inner_attr(const writ::WritView& ast, std::string_view want) {
+    auto holder = ast.holder();
+    auto root = ast.root_object().as_tiny_map();
+    if (!root.has_key(la::ITEMS)) return false;
+    AnyVal items_av = root.get(la::ITEMS);
+    if (items_av.is_null() || !items_av.is_pointer()) return false;
+    auto items = ArrayView(items_av, holder);
+    for (uint64_t i = 0; i < items.size(); ++i) {
+        AnyVal it = items.get(i);
+        if (it.is_null() || !it.is_pointer()) continue;
+        auto node = TinyMapView(it, holder);
+        if (!node.has_key(la::CODE) || !node.has_key(la::NAME)) continue;
+        AnyVal cav = node.get(la::CODE);
+        if (cav.is_null() || cav.is_pointer() || cav.as_value<int32_t>() != la::INNER_ANNOTATION.code) continue;
+        AnyVal nav = node.get(la::NAME);
+        if (nav.is_null() || !nav.is_pointer()) continue;
+        if (StringView(nav, holder).view() == want) return true;
+    }
+    return false;
+}
+
 static bool file_opts_out_of_implicit_prelude(const writ::WritView& ast) {
     auto holder = ast.holder();
     auto root = ast.root_object().as_tiny_map();
@@ -98,10 +136,13 @@ static std::vector<UseRef> extract_uses(const writ::WritView& ast,
     // (deduped against already-collected explicit uses).
     auto finalize = [&]() -> std::vector<UseRef> {
         if (!implicit_prelude.empty() && !file_opts_out_of_implicit_prelude(ast)) {
+            // `#![no_std]` (Rust): the core prelude, logos.lang's.
+            const std::string pre = file_has_inner_attr(ast, "no_std") ? std::string("logos.lang.prelude")
+                                                                      : std::string(implicit_prelude);
             if (std::find_if(result.begin(), result.end(),
-                    [&](const UseRef& u){ return u.first == implicit_prelude; })
+                    [&](const UseRef& u){ return u.first == pre; })
                 == result.end())
-                result.emplace_back(std::string(implicit_prelude), std::string{});
+                result.emplace_back(pre, std::string{});
         }
         return std::move(result);
     };
@@ -470,6 +511,7 @@ static std::string scan_package_decl(const std::string& path) {
     bool in_block_comment = false;
     while (std::getline(f, line) && significant_seen < 8 && raw_seen < 100000) {
         ++raw_seen;
+        if (raw_seen == 1) strip_bom_and_shebang(line);
         // Strip leading whitespace.
         size_t i = 0;
         while (i < line.size() && std::isspace(static_cast<unsigned char>(line[i]))) ++i;

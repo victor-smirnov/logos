@@ -10,7 +10,7 @@ struct Thing { v: Vec<i64>, w: Vec<i64> }
 fn main() -> i32 {
     let mut t: Thing = Thing { v: Vec::<i64>::new(), w: Vec::<i64>::new() };
     t.v.push(7i64);
-    let e: &i64 = &t.v[0u64];
+    let e: &i64 = &t.v[0];
     t.w.push(1i64);
     let q: i64 = *e;
     if q != 7i64 { return 1i32; }

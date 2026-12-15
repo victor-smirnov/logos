@@ -91,12 +91,12 @@ fn main() -> i32 {
     // (c) reach(1) = {2, 3, 4, 5} — 4 rows, set semantics dedup the two 1→4 paths.
     let r: Vec<i64> = match reach(&g)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if r.len() != 4i64 { return 2i32; }
+    if r.len() != 4 { return 2i32; }
     let mut seen5: bool = false;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < r.len() {
         if r.get(i) == 5i64 { seen5 = true; }
-        i = i + 1i64;
+        i = i + 1;
     }
     if !seen5 { return 3i32; }
 
@@ -105,14 +105,14 @@ fn main() -> i32 {
                            Label { id: 5i64, name: "exit" } ];
     let lb: Vec<(i64, &str)> = match labeled(&g, &ls[..])
     { Result::Ok(v) => { v } Result::Err(_e) => { return 4i32; } };
-    if lb.len() != 3i64 { return 5i32; }   // 2→4, 3→4, 4→5
+    if lb.len() != 3 { return 5i32; }   // 2→4, 3→4, 4→5
 
     // (e)
     let tt: Timetable = Timetable { id: 1i64 };
     let sn: Vec<&str> = match south_of_north(&tt)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 6i32; } };
-    if sn.len() != 1i64 { return 7i32; }
-    if !str_eq(sn.get(0i64), "south") { return 8i32; }
+    if sn.len() != 1 { return 7i32; }
+    if !str_eq(sn.get(0), "south") { return 8i32; }
 
     return 0i32;
 }

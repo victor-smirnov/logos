@@ -40,16 +40,16 @@ fn hex_val(b: u8) -> u64 {
     return ((b - 97u8) as u64) + 10u64;
 }
 
-fn next_tok(s: &str, pos: &mut i64) -> u64 {
-    let n: i64 = s.len();
-    let mut i: i64 = *pos;
+fn next_tok(s: &str, pos: &mut usize) -> u64 {
+    let n: usize = s.len();
+    let mut i: usize = *pos;
     while i < n && is_ws(s[i]) {
-        i = i + 1i64;
+        i = i + 1;
     }
     let mut v: u64 = 0u64;
     while i < n && !is_ws(s[i]) {
         v = v * 16u64 + hex_val(s[i]);
-        i = i + 1i64;
+        i = i + 1;
     }
     *pos = i;
     return v;
@@ -121,7 +121,7 @@ fn edge_checks() -> i32 {
 
 // ── one oracle case ─────────────────────────────────────────────────────────
 
-fn check_case(bps: u32, runs: &Vec<SsrleRun>, nunits: u64, s: &str, pos: &mut i64) -> i32 {
+fn check_case(bps: u32, runs: &Vec<SsrleRun>, nunits: u64, s: &str, pos: &mut usize) -> i32 {
     // 1. the size oracle
     let computed: u64 = ssrle_compute_size(bps, runs, 0u64);
     if computed != nunits {
@@ -141,7 +141,7 @@ fn check_case(bps: u32, runs: &Vec<SsrleRun>, nunits: u64, s: &str, pos: &mut i6
     let mut u: u64 = 0u64;
     while u < nunits {
         let expected: u64 = next_tok(s, pos);
-        if (target.get(u as i64) as u64) != expected {
+        if (target.get(u as usize) as u64) != expected {
             return 12i32;
         }
         u = u + 1u64;
@@ -151,22 +151,22 @@ fn check_case(bps: u32, runs: &Vec<SsrleRun>, nunits: u64, s: &str, pos: &mut i6
     if decoded.length() != runs.length() {
         return 13i32;
     }
-    let mut k: i64 = 0i64;
+    let mut k: usize = 0;
     while k < runs.length() {
         let d: &SsrleRun = decoded.borrow(k);
         if !d.eq(runs.borrow(k)) {
             return 14i32;
         }
-        k = k + 1i64;
+        k = k + 1;
     }
     // 4. every corpus run respects the codec budget
-    k = 0i64;
+    k = 0;
     while k < runs.length() {
         let r: &SsrleRun = runs.borrow(k);
         if !ssrle_is_fit(bps, r.pattern_length as u64, r.run_length) {
             return 15i32;
         }
-        k = k + 1i64;
+        k = k + 1;
     }
     return 0i32;
 }
@@ -182,7 +182,7 @@ fn run_all() -> i32 {
         Result::Err(_) => { return 100i32; }
     };
     let s: &str = content.as_str();
-    let mut pos: i64 = 0i64;
+    let mut pos: usize = 0;
     let mut cases: i64 = 0i64;
     let mut going: bool = true;
     while going {

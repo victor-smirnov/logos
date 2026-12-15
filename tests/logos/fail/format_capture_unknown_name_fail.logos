@@ -1,0 +1,4 @@
+// `{nope}` captures a variable that does not exist (rustc E0425).
+package format_capture_unknown_name_fail;
+use logos.std.fmt;
+fn main() { println!("{nope}"); }

@@ -334,10 +334,9 @@ impl<T> PrimVec<T> {
     /// Silently drops `v` if (re)allocation fails.
     pub fn push(&mut self, v: T) {
         unsafe {
-            let stride: i64 = sizeof::<T>();
             if self.len == self.cap {
                 let new_cap: u64 = if self.cap == 0 as u64 { 4 as u64 } else { self.cap * 2 as u64 };
-                let bytes: i64 = (new_cap as i64) * stride;
+                let bytes: usize = (new_cap as usize) * sizeof::<T>();
                 let new_buf: *mut u8 = if self.data == 0 as *mut T {
                     alloc(bytes)
                 } else {
@@ -347,7 +346,7 @@ impl<T> PrimVec<T> {
                 self.data = new_buf as *mut T;
                 self.cap  = new_cap;
             }
-            let slot: *mut T = (self.data as i64 + (self.len as i64) * stride) as *mut T;
+            let slot: *mut T = self.data.add(self.len as usize);
             *slot = v;
             self.len = self.len + 1 as u64;
         }
@@ -356,8 +355,7 @@ impl<T> PrimVec<T> {
     /// Returns a copy of the element at `idx`. No bounds check.
     pub fn get(&self, idx: u64) -> T {
         unsafe {
-            let stride: i64 = sizeof::<T>();
-            let slot: *const T = (self.data as i64 + (idx as i64) * stride) as *const T;
+            let slot: *const T = self.data.add(idx as usize);
             return logos.lang.ptr::read(slot);   // #463
         }
     }
@@ -379,8 +377,7 @@ impl<T> PrimVec<T> {
     pub fn set(&mut self, idx: u64, v: T) {
         unsafe {
             if idx >= self.len { return; }
-            let stride: i64 = sizeof::<T>();
-            let slot: *mut T = (self.data as i64 + (idx as i64) * stride) as *mut T;
+            let slot: *mut T = self.data.add(idx as usize);
             *slot = v;
         }
     }
@@ -390,11 +387,10 @@ impl<T> PrimVec<T> {
     pub fn insert_at(&mut self, idx: u64, v: T) {
         unsafe {
             if idx > self.len { return; }
-            let stride: i64 = sizeof::<T>();
             // Grow if at capacity (same shape as push).
             if self.len == self.cap {
                 let new_cap: u64 = if self.cap == 0u64 { 4u64 } else { self.cap * 2u64 };
-                let bytes: i64 = (new_cap as i64) * stride;
+                let bytes: usize = (new_cap as usize) * sizeof::<T>();
                 let new_buf: *mut u8 = if self.data == 0 as *mut T {
                     alloc(bytes)
                 } else {
@@ -407,12 +403,12 @@ impl<T> PrimVec<T> {
             // Shift slots [idx..len) right by one (high to low).
             let mut i: u64 = self.len;
             while i > idx {
-                let dst: *mut T = (self.data as i64 + (i as i64) * stride) as *mut T;
-                let src: *const T = (self.data as i64 + ((i - 1u64) as i64) * stride) as *const T;
+                let dst: *mut T = self.data.add(i as usize);
+                let src: *const T = self.data.add((i - 1u64) as usize);
                 *dst = logos.lang.ptr::read(src);   // #463
                 i = i - 1u64;
             }
-            let slot: *mut T = (self.data as i64 + (idx as i64) * stride) as *mut T;
+            let slot: *mut T = self.data.add(idx as usize);
             *slot = v;
             self.len = self.len + 1u64;
         }
@@ -423,11 +419,10 @@ impl<T> PrimVec<T> {
     pub fn remove_at(&mut self, idx: u64) {
         unsafe {
             if idx >= self.len { return; }
-            let stride: i64 = sizeof::<T>();
             let mut i: u64 = idx;
             while i + 1u64 < self.len {
-                let dst: *mut T = (self.data as i64 + (i as i64) * stride) as *mut T;
-                let src: *const T = (self.data as i64 + ((i + 1u64) as i64) * stride) as *const T;
+                let dst: *mut T = self.data.add(i as usize);
+                let src: *const T = self.data.add((i + 1u64) as usize);
                 *dst = logos.lang.ptr::read(src);   // #463
                 i = i + 1u64;
             }
@@ -539,8 +534,7 @@ impl<DT: PodRef> Container for ByRef<DT> {
     }
     fn store_get(s: *const PrimVec<DT>, idx: u64) -> *const DT {
         unsafe {
-            let stride: i64 = sizeof::<DT>();
-            return (s.data as i64 + (idx as i64) * stride) as *const DT;
+            return s.data.add(idx as usize) as *const DT;
         }
     }
     fn store_set(s: *mut PrimVec<DT>, idx: u64, v: *const DT) {

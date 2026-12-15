@@ -16,12 +16,12 @@ use logos.std.io.net;
 // Parse a dotted-quad IPv4 string into host-order u32.
 fn parse_ipv4(s: &str) -> Option<u32> {
     let p: *const u8 = s.as_ptr();
-    let n: i64 = s.len();
+    let n: usize = s.len();
     let mut octets: [u32; 4] = [0 as u32; 4];
-    let mut oi: i32 = 0;
+    let mut oi: usize = 0;
     let mut have_digit: bool = false;
     let mut cur: u32 = 0 as u32;
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     unsafe {
         while i < n {
             let b: u8 = p[i];
@@ -31,7 +31,7 @@ fn parse_ipv4(s: &str) -> Option<u32> {
                 have_digit = true;
             } else if b == 46 as u8 {                    // '.'
                 if !have_digit || oi >= 3 { return Option::None; }
-                octets[oi as i64] = cur;
+                octets[oi] = cur;
                 oi = oi + 1;
                 cur = 0 as u32;
                 have_digit = false;
@@ -43,8 +43,8 @@ fn parse_ipv4(s: &str) -> Option<u32> {
     }
     if !have_digit || oi != 3 { return Option::None; }
     octets[3] = cur;
-    let ip: u32 = ip4(octets[0 as i64], octets[1 as i64],
-                      octets[2 as i64], octets[3 as i64]);
+    let ip: u32 = ip4(octets[0], octets[1],
+                      octets[2], octets[3]);
     return Option::Some(ip);
 }
 
@@ -70,11 +70,11 @@ pub fn http_send(host_ip: u32, port: u16, req: &Request) -> Result<Response, Htt
     let mut rx: Vec<u8> = vec_new::<u8>();
     let mut chunk: [u8; 4096] = [0 as u8; 4096];
     loop {
-        let n: i64 = (&s).async_recv(&mut chunk[0 as i64], 4096 as i64);
+        let n: i64 = (&s).async_recv(&mut chunk[0], 4096 as i64);
         if n < 0 { s.close(); return Result::Err(HttpError::Io); }
         if n == 0 { break; }
         let mut k: i64 = 0;
-        while k < n { vec_push_u8(&mut rx, chunk[k]); k = k + 1; }
+        while k < n { vec_push_u8(&mut rx, chunk[k as usize]); k = k + 1; }
     }
     s.close();
 
@@ -126,7 +126,7 @@ pub fn http_get(url_str: &str) -> Result<Response, HttpError> {
         while k < np {
             let b: u8 = vec_get_u8(&tmp, k);
             let one: [u8; 1] = [b];
-            host_hdr.push_bytes(&one[0 as i64] as *const u8, 1 as i64);
+            host_hdr.push_bytes(&one[0] as *const u8, 1);
             k = k + 1;
         }
     }

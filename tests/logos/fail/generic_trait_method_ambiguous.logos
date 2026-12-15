@@ -12,6 +12,6 @@ fn call<T: A + B>(x: T) -> i32 {
     return x.go();
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     return 0;
-}
+} }

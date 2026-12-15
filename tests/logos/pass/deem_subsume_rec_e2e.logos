@@ -64,21 +64,21 @@ fn main() -> i32 {
     let a: Vec<(i64, i64)> = front(&es[..]).unwrap();
     let want: [(i64, i64); 7] = [ (1i64, 307i64), (1i64, 603i64), (2i64, 105i64),
                                   (3i64, 206i64), (3i64, 401i64), (4i64, 206i64), (4i64, 502i64) ];
-    if a.len() != 7i64 { return 1i32; }
-    let mut i: i64 = 0i64;
-    while i < 7i64 {
+    if a.len() != 7 { return 1i32; }
+    let mut i: usize = 0;
+    while i < 7 {
         if a.get(i).0 != want[i].0 || a.get(i).1 != want[i].1 { return 2i32; }
-        i = i + 1i64;
+        i = i + 1;
     }
     // (b) d(1)=0 d(2)=1 d(3)=2 d(4)=2
     let b1: Vec<i64> = dist_sub(&es[..], 1i64).unwrap();
     let b2: Vec<i64> = dist_min(&es[..], 1i64).unwrap();
-    if b1.len() != 4i64 || b2.len() != 4i64 { return 3i32; }
-    let mut j: i64 = 0i64;
-    while j < 4i64 { if b1.get(j) != b2.get(j) { return 4i32; } j = j + 1i64; }
-    if b1.get(0i64) != 100i64 || b1.get(1i64) != 201i64 || b1.get(2i64) != 302i64 || b1.get(3i64) != 402i64 { return 5i32; }
+    if b1.len() != 4 || b2.len() != 4 { return 3i32; }
+    let mut j: usize = 0;
+    while j < 4 { if b1.get(j) != b2.get(j) { return 4i32; } j = j + 1; }
+    if b1.get(0) != 100i64 || b1.get(1) != 201i64 || b1.get(2) != 302i64 || b1.get(3) != 402i64 { return 5i32; }
     // (c)
     let c: Vec<i64> = to_four(&es[..], 4i64).unwrap();
-    if c.len() != 2i64 || c.get(0i64) != 206i64 || c.get(1i64) != 502i64 { return 6i32; }
+    if c.len() != 2 || c.get(0) != 206i64 || c.get(1) != 502i64 { return 6i32; }
     return 0i32;
 }

@@ -32,7 +32,7 @@ struct Holder { p: Pay }
 
 fn mk(n: i64, c: *mut i64) -> Pay { return Pay { n: n, inner: Noisy { n: n, c: c } }; }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let buf: *mut u8 = malloc(8);
     let c: *mut i64 = buf as *mut i64;
 
@@ -67,4 +67,4 @@ unsafe fn main() -> i32 {
     if c[0] != 2i64 { return (40i64 + c[0]) as i32; }
 
     return 0i32;
-}
+} }

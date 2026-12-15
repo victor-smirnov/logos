@@ -76,13 +76,13 @@ unsafe fn om_buf_mut(m: *mut WMap<WString, WAny>) -> *mut WMapEntry { return m.d
 // Field-slot pointers within an entry (key @0, val @8) as `*zoned mut WAny` — each
 // read materialises the at-rest word, each write lowers it (no distinct WAnyRel).
 unsafe fn ent_key(ep: *mut WMapEntry) -> *zoned mut WAny { return ep as *zoned mut WAny; }
-unsafe fn ent_val(ep: *mut WMapEntry) -> *zoned mut WAny { return (ep as *mut u8).byte_add(8i64) as *zoned mut WAny; }
+unsafe fn ent_val(ep: *mut WMapEntry) -> *zoned mut WAny { return (ep as *mut u8).byte_add(8) as *zoned mut WAny; }
 unsafe fn ent_key_raw(ep: *const WMapEntry) -> i64 { return *(ep as *const i64); }   // key.raw, no copy
 
 unsafe fn om_zero(buf: *mut WMapEntry, cap: i64) {
-    let total: i64 = cap * (sizeof::<WMapEntry>() as i64);
-    let mut i: i64 = 0i64;
-    while i < total { let p: *mut u8 = (buf as *mut u8).byte_add(i); *p = 0u8; i = i + 1i64; }
+    let total: usize = (cap as usize) * sizeof::<WMapEntry>();
+    let mut i: usize = 0;
+    while i < total { let p: *mut u8 = (buf as *mut u8).byte_add(i); *p = 0u8; i = i + 1; }
 }
 
 // Round up to a power of two (min 8) — open addressing needs a pow2 capacity for
@@ -120,7 +120,7 @@ unsafe fn om_grow(m: *mut WMap<WString, WAny>, alloc: *mut Allocator) {
     let ncap_u: u64 = newcap as u64;
     let mut i: i64 = 0i64;
     while i < oldcap {
-        let oep: *mut WMapEntry = obuf.add(i);
+        let oep: *mut WMapEntry = obuf.add(i as usize);
         if ent_key_raw(oep as *const WMapEntry) != 0i64 {
             let key: WAny = *(ent_key(oep));
             let val: WAny = *(ent_val(oep));
@@ -128,7 +128,7 @@ unsafe fn om_grow(m: *mut WMap<WString, WAny>, alloc: *mut Allocator) {
             let hh: u64 = fnv1a_bytes(s.as_ptr(), s.len() as u64);
             let mut slot: u64 = hh & (ncap_u - 1u64);
             loop {
-                let nep: *mut WMapEntry = nbuf.add(slot as i64);
+                let nep: *mut WMapEntry = nbuf.add(slot as usize);
                 if ent_key_raw(nep as *const WMapEntry) == 0i64 {
                     *(ent_key(nep)) = key;
                     *(ent_val(nep)) = val;
@@ -151,7 +151,7 @@ unsafe fn om_set(m: *mut WMap<WString, WAny>, alloc: *mut Allocator, key: &str, 
     let buf: *mut WMapEntry = om_buf_mut(m);
     let mut slot: u64 = hh & (cap_u - 1u64);
     loop {
-        let ep: *mut WMapEntry = buf.add(slot as i64);
+        let ep: *mut WMapEntry = buf.add(slot as usize);
         if ent_key_raw(ep as *const WMapEntry) == 0i64 {
             let ks: *mut WString = wstring_in_alloc(alloc, key);
             *(ent_key(ep)) = WAny::ref_to(ks as *const u8);
@@ -175,7 +175,7 @@ unsafe fn om_get(m: *const WMap<WString, WAny>, key: &str) -> WAny {
     let mut slot: u64 = hh & (cap_u - 1u64);
     let mut probed: u64 = 0u64;
     while probed < cap_u {
-        let ep: *const WMapEntry = buf.add(slot as i64);
+        let ep: *const WMapEntry = buf.add(slot as usize);
         if ent_key_raw(ep) == 0i64 { return WAny::ref_to(0i64 as *const u8); }
         let stored: WAny = *(ent_key(ep as *mut WMapEntry));
         if str_eq(key_str(stored), key) {
@@ -197,7 +197,7 @@ unsafe fn om_get_slot(m: *mut WMap<WString, WAny>, key: &str) -> *zoned mut WAny
     let mut slot: u64 = hh & (cap_u - 1u64);
     let mut probed: u64 = 0u64;
     while probed < cap_u {
-        let ep: *mut WMapEntry = buf.add(slot as i64);
+        let ep: *mut WMapEntry = buf.add(slot as usize);
         if ent_key_raw(ep as *const WMapEntry) == 0i64 { return 0i64 as *zoned mut WAny; }
         let stored: WAny = *(ent_key(ep));
         if str_eq(key_str(stored), key) {
@@ -263,7 +263,7 @@ impl WMap<WString, WAny> {
     /// Returns the key at slot `i` (interned `WString` Ref); null `WAny` if the slot is empty.
     pub fn key_at(self: &WMap<WString, WAny>, i: i64) -> WAny {
         unsafe {
-            let ep: *const WMapEntry = om_buf(self as *const WMap<WString, WAny>).add(i);
+            let ep: *const WMapEntry = om_buf(self as *const WMap<WString, WAny>).add(i as usize);
             if ent_key_raw(ep) == 0i64 { return WAny::ref_to(0i64 as *const u8); }
             return *(ent_key(ep as *mut WMapEntry));
         }
@@ -271,7 +271,7 @@ impl WMap<WString, WAny> {
     /// Returns the value at slot `i`; null `WAny` if the slot is empty.
     pub fn val_at(self: &WMap<WString, WAny>, i: i64) -> WAny {
         unsafe {
-            let ep: *const WMapEntry = om_buf(self as *const WMap<WString, WAny>).add(i);
+            let ep: *const WMapEntry = om_buf(self as *const WMap<WString, WAny>).add(i as usize);
             if ent_key_raw(ep) == 0i64 { return WAny::ref_to(0i64 as *const u8); }
             return *(ent_val(ep as *mut WMapEntry));
         }
@@ -402,7 +402,7 @@ impl WMap<Wu6, WAny> {
         let bitmap: u64 = self.header & WTV_BITMAP_MASK;
         let kb: u64 = 1u64 << (key as u64);
         if (bitmap & kb) == 0u64 { return unsafe { WAny::ref_to(0i64 as *const u8) }; }
-        let pos: i64 = popcount_u64(bitmap & (kb - 1u64)) as i64;
+        let pos: usize = popcount_u64(bitmap & (kb - 1u64)) as usize;
         return unsafe { *(self.data.add(pos)) };
     }
 
@@ -413,9 +413,9 @@ impl WMap<Wu6, WAny> {
         unsafe {
             let bitmap: u64 = self.header & WTV_BITMAP_MASK;
             let kb: u64  = 1u64 << (key as u64);
-            let pos: i64 = popcount_u64(bitmap & (kb - 1u64)) as i64;
-            let size: i64 = ((self.header >> 58u64) & 0x3Fu64) as i64;
-            let cap: i64  = ((self.header >> 52u64) & 0x3Fu64) as i64;
+            let pos: usize = popcount_u64(bitmap & (kb - 1u64)) as usize;
+            let size: usize = ((self.header >> 58u64) & 0x3Fu64) as usize;
+            let cap: usize  = ((self.header >> 52u64) & 0x3Fu64) as usize;
             let buf: *zoned mut WAny = self.data;
             if (bitmap & kb) == 0u64 {
                 // Inserting a NEW key into a FULL fixed-cap map used to silently
@@ -423,10 +423,10 @@ impl WMap<Wu6, WAny> {
                 // is a bounds error, like an out-of-range index — PANIC loudly
                 // (compiled-Logos policy) instead of losing data.
                 if size >= cap { panic("WTinyValMap: capacity exceeded — insert of a new key past the fixed cap"); }
-                let mut i: i64 = size;
-                while i > pos { *(buf.add(i)) = *(buf.add(i - 1i64)); i = i - 1i64; }
+                let mut i: usize = size;
+                while i > pos { *(buf.add(i)) = *(buf.add(i - 1)); i = i - 1; }
                 let cap_bits:  u64 = (cap as u64) << 52u64;
-                let size_bits: u64 = ((size + 1i64) as u64) << 58u64;
+                let size_bits: u64 = ((size + 1) as u64) << 58u64;
                 self.header = (bitmap | kb) | cap_bits | size_bits;
             }
             *(buf.add(pos)) = val;
@@ -600,7 +600,7 @@ impl<K: WIntKeyTag> WMap<K, WAny> {
         unsafe {
             let mut i: i64 = 0i64;
             while i < self.size {
-                if *(self.keys.add(i)) == key { return true; }
+                if *(self.keys.add(i as usize)) == key { return true; }
                 i = i + 1i64;
             }
             return false;
@@ -612,7 +612,7 @@ impl<K: WIntKeyTag> WMap<K, WAny> {
         unsafe {
             let mut i: i64 = 0i64;
             while i < self.size {
-                if *(self.keys.add(i)) == key { return *(self.vals.add(i)); }
+                if *(self.keys.add(i as usize)) == key { return *(self.vals.add(i as usize)); }
                 i = i + 1i64;
             }
             return WAny::ref_to(0i64 as *const u8);
@@ -624,13 +624,13 @@ impl<K: WIntKeyTag> WMap<K, WAny> {
         unsafe {
             let mut i: i64 = 0i64;
             while i < self.size {
-                if *(self.keys.add(i)) == key { *(self.vals.add(i)) = val; return; }
+                if *(self.keys.add(i as usize)) == key { *(self.vals.add(i as usize)) = val; return; }
                 i = i + 1i64;
             }
             if self.size >= self.cap { return; }   // full — no growth
             let n: i64 = self.size;
-            *(self.keys.add(n)) = key;
-            *(self.vals.add(n)) = val;
+            *(self.keys.add(n as usize)) = key;
+            *(self.vals.add(n as usize)) = val;
             self.size = n + 1i64;
         }
     }

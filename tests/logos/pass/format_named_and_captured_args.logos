@@ -1,0 +1,19 @@
+// format_args! named arguments (`{who}` with `who = e`, also reachable by position)
+// and inline captured identifiers (`{name}`, `{n:>4}`, a const `{LIMIT}`), as Rust 2021.
+// They were refused ("1 placeholder but 0 arguments"). Stdout from rustc 1.98.1.
+package format_named_and_captured_args;
+use logos.std.fmt;
+const LIMIT: i32 = 9;
+fn main() {
+    let name = "bob";
+    let n = 7;
+    let w = 3.5;
+    println!("hi {name}");
+    println!("{name} has {n} and {} items", 4);
+    println!("{who} is {age}", who = "ann", age = n + 1);
+    println!("{0} {x} {0}", 1, x = 2);
+    println!("[{n:>4}] [{w:.2}] [{name:?}] {LIMIT}");
+    let s = format!("{a}-{b}", a = n, b = name);
+    println!("{s}");
+    eprintln!("{name}");
+}

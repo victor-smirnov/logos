@@ -1,0 +1,4 @@
+// Only a tuple's LAST field may be unsized: `&([i32], i32)` is rustc's E0277.
+package tuple_unsized_nontail_fail;
+fn f(t: &([i32], i32)) -> i32 { return t.1; }
+fn main() -> i32 { return 0; }

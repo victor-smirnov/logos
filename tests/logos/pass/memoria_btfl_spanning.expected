@@ -1,0 +1,9 @@
+exit: 0
+stdout:
+fse: keys 209 values 33491 longest run 1531 level 3
+edge: append to a missing key false
+edge: keys 4 values 1505 longest run 501 level 2
+edge: emptied level 0 symbols 0
+vle: keys 35 values 5940 longest run 915 level 2
+wide: keys 3 values 8000 longest run 8000 level 2
+wide removed: keys 2 values 0 longest run 0 level 0

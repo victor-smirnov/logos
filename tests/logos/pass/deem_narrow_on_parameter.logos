@@ -73,8 +73,8 @@ fn main() -> i32 {
     unsafe { PULLED = 0i64; }
     let a: Vec<(i64, i64)> = match tail(&s, 190i64)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if a.len() != 10i64 { return 2i32; }
-    if a.get(0i64).0 != 190i64 || a.get(9i64).1 != 1990i64 { return 3i32; }
+    if a.len() != 10 { return 2i32; }
+    if a.get(0).0 != 190i64 || a.get(9).1 != 1990i64 { return 3i32; }
     // Landed at 190 and walked ten rows plus the one that reports exhaustion.
     // A scan would be 201.
     unsafe { if PULLED > 11i64 { return 4i32; } }
@@ -83,14 +83,14 @@ fn main() -> i32 {
     unsafe { PULLED = 0i64; }
     let b: Vec<(i64, i64)> = match tail(&s, 198i64)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 5i32; } };
-    if b.len() != 2i64 { return 6i32; }
-    if b.get(0i64).0 != 198i64 { return 7i32; }
+    if b.len() != 2 { return 6i32; }
+    if b.get(0).0 != 198i64 { return 7i32; }
     unsafe { if PULLED > 3i64 { return 8i32; } }
 
     unsafe { PULLED = 0i64; }
     let c: Vec<(i64, i64)> = match tail_lit(&s)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 9i32; } };
-    if c.len() != 10i64 { return 10i32; }
+    if c.len() != 10 { return 10i32; }
     unsafe { if PULLED > 11i64 { return 11i32; } }
 
     // The mismatched parameter is unused by the filter, so the LITERAL still
@@ -98,6 +98,6 @@ fn main() -> i32 {
     // call the host compiler would reject.
     let d: Vec<(i64, i64)> = match tail_wide(&s, 1i32)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 12i32; } };
-    if d.len() != 10i64 { return 13i32; }
+    if d.len() != 10 { return 13i32; }
     return 0i32;
 }

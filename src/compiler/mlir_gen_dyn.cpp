@@ -1151,8 +1151,8 @@ mlir::Value MLIRGenImpl::gen_tagged_dispatch(lir_view::EMethodCallView v,
 
     // 1. Evaluate the receiver.
     mlir::Value obj_ptr = nullptr;
-    if (recv_ref && recv_ref.kind() == lir_schema::expr::Code::VarRef) {
-        std::string name(lir_view::EVarRefView{recv_ref}.name());
+    if (bool(var_name_of_(recv_ref))) {
+        std::string name((*var_name_of_(recv_ref)));
         auto it = scope_.find(name);
         if (it != scope_.end()) {
             if (let_vars_.count(name))
@@ -1337,8 +1337,8 @@ mlir::Value MLIRGenImpl::dyn_storage_ptr(lir_view::ExprRef recv_ref) {
     // Check if receiver is a variable we know is dyn
     mlir::Value recv_alloca = nullptr;
     bool recv_var_holds_value = false;  // scope_[name] is the value, not an alloca
-    if (recv_ref && recv_ref.kind() == lir_schema::expr::Code::VarRef) {
-        std::string name(lir_view::EVarRefView{recv_ref}.name());
+    if (bool(var_name_of_(recv_ref))) {
+        std::string name((*var_name_of_(recv_ref)));
         auto it = scope_.find(name);
         if (it != scope_.end()) {
             recv_alloca = it->second;
@@ -1356,7 +1356,7 @@ mlir::Value MLIRGenImpl::dyn_storage_ptr(lir_view::ExprRef recv_ref) {
     }
     if (!recv_alloca) return nullptr;
     bool recv_from_varref =
-        recv_ref && recv_ref.kind() == lir_schema::expr::Code::VarRef;
+        bool(var_name_of_(recv_ref));
 
     auto dyn_struct = dyn_llvm_type();
 
@@ -1440,16 +1440,56 @@ mlir::Value MLIRGenImpl::gen_dyn_dispatch(lir_view::EMethodCallView v,
 // Closure generation
 // ---------------------------------------------------------------------------
 
-mlir::Value MLIRGenImpl::gen_closure(lir_view::EClosureBoxView v, TypeRef) {
+// A value of a capture-free closure literal's type, cast to a fn pointer: the
+// address of a thunk with the fn-pointer signature that calls the literal's
+// function with a null env (its body reads no env field).
+mlir::Value MLIRGenImpl::closure_fnptr_thunk_(TypeRef closure_t) {
+    CaptureFreeClosure* c = nullptr;
+    for (auto& e : capture_free_closures_)
+        if (e.ty == closure_t || types_equal(e.ty, closure_t)) { c = &e; break; }
+    if (!c)
+        return bug_null("closure-to-fn-pointer cast: no capture-free literal of this type was emitted");
+    if (c->thunk.empty()) {
+        FnSig outer = fn_sig(c->params, c->ret, /*leading_ptrs=*/0);
+        FnSig inner = fn_sig(c->params, c->ret, /*leading_ptrs=*/1);
+        if (inner.args.size() != outer.args.size() + 1)
+            return bug_null("closure-to-fn-pointer cast: thunk and closure signatures disagree");
+        std::string thunk = c->sym + "$fnptr";
+        auto save_pt = builder_.saveInsertionPoint();
+        auto parent_mod = builder_.getBlock()->getParent()->getParentOfType<mlir::ModuleOp>();
+        builder_.setInsertionPointToEnd(parent_mod.getBody());
+        auto fn = builder_.create<mlir::LLVM::LLVMFuncOp>(loc_, thunk, llvm_fn_type(outer));
+        fn.setLinkage(mlir::LLVM::Linkage::Private);
+        auto* entry = fn.addEntryBlock(builder_);
+        builder_.setInsertionPointToStart(entry);
+        llvm::SmallVector<mlir::Value> args;
+        args.push_back(builder_.create<mlir::LLVM::ZeroOp>(loc_, ptr_type()));
+        for (auto a : entry->getArguments()) args.push_back(a);
+        auto callee = builder_.create<mlir::LLVM::AddressOfOp>(loc_, ptr_type(), c->sym);
+        auto r = emit_indirect_call(callee, inner, args);
+        if (r) builder_.create<mlir::LLVM::ReturnOp>(loc_, mlir::ValueRange{r});
+        else   builder_.create<mlir::LLVM::ReturnOp>(loc_, mlir::ValueRange{});
+        builder_.restoreInsertionPoint(save_pt);
+        c->thunk = std::move(thunk);
+    }
+    return builder_.create<mlir::LLVM::AddressOfOp>(loc_, ptr_type(), c->thunk);
+}
+
+mlir::Value MLIRGenImpl::gen_closure(lir_view::EClosureBoxView v, TypeRef closure_t) {
     DebugScopeSuspend _dbg(this);  // -g: closure body is its own function, not the caller's scope
     auto parent_mod = builder_.getBlock()->getParent()->getParentOfType<mlir::ModuleOp>();
     auto save_pt = builder_.saveInsertionPoint();
 
-    // Materialise params, captures, ret_type / closure_id once from the view.
+    // ADR 0029 S3.1: the literal's body is a function of the program; its
+    // parameters, return type and body are read from it.
+    const lir_view::FunctionView cfn = closure_body_fn_(v);
     std::vector<std::pair<std::string, TypeRef>> params;
-    v.each_param(pool_impl(), [&](std::string_view name, TypeRef t) {
-        params.emplace_back(std::string(name), t);
-    });
+    std::vector<uint32_t> param_slots;
+    for (auto p : cfn.params()) {
+        if (p.is_env()) continue;
+        params.emplace_back(std::string(p.name()), p.type(pool_impl()));
+        param_slots.push_back(p.slot());
+    }
     std::vector<std::string> captures;
     std::vector<TypeRef> capture_types;
     v.each_capture(pool_impl(), [&](std::string_view name, TypeRef t) {
@@ -1498,11 +1538,11 @@ mlir::Value MLIRGenImpl::gen_closure(lir_view::EClosureBoxView v, TypeRef) {
         }
         return cur;
     };
-    TypeRef ret_t        = v.ret_type(pool_impl());
+    TypeRef ret_t        = cfn.ret_type(pool_impl());
     std::string closure_id(v.closure_id());
     bool        as_fn_ptr_flag = v.as_fn_ptr();
 
-    auto body_blk = v.body();
+    auto body_blk = cfn.body();
 
     // ONE signature for the definition, built by the same ABI every call site
     // reads (fn_sig); param i binds argument sig.arg_of_param[i].
@@ -1513,7 +1553,7 @@ mlir::Value MLIRGenImpl::gen_closure(lir_view::EClosureBoxView v, TypeRef) {
             int ai = sig.arg_of_param[i];
             if (ai < 0) continue;
             bind_param(params[i].first, params[i].second, entry->getArgument((unsigned)ai),
-                       v.param_slot(i));
+                       param_slots[i]);
         }
     };
 
@@ -1536,7 +1576,12 @@ mlir::Value MLIRGenImpl::gen_closure(lir_view::EClosureBoxView v, TypeRef) {
         bind_closure_params(entry, sig);
         bool saved_in_llvm = in_llvm_func_;
         in_llvm_func_ = true;
-        if (body_blk) gen_block(body_blk);
+        {
+            // The body is ITS function's: a `return` in it reads the closure's own
+            // return type and name, not the enclosing function's (S3.1).
+            ClosureFnCtx _cctx(*this, cfn);
+            if (body_blk) gen_block(body_blk);
+        }
         if (!is_terminated(builder_.getBlock()))
             builder_.create<mlir::LLVM::ReturnOp>(loc_, mlir::ValueRange{});
         in_llvm_func_ = saved_in_llvm;
@@ -1549,114 +1594,73 @@ mlir::Value MLIRGenImpl::gen_closure(lir_view::EClosureBoxView v, TypeRef) {
         return builder_.create<mlir::LLVM::AddressOfOp>(loc_, ptr_type(), closure_id);
     }
 
+    // ADR 0029 S3.2 — THE ENV LAYOUT IS THE LITERAL'S RECORD. What field i
+    // holds (CAPTURE_FIELD_REPRS: the value, a `&`, a `&mut`) and the capture's
+    // TYPE decide everything below; nothing is read off the creating scope's
+    // storage except, at the creation site, how to READ the variable.
+    //   * an aggregate (struct, array, tuple, data-carrying enum, trait
+    //     object) held by reference: the field is the binding's address and
+    //     the body binds the name to it (pointer_repr);
+    //   * an aggregate held by value (ByValue): the field IS the value, inline
+    //     (own_inline; a narrow capture holds its field);
+    //   * a reference / raw pointer held by value: the field is the pointer,
+    //     and the body binds it as a parameter of its type (ref_bits);
+    //   * a slice handle or a closure value held by value: its 16-byte pair
+    //     (fat);
+    //   * a scalar held by `&mut`: the field is the binding's address
+    //     (mut_ref); held by value and mutated under ByValue: the body works
+    //     on the field itself (env_mut); otherwise a copy (value).
+    using K_ = LogosType::Kind;
+    auto agg_kind = [&](TypeRef t) -> int {   // 0 none, 1 struct, 2 array, 3 tuple, 4 enum, 5 dyn
+        if (!t) return 0;
+        switch (TypeRef(t).kind()) {
+            case K_::Struct: case K_::ZonedStruct: return 1;
+            case K_::Array:  return 2;
+            case K_::Tuple:  return 3;
+            case K_::Enum:   return resolve_tagged_enum(std::string(TypeRef(t).enum_name()), t) ? 4 : 0;
+            case K_::TraitObject: return 5;
+            default: return 0;
+        }
+    };
     std::vector<bool> capture_is_struct(captures.size(), false);
     std::vector<bool> capture_is_array(captures.size(), false);
     std::vector<bool> capture_is_tuple(captures.size(), false);
     std::vector<bool> capture_is_enum(captures.size(), false);
     std::vector<bool> capture_is_dyn(captures.size(), false);
     std::vector<bool> capture_is_pointer_repr(captures.size(), false);
-    // C5-cl-08: per-capture by-ref flag. True for captures whose value is
-    // mutated inside the closure body AND the source variable is a let-bound
-    // scalar (alloca'd). The env field stores the outer alloca pointer
-    // instead of a value copy, so mutations round-trip back.
     std::vector<bool> capture_is_mut_ref(captures.size(), false);
-    // G149-3: a `move` closure owns a COPY of each scalar capture. A mutated
-    // Copy capture must (a) NOT escape to the outer variable, and (b) persist
-    // its mutation across calls. So the env stores a value copy and the body
-    // reads/writes THROUGH the env field pointer (not the outer alloca, not a
-    // throwaway local copy). This `env_mut` mode achieves both.
     std::vector<bool> capture_is_env_mut(captures.size(), false);
-    for (size_t i = 0; i < captures.size(); ++i) {
-        const auto& name = captures[i];
-        if (!v.capture_is_mut(i)) continue;
-        // Only meaningful for scalar (let-bound) captures: the existing
-        // pointer-repr categories (struct/etc.) already store a
-        // pointer, so mutations propagate without extra plumbing.
-        if (!let_vars_.count(name)) continue;
-        if (v.is_move()) capture_is_env_mut[i] = true;  // own a mutable copy
-        else             capture_is_mut_ref[i] = true;  // borrow: escape to outer
-    }
-    // A capture bound in the body EXACTLY as in the creating scope (the
-    // pointer-repr branch: scope_ holds the same value) keeps that scope's
-    // parameter-shape marks — a reference binding that holds its VALUE (a
-    // `&T` param, a slice for-loop variable) must stay one for `&x`.
-    std::vector<bool> capture_ref_value(captures.size(), false);
-    std::vector<bool> capture_ptr_family(captures.size(), false);
-    for (size_t i = 0; i < captures.size(); ++i) {
-        const auto& name = captures[i];
-        capture_ref_value[i]  = ref_param_names_.count(name);
-        capture_ptr_family[i] = ptr_family_param_.count(name);
-        capture_is_struct[i] = var_struct_.count(name);
-        capture_is_array[i]  = var_subscript_.count(name);
-        capture_is_tuple[i]  = var_tuple_.count(name);
-        capture_is_enum[i]   = var_tagged_enum_.count(name);
-        capture_is_dyn[i]    = var_dyn_trait_.count(name);
-        capture_is_pointer_repr[i] =
-            capture_is_struct[i] || capture_is_array[i] ||
-            capture_is_tuple[i] || capture_is_enum[i] || capture_is_dyn[i];
-    }
-
-    // ESCAPING move-closure ownership transfer. A heap-env `move` closure OWNS
-    // a struct/array/tuple/enum capture by VALUE (Rust semantics) instead of
-    // borrowing the outer var's address. The capture is moved INTO the env (an
-    // inline-by-value env field, memcpy'd at the creation site), the body binds
-    // it to the inline field address (one level), and the env-glue drops it.
-    // The ORIGINAL scope must NOT drop it (sema marks it moved) — the
-    // predicate here MUST match that sema decision exactly (else double-free /
-    // leak). `&dyn` (capture_is_dyn) stays a borrow:
-    // a dyn value-fat-pair is itself a borrowed handle, not owned storage.
-    // The decision needs `heap_env`, computed identically to the creation site.
-    // A `move` closure OWNS its captures whether or not it escapes (sema's
-    // ownership block, ADR 0030 S10 row 4): the value is memcpy'd into the env
-    // at the literal, so a later write to the source is not seen.
-    bool heap_env_pre = v.escapes() && !captures.empty();
     std::vector<bool> capture_own_inline(captures.size(), false);
-    // By the capture's MODE (sema's analysis): a ByValue capture — every one of
-    // a `move` closure's, and one a body consumes — is owned by the env.
+    std::vector<bool> capture_ref_bits(captures.size(), false);
+    std::vector<bool> capture_fat(captures.size(), false);
+    bool heap_env_pre = v.escapes() && !captures.empty();
     auto by_value = [&](size_t i) { return v.capture_mode(i) == 2; };
-    {
-        for (size_t i = 0; i < captures.size(); ++i) {
-            if (!by_value(i)) continue;
-            if (!capture_is_pointer_repr[i]) continue;
-            // A captured REFERENCE / raw pointer (`self: &C` bound like a struct
-            // variable) is a Copy handle: the env holds the handle, not a copy
-            // of what it points at.
-            if (auto ck = TypeRef(capture_types[i]).kind();
-                ck == LogosType::Kind::Ref || ck == LogosType::Kind::MutRef || ck == LogosType::Kind::Ptr)
-                continue;
-            // PROBE clowndyn (2026-09-04five, root 4): an OWNING `Box<dyn Tr>` IS
-            // owned storage, and leaving it a borrow makes an escaping `move`
-            // closure read its defining fn's dead slot. The owning bit is on the
-            // capture's own TypeRef (trait_owning_kind), read at
-            // gen_drop_owning_dyn_handle already.
-            // An OWNING `Box<dyn Tr>` IS owned storage; a `&dyn` stays a
-            // borrow. Must match sema's `owned_by_closure` exactly.
-            if (capture_is_dyn[i] && !TypeRef(capture_types[i]).owning_trait_object())
-                continue;  // dyn handle is a borrow
-            if (capture_is_mut_ref[i]) continue;
-            capture_own_inline[i] = true;
+    for (size_t i = 0; i < captures.size(); ++i) {
+        const TypeRef ct = capture_types[i];
+        const K_ ck = ct ? TypeRef(ct).kind() : K_::Void;
+        const uint8_t repr = v.capture_field_repr(i);
+        const int ak = agg_kind(ct);
+        capture_is_struct[i] = ak == 1; capture_is_array[i] = ak == 2; capture_is_tuple[i] = ak == 3;
+        capture_is_enum[i] = ak == 4;   capture_is_dyn[i] = ak == 5;
+        if (repr == 255) {
+            std::fprintf(stderr, "internal compiler error: codegen: closure `%s` capture `%s` has no env field record\n",
+                         std::string(closure_id).c_str(), captures[i].c_str());
+            std::abort();
         }
+        if (ak) {
+            capture_is_pointer_repr[i] = true;
+            capture_own_inline[i] = repr == 0;
+            continue;
+        }
+        if (repr != 0) { capture_is_mut_ref[i] = true; continue; }
+        if (capture_field_ts[i] && by_value(i)) { capture_own_inline[i] = true; continue; }
+        if (ck == K_::Ref || ck == K_::MutRef || ck == K_::Ptr) { capture_ref_bits[i] = true; continue; }
+        if (ck == K_::Closure ||
+            (ck == K_::Slice && TypeRef(ct).slice_owning_kind() == TypeRef::OwningKind::Borrow &&
+             !TypeRef(ct).raw_fat())) { capture_fat[i] = true; continue; }
+        if (by_value(i) && v.capture_is_mut(i)) capture_is_env_mut[i] = true;
     }
-    // RFC-2229 phase-2: a narrow capture on a Struct root in an ESCAPING (heap-
-    // env) `move` closure owns its FIELD value inline — env-glue fires on the
-    // Box<dyn Fn> drop, so the field's Drop runs. Non-escaping stays borrow-by-
-    // pointer (whole-root model) — sema's mark_moved(path) is also gated on
-    // escaping so the original root still drops the field at scope-exit.
-    for (size_t i = 0; i < captures.size(); ++i)
-        if (by_value(i) && capture_field_ts[i]) capture_own_inline[i] = true;
-
-    // A 16-byte handle captured BY VALUE: a borrowed `&str` / `&[T]` {ptr, len},
-    // or a closure value {fn, env} (a closure PARAMETER, which is not a
-    // tuple-slot local). An 8-byte slot holding the ADDRESS of the creator's
-    // pair dangles once the closure escapes.
-    auto capture_is_fat_slice = [&](size_t i) {
-        TypeRef ct = capture_types[i];
-        if (capture_own_inline[i] || capture_is_pointer_repr[i] || capture_is_mut_ref[i] ||
-            capture_is_env_mut[i] || !ct) return false;
-        if (TypeRef(ct).kind() == LogosType::Kind::Closure) return true;
-        return TypeRef(ct).kind() == LogosType::Kind::Slice &&
-               TypeRef(ct).slice_owning_kind() == TypeRef::OwningKind::Borrow && !TypeRef(ct).raw_fat();
-    };
+    auto capture_is_fat_slice = [&](size_t i) { return bool(capture_fat[i]); };
     auto fat_capture_type = [&](size_t i) -> mlir::Type {
         return TypeRef(capture_types[i]).kind() == LogosType::Kind::Closure ? closure_llvm_type()
                                                                             : slice_llvm_type();
@@ -1756,6 +1760,8 @@ mlir::Value MLIRGenImpl::gen_closure(lir_view::EClosureBoxView v, TypeRef) {
     FnSig sig = fn_sig(param_types, ret_t, /*leading_ptrs=*/1);
     builder_.setInsertionPointToEnd(parent_mod.getBody());
     auto fn = builder_.create<mlir::LLVM::LLVMFuncOp>(loc_, closure_id, llvm_fn_type(sig));
+    if (captures.empty() && closure_t)
+        capture_free_closures_.push_back({closure_t, closure_id, param_types, ret_t});
     fn.setLinkage(mlir::LLVM::Linkage::Private);
     auto* entry = fn.addEntryBlock(builder_);
     builder_.setInsertionPointToStart(entry);
@@ -1793,7 +1799,10 @@ mlir::Value MLIRGenImpl::gen_closure(lir_view::EClosureBoxView v, TypeRef) {
         closure_once_env_ = entry->getArgument(0);
     }
 
-    // Unpack captures from env pointer (arg 0)
+    // Unpack captures from env pointer (arg 0). Each is bound under its
+    // capture KEY, not a name: the body reaches it only as an env projection
+    // (ADR 0029 S3.2 R3), which var_name_of_ answers with that key.
+    auto cap_key_ = [](size_t i) { return closure_cap_key(i); };
     auto env_ptr = entry->getArgument(0);
     for (size_t i = 0; i < captures.size(); ++i) {
         // Capture i lives at env field i+1 (field 0 is drop_glue).
@@ -1838,19 +1847,21 @@ mlir::Value MLIRGenImpl::gen_closure(lir_view::EClosureBoxView v, TypeRef) {
                 if (auto fslot = gep_field_chain(fake, ct, rel)) {
                     builder_.create<mlir::LLVM::MemcpyOp>(
                         loc_, fslot, fp, size_const(capture_field_ts[i]), false);
-                    scope_[captures[i]] = fake;
-                    var_struct_[captures[i]] = skey;
+                    scope_[cap_key_(i)] = fake;
+                    var_struct_[cap_key_(i)] = skey;
                     continue;
                 }
             }
         }
+        if (capture_ref_bits[i]) {
+            // A reference / raw pointer held by value: the body sees it as a
+            // parameter of its type (ADR 0029 S3.2).
+            bind_param(cap_key_(i), ct, val, 0xFFFFFFFFu);
+            continue;
+        }
         if (is_struct_cap || is_array_cap ||
             is_tuple_cap || is_enum_cap || is_dyn_cap) {
-            scope_[captures[i]] = val;
-            if (!capture_own_inline[i]) {
-                if (capture_ref_value[i])  ref_param_names_.insert(captures[i]);
-                if (capture_ptr_family[i]) ptr_family_param_.insert(captures[i]);
-            }
+            scope_[cap_key_(i)] = val;
             if (is_struct_cap)
                 // Use the mono-mangled concrete key (`Vec$G1$i64`), not the bare
                 // name (`Vec`) — a method call on a captured GENERIC struct
@@ -1879,46 +1890,46 @@ mlir::Value MLIRGenImpl::gen_closure(lir_view::EClosureBoxView v, TypeRef) {
                 // The env layout is UNCHANGED by this — only the key the body
                 // resolves the pointee's aggregate with.
             {
-                var_struct_[captures[i]] = mlir_struct_key(
+                var_struct_[cap_key_(i)] = mlir_struct_key(
                     ct && (TypeRef(ct).kind() == LogosType::Kind::Ref ||
                            TypeRef(ct).kind() == LogosType::Kind::MutRef)
                         ? TypeRef(ct).pointee() : TypeRef(ct));
             }
             else if (is_array_cap)
-                var_subscript_[captures[i]] = logos_to_mlir(ct ? TypeRef(ct).elem() : TypeRef());
+                var_subscript_[cap_key_(i)] = logos_to_mlir(ct ? TypeRef(ct).elem() : TypeRef());
             else if (is_tuple_cap)
-                var_tuple_.insert(captures[i]);
+                var_tuple_.insert(cap_key_(i));
             else if (is_enum_cap)
-                var_tagged_enum_.insert(captures[i]);
+                var_tagged_enum_.insert(cap_key_(i));
             else if (is_dyn_cap && ct)
-                var_dyn_trait_[captures[i]] = std::string(TypeRef(ct).trait_name());
+                var_dyn_trait_[cap_key_(i)] = std::string(TypeRef(ct).trait_name());
         } else if (capture_is_env_mut[i]) {
             // G149-3: `move` closure owns a mutable copy. Alias scope_[name] to
             // the ENV FIELD pointer `fp` so reads/writes go through the env's
             // own storage — the mutation persists across calls (FnMut state)
             // and never touches the outer variable.
-            scope_[captures[i]] = fp;
-            let_vars_.insert(captures[i]);
-            var_elem_types_[captures[i]] = cap_fields[i + 1];
+            scope_[cap_key_(i)] = fp;
+            let_vars_.insert(cap_key_(i));
+            var_elem_types_[cap_key_(i)] = cap_fields[i + 1];
         } else if (capture_is_mut_ref[i]) {
             // val is a pointer to the outer alloca. Alias scope_[name] to it
             // directly so reads/writes inside the body go through the same
             // pointer the env was constructed with — mutations escape.
-            scope_[captures[i]] = val;
-            let_vars_.insert(captures[i]);
-            var_elem_types_[captures[i]] = cap_value_types[i];
+            scope_[cap_key_(i)] = val;
+            let_vars_.insert(cap_key_(i));
+            var_elem_types_[cap_key_(i)] = cap_value_types[i];
         } else if (capture_is_fat_slice(i)) {
             // The env holds the slice's {ptr, len} pair BY VALUE; the binding is
             // the address of a copy of it — a slice parameter's representation.
             auto slot = create_entry_alloca(fat_capture_type(i));
             builder_.create<mlir::LLVM::StoreOp>(loc_, val, slot);
-            scope_[captures[i]] = slot;
+            scope_[cap_key_(i)] = slot;
         } else {
             auto alloca = create_entry_alloca(cap_fields[i + 1]);
             builder_.create<mlir::LLVM::StoreOp>(loc_, val, alloca);
-            scope_[captures[i]] = alloca;
-            let_vars_.insert(captures[i]);
-            var_elem_types_[captures[i]] = cap_fields[i + 1];
+            scope_[cap_key_(i)] = alloca;
+            let_vars_.insert(cap_key_(i));
+            var_elem_types_[cap_key_(i)] = cap_fields[i + 1];
         }
     }
 
@@ -1928,7 +1939,12 @@ mlir::Value MLIRGenImpl::gen_closure(lir_view::EClosureBoxView v, TypeRef) {
     // Generate body (inside llvm.func — use llvm.return)
     bool saved_in_llvm = in_llvm_func_;
     in_llvm_func_ = true;
-    if (body_blk) gen_block(body_blk);
+    {
+        // The body is ITS function's: a `return` in it reads the closure's own
+        // return type and name, not the enclosing function's (S3.1).
+        ClosureFnCtx _cctx(*this, cfn);
+        if (body_blk) gen_block(body_blk);
+    }
     if (!is_terminated(builder_.getBlock()))
         emit_llvm_return_(mlir::ValueRange{});
     in_llvm_func_ = saved_in_llvm;
@@ -2028,13 +2044,26 @@ mlir::Value MLIRGenImpl::gen_closure(lir_view::EClosureBoxView v, TypeRef) {
         builder_.create<mlir::LLVM::StoreOp>(loc_, glue_val, gp);
     }
 
+    // R0/R3: the creation site reads each capture from its SOURCE — a
+    // binding of the creating scope, or a projection of an enclosing closure
+    // body's env (which that body binds under its capture key).
+    std::vector<std::string> src_names(captures.size());
     for (size_t i = 0; i < captures.size(); ++i) {
-        auto it = scope_.find(captures[i]);
+        auto sn = var_name_of_(v.capture_source(i));
+        if (!sn) {
+            std::fprintf(stderr, "internal compiler error: codegen: closure `%s` capture `%s` has no readable source\n",
+                         std::string(closure_id).c_str(), captures[i].c_str());
+            std::abort();
+        }
+        src_names[i] = *sn;
+    }
+    for (size_t i = 0; i < captures.size(); ++i) {
+        auto it = scope_.find(src_names[i]);
         if (it == scope_.end()) continue;
         mlir::Value cap_val;
         bool pointer_repr = capture_is_pointer_repr[i];
         bool mut_ref      = capture_is_mut_ref[i];
-        auto eit = var_elem_types_.find(captures[i]);
+        auto eit = var_elem_types_.find(src_names[i]);
         if (capture_own_inline[i]) {
             // Owned move-in: memcpy the capture VALUE into the inline env field.
             // it->second is the outer var's data address (one level).
@@ -2067,11 +2096,24 @@ mlir::Value MLIRGenImpl::gen_closure(lir_view::EClosureBoxView v, TypeRef) {
                 cap_val = builder_.create<mlir::LLVM::LoadOp>(loc_, fat_capture_type(i), cap_val);
         } else if (pointer_repr)
             cap_val = it->second;
-        else if (mut_ref)
+        else if (mut_ref) {
             // Outer alloca pointer goes verbatim into the env field; the
-            // closure body reads/writes through it.
+            // closure body reads/writes through it. A binding with no storage
+            // of its own (a parameter held as its value) gets one now, and the
+            // creating scope reads and writes it there from here on.
+            if (!let_vars_.count(src_names[i])) {
+                mlir::Type vt = logos_to_mlir(capture_types[i]);
+                if (!vt) vt = builder_.getI32Type();
+                auto slot = create_entry_alloca(vt);
+                builder_.create<mlir::LLVM::StoreOp>(loc_, it->second, slot);
+                scope_[src_names[i]] = slot;
+                let_vars_.insert(src_names[i]);
+                var_elem_types_[src_names[i]] = vt;
+                it = scope_.find(src_names[i]);
+            }
             cap_val = it->second;
-        else if (let_vars_.count(captures[i]) && eit != var_elem_types_.end())
+        }
+        else if (let_vars_.count(src_names[i]) && eit != var_elem_types_.end())
             cap_val = builder_.create<mlir::LLVM::LoadOp>(loc_, eit->second, it->second);
         else
             cap_val = it->second;

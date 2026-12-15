@@ -1,0 +1,6 @@
+// `Option<S::Batch<'static>>` borrowed from `&mut s` is refused (rustc: lifetime may not live long enough): BIR claims the
+// regions of a type argument an enum holds covariantly (`Option<T>`, `Result<T, E>`), as a shared reference's pointee.
+package gat_projection_static_return_option_fail;
+trait BatchStream { type Batch<'a> where Self: 'a; fn next(self: &mut Self) -> Option<Self::Batch<'_>>; }
+fn keep<S: BatchStream>(s: &mut S) -> Option<S::Batch<'static>> { return s.next(); }
+fn main() -> i32 { return 0; }

@@ -46,7 +46,7 @@ unsafe fn dispatch_checksum(tagged_obj: &tagged<DataTypeTagSystem> Checksum) -> 
     return tagged_obj.checksum();
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Buffer: 256 bytes. Tier-2 tag needs up to 8 bytes before the object.
     let buf: *mut u8 = malloc(256);
 
@@ -85,4 +85,4 @@ unsafe fn main() -> i32 {
 
     free(buf);
     return 0;
-}
+} }

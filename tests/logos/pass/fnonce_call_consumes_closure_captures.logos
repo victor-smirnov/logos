@@ -1,0 +1,63 @@
+// A closure consumed through `F: FnOnce` is dropped by the consuming call:
+// an Fn / FnMut literal's owned captures drop when `call_once` returns, an
+// FnOnce literal's body drops what it did not move out, and each drops once.
+package fnonce_call_consumes_closure_captures;
+use logos.std.fmt;
+struct D { c: *mut i64 }
+impl Drop for D { fn drop(self: &mut D) { unsafe { *self.c = *self.c + 1i64; } } }
+fn run_once<F: FnOnce() -> i64>(f: F) -> i64 { return f(); }
+fn keep<F: Fn() -> i64>(f: F) -> i64 { return f(); }
+struct W<F: FnOnce() -> i64> { f: F, tag: i64 }
+impl<F: FnOnce() -> i64> W<F> {
+    fn go(self) -> i64 { let g = self.f; return g(); }
+}
+fn mk(p: *mut i64) -> impl Fn() -> i64 { let d = D { c: p }; return move || -> i64 { let _ = &d; return 5i64; }; }
+fn main() -> i32 {
+    let mut n: i64 = 0i64;
+    let p: *mut i64 = &mut n;
+    {
+        let d = D { c: p };
+        let c = move || -> i64 { let _ = &d; return 42i64; };
+        let r = run_once(c);
+        println!("fn {} {}", r, unsafe { n });
+    }
+    {
+        let d = D { c: p };
+        let w = W { f: move || -> i64 { let _ = &d; return 1i64; }, tag: 0i64 };
+        let r = w.go();
+        println!("field {} {}", r, unsafe { n });
+    }
+    {
+        let h = mk(p);
+        let r = run_once(h);
+        println!("heap {} {}", r, unsafe { n });
+    }
+    {
+        let d = D { c: p };
+        let mut k: i64 = 0i64;
+        let c = move || -> i64 { let _ = &d; k = k + 1i64; return k; };
+        let r = run_once(c);
+        println!("fnmut {} {}", r, unsafe { n });
+    }
+    {
+        let d = D { c: p };
+        let c = move || -> i64 { let e = d; return 9i64; };
+        let r = c();
+        println!("once direct {} {}", r, unsafe { n });
+    }
+    {
+        let d = D { c: p };
+        let c = move || -> i64 { let e = d; return 9i64; };
+        let r = run_once(c);
+        println!("once generic {} {}", r, unsafe { n });
+    }
+    {
+        let d = D { c: p };
+        let c = move || -> i64 { let _ = &d; return 7i64; };
+        let r = keep(c);
+        println!("keep {} {}", r, unsafe { n });
+    }
+    let a = run_once(|| -> i64 { return 3i64; });
+    println!("bare {} {}", a, unsafe { n });
+    return 0i32;
+}

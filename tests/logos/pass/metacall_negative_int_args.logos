@@ -12,7 +12,7 @@ fn id8(x: i8) -> i8 {
     return x;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: i64 = metacall id(-10i64);
     let b: i64 = metacall id(-7i64);
     let c: i64 = metacall id(-9223372036854775807i64 - 1i64);
@@ -22,4 +22,4 @@ unsafe fn main() -> i32 {
     if c != -9223372036854775807i64 - 1i64 { return 3; }
     if d != -128i8 { return 4; }
     return 42;
-}
+} }

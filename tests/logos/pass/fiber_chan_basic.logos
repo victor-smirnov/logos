@@ -25,7 +25,7 @@ fn run_producer(arg: i64) {
     chan_send::<i32>(ch, 42);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let s: *mut Scheduler = sched_new();
     sched_set_current(s);
 
@@ -43,4 +43,4 @@ unsafe fn main() -> i32 {
 
     if a.result == 42 { return 42; }
     return a.result;
-}
+} }

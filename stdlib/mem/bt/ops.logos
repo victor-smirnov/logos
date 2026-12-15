@@ -227,7 +227,9 @@ pub fn bt_ins_rec<K: Copy, E: Copy, B: BtBranch<K, N>, S: BlockStore, const N: u
     }
     let mut br: B = B::adopt(node);
     let ci: u32 = br.find_child(key);
-    let r: BtInsRet<K, N> = bt_ins_rec::<K, E, B, S, N>(s, s.resolve_at(br.child_cell(ci)).ptr(), level - 1u32, key, e, snp, step);
+    let mut ck: K = key;
+    br.child_key(ci, &mut ck);
+    let r: BtInsRet<K, N> = bt_ins_rec::<K, E, B, S, N>(s, s.resolve_at(br.child_cell(ci)).ptr(), level - 1u32, ck, e, snp, step);
     if !r.ok { return r; }
     br.update_row(ci, r.lsep, &r.lcnt);
     if !r.split {
@@ -567,22 +569,22 @@ fn bt_delta_side<K: Copy, V: Copy, S: BlockStore>(st: &S, root: *mut u8, level: 
 // Merge the two loaded runs (each sorted by key) into `out`, then clear them.
 fn bt_delta_flush<K: Copy + PartialOrd, V: Copy + PartialEq>(a: &mut BtDeltaSide<K, V>, b: &mut BtDeltaSide<K, V>,
                                                              out: &mut BtDelta<K, V>) {
-    let mut i: i64 = 0i64;
-    let mut j: i64 = 0i64;
+    let mut i: usize = 0;
+    let mut j: usize = 0;
     while i < a.pk.len() || j < b.pk.len() {
         if j >= b.pk.len() || (i < a.pk.len() && a.pk.get(i) < b.pk.get(j)) {
             out.keys.push(a.pk.get(i)); out.vals.push(a.pv.get(i)); out.weights.push(-1i64);
-            i = i + 1i64;
+            i = i + 1;
         } else if i >= a.pk.len() || b.pk.get(j) < a.pk.get(i) {
             out.keys.push(b.pk.get(j)); out.vals.push(b.pv.get(j)); out.weights.push(1i64);
-            j = j + 1i64;
+            j = j + 1;
         } else {
             if !(a.pv.get(i) == b.pv.get(j)) {
                 out.keys.push(a.pk.get(i)); out.vals.push(a.pv.get(i)); out.weights.push(-1i64);
                 out.keys.push(b.pk.get(j)); out.vals.push(b.pv.get(j)); out.weights.push(1i64);
             }
-            i = i + 1i64;
-            j = j + 1i64;
+            i = i + 1;
+            j = j + 1;
         }
     }
     a.pk.clear(); a.pv.clear(); b.pk.clear(); b.pv.clear();
@@ -591,7 +593,7 @@ fn bt_delta_flush<K: Copy + PartialOrd, V: Copy + PartialEq>(a: &mut BtDeltaSide
 // Replace the top subtree of `s` by its children (a branch) or its entries (a leaf).
 fn bt_delta_open<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>, S: BlockStore>(
         st: &S, s: &mut BtDeltaSide<K, VOut>, out_visited: &mut u64) {
-    let top: i64 = s.nodes.len() - 1i64;
+    let top: usize = s.nodes.len() - 1;
     let node: *mut u8 = st.resolve_at(s.nodes.get(top)).ptr();
     let level: u32 = s.levels.get(top);
     let fence: Option<K> = s.fences.get(top);
@@ -633,10 +635,10 @@ pub fn bt_delta<K: Copy + PartialOrd, VIn: Copy, VOut: Copy + PartialEq, L: BtLe
     let mut b: BtDeltaSide<K, VOut> = bt_delta_side::<K, VOut, S>(st, next, next_level);
     let mut visited: u64 = 0u64;
     loop {
-        let ha: bool = a.nodes.len() > 0i64;
-        let hb: bool = b.nodes.len() > 0i64;
+        let ha: bool = a.nodes.len() > 0;
+        let hb: bool = b.nodes.len() > 0;
         if !ha && !hb { break; }
-        if ha && hb && a.nodes.get(a.nodes.len() - 1i64) == b.nodes.get(b.nodes.len() - 1i64) {
+        if ha && hb && a.nodes.get(a.nodes.len() - 1) == b.nodes.get(b.nodes.len() - 1) {
             bt_delta_flush::<K, VOut>(&mut a, &mut b, &mut out);
             a.nodes.pop(); a.levels.pop(); a.fences.pop();
             b.nodes.pop(); b.levels.pop(); b.fences.pop();
@@ -644,13 +646,13 @@ pub fn bt_delta<K: Copy + PartialOrd, VIn: Copy, VOut: Copy + PartialEq, L: BtLe
         }
         if !hb { bt_delta_open::<K, VIn, VOut, L, B, S>(st, &mut a, &mut visited); continue; }
         if !ha { bt_delta_open::<K, VIn, VOut, L, B, S>(st, &mut b, &mut visited); continue; }
-        let fa: Option<K> = a.fences.get(a.fences.len() - 1i64);
-        let fb: Option<K> = b.fences.get(b.fences.len() - 1i64);
+        let fa: Option<K> = a.fences.get(a.fences.len() - 1);
+        let fb: Option<K> = b.fences.get(b.fences.len() - 1);
         if bt_fence_lt::<K>(fa, fb) { bt_delta_open::<K, VIn, VOut, L, B, S>(st, &mut a, &mut visited); continue; }
         if bt_fence_lt::<K>(fb, fa) { bt_delta_open::<K, VIn, VOut, L, B, S>(st, &mut b, &mut visited); continue; }
         // same start, different blocks: open the higher subtree (a leaf each: both)
-        let la: u32 = a.levels.get(a.levels.len() - 1i64);
-        let lb: u32 = b.levels.get(b.levels.len() - 1i64);
+        let la: u32 = a.levels.get(a.levels.len() - 1);
+        let lb: u32 = b.levels.get(b.levels.len() - 1);
         if la >= lb { bt_delta_open::<K, VIn, VOut, L, B, S>(st, &mut a, &mut visited); }
         if lb >= la { bt_delta_open::<K, VIn, VOut, L, B, S>(st, &mut b, &mut visited); }
     }

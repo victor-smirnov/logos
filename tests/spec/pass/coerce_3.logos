@@ -42,10 +42,10 @@ fn takes_closure(f: &dyn Fn(i64) -> i64) -> i64 { return f(3i64); }
 // A fn taking a slice; pass &Vec to exercise &Vec -> &[T] deref coercion.
 fn sum_slice(s: &[i64]) -> i64 {
     let mut acc: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < s.len() {
-        acc = acc + s[i as usize];
-        i = i + 1i64;
+        acc = acc + s[i];
+        i = i + 1;
     }
     return acc;
 }

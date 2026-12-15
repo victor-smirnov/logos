@@ -1,0 +1,68 @@
+// btfl_branch_three_rows — a BTFL branch must hold three rows (ADR 0027 S5(e2)).
+// With two, a full branch splits into halves of one and two: one-child
+// branches, and a height that grows with every root split. A bytes key's
+// separator is priced at 255 bytes, so 1280-byte branches hold three rows and
+// are admitted — 300 long keys stay a few levels deep — while 1152-byte
+// branches hold two and are refused at creation.
+package test;
+
+use logos.mem.bt.btfl;
+use logos.mem.bt.node;          // CowProfile
+use logos.mem.bt.memstore;
+use logos.mem.collections.vec;
+use logos.mem.pkd.pdtbuf;
+use logos.mem.string;
+use logos.std.io;
+
+fn tree(snap: &mut MemorySnapshot, branch: u32) -> Btfl<2, CowProfile> {
+    let mut codes: Vec<u64> = vec_new::<u64>();
+    codes.push(BTFL_KIND_FSE64);
+    return btfl_create_keyed::<2, CowProfile>(snap, 2048u32, branch, BTFL_KIND_VLE, &codes);
+}
+
+fn run_all(snap: &mut MemorySnapshot) -> i32 {
+    let mut t: Btfl<2, CowProfile> = tree(snap, 1280u32);
+    let mut i: u64 = 0u64;
+    while i < 300u64 {
+        // 200-byte keys, inserted out of order: the first two bytes differ
+        let id: u64 = (i * 113u64) % 300u64;
+        let mut kb: Vec<u8> = vec_new::<u8>();
+        kb.push((id / 256u64) as u8);
+        kb.push((id % 256u64) as u8);
+        while kb.len() < 200 { kb.push(120u8); }
+        let mut flat: Vec<u64> = vec_new::<u64>();
+        flat.push(id);
+        let mut lens: Vec<u64> = vec_new::<u64>();
+        lens.push(1u64);
+        if !btfl_insert_entry_k::<2, CowProfile>(snap, &mut t, &btfl_key_bytes(kb.as_slice()), &flat, &lens, &pdt_vals_new()) {
+            return 1i32;
+        }
+        i = i + 1u64;
+    }
+    if !btfl_check::<2, CowProfile>(snap, &t) || btfl_count::<2, CowProfile>(&t, 0u64) != 300u64 {
+        return 2i32;
+    }
+    // 300 entries: a tree of fanout two or more is at most 9 levels deep
+    if t.level > 9u32 {
+        return 3i32;
+    }
+    btfl_drop::<2, CowProfile>(snap, &t);
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let mut snap: MemorySnapshot = MemorySnapshot::with_id(5u64);
+    let code: i32 = run_all(&mut snap);
+    if code != 0i32 {
+        let mut msg: String = String::new();
+        msg.push_str("FAIL btfl_branch_three_rows: diagnostic code ");
+        msg.push_i64(code as i64);
+        eprintln_string(&msg);
+        return 1i32;
+    }
+    println("admitted: 1280-byte branches, 300 keys, height bounded");
+    let r: Btfl<2, CowProfile> = tree(&mut snap, 1152u32);
+    btfl_drop::<2, CowProfile>(&snap, &r);
+    println("unreachable: 1152-byte branches admitted");
+    return 0i32;
+}

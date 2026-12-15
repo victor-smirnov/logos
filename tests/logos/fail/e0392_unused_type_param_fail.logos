@@ -1,0 +1,4 @@
+package e0392_unused_type_param_fail;
+// rustc 1.98.1: E0392 "type parameter `T` is never used".
+struct Foo<T> { x: i32 }
+fn main() -> i32 { let f: Foo<bool> = Foo { x: 0 }; return f.x; }

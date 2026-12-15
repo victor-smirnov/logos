@@ -268,7 +268,7 @@ for f in "${DUMPS[@]}"; do
         fail=1
     fi
     # Four outermost loops, and between them all three sources drive at least once.
-    n_base=$(grep -Ec '^ +let mut __i0: i64 = 0i64;$' "$f" || true)
+    n_base=$(grep -Ec '^ +let mut __i0: usize = 0;$' "$f" || true)
     if [ "$n_base" -ne 4 ]; then
         echo "FAIL: $n_base base loops in q3_run (want 4, one per carried order)"
         fail=1

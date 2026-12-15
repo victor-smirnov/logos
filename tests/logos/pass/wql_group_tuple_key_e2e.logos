@@ -19,43 +19,43 @@ pub deem by_ry(ss: &[Sale]) {
 }
 pub deem keys(ss: &[Sale]) { from ss s group by (s.region, s.year) aggregate n = count(), t = sum(s.amt) select (key, n, t) }
 pub deem skeys(ss: &[Sale]) { from ss s group by (s.shop, s.year) aggregate n = count(), t = sum(s.amt) select (key, n, t) }
-fn find(v: &Vec<((&str, i64), i64, i64)>, r: &str, y: i64) -> i64 {
-    let mut i: i64 = 0i64;
-    while i < v.len() { let e: ((&str, i64), i64, i64) = v.get(i); if e.0.0 == r && e.0.1 == y { return i; } i = i + 1i64; }
-    return -1i64;
+fn find(v: &Vec<((&str, i64), i64, i64)>, r: &str, y: i64) -> Option<usize> {
+    let mut i: usize = 0;
+    while i < v.len() { let e: ((&str, i64), i64, i64) = v.get(i); if e.0.0 == r && e.0.1 == y { return Some(i); } i = i + 1; }
+    return None;
 }
 fn main() -> i32 {
     let ss: [Sale; 4] = [ Sale { region: "eu", shop: 1i64, year: 2024i64, amt: 10i64 }, Sale { region: "eu", shop: 1i64, year: 2025i64, amt: 5i64 },
                           Sale { region: "eu", shop: 1i64, year: 2024i64, amt: 7i64 }, Sale { region: "us", shop: 2i64, year: 2024i64, amt: 1i64 } ];
     let r: Vec<(&str, i64, i64, i64)> = by_ry(&ss[..]).unwrap();
-    if r.len() != 3i64 { return 1i32; }
-    if !(r.get(0i64).0 == "us") || r.get(0i64).3 != 1i64 { return 2i32; }
-    if !(r.get(2i64).0 == "eu") || r.get(2i64).1 != 2024i64 || r.get(2i64).2 != 2i64 || r.get(2i64).3 != 17i64 { return 3i32; }
+    if r.len() != 3 { return 1i32; }
+    if !(r.get(0).0 == "us") || r.get(0).3 != 1i64 { return 2i32; }
+    if !(r.get(2).0 == "eu") || r.get(2).1 != 2024i64 || r.get(2).2 != 2i64 || r.get(2).3 != 17i64 { return 3i32; }
     let k: Vec<((&str, i64), i64, i64)> = keys(&ss[..]).unwrap();
-    if k.len() != 3i64 { return 4i32; }
-    let e: i64 = find(&k, "eu", 2024i64);
-    if e < 0i64 || k.get(e).1 != 2i64 || k.get(e).2 != 17i64 { return 5i32; }
+    if k.len() != 3 { return 4i32; }
+    let e: Option<usize> = find(&k, "eu", 2024i64);
+    if e.is_none() || k.get(e.unwrap()).1 != 2i64 || k.get(e.unwrap()).2 != 17i64 { return 5i32; }
     // incremental: the same groups, then one row retracted
     let mut h: SkeysCircuit = SkeysCircuit::new();
     let mut d0: SkeysDeltaIn = SkeysDeltaIn::new();
-    let mut i: i64 = 0i64;
-    while i < 4i64 { d0.ss.insert(skeys_row_ss(&ss[i]), 1i64); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < 4 { d0.ss.insert(skeys_row_ss(&ss[i]), 1i64); i = i + 1; }
     match h.step(&d0) { Result::Ok(_o) => {} Result::Err(_e) => { return 6i32; } }
-    if h.snapshot().len() != 3i64 { return 8i32; }
+    if h.snapshot().len() != 3 { return 8i32; }
     let mut d1: SkeysDeltaIn = SkeysDeltaIn::new();
     d1.ss.insert(skeys_row_ss(&Sale { region: "eu", shop: 1i64, year: 2024i64, amt: 10i64 }), -1i64);
     match h.step(&d1) { Result::Ok(_o) => {} Result::Err(_e) => { return 9i32; } }
-    if h.snapshot().len() != 3i64 || h.snapshot().weight(&((1i64, 2024i64), 1i64, 7i64)) != 1i64 { return 11i32; }
+    if h.snapshot().len() != 3 || h.snapshot().weight(&((1i64, 2024i64), 1i64, 7i64)) != 1i64 { return 11i32; }
     // a key with a `str` component: held as a `String`, out owned
     let mut g: KeysCircuit = KeysCircuit::new();
     let mut k0: KeysDeltaIn = KeysDeltaIn::new();
-    i = 0i64;
-    while i < 4i64 { k0.ss.insert(keys_row_ss(&ss[i]), 1i64); i = i + 1i64; }
+    i = 0;
+    while i < 4 { k0.ss.insert(keys_row_ss(&ss[i]), 1i64); i = i + 1; }
     match g.step(&k0) { Result::Ok(_o) => {} Result::Err(_e) => { return 12i32; } }
-    if g.snapshot().len() != 3i64 || g.snapshot().weight(&((String::from("eu"), 2024i64), 2i64, 17i64)) != 1i64 { return 13i32; }
+    if g.snapshot().len() != 3 || g.snapshot().weight(&((String::from("eu"), 2024i64), 2i64, 17i64)) != 1i64 { return 13i32; }
     let mut k1: KeysDeltaIn = KeysDeltaIn::new();
     k1.ss.insert(keys_row_ss(&Sale { region: "us", shop: 2i64, year: 2024i64, amt: 1i64 }), -1i64);
     match g.step(&k1) { Result::Ok(_o) => {} Result::Err(_e) => { return 14i32; } }
-    if g.snapshot().len() != 2i64 || g.snapshot().weight(&((String::from("us"), 2024i64), 1i64, 1i64)) != 0i64 { return 15i32; }
+    if g.snapshot().len() != 2 || g.snapshot().weight(&((String::from("us"), 2024i64), 1i64, 1i64)) != 0i64 { return 15i32; }
     return 0i32;
 }

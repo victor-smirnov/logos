@@ -184,7 +184,7 @@ pub fn plan_trace_facts_on() -> bool {
 
 /// One already-composed trace line, as is.
 pub fn plan_trace_raw(ln: &str) {
-    unsafe { write(2i32, ln.as_ptr(), ln.len()); }
+    unsafe { write(2i32, ln.as_ptr(), ln.len() as i64); }
 }
 
 /// One decision: what was concluded, about what, and the antecedent that
@@ -194,9 +194,9 @@ pub fn plan_trace(subject: &str, verdict: &str, about: &str, why: &str) {
     let mut ln: String = String::new();
     ln.push_str("[plan] "); ln.push_str(subject);
     ln.push_str(" -> "); ln.push_str(verdict);
-    if about.len() > 0i64 { ln.push_str(" on "); ln.push_str(about); }
+    if about.len() > 0 { ln.push_str(" on "); ln.push_str(about); }
     ln.push_str("   ("); ln.push_str(why); ln.push_str(")\n");
-    unsafe { write(2i32, ln.as_ptr(), ln.len()); }
+    unsafe { write(2i32, ln.as_ptr(), ln.len() as i64); }
 }
 
 // ── THE PLAN-INDEPENDENCE SEAM (ADR 0024 S4r) ───────────────────────────────
@@ -231,10 +231,10 @@ pub fn force_order_ix() -> i64 {
         let v: *const u8 = getenv(c.as_ptr());
         if v == 0 as *const u8 { return -1i64; }
         let s: &str = str_from_cstr(v);
-        if s.len() == 0i64 { return -1i64; }
+        if s.len() == 0 { return -1i64; }
         let mut acc: i64 = 0i64;
         let mut i: i64 = 0i64;
-        while i < s.len() {
+        while i < s.len() as i64 {
             let d: u8 = str_byte_at(s, i);
             if d < 48u8 || d > 57u8 { return -1i64; }   // not a number ⇒ not set
             acc = acc * 10i64 + ((d - 48u8) as i64);
@@ -266,7 +266,7 @@ pub fn order_census(fn_name: &str, ncand: i64, deferred: bool) {
     ln.push_str(" deferred=");
     if deferred { ln.push_str("1"); } else { ln.push_str("0"); }
     ln.push_str("\n");
-    unsafe { write(2i32, ln.as_ptr(), ln.len()); }
+    unsafe { write(2i32, ln.as_ptr(), ln.len() as i64); }
 }
 
 pub fn infer_ty_name<'a>(e: SExpr, t: &'a ElTypes) -> &'a str {
@@ -275,7 +275,7 @@ pub fn infer_ty_name<'a>(e: SExpr, t: &'a ElTypes) -> &'a str {
             // A literal names its suffix (`5i32`), or the representative of its
             // kind — it takes a real type from its context, not from here.
             let sx: &str = l.suffix();
-            if sx.len() > 0i64 { return sx; }
+            if sx.len() > 0 { return sx; }
             let v: WAny = l.val;
             if v.is_string() { return "str"; }
             if v.is_bool()   { return "bool"; }
@@ -286,7 +286,7 @@ pub fn infer_ty_name<'a>(e: SExpr, t: &'a ElTypes) -> &'a str {
         SExpr::Var(vv)   => { return t.ty_name_of(vv.name); }
         SExpr::Field(f)  => {
             let nm: &str = field_ty_name(f, t);
-            if nm.len() > 0i64 { return nm; }
+            if nm.len() > 0 { return nm; }
             return t.ty_name_of(f.name);
         }
         SExpr::Bin(b) => {
@@ -298,9 +298,9 @@ pub fn infer_ty_name<'a>(e: SExpr, t: &'a ElTypes) -> &'a str {
             if el_is_bit_op(op) {
                 // the operands' own integer type (a literal names none)
                 let bl: &str = operand_named_ty(b.lhs_expr(), t);
-                if bl.len() > 0i64 { return bl; }
+                if bl.len() > 0 { return bl; }
                 let br: &str = operand_named_ty(b.rhs_expr(), t);
-                if br.len() > 0i64 { return br; }
+                if br.len() > 0 { return br; }
                 return "i64";
             }
             let lc: i32 = t.class_of_name(infer_ty_name(b.lhs_expr(), t));
@@ -339,7 +339,7 @@ pub fn infer_ty_name<'a>(e: SExpr, t: &'a ElTypes) -> &'a str {
                 // `str` view (the returns-String treatment), so it names `str`.
                 let r: i32 = t.udf_class(ui);
                 if r == EL_TY_STR() { return "str"; }
-                if r >= 0i32 { return t.udf_rets[ui]; }
+                if r >= 0i32 { return t.udf_rets[ui as usize]; }
             }
             return "i64";
         }
@@ -382,10 +382,10 @@ pub fn infer_emit_ty<'a>(e: SExpr, t: &'a ElTypes) -> &'a str {
     let n: &str = infer_ty_name(e, t);
     if el_class_lookup(n) >= 0i32 { return n; }
     // A TUPLE type (a tuple `group by` key read as `key`) is printed as itself.
-    if n.len() > 0i64 && str_byte_at(n, 0i64) == 40u8 { return n; }
+    if n.len() > 0 && str_byte_at(n, 0i64) == 40u8 { return n; }
     // A NAMED type is printed as itself (`HashMap<Sku, …>`), never as a class
     // representative.
-    if infer_ty(e, t) == EL_TY_NAMED() && n.len() > 0i64 { return n; }
+    if infer_ty(e, t) == EL_TY_NAMED() && n.len() > 0 { return n; }
     return el_class_repr(infer_ty(e, t));
 }
 
@@ -465,13 +465,13 @@ pub fn arith_node_ty<'a>(e: SExpr, t: &'a ElTypes) -> &'a str {
         SExpr::Bin(b) => {
             let ln: &str = arith_operand_ty(b.lhs_expr(), t);
             let rn: &str = arith_operand_ty(b.rhs_expr(), t);
-            if ln.len() > 0i64 && rn.len() > 0i64 && !str_eq(ln, rn) { return rep; }
-            n = if ln.len() > 0i64 { ln } else { rn };
+            if ln.len() > 0 && rn.len() > 0 && !str_eq(ln, rn) { return rep; }
+            n = if ln.len() > 0 { ln } else { rn };
         }
         SExpr::Un(u) => { n = arith_operand_ty(u.arg_expr(), t); }
         _ => { }
     }
-    if n.len() == 0i64 { return rep; }
+    if n.len() == 0 { return rep; }
     let nt: ElTy = el_ty(n);
     if nt.cls != EL_TY_INT() { return rep; }
     if el_arith_tower(n) != tw { return rep; }
@@ -489,7 +489,7 @@ pub fn float_node_ty<'a>(e: SExpr, t: &'a ElTypes) -> &'a str {
     match e {
         SExpr::Bin(b) => {
             n = arith_operand_ty(b.lhs_expr(), t);
-            if n.len() == 0i64 { n = arith_operand_ty(b.rhs_expr(), t); }
+            if n.len() == 0 { n = arith_operand_ty(b.rhs_expr(), t); }
         }
         SExpr::Un(u) => { n = arith_operand_ty(u.arg_expr(), t); }
         _ => { }
@@ -617,16 +617,16 @@ pub fn field_ty_name<'a>(f: SField, t: &'a ElTypes) -> &'a str {
     if base_ref.any().is_null() { return ""; }   // a BARE name, not a step
     let be: SExpr = f.base_expr();
     let rn: &str = root_ident_name(be);
-    if rn.len() > 0i64 && t.opt_is_live(rn) {
+    if rn.len() > 0 && t.opt_is_live(rn) {
         let ok: i64 = t.ov_find(rn, f.name);
-        if ok >= 0i64 { return t.ov_ty[ok].as_str(); }
+        if ok >= 0i64 { return t.ov_ty[ok as usize].as_str(); }
     }
-    if rn.len() > 0i64 {
+    if rn.len() > 0 {
         let rc: &str = t.rel_col_ty_name(rn, f.name);
-        if rc.len() > 0i64 || !is_index_name(f.name) { return rc; }
+        if rc.len() > 0 || !is_index_name(f.name) { return rc; }
     }
     let bt: &str = infer_ty_name(be, t);
-    if bt.len() == 0i64 { return ""; }
+    if bt.len() == 0 { return ""; }
     // `t.N` over a TUPLE type is its N-th component's type (as in Rust).
     if is_index_name(f.name) && str_byte_at(bt, 0i64) == 40u8 { return tuple_component_ty(bt, index_of_name(f.name)); }
     return t.type_col_ty_name(bt, f.name);
@@ -634,23 +634,23 @@ pub fn field_ty_name<'a>(f: SField, t: &'a ElTypes) -> &'a str {
 
 /// A field name that is a tuple index (`.0`, `.1`, …).
 pub fn is_index_name(n: &str) -> bool {
-    if n.len() == 0i64 { return false; }
+    if n.len() == 0 { return false; }
     let mut i: i64 = 0i64;
-    while i < n.len() { let c: u8 = str_byte_at(n, i); if c < 48u8 || c > 57u8 { return false; } i = i + 1i64; }
+    while i < n.len() as i64 { let c: u8 = str_byte_at(n, i); if c < 48u8 || c > 57u8 { return false; } i = i + 1i64; }
     return true;
 }
 
 fn index_of_name(n: &str) -> i64 {
     let mut v: i64 = 0i64;
     let mut i: i64 = 0i64;
-    while i < n.len() { v = v * 10i64 + ((str_byte_at(n, i) - 48u8) as i64); i = i + 1i64; }
+    while i < n.len() as i64 { v = v * 10i64 + ((str_byte_at(n, i) - 48u8) as i64); i = i + 1i64; }
     return v;
 }
 
 /// The `k`-th component of a tuple TYPE spelled `(A, B<C, D>, …)` — split at
 /// top-level commas; "" when there is no such component.
 pub fn tuple_component_ty(tt: &str, k: i64) -> &str {
-    let n: i64 = tt.len();
+    let n: i64 = tt.len() as i64;
     let mut depth: i64 = 0i64;
     let mut idx: i64 = 0i64;
     let mut start: i64 = 1i64;
@@ -660,12 +660,12 @@ pub fn tuple_component_ty(tt: &str, k: i64) -> &str {
         if c == 40u8 || c == 60u8 || c == 91u8 { depth = depth + 1i64; }
         else if c == 41u8 || c == 62u8 || c == 93u8 {
             if depth == 0i64 {
-                if idx == k { return str_trim(unsafe { str_from_raw((tt.as_ptr() as i64 + start) as *const u8, i - start) }); }
+                if idx == k { return str_trim(unsafe { str_from_raw((tt.as_ptr() as i64 + start) as *const u8, (i - start) as usize) }); }
                 return "";
             }
             depth = depth - 1i64;
         } else if c == 44u8 && depth == 0i64 {
-            if idx == k { return str_trim(unsafe { str_from_raw((tt.as_ptr() as i64 + start) as *const u8, i - start) }); }
+            if idx == k { return str_trim(unsafe { str_from_raw((tt.as_ptr() as i64 + start) as *const u8, (i - start) as usize) }); }
             idx = idx + 1i64;
             start = i + 1i64;
         }
@@ -771,11 +771,11 @@ pub fn sexpr_over_group_names(e: SExpr, names: &Vec<&str>, nn: i64) -> bool {
         }
         _ => {
             let rn: &str = root_ident_name(e);
-            if rn.len() == 0i64 { return false; }
+            if rn.len() == 0 { return false; }
             if str_eq(rn, "key") { return true; }
             let mut k: i64 = 0i64;
             while k < nn {
-                if str_eq(names[k], rn) { return true; }
+                if str_eq(names[k as usize], rn) { return true; }
                 k = k + 1i64;
             }
             return false;
@@ -859,7 +859,7 @@ pub fn emit_proj_value(out: &mut String, e: SExpr, t: &ElTypes, var: &str) {
     // `Copy`, cloned when it is `Clone`, as `.copied()` / `.cloned()` would need
     // in Rust; neither is refused here, at the select, where the copy is made.
     let rv: &str = root_ident_name(e);
-    if rv.len() > 0i64 && t.is_row_var(rv) {
+    if rv.len() > 0 && t.is_row_var(rv) {
         let rt: &str = infer_ty_name(e, t);
         if named_is_copy(rt) { out.push_str("(*"); out.push_str(rv); out.push_str(")"); return; }
         if !named_is_clone(rt) {
@@ -990,10 +990,10 @@ fn check_lit_fits(lit: SExpr, other: SExpr, op: i32, t: &ElTypes, ctx: &str) -> 
     // unsuffixed one against the type it takes from the other side.
     let sfx: &str = lit_suffix(lit);
     let mut ov: i64 = 0i64;
-    if sfx.len() == 0i64 && int_lit_value(other, &mut ov) && lit_suffix(other).len() == 0i64 {
+    if sfx.len() == 0 && int_lit_value(other, &mut ov) && lit_suffix(other).len() == 0 {
         return true;   // two bare literals: no type to check against
     }
-    let on: &str = if sfx.len() > 0i64 { sfx }
+    let on: &str = if sfx.len() > 0 { sfx }
                   else if el_computes_in_repr(other) && infer_ty(other, t) == EL_TY_INT()
                   { arith_node_ty(other, t) } else { infer_ty_name(other, t) };
     let ty: ElTy = el_ty(on);
@@ -1017,7 +1017,7 @@ fn check_lit_fits(lit: SExpr, other: SExpr, op: i32, t: &ElTypes, ctx: &str) -> 
     m.push_i64(v);
     m.push_str("` is out of range for `");
     m.push_str(on);
-    if sfx.len() > 0i64 {
+    if sfx.len() > 0 {
         m.push_str("`, the type its own suffix names (Rust refuses the same literal). The remedy is a value inside the range, or another suffix");
         ty_error(t, lit, string_as_str(&m));
         return false;
@@ -1059,22 +1059,39 @@ fn operand_named_ty<'a>(e: SExpr, t: &'a ElTypes) -> &'a str {
 /// Only the NUMERIC classes are asked: `&&`/`||` are bool by construction, and a
 /// `String` column compared with a `str` value is one comparison through its view.
 /// A literal names no type and is checked by `check_lit_fits` instead.
+/// The operator half of `check_calls`, alone: every comparison in `e` agrees
+/// on its operand types and a named operand has the trait the operator needs.
+/// Asked of the entry's `on`s before pass 1 decides their joins
+/// (`dplan::plan_ons_ok`): the strategy cascade takes an equi-key's `==` as a
+/// fact, and a key type without one reached it as an ICE.
+pub fn check_operators(e: SExpr, t: &ElTypes, ctx: &str) -> bool {
+    match e {
+        SExpr::Bin(b) => {
+            if !check_operators(b.lhs_expr(), t, ctx) { return false; }
+            if !check_operators(b.rhs_expr(), t, ctx) { return false; }
+            return check_operand_types_agree(e, b.lhs_expr(), b.rhs_expr(), b.op, t, ctx);
+        }
+        SExpr::Un(u) => { return check_operators(u.arg_expr(), t, ctx); }
+        _ => { return true; }
+    }
+}
+
 fn check_operand_types_agree(node: SExpr, l: SExpr, r: SExpr, op: i32, t: &ElTypes,
                              ctx: &str) -> bool {
     if op == OP_OR() || op == OP_AND() { return true; }
     let ln: &str = operand_named_ty(l, t);
     let rn: &str = operand_named_ty(r, t);
-    let lc: i32 = if ln.len() > 0i64 { t.class_of_name(ln) } else { -1i32 };
-    let rc: i32 = if rn.len() > 0i64 { t.class_of_name(rn) } else { -1i32 };
+    let lc: i32 = if ln.len() > 0 { t.class_of_name(ln) } else { -1i32 };
+    let rc: i32 = if rn.len() > 0 { t.class_of_name(rn) } else { -1i32 };
     let mut lk: &str = ln;
     let mut rk: &str = rn;
     let mut bad: bool = false;
     if lc == EL_TY_NAMED() || rc == EL_TY_NAMED() {
         // A NAMED value meets only its own type: never a literal, never another
         // type (there is no conversion between a struct and anything else).
-        if ln.len() == 0i64 && is_lit_operand(l) { bad = true; lk = "a literal"; }
-        if rn.len() == 0i64 && is_lit_operand(r) { bad = true; rk = "a literal"; }
-        if ln.len() > 0i64 && rn.len() > 0i64 && !str_eq(ln, rn) { bad = true; }
+        if ln.len() == 0 && is_lit_operand(l) { bad = true; lk = "a literal"; }
+        if rn.len() == 0 && is_lit_operand(r) { bad = true; rk = "a literal"; }
+        if ln.len() > 0 && rn.len() > 0 && !str_eq(ln, rn) { bad = true; }
         if !bad { return check_named_operator(node, if lc == EL_TY_NAMED() { ln } else { rn }, op, t, ctx); }
     } else {
         // Two named NUMERIC types that differ — `i32 + i64`, `key + avg(x)` (an
@@ -1090,17 +1107,17 @@ fn check_operand_types_agree(node: SExpr, l: SExpr, r: SExpr, op: i32, t: &ElTyp
         let rnc: i32 = if bare_unknown(r, t) { -1i32 } else { el_ty(rn).cls };
         let lnum: bool = lnc == EL_TY_INT() || lnc == EL_TY_FLT();
         let rnum: bool = rnc == EL_TY_INT() || rnc == EL_TY_FLT();
-        if ln.len() > 0i64 && rn.len() > 0i64 && lnum && rnum && !str_eq(ln, rn) { bad = true; }
+        if ln.len() > 0 && rn.len() > 0 && lnum && rnum && !str_eq(ln, rn) { bad = true; }
         // ADR 0031 R4.4 — the rule is not only numeric. Two values of KNOWN
         // different classes (`r.name == r.n`: a str and an i64; a bool and an
         // integer) and a literal of another class (`r.name == 5`, `r.ok == 1`)
         // are refused as Rust refuses them; `str` and `String` are one class
         // (a String compares through its view).
-        if ln.len() > 0i64 && rn.len() > 0i64 && lnc >= 0i32 && rnc >= 0i32 && lnc != rnc { bad = true; }
-        if ln.len() == 0i64 && rnc >= 0i32 && lit_kind(l) >= 0i32 && lit_kind(l) != rnc {
+        if ln.len() > 0 && rn.len() > 0 && lnc >= 0i32 && rnc >= 0i32 && lnc != rnc { bad = true; }
+        if ln.len() == 0 && rnc >= 0i32 && lit_kind(l) >= 0i32 && lit_kind(l) != rnc {
             bad = true; lk = lit_class_name(lit_kind(l));
         }
-        if rn.len() == 0i64 && lnc >= 0i32 && lit_kind(r) >= 0i32 && lit_kind(r) != lnc {
+        if rn.len() == 0 && lnc >= 0i32 && lit_kind(r) >= 0i32 && lit_kind(r) != lnc {
             bad = true; rk = lit_class_name(lit_kind(r));
         }
     }
@@ -1169,7 +1186,7 @@ pub fn check_projection_copy(e: SExpr, t: &ElTypes, ctx: &str) -> bool {
 /// (`(str, i64)`, a tuple group key) is Copy iff every component is; a lattice
 /// scalar is (`str` is emitted as `&str`); a named type asks the compiler.
 fn type_text_is_copy(nm: &str) -> bool {
-    let n: i64 = nm.len();
+    let n: i64 = nm.len() as i64;
     if n >= 2i64 && str_byte_at(nm, 0i64) == 40u8 && str_byte_at(nm, n - 1i64) == 41u8 {
         let mut depth: i64 = 0i64;
         let mut start: i64 = 1i64;
@@ -1183,7 +1200,7 @@ fn type_text_is_copy(nm: &str) -> bool {
                 while a < b && str_byte_at(nm, a) == 32u8 { a = a + 1i64; }
                 while b > a && str_byte_at(nm, b - 1i64) == 32u8 { b = b - 1i64; }
                 if b > a {
-                    let part: &str = unsafe { str_from_raw((nm.as_ptr() as i64 + a) as *const u8, b - a) };
+                    let part: &str = unsafe { str_from_raw((nm.as_ptr() as i64 + a) as *const u8, (b - a) as usize) };
                     if !type_text_is_copy(part) { return false; }
                 }
                 start = i + 1i64;
@@ -1219,7 +1236,7 @@ fn check_named_operator(node: SExpr, nm: &str, op: i32, t: &ElTypes, ctx: &str) 
     } else if op == OP_LT() || op == OP_LE() || op == OP_GT() || op == OP_GE() {
         if !named_has_ord(nm) { need = "`Ord` for an ordering comparison"; }
     }
-    if need.len() == 0i64 { return true; }
+    if need.len() == 0 { return true; }
     let mut m: String = String::new();
     m.push_str(ctx);
     m.push_str(": `");
@@ -1243,7 +1260,7 @@ fn check_named_operator(node: SExpr, nm: &str, op: i32, t: &ElTypes, ctx: &str) 
 /// is stored through its `str` view. `want` is resolved by the caller.
 pub fn expr_reaches_ty(e: SExpr, t: &ElTypes, want: &str) -> bool {
     let wc: i32 = el_ty(want).cls;
-    if is_lit_operand(e) && lit_suffix(e).len() == 0i64 {
+    if is_lit_operand(e) && lit_suffix(e).len() == 0 {
         let lc: i32 = lit_class(e);
         if lc >= 0i32 { return lc == wc; }
     }
@@ -1307,19 +1324,19 @@ pub fn wide_lit_fits(e: SExpr, want: &str) -> bool {
             if v.is_string() || v.is_bool() || v.is_float() { return false; }
             if v.as_i64() != el_lit_poison() { return false; }
             let sx: &str = l.suffix();
-            let ty: ElTy = el_ty(if sx.len() > 0i64 { sx } else { want });
+            let ty: ElTy = el_ty(if sx.len() > 0 { sx } else { want });
             if ty.cls != EL_TY_INT() || ty.signed || ty.bits < 64i64 { return false; }
             let mut d: String = String::new();
             lit_digits(l, &mut d);
             let max: &str = if ty.bits >= 128i64 { "340282366920938463463374607431768211455" } else { "18446744073709551615" };
             // no leading zeros past the first digit: compare by length, then bytes
-            let mut k: i64 = 0i64;
-            while k + 1i64 < d.len() && str_byte_at(string_as_str(&d), k) == 48u8 { k = k + 1i64; }
-            let dn: i64 = d.len() - k;
-            if dn != max.len() { return dn < max.len(); }
+            let mut k: usize = 0;
+            while k + 1 < d.len() && str_byte_at(string_as_str(&d), k as i64) == 48u8 { k = k + 1; }
+            let dn: i64 = (d.len() - k) as i64;
+            if dn != max.len() as i64 { return dn < max.len() as i64; }
             let mut i: i64 = 0i64;
             while i < dn {
-                let a: u8 = str_byte_at(string_as_str(&d), k + i);
+                let a: u8 = str_byte_at(string_as_str(&d), k as i64 + i);
                 let b: u8 = str_byte_at(max, i);
                 if a != b { return a < b; }
                 i = i + 1i64;
@@ -1338,7 +1355,7 @@ fn bare_unknown(e: SExpr, t: &ElTypes) -> bool {
             let br: WRef<SExpr> = f.base;
             if br.any().is_null() { return !t.knows(f.name); }
             // A field step: known through its owner's binding, or by its name.
-            return field_ty_name(f, t).len() == 0i64 && !t.knows(f.name);
+            return field_ty_name(f, t).len() == 0 && !t.knows(f.name);
         }
         SExpr::Param(p) => { return !t.knows(p.name); }
         SExpr::Var(v) => { return !t.knows(v.name); }
@@ -1426,7 +1443,7 @@ fn check_cast(c: SCast, t: &ElTypes, ctx: &str) -> bool {
     } else if fc != EL_TY_INT() && fc != EL_TY_FLT() && fc != EL_TY_BOOL() {
         why = "only a number or a `bool` can be converted with `as`";
     }
-    if why.len() == 0i64 { return true; }
+    if why.len() == 0 { return true; }
     let mut m: String = String::new();
     m.push_str(ctx);
     m.push_str(": cannot convert `");
@@ -1556,7 +1573,7 @@ pub fn sexpr_display(out: &mut String, e: SExpr) {
             // token (#724); a literal the optimizer built has none and is shown
             // from its value.
             let tx: &str = l.txt;
-            if tx.len() > 0i64 && !v.is_string() && !v.is_bool() { out.push_str(tx); return; }
+            if tx.len() > 0 && !v.is_string() && !v.is_bool() { out.push_str(tx); return; }
             if v.is_string() { out.push_str("\""); emit_str_spelling(out, v.as_wstr()); out.push_str("\""); return; }
             if v.is_bool()   { if v.as_bool() { out.push_str("true"); } else { out.push_str("false"); } return; }
             if v.is_float()  { push_f64_lit(out, v.as_f64()); return; }
@@ -1695,7 +1712,7 @@ pub fn sexpr_display(out: &mut String, e: SExpr) {
 pub fn check_agg_arg_in_lattice(e: SExpr, t: &ElTypes, fname: &str, ctx: &str) -> bool {
     if el_computes_in_repr(e) { return true; }
     let n: &str = infer_ty_name(e, t);
-    if n.len() == 0i64 { return true; }
+    if n.len() == 0 { return true; }
     if el_class_lookup(n) >= 0i32 { return true; }
     let mut m: String = String::new();
     m.push_str(ctx);
@@ -1840,7 +1857,7 @@ pub fn emit_sexpr_as(out: &mut String, e: SExpr, t: &ElTypes, var: &str, want: &
                 // therefore emitted `(s.k) < (2.5f64)` and the host compiler
                 // answered `operator '<': type mismatch (f32 vs f64)` INSIDE the
                 // generated chunk — a diagnostic pointing at a line nobody wrote.
-                if want.len() > 0i64 && el_ret_class(want) == EL_TY_FLT() {
+                if want.len() > 0 && el_ret_class(want) == EL_TY_FLT() {
                     push_float_lit(out, v.as_f64(), want);
                 } else {
                     push_float_lit(out, v.as_f64(), "f64");
@@ -1848,7 +1865,7 @@ pub fn emit_sexpr_as(out: &mut String, e: SExpr, t: &ElTypes, var: &str, want: &
             } else {
                 // A literal above i64::MAX has no stored value; its spelling is it.
                 if v.as_i64() == el_lit_poison() { lit_digits(l, out); } else { out.push_i64(v.as_i64()); }
-                if want.len() > 0i64 && el_ret_class(want) == EL_TY_INT() {
+                if want.len() > 0 && el_ret_class(want) == EL_TY_INT() {
                     out.push_str(want);
                 } else {
                     out.push_str("i64");
@@ -1862,7 +1879,7 @@ pub fn emit_sexpr_as(out: &mut String, e: SExpr, t: &ElTypes, var: &str, want: &
             // A comprehension-bound row variable: emit its own name, falling back
             // to the caller's `var` (the wql!/trama! row/loop binding) if empty.
             let nm: &str = vv.name;
-            if nm.len() > 0i64 { out.push_str(nm); } else { out.push_str(var); }
+            if nm.len() > 0 { out.push_str(nm); } else { out.push_str(var); }
         }
         SExpr::Field(f) => {
             let name: &str = f.name;
@@ -1881,11 +1898,11 @@ pub fn emit_sexpr_as(out: &mut String, e: SExpr, t: &ElTypes, var: &str, want: &
                 let rn: &str = root_ident_name(be);
                 // An OUTER join's optional var: its step bound the field to a
                 // local `Option<T>` (`__ov_<var>_<col>`), Some on a match.
-                if rn.len() > 0i64 && t.opt_is_live(rn) {
+                if rn.len() > 0 && t.opt_is_live(rn) {
                     let ok: i64 = t.ov_find(rn, name);
-                    if ok >= 0i64 { out.push_str(t.ov_local[ok].as_str()); return; }
+                    if ok >= 0i64 { out.push_str(t.ov_local[ok as usize].as_str()); return; }
                 }
-                if rn.len() > 0i64 {
+                if rn.len() > 0 {
                     if t.rel_col_ty(rn, name) >= 0i32 {
                         let k: i64 = t.rel_col_of(rn, name);
                         if k >= 0i64 {
@@ -2111,10 +2128,10 @@ pub fn emit_sexpr_as(out: &mut String, e: SExpr, t: &ElTypes, var: &str, want: &
 /// The width in bits of an integer type name (`isize`/`usize` are 64).
 pub fn el_int_bits(n: &str) -> i64 {
     if str_eq(n, "isize") || str_eq(n, "usize") { return 64i64; }
-    if n.len() < 2i64 { return 64i64; }
+    if n.len() < 2 { return 64i64; }
     let mut w: i64 = 0i64;
     let mut i: i64 = 1i64;
-    while i < n.len() {
+    while i < n.len() as i64 {
         let c: u8 = str_byte_at(n, i);
         if c < 48u8 || c > 57u8 { return 64i64; }
         w = w * 10i64 + ((c - 48u8) as i64);
@@ -2127,9 +2144,9 @@ pub fn el_int_bits(n: &str) -> i64 {
 /// argument names (a literal names none).
 pub fn minmax_ty<'a>(args: SExprArr, t: &'a ElTypes) -> &'a str {
     let a: &str = operand_named_ty(args.arg_at(0i64), t);
-    if a.len() > 0i64 { return a; }
+    if a.len() > 0 { return a; }
     let b: &str = operand_named_ty(args.arg_at(1i64), t);
-    if b.len() > 0i64 { return b; }
+    if b.len() > 0 { return b; }
     return infer_ty_name(args.arg_at(0i64), t);
 }
 
@@ -2155,7 +2172,7 @@ pub fn emit_call(out: &mut String, c: SCall, t: &ElTypes, var: &str) {
     if bfn == BFN_LEN() {
         out.push_str("((");
         emit_sexpr(out, args.arg_at(0i64), t, var);
-        out.push_str(").len())");
+        out.push_str(").len() as i64)");
         return;
     }
     if bfn == BFN_IS_SOME() || bfn == BFN_IS_NONE() {
@@ -2262,7 +2279,7 @@ pub fn emit_call(out: &mut String, c: SCall, t: &ElTypes, var: &str) {
 fn emit_udf_call(out: &mut String, name: &str, args: SExprArr, argc: i64,
                  t: &ElTypes, var: &str) {
     let ui: i64 = t.udf_find(name);
-    if ui < 0i64 || argc != t.udf_arity[ui] || t.udf_class(ui) < 0i32 {
+    if ui < 0i64 || argc != t.udf_arity[ui as usize] || t.udf_class(ui) < 0i32 {
         out.push_str("0i64");
         return;
     }
@@ -2301,7 +2318,7 @@ fn emit_udf_call(out: &mut String, name: &str, args: SExprArr, argc: i64,
             if j > 0i64 { out.push_str("wql_oracle_tab(__od); "); }
             let mut ex: String = String::new();
             if j < argc { ex.push_str("__ua"); ex.push_i64(j); } else { ex.push_str("__ur"); }
-            let kj: &str = unsafe { str_from_raw(((kv.as_ptr() as i64) + j) as *const u8, 1i64) };
+            let kj: &str = unsafe { str_from_raw(((kv.as_ptr() as i64) + j) as *const u8, 1) };
             oracle_cell_text(out, kj, string_as_str(&ex));
             j = j + 1i64;
         }
@@ -2326,8 +2343,8 @@ fn udf_oracle_dir(out: &mut String) -> bool {
     ev.push_u8(0u8);
     let dir: *const u8 = unsafe { getenv(ev.as_ptr()) };
     if dir == 0 as *const u8 { return false; }
-    let mut dl: i64 = 0i64;
-    while unsafe { *(((dir as i64) + dl) as *const u8) } != 0u8 { dl = dl + 1i64; }
+    let mut dl: usize = 0;
+    while unsafe { *dir.add(dl) } != 0u8 { dl = dl + 1; }
     out.push_str(unsafe { str_from_raw(dir, dl) });
     return true;
 }
@@ -2346,7 +2363,7 @@ pub fn call_diagnostic(e: SExpr, t: &ElTypes) -> bool {
             if bfn == BFN_UNKNOWN() {
                 let ui: i64 = t.udf_find(c.fn_name);
                 if ui < 0i64 { return true; }
-                if args.len() != t.udf_arity[ui] { return true; }
+                if args.len() != t.udf_arity[ui as usize] { return true; }
                 if t.udf_class(ui) < 0i32 { return true; }
             } else {
                 if args.len() != builtin_arity(bfn) { return true; }
@@ -2405,13 +2422,13 @@ pub fn check_calls(e: SExpr, t: &ElTypes, ctx: &str) -> bool {
                     ty_error(t, e, string_as_str(&m));
                     return false;
                 }
-                if argc != t.udf_arity[ui] {
+                if argc != t.udf_arity[ui as usize] {
                     let mut m2: String = String::new();
                     m2.push_str(ctx);
                     m2.push_str(": function '");
                     m2.push_str(name);
                     m2.push_str("' expects ");
-                    m2.push_i64(t.udf_arity[ui]);
+                    m2.push_i64(t.udf_arity[ui as usize]);
                     m2.push_str(" argument(s), got ");
                     m2.push_i64(argc);
                     ty_error(t, e, string_as_str(&m2));
@@ -2423,7 +2440,7 @@ pub fn check_calls(e: SExpr, t: &ElTypes, ctx: &str) -> bool {
                     m3.push_str(": user function '");
                     m3.push_str(name);
                     m3.push_str("' returns `");
-                    m3.push_str(t.udf_rets[ui]);
+                    m3.push_str(t.udf_rets[ui as usize]);
                     m3.push_str("` — an EL-callable fn must return an integer, f64/f32, bool, str, or String value");
                     ty_error(t, e, string_as_str(&m3));
                     return false;
@@ -2435,7 +2452,7 @@ pub fn check_calls(e: SExpr, t: &ElTypes, ctx: &str) -> bool {
                 // pass/wql_udf_wide_ret_e2e).
             } else {
                 if (bfn == BFN_IS_SOME() || bfn == BFN_IS_NONE() || bfn == BFN_UNWRAP_OR()) && argc >= 1i64
-                   && el_option_inner(infer_ty_name(args.arg_at(0i64), t)).len() == 0i64 {
+                   && el_option_inner(infer_ty_name(args.arg_at(0i64), t)).len() == 0 {
                     let mut mo: String = String::new();
                     mo.push_str(ctx);
                     mo.push_str(": builtin '");
@@ -2473,7 +2490,7 @@ pub fn check_calls(e: SExpr, t: &ElTypes, ctx: &str) -> bool {
                         if !want_str && (ac != EL_TY_INT() || !el_int_fits_i64(an)) { bad = an; }
                         ai = ai + 1i64;
                     }
-                    if bad.len() > 0i64 {
+                    if bad.len() > 0 {
                         let mut ms: String = String::new();
                         ms.push_str(ctx);
                         ms.push_str(": builtin '");
@@ -2558,7 +2575,7 @@ pub fn check_calls(e: SExpr, t: &ElTypes, ctx: &str) -> bool {
                 if !check_calls(f.base_expr(), t, ctx) { return false; }
                 if is_index_name(f.name) {
                     let bt: &str = infer_ty_name(f.base_expr(), t);
-                    if bt.len() > 0i64 && str_byte_at(bt, 0i64) == 40u8 && tuple_component_ty(bt, index_of_name(f.name)).len() == 0i64 {
+                    if bt.len() > 0 && str_byte_at(bt, 0i64) == 40u8 && tuple_component_ty(bt, index_of_name(f.name)).len() == 0 {
                         let mut m: String = String::new();
                         m.push_str(ctx);
                         m.push_str(": no field `");
@@ -2617,7 +2634,7 @@ fn push_float_lit(out: &mut String, v: f64, suffix: &str) {
     let sv: &str = string_as_str(&s);
     out.push_str(sv);
     // Bare-integer print (no '.', no exponent) → force the decimal point.
-    let n: i64 = sv.len();
+    let n: i64 = sv.len() as i64;
     let mut has_mark: bool = false;
     let mut i: i64 = 0i64;
     while i < n {
@@ -2637,11 +2654,11 @@ fn push_float_lit(out: &mut String, v: f64, suffix: &str) {
 // `head`/`guard` reference it via bare field-roots (emitted by name).
 //
 //   ({ let mut __cv: Vec<T> = Vec::<T>::new();
-//      let mut __ci: i64 = 0i64;
+//      let mut __ci: usize = 0;
 //      while __ci < (SRC).len() {
 //          let V = (SRC)[__ci];
 //          if GUARD { __cv.push(HEAD); }     // guard omitted when absent
-//          __ci = __ci + 1i64;
+//          __ci = __ci + 1;
 //      }
 //      __cv })
 pub fn emit_comp(out: &mut String, cp: SComp, t: &ElTypes, var: &str) {
@@ -2674,7 +2691,7 @@ pub fn emit_comp(out: &mut String, cp: SComp, t: &ElTypes, var: &str) {
     out.push_str(head_ty);
     out.push_str("> = Vec::<");
     out.push_str(head_ty);
-    out.push_str(">::new(); let mut __ci: i64 = 0i64; while __ci < (");
+    out.push_str(">::new(); let mut __ci: usize = 0; while __ci < (");
     out.push_str(src_name);
     out.push_str(").len() { let ");
     out.push_str(vname);
@@ -2700,7 +2717,7 @@ pub fn emit_comp(out: &mut String, cp: SComp, t: &ElTypes, var: &str) {
         emit_sexpr(out, head, t, var);
         out.push_str("); ");
     }
-    out.push_str("__ci = __ci + 1i64; } __cv })");
+    out.push_str("__ci = __ci + 1; } __cv })");
 }
 
 // Emit an expression in BOOLEAN (condition) context, coercing a non-bool value
@@ -2709,7 +2726,7 @@ pub fn emit_comp(out: &mut String, cp: SComp, t: &ElTypes, var: &str) {
 // author writes `{% if count %}` / `{% if name %}` expecting the jinja rule:
 //   • BOOL expr  → emitted verbatim (already a condition);
 //   • INT  expr  → `((e) != 0i64)`  (non-zero is truthy);
-//   • STR  expr  → `((e).len() != 0i64)` (non-empty is truthy).
+//   • STR  expr  → `((e).len() != 0)` (non-empty is truthy).
 // The value-type is the codegen `infer_ty` (schema-reflected fields included), so
 // `{% if c.flag %}` over a `bool` field stays bare while `{% if c.n %}` over an
 // `i64` field gets the `!= 0` guard — no annotation needed.
@@ -2722,7 +2739,7 @@ pub fn emit_truthy(out: &mut String, e: SExpr, t: &ElTypes, var: &str) {
     if ty == EL_TY_STR() {
         out.push_str("((");
         emit_sexpr(out, e, t, var);
-        out.push_str(").len() != 0i64)");
+        out.push_str(").len() != 0)");
         return;
     }
     if ty == EL_TY_FLT() {
@@ -2820,7 +2837,7 @@ pub fn emit_binop(op: i32) -> &'static str {
 // VALUE (Trama literal-text runs); an EL string literal is a spelling and goes
 // through `emit_str_spelling`.
 pub fn emit_str_escaped(out: &mut String, s: &str) {
-    let n: i64 = s.len();
+    let n: i64 = s.len() as i64;
     let mut i: i64 = 0i64;
     while i < n {
         let c: u8 = str_byte_at(s, i);
@@ -2830,7 +2847,7 @@ pub fn emit_str_escaped(out: &mut String, s: &str) {
         else if c == 13u8 { out.push_str("\\r"); }
         else if c == 9u8  { out.push_str("\\t"); }
         else {
-            let one: &str = unsafe { str_from_raw((s.as_ptr() as i64 + i) as *const u8, 1i64) };
+            let one: &str = unsafe { str_from_raw((s.as_ptr() as i64 + i) as *const u8, 1) };
             out.push_str(one);
         }
         i = i + 1i64;
@@ -2850,7 +2867,7 @@ pub fn emit_str_escaped(out: &mut String, s: &str) {
 // literals (gpath `.key` / `{kind}` names) are identifiers, so their spelling
 // and value coincide.
 pub fn emit_str_spelling(out: &mut String, s: &str) {
-    let n: i64 = s.len();
+    let n: i64 = s.len() as i64;
     let mut i: i64 = 0i64;
     while i < n {
         let c: u8 = str_byte_at(s, i);
@@ -2858,7 +2875,7 @@ pub fn emit_str_spelling(out: &mut String, s: &str) {
         else if c == 13u8 { out.push_str("\\r"); }
         else if c == 9u8  { out.push_str("\\t"); }
         else {
-            let one: &str = unsafe { str_from_raw((s.as_ptr() as i64 + i) as *const u8, 1i64) };
+            let one: &str = unsafe { str_from_raw((s.as_ptr() as i64 + i) as *const u8, 1) };
             out.push_str(one);
         }
         i = i + 1i64;

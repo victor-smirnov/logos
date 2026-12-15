@@ -1,0 +1,7 @@
+// The borrow checker's pre-pass (ADR 0028 O1): the shared Polonius base, the
+// location-insensitive loan analysis and the Logos rules. When it finds no
+// potential loan error, its verdict is the checker's; otherwise logos_bc.dl runs.
+
+#include "polonius_base.dl"
+#include "polonius_ins.dl"
+#include "logos_bc_rules.dl"

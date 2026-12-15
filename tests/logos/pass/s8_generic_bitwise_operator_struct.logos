@@ -1,4 +1,5 @@
 package s8_generic_bitwise_operator_struct;
+use logos.std.compiler.metaprog;   // registers #[derive_copy] / #[derive_clone]
 // ADR 0030 S8 row 3 (one operator table): a bitwise operator in a generic body over a
 // struct re-dispatches to the trait method at the instance — mono's copy of the
 // table knew no bitwise operator and emitted `arith.andi` on a pointer.

@@ -1,0 +1,368 @@
+// Logos standard library — logos.lcm.canon.rowindex
+//
+// The secondary indexes of ADR 0027 S12 (D12: `indexed value -> identity`),
+// LIBRARY wrappers over an unbounded (BTFL) map seen through `BytesMap<K>`.
+// Both shapes, as decided (User):
+//
+//   UniqueIndex<V, I, M>  a SET keyed by the pair (value, identity) with an
+//                         empty value; one identity per value, by the shape;
+//   MultiIndex<V, I, M>   a MULTIMAP keyed by the value whose run is the
+//                         identities, 8 bytes each (D10: `K -> sequence`).
+//
+// The identity is the table's: a clustered table's primary key, a heap
+// table's OID. `V` is the indexed column's value as the key codec reads it
+// back (`String` for a `str` column).
+
+package logos.lcm.canon.rowindex;
+
+use logos.lang.marker;
+use logos.lcm.canon.writcell;     // BytesMap
+use logos.mem.writ.table;         // TableError
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.clone;
+use logos.lang.cmp;
+use logos.lang.iter;
+use logos.lang.panic;
+use logos.lang.stream;            // OrderedBy
+use logos.std.wql.source;         // OrderedMapSource
+use logos.mem.collections.vec;
+use logos.mem.string;
+
+fn ixerr(what: &str) -> TableError {
+    let mut m: String = String::new();
+    m.push_str("index: ");
+    m.push_str(what);
+    return TableError { message: m };
+}
+
+/// A row identity as an index stores it: fixed width, 8 bytes in a run.
+pub trait IndexId: Copy + PartialEq {
+    /// The least identity: the pair `(v, id_min())` sorts first among `v`'s.
+    fn id_min() -> Self;
+    /// The greatest identity: `(v, id_max())` ends `v`'s pairs.
+    fn id_max() -> Self;
+    fn id_put(self: Self, out: &mut Vec<u8>);
+    fn id_at(b: &Vec<u8>, at: usize) -> Self;
+}
+
+fn le_put(x: u64, out: &mut Vec<u8>) {
+    let mut i: u64 = 0u64;
+    while i < 8u64 { out.push(((x >> (8u64 * i)) & 255u64) as u8); i = i + 1u64; }
+}
+fn le_at(b: &Vec<u8>, at: usize) -> u64 {
+    let mut x: u64 = 0u64;
+    let mut i: usize = 8;
+    while i > 0 { i = i - 1; x = (x << 8u64) | (b.get(at + i) as u64); }
+    return x;
+}
+
+impl IndexId for u64 {
+    fn id_min() -> u64 { return 0u64; }
+    fn id_max() -> u64 { return 18446744073709551615u64; }
+    fn id_put(self: u64, out: &mut Vec<u8>) { le_put(self, out); }
+    fn id_at(b: &Vec<u8>, at: usize) -> u64 { return le_at(b, at); }
+}
+impl IndexId for i64 {
+    fn id_min() -> i64 { return -9223372036854775807i64 - 1i64; }
+    fn id_max() -> i64 { return 9223372036854775807i64; }
+    fn id_put(self: i64, out: &mut Vec<u8>) { le_put(self as u64, out); }
+    fn id_at(b: &Vec<u8>, at: usize) -> i64 { return le_at(b, at) as i64; }
+}
+
+/// A column's value as an index key. A null or absent column is not indexed.
+pub trait IndexValue: Clone + PartialEq {
+    fn from_cell(v: WAny) -> Option<Self>;
+    /// The column type whose cells it reads.
+    fn domain() -> ColType;
+}
+impl IndexValue for i64 {
+    fn domain() -> ColType { return ColType::Int; }
+    fn from_cell(v: WAny) -> Option<i64> { return if v.is_int() { Option::Some(v.as_i64()) } else { Option::None }; }
+}
+impl IndexValue for bool {
+    fn domain() -> ColType { return ColType::Bool; }
+    fn from_cell(v: WAny) -> Option<bool> { return if v.is_bool() { Option::Some(v.as_bool()) } else { Option::None }; }
+}
+impl IndexValue for String {
+    fn domain() -> ColType { return ColType::String; }
+    fn from_cell(v: WAny) -> Option<String> { return if v.is_string() { Option::Some(String::from_str(v.as_wstr())) } else { Option::None }; }
+}
+
+// ── the unique index: a set of (value, identity) ────────────────────────────
+
+/// A unique index on column `col`: at most one identity per value.
+pub struct UniqueIndex<_V, _I, M> { m: M, col: i64, _t: PhantomData<(_V, _I)> }
+
+pub fn unique_index<V: IndexValue, I: IndexId, M: BytesMap<(V, I)>>(m: M, col: i64) -> UniqueIndex<V, I, M> {
+    return UniqueIndex { m: m, col: col, _t: PhantomData {} };
+}
+
+impl<V: IndexValue, I: IndexId, M: BytesMap<(V, I)>> UniqueIndex<V, I, M> {
+    pub fn col(self: &Self) -> i64 { return self.col; }
+    /// The identity holding `v`: the first pair at or after `(v, MIN)`, when its
+    /// value is `v`.
+    pub fn lookup(self: &Self, v: V) -> Option<I> {
+        let mut ks = self.m.bm_keys_ge((v.clone(), I::id_min()));
+        let first: Option<(V, I)> = ks.next();
+        return match first {
+            Option::Some(k) => if k.0 == v { Option::Some(k.1) } else { Option::None },
+            Option::None => Option::None,
+        };
+    }
+    /// Admits `v -> id`; refuses a value another identity holds. Adding the
+    /// pair it already holds changes nothing.
+    pub fn add(self: &mut Self, v: V, id: I) -> Result<(), TableError> {
+        match self.lookup(v.clone()) {
+            Option::Some(h) => {
+                if h == id { return Result::Ok(()); }
+                return Result::Err(ixerr("a unique value already belongs to another row"));
+            }
+            Option::None => {}
+        }
+        let none: Vec<u8> = Vec::new();
+        self.m.bm_put((v, id), none.as_slice());
+        return Result::Ok(());
+    }
+    /// False when the pair is absent.
+    pub fn remove(self: &mut Self, v: V, id: I) -> bool { return self.m.bm_remove((v, id)); }
+    pub fn len(self: &Self) -> u64 { return self.m.bm_len(); }
+    pub fn base(self: &Self) -> &M { return &self.m; }
+}
+
+// ── the non-unique index: value -> run of identities ────────────────────────
+
+/// A non-unique index on column `col`: each value's identities, in the order
+/// they were added.
+pub struct MultiIndex<_V, _I, M> { m: M, col: i64, _t: PhantomData<(_V, _I)> }
+
+pub fn multi_index<V: IndexValue, I: IndexId, M: BytesMap<V>>(m: M, col: i64) -> MultiIndex<V, I, M> {
+    return MultiIndex { m: m, col: col, _t: PhantomData {} };
+}
+
+impl<V: IndexValue, I: IndexId, M: BytesMap<V>> MultiIndex<V, I, M> {
+    pub fn col(self: &Self) -> i64 { return self.col; }
+    fn run(self: &Self, v: V) -> Vec<u8> {
+        let mut b: Vec<u8> = Vec::new();
+        let _found: bool = self.m.bm_get(v, &mut b);
+        return b;
+    }
+    /// The identities holding `v`, in the order they were added.
+    pub fn lookup(self: &Self, v: V) -> Vec<I> {
+        let b: Vec<u8> = self.run(v);
+        let mut out: Vec<I> = Vec::new();
+        let mut at: usize = 0;
+        while at < b.len() { out.push(I::id_at(&b, at)); at = at + 8; }
+        return out;
+    }
+    /// How many identities hold `v`.
+    pub fn count(self: &Self, v: V) -> u64 { return (self.run(v).len() / 8) as u64; }
+    /// Adds `id` to `v`'s identities: an append to the run (the S11 splice).
+    /// Adding an identity `v` already holds changes nothing.
+    pub fn add(self: &mut Self, v: V, id: I) {
+        let mut b: Vec<u8> = self.run(v.clone());
+        let mut at: usize = 0;
+        while at < b.len() { if I::id_at(&b, at) == id { return; } at = at + 8; }
+        id.id_put(&mut b);
+        self.m.bm_put(v, b.as_slice());
+    }
+    /// Removes `id` from `v`'s identities; the value goes with its last one.
+    /// False when `v` does not hold `id`.
+    pub fn remove(self: &mut Self, v: V, id: I) -> bool {
+        let b: Vec<u8> = self.run(v.clone());
+        let mut rest: Vec<u8> = Vec::new();
+        let mut hit: bool = false;
+        let mut at: usize = 0;
+        while at < b.len() {
+            let x: I = I::id_at(&b, at);
+            if !hit && x == id { hit = true; } else { x.id_put(&mut rest); }
+            at = at + 8;
+        }
+        if !hit { return false; }
+        if rest.len() == 0 { let _gone: bool = self.m.bm_remove(v); } else { self.m.bm_put(v, rest.as_slice()); }
+        return true;
+    }
+    /// How many distinct values the index holds.
+    pub fn values(self: &Self) -> u64 { return self.m.bm_len(); }
+    pub fn base(self: &Self) -> &M { return &self.m; }
+}
+
+// ── an index as its table keeps it ──────────────────────────────────────────
+
+/// An index attached to a table whose identity is `K` (S12(b)): it reads its
+/// column's cell itself, and a cell it does not read (null, absent) is not
+/// indexed.
+pub trait RowIndex<K> {
+    fn ix_col(self: &Self) -> i64;
+    fn ix_unique(self: &Self) -> bool;
+    /// The container the index is kept in.
+    fn ix_ctr(self: &Self) -> u64;
+    /// The column type the index reads.
+    fn ix_domain(self: &Self) -> ColType;
+    /// How many entries the index holds: pairs, or distinct values.
+    fn ix_len(self: &Self) -> u64;
+    /// May `id` hold cell `v`? A unique index refuses a value another identity holds.
+    fn ix_admits(self: &Self, v: WAny, id: K) -> bool;
+    /// The identities holding cell `v`, in the index's order.
+    fn ix_lookup(self: &Self, v: WAny) -> Vec<K>;
+    fn ix_add(self: &mut Self, v: WAny, id: K);
+    fn ix_drop(self: &mut Self, v: WAny, id: K);
+}
+
+impl<V: IndexValue, I: IndexId, M: BytesMap<(V, I)>> RowIndex<I> for UniqueIndex<V, I, M> {
+    fn ix_col(self: &Self) -> i64 { return self.col; }
+    fn ix_unique(self: &Self) -> bool { return true; }
+    fn ix_ctr(self: &Self) -> u64 { return self.m.bm_ctr_id(); }
+    fn ix_domain(self: &Self) -> ColType { return V::domain(); }
+    fn ix_len(self: &Self) -> u64 { return self.m.bm_len(); }
+    fn ix_admits(self: &Self, v: WAny, id: I) -> bool {
+        return match V::from_cell(v) {
+            Option::Some(x) => match self.lookup(x) { Option::Some(h) => h == id, Option::None => true },
+            Option::None => true,
+        };
+    }
+    fn ix_lookup(self: &Self, v: WAny) -> Vec<I> {
+        let mut out: Vec<I> = Vec::new();
+        match V::from_cell(v) {
+            Option::Some(x) => { match self.lookup(x) { Option::Some(h) => { out.push(h); } Option::None => {} } }
+            Option::None => {}
+        }
+        return out;
+    }
+    fn ix_add(self: &mut Self, v: WAny, id: I) {
+        match V::from_cell(v) {
+            Option::Some(x) => { if self.add(x, id).is_err() { panic("unique index: a value admitted is held by another row"); } }
+            Option::None => {}
+        }
+    }
+    fn ix_drop(self: &mut Self, v: WAny, id: I) {
+        match V::from_cell(v) { Option::Some(x) => { let _r: bool = self.remove(x, id); } Option::None => {} }
+    }
+}
+
+impl<V: IndexValue, I: IndexId, M: BytesMap<V>> RowIndex<I> for MultiIndex<V, I, M> {
+    fn ix_col(self: &Self) -> i64 { return self.col; }
+    fn ix_unique(self: &Self) -> bool { return false; }
+    fn ix_ctr(self: &Self) -> u64 { return self.m.bm_ctr_id(); }
+    fn ix_domain(self: &Self) -> ColType { return V::domain(); }
+    fn ix_len(self: &Self) -> u64 { return self.m.bm_len(); }
+    fn ix_admits(self: &Self, _v: WAny, _id: I) -> bool { return true; }
+    fn ix_lookup(self: &Self, v: WAny) -> Vec<I> {
+        return match V::from_cell(v) { Option::Some(x) => self.lookup(x), Option::None => Vec::new() };
+    }
+    fn ix_add(self: &mut Self, v: WAny, id: I) {
+        match V::from_cell(v) { Option::Some(x) => { self.add(x, id); } Option::None => {} }
+    }
+    fn ix_drop(self: &mut Self, v: WAny, id: I) {
+        match V::from_cell(v) { Option::Some(x) => { let _r: bool = self.remove(x, id); } Option::None => {} }
+    }
+}
+
+// ── S12(c): the indexes as Deem sources ─────────────────────────────────────
+//
+// An index is the relation `entry(value, identity)` in value order. A row is
+// read by a join of the index with its table on the identity.
+
+/// A unique index's pairs in order; `only` stops the walk past one value.
+pub struct UniqueRows<'a, V, I, M: BytesMap<(V, I)>> { m: &'a M, ks: M::BKeys, only: Option<V>, done: bool, _t: PhantomData<*mut I> }
+impl<'a, V: IndexValue, I: IndexId, M: BytesMap<(V, I)>> Iterator for UniqueRows<'a, V, I, M> {
+    type Item = (V, I);
+    fn next(self: &mut Self) -> Option<(V, I)> {
+        if self.done { return Option::None; }
+        let nk: Option<(V, I)> = self.ks.next();
+        match nk {
+            Option::Some(k) => {
+                let keep: bool = match &self.only { Option::Some(v) => k.0 == *v, Option::None => true };
+                if keep { return Option::Some(k); }
+            }
+            Option::None => {}
+        }
+        self.done = true;
+        return Option::None;
+    }
+}
+impl<'a, V: IndexValue, I: IndexId, M: BytesMap<(V, I)>> OrderedBy<V> for UniqueRows<'a, V, I, M> { }
+
+pub fn unique_rows<'a, V: IndexValue, I: IndexId, M: BytesMap<(V, I)>>(x: &'a UniqueIndex<V, I, M>) -> UniqueRows<'a, V, I, M> {
+    return UniqueRows { m: &x.m, ks: x.m.bm_keys(), only: Option::None, done: false, _t: PhantomData {} };
+}
+pub fn unique_rows_eq<'a, V: IndexValue, I: IndexId, M: BytesMap<(V, I)>>(x: &'a UniqueIndex<V, I, M>, v: V) -> UniqueRows<'a, V, I, M> {
+    return UniqueRows { m: &x.m, ks: x.m.bm_keys_ge((v.clone(), I::id_min())), only: Option::Some(v), done: false, _t: PhantomData {} };
+}
+pub fn unique_rows_ge<'a, V: IndexValue, I: IndexId, M: BytesMap<(V, I)>>(x: &'a UniqueIndex<V, I, M>, lo: V) -> UniqueRows<'a, V, I, M> {
+    return UniqueRows { m: &x.m, ks: x.m.bm_keys_ge((lo, I::id_min())), only: Option::None, done: false, _t: PhantomData {} };
+}
+pub fn unique_rows_le<'a, V: IndexValue, I: IndexId, M: BytesMap<(V, I)>>(x: &'a UniqueIndex<V, I, M>, hi: V) -> UniqueRows<'a, V, I, M> {
+    return UniqueRows { m: &x.m, ks: x.m.bm_keys_le((hi, I::id_max())), only: Option::None, done: false, _t: PhantomData {} };
+}
+pub fn unique_size<V: IndexValue, I: IndexId, M: BytesMap<(V, I)>>(x: &UniqueIndex<V, I, M>) -> u64 { return x.m.bm_len(); }
+
+impl<'a, V: IndexValue, I: IndexId, M: BytesMap<(V, I)>> OrderedMapSource<V, I> for UniqueIndex<V, I, M> {
+    rel entry = unique_rows;
+    op entry.key eq = unique_rows_eq exact;
+    op entry.key ge = unique_rows_ge exact;
+    op entry.key le = unique_rows_le exact;
+    size entry = unique_size;
+    unique entry = key;
+    order entry = key;
+}
+
+/// A non-unique index's rows: each value's run, one row per identity, in
+/// value order and then in the order the identities were added.
+pub struct MultiRows<'a, V, I, M: BytesMap<V>> { m: &'a M, ks: M::BKeys, only: Option<V>, done: bool, cur: Option<V>, run: Vec<u8>, at: usize, _t: PhantomData<*mut I> }
+impl<'a, V: IndexValue, I: IndexId, M: BytesMap<V>> Iterator for MultiRows<'a, V, I, M> {
+    type Item = (V, I);
+    fn next(self: &mut Self) -> Option<(V, I)> {
+        while !self.done {
+            if self.at < self.run.len() {
+                let id: I = I::id_at(&self.run, self.at);
+                self.at = self.at + 8;
+                let v: V = match &self.cur { Option::Some(c) => c.clone(), Option::None => { panic("index rows: a run without its value") } };
+                return Option::Some((v, id));
+            }
+            let nk: Option<V> = self.ks.next();
+            match nk {
+                Option::Some(k) => {
+                    let keep: bool = match &self.only { Option::Some(v) => k == *v, Option::None => true };
+                    if keep {
+                        self.run = Vec::new();
+                        let _found: bool = self.m.bm_get(k.clone(), &mut self.run);
+                        self.at = 0;
+                        self.cur = Option::Some(k);
+                    } else {
+                        self.done = true;
+                    }
+                }
+                Option::None => { self.done = true; }
+            }
+        }
+        return Option::None;
+    }
+}
+impl<'a, V: IndexValue, I: IndexId, M: BytesMap<V>> OrderedBy<V> for MultiRows<'a, V, I, M> { }
+
+fn multi_rows_from<'a, V: IndexValue, I: IndexId, M: BytesMap<V>>(x: &'a MultiIndex<V, I, M>, ks: M::BKeys, only: Option<V>) -> MultiRows<'a, V, I, M> {
+    return MultiRows { m: &x.m, ks: ks, only: only, done: false, cur: Option::None, run: Vec::new(), at: 0, _t: PhantomData {} };
+}
+pub fn multi_rows<'a, V: IndexValue, I: IndexId, M: BytesMap<V>>(x: &'a MultiIndex<V, I, M>) -> MultiRows<'a, V, I, M> {
+    return multi_rows_from(x, x.m.bm_keys(), Option::None);
+}
+pub fn multi_rows_eq<'a, V: IndexValue, I: IndexId, M: BytesMap<V>>(x: &'a MultiIndex<V, I, M>, v: V) -> MultiRows<'a, V, I, M> {
+    return multi_rows_from(x, x.m.bm_keys_ge(v.clone()), Option::Some(v));
+}
+pub fn multi_rows_ge<'a, V: IndexValue, I: IndexId, M: BytesMap<V>>(x: &'a MultiIndex<V, I, M>, lo: V) -> MultiRows<'a, V, I, M> {
+    return multi_rows_from(x, x.m.bm_keys_ge(lo), Option::None);
+}
+pub fn multi_rows_le<'a, V: IndexValue, I: IndexId, M: BytesMap<V>>(x: &'a MultiIndex<V, I, M>, hi: V) -> MultiRows<'a, V, I, M> {
+    return multi_rows_from(x, x.m.bm_keys_le(hi), Option::None);
+}
+
+impl<'a, V: IndexValue, I: IndexId, M: BytesMap<V>> OrderedMapSource<V, I> for MultiIndex<V, I, M> {
+    rel entry = multi_rows;
+    op entry.key eq = multi_rows_eq exact;
+    op entry.key ge = multi_rows_ge exact;
+    op entry.key le = multi_rows_le exact;
+    order entry = key;
+}

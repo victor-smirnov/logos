@@ -134,6 +134,9 @@ MLIRGenImpl::FnSig MLIRGenImpl::fn_sig(const std::vector<TypeRef>& params, TypeR
 
 mlir::LLVM::LLVMFunctionType MLIRGenImpl::llvm_fn_type(const FnSig& sig) {
     mlir::Type r = sig.ret ? sig.ret : mlir::LLVM::LLVMVoidType::get(builder_.getContext());
+    if (sig.vararg)
+        return mlir::LLVM::LLVMFunctionType::get(
+            r, llvm::ArrayRef<mlir::Type>(sig.args).take_front(sig.n_fixed), /*isVarArg=*/true);
     return mlir::LLVM::LLVMFunctionType::get(r, sig.args, /*isVarArg=*/false);
 }
 
@@ -155,7 +158,9 @@ MLIRGenImpl::FnSig MLIRGenImpl::callable_sig(TypeRef callee_t, unsigned leading_
         // definition was lowered with after inference; the callee type's own
         // slot is the fallback.
         auto ps = c.closure_params();
-        return fn_sig(ps, ret ? ret : c.closure_ret(), leading_ptrs);
+        FnSig sig = fn_sig(ps, ret ? ret : c.closure_ret(), leading_ptrs);
+        if (c.c_variadic()) { sig.vararg = true; sig.n_fixed = sig.args.size(); }
+        return sig;
     }
     FnSig none;
     none.unknown = true;
@@ -235,6 +240,16 @@ MLIRGenImpl::FnSig MLIRGenImpl::indirect_sig(lir_view::ExprRef callee,
                                              const std::vector<lir_view::ExprRef>& arg_refs,
                                              TypeRef ret, unsigned leading_ptrs) {
     FnSig sig = callable_sig(callee ? callee.type(pool_impl()) : TypeRef(), leading_ptrs, ret);
+    if (!sig.unknown && sig.vararg && arg_refs.size() >= sig.params.size()) {
+        for (size_t i = sig.params.size(); i < arg_refs.size(); ++i) {
+            TypeRef at = arg_refs[i] ? arg_refs[i].type(pool_impl()) : TypeRef();
+            auto t = param_abi_type(at);
+            sig.params.push_back(at);
+            sig.arg_of_param.push_back(t ? (int)sig.args.size() : -1);
+            if (t) sig.args.push_back(t);
+        }
+        return sig;
+    }
     if (sig.unknown || sig.params.size() != arg_refs.size())
         sig = sig_from_args(arg_refs, ret, leading_ptrs);
     return sig;

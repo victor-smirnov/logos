@@ -1,0 +1,6 @@
+package attr_unknown_name_fail;
+// An attribute nothing knows is an error, as rustc's "cannot find attribute"
+// (it was a warning, and a typo'd attribute did nothing).
+#[inlien]
+fn f() -> i32 { return 1i32; }
+fn main() -> i32 { return f() - 1i32; }

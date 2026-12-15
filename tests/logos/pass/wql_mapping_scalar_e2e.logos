@@ -50,16 +50,16 @@ fn main() -> i32 {
 
     let v1: Vec<i64> = match big_vals(&doc, 100i64)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if v1.len() != 1i64 { return 2i32; }      // only 500
+    if v1.len() != 1 { return 2i32; }      // only 500
 
     let v2: Vec<i64> = match big_vals(&doc, 10i64)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 3i32; } };
-    if v2.len() != 2i64 { return 4i32; }      // 50, 500 — same query, new bound
+    if v2.len() != 2 { return 4i32; }      // 50, 500 — same query, new bound
 
     let c: Chain = Chain { n: 5i64 };
     let fe: Vec<(i64, i64)> = match far_edges(&c, 4i64)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 5i32; } };
-    if fe.len() != 2i64 { return 6i32; }      // →4, →5
+    if fe.len() != 2 { return 6i32; }      // →4, →5
 
     return 0i32;
 }

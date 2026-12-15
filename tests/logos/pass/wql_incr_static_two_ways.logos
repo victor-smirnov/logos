@@ -5,18 +5,18 @@
 // header predicted exactly this ("a wasting asset ... spent here"). The count in
 // the name was load-bearing, so the name moved with the count.
 //
-// `deem!` now emits, for an aggregate query whose shape admits it, a HANDLE that
-// keeps the group state between calls:
+// ⚠ PORTED TO THE CIRCUIT AT ADR 0033 I5. The compiled tier's handle
+// (`q_incremental` / `q_epoch` / `q_snapshot`) is deleted; the incremental form
+// is now the circuit `deem!` emits on use of its type:
 //
-//     let mut h: QIncr = q_incremental();     // empty
-//     q_epoch(&mut h, rows_a)?;               // fold a delta in
-//     q_epoch(&mut h, rows_b)?;               // …and another
-//     let out = q_snapshot(&h)?;              // the group rows
+//     let mut c: QCircuit = QCircuit::new();  // empty
+//     c.step(&delta_a)?;                      // fold a weighted delta in
+//     c.step(&delta_b)?;                      // …and another
+//     c.snapshot()                            // &ZSet of the group rows
 //
-// Its accumulators are TYPED — `Vec<i64>` / `Vec<f64>` chosen by
-// `el::agg_acc_ty` from the argument's own type — rather than a cell plus a
-// carried signedness flag, which is what the dynamic engine's `agg_argf` /
-// `agg_argu` are.
+// A Z-set has no row order, so the batch comparison is a Z-set equality and the
+// table below is asserted by weight; the avg column is `F64Data` (User
+//) and its mean is EXACT (ADR 0033 D5).
 //
 // ⚠ MORE THAN ONE WITNESS, BECAUSE "BOTH ENGINES AGREE" IS NOT SUFFICIENT. Two
 // implementations of the same wrong fold agree perfectly; this arc has measured
@@ -45,7 +45,7 @@
 // group-creation or ordering defect that a single split cannot reach.
 //
 // ── THE DATA AND THE ANSWERS, BY HAND ──────────────────────────────────────
-// Rows, in this order (the group order is FIRST OCCURRENCE, so g = 0, 1, 2):
+// Rows, in this order:
 //     (0, 5) (1, 10) (0, -3) (2, -8) (0, 6) (2, 2) (0, 8)
 //
 //   g=0  v = { 5, -3, 6, 8 }   c=4  t = 5-3+6+8 = 16   lo=-3  hi=8   av = 16/4 = 4.0
@@ -63,6 +63,9 @@ use logos.std.wql.wql;
 use logos.std.wql.el;
 use logos.lang.result;
 use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+use logos.lang.num.float;
+use logos.lang.option;
 
 struct S { pub g: i64, pub v: i64 }
 
@@ -84,150 +87,105 @@ fn rows() -> Vec<S> {
     return v;
 }
 
-fn slice_of(all: &Vec<S>, lo: i64, hi: i64) -> Vec<S> {
+fn slice_of(all: &Vec<S>, lo: usize, hi: usize) -> Vec<S> {
     let mut v: Vec<S> = vec_new::<S>();
-    let mut i: i64 = lo;
-    while i < hi { v.push(all.get(i)); i = i + 1i64; }
+    let mut i: usize = lo;
+    while i < hi { v.push(all.get(i)); i = i + 1; }
     return v;
 }
 
-// One incremental run over `all`, cut into `parts` contiguous epochs of as equal
+// One incremental run over `all`, cut into `parts` contiguous steps of as equal
 // a size as the length allows. The whole point of the parameter is that the
 // ANSWER must not depend on it.
-fn incr_in_parts(all: &Vec<S>, parts: i64) -> Result<Vec<(i64, i64, i64, i64, i64, f64)>, ElError> {
-    let n: i64 = all.len();
-    let mut h: QIncr = q_incremental();
-    let mut p: i64 = 0i64;
+fn incr_in_parts(all: &Vec<S>, parts: usize) -> Result<QCircuit, ElError> {
+    let n: usize = all.len();
+    let mut c: QCircuit = QCircuit::new();
+    let mut p: usize = 0;
     while p < parts {
-        let lo: i64 = (n * p) / parts;
-        let hi: i64 = (n * (p + 1i64)) / parts;
-        let chunk: Vec<S> = slice_of(all, lo, hi);
-        q_epoch(&mut h, chunk.as_slice())?;
-        p = p + 1i64;
+        let lo: usize = (n * p) / parts;
+        let hi: usize = (n * (p + 1)) / parts;
+        let mut d: QDeltaIn = QDeltaIn::new();
+        let mut i: usize = lo;
+        while i < hi { d.ss.insert(q_row_ss(&all.get(i)), 1i64); i = i + 1; }
+        c.step(&d)?;
+        p = p + 1;
     }
-    return q_snapshot(&h);
+    return Result::Ok(c);
+}
+
+fn row(g: i64, c: i64, t: i64, lo: i64, hi: i64, av: f64) -> (i64, i64, i64, i64, i64, F64Data) {
+    return (g, c, t, lo, hi, F64Data(av));
+}
+
+fn same(a: &ZSet<(i64, i64, i64, i64, i64, F64Data)>, b: &ZSet<(i64, i64, i64, i64, i64, F64Data)>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut it = a.iter();
+    loop { match it.next() { Option::Some(kw) => { if b.weight(kw.0) != kw.1 { return false; } } Option::None => { break; } } }
+    return true;
 }
 
 fn main() -> i32 {
     let all: Vec<S> = rows();
 
-    // ── (i) THE HAND-DERIVED TABLE, against the incremental handle ──────────
-    let iv: Vec<(i64, i64, i64, i64, i64, f64)> = match incr_in_parts(&all, 3i64) {
-        Result::Ok(v)   => { v }
+    // ── (i) THE HAND-DERIVED TABLE, against the circuit ────────────────────
+    let ic: QCircuit = match incr_in_parts(&all, 3) {
+        Result::Ok(c)   => { c }
         Result::Err(_e) => { return 10i32; }
     };
-    if iv.len() != 3i64 { return 11i32; }
-    // g = 0
-    if iv.get(0i64).0 !=  0i64  { return 20i32; }
-    if iv.get(0i64).1 !=  4i64  { return 21i32; }
-    if iv.get(0i64).2 != 16i64  { return 22i32; }
-    if iv.get(0i64).3 != -3i64  { return 23i32; }
-    if iv.get(0i64).4 !=  8i64  { return 24i32; }
-    if iv.get(0i64).5 !=  4.0f64 { return 25i32; }
+    let iv: &ZSet<(i64, i64, i64, i64, i64, F64Data)> = ic.snapshot();
+    if iv.len() != 3 { return 11i32; }
+    if iv.weight(&row(0i64, 4i64, 16i64, -3i64,  8i64,  4.0f64)) != 1i64 { return 20i32; }
     // g = 1 — the singleton group, which is where a seed that survives shows up
-    if iv.get(1i64).0 !=  1i64  { return 30i32; }
-    if iv.get(1i64).1 !=  1i64  { return 31i32; }
-    if iv.get(1i64).2 != 10i64  { return 32i32; }
-    if iv.get(1i64).3 != 10i64  { return 33i32; }
-    if iv.get(1i64).4 != 10i64  { return 34i32; }
-    if iv.get(1i64).5 != 10.0f64 { return 35i32; }
-    // g = 2 — first seen in the LAST epoch, so its group is created late
-    if iv.get(2i64).0 !=  2i64  { return 40i32; }
-    if iv.get(2i64).1 !=  2i64  { return 41i32; }
-    if iv.get(2i64).2 != -6i64  { return 42i32; }
-    if iv.get(2i64).3 != -8i64  { return 43i32; }
-    if iv.get(2i64).4 !=  2i64  { return 44i32; }
-    if iv.get(2i64).5 != -3.0f64 { return 45i32; }
+    if iv.weight(&row(1i64, 1i64, 10i64, 10i64, 10i64, 10.0f64)) != 1i64 { return 30i32; }
+    // g = 2 — first seen in the LAST step, so its group is created late
+    if iv.weight(&row(2i64, 2i64, -6i64, -8i64,  2i64, -3.0f64)) != 1i64 { return 40i32; }
 
-    // ── (ii) against the static BATCH fn, element by element ───────────────
+    // ── (ii) against the static BATCH fn ───────────────────────────────────
     let bv: Vec<(i64, i64, i64, i64, i64, f64)> = match q(all.as_slice()) {
         Result::Ok(v)   => { v }
         Result::Err(_e) => { return 50i32; }
     };
-    if bv.len() != iv.len() { return 51i32; }
-    let mut i: i64 = 0i64;
-    while i < bv.len() {
-        if bv.get(i).0 != iv.get(i).0 { return 52i32; }
-        if bv.get(i).1 != iv.get(i).1 { return 53i32; }
-        if bv.get(i).2 != iv.get(i).2 { return 54i32; }
-        if bv.get(i).3 != iv.get(i).3 { return 55i32; }
-        if bv.get(i).4 != iv.get(i).4 { return 56i32; }
-        if bv.get(i).5 != iv.get(i).5 { return 57i32; }
-        i = i + 1i64;
-    }
+    let mut bz: ZSet<(i64, i64, i64, i64, i64, F64Data)> = ZSet::new();
+    let mut i: usize = 0;
+    while i < bv.len() { let b = bv.get(i); bz.insert(row(b.0, b.1, b.2, b.3, b.4, b.5), 1i64); i = i + 1; }
+    if !same(iv, &bz) { return 51i32; }
 
     // ── (iv) THE METAMORPHIC LAW — the answer does not depend on the split ──
-    // One epoch (the whole source at once), three epochs, and seven singleton
-    // epochs. `avg` is the arm this reaches that the others do not: it carries a
-    // sum and a count and divides at SNAPSHOT, so a per-epoch division would
-    // show up here and nowhere else.
-    let mut parts: i64 = 1i64;
-    while parts <= 7i64 {
-        let sv: Vec<(i64, i64, i64, i64, i64, f64)> = match incr_in_parts(&all, parts) {
-            Result::Ok(v)   => { v }
+    // One step (the whole source at once), three steps, and seven singleton
+    // steps. `avg` is the arm this reaches that the others do not: it carries a
+    // sum and a count and divides at read, so a per-step division would show up
+    // here and nowhere else.
+    let mut parts: usize = 1;
+    while parts <= 7 {
+        let sc: QCircuit = match incr_in_parts(&all, parts) {
+            Result::Ok(c)   => { c }
             Result::Err(_e) => { return 80i32; }
         };
-        if sv.len() != bv.len() { return 81i32; }
-        let mut k: i64 = 0i64;
-        while k < bv.len() {
-            if sv.get(k).0 != bv.get(k).0 { return 82i32; }
-            if sv.get(k).1 != bv.get(k).1 { return 83i32; }
-            if sv.get(k).2 != bv.get(k).2 { return 84i32; }
-            if sv.get(k).3 != bv.get(k).3 { return 85i32; }
-            if sv.get(k).4 != bv.get(k).4 { return 86i32; }
-            if sv.get(k).5 != bv.get(k).5 { return 87i32; }
-            k = k + 1i64;
-        }
-        parts = parts + 1i64;
+        if !same(sc.snapshot(), &bz) { return 81i32; }
+        parts = parts + 1;
     }
 
-    // ── (v) AN EMPTY EPOCH CHANGES NOTHING, AND A HANDLE WITH NO EPOCH IS ──
+    // ── (v) AN EMPTY STEP CHANGES NOTHING, AND A CIRCUIT WITH NO STEP IS ───
     // ── EMPTY RATHER THAN WRONG ────────────────────────────────────────────
-    // The construction/base-fill split is the one place this surface differs
-    // from `IncrJoin`'s, so it is pinned rather than described.
-    let h0: QIncr = q_incremental();
-    let z: Vec<(i64, i64, i64, i64, i64, f64)> = match q_snapshot(&h0) {
-        Result::Ok(v)   => { v }
-        Result::Err(_e) => { return 90i32; }
-    };
-    if z.len() != 0i64 { return 91i32; }
-    let mut h1: QIncr = q_incremental();
-    let none: Vec<S> = vec_new::<S>();
-    let n0: i64 = match q_epoch(&mut h1, none.as_slice()) {
-        Result::Ok(nn)  => { nn } Result::Err(_e) => { return 92i32; }
-    };
-    if n0 != 0i64 { return 93i32; }
-    let n1: i64 = match q_epoch(&mut h1, all.as_slice()) {
-        Result::Ok(nn)  => { nn } Result::Err(_e) => { return 94i32; }
-    };
-    if n1 != 7i64 { return 95i32; }
-    let n2: i64 = match q_epoch(&mut h1, none.as_slice()) {
-        Result::Ok(nn)  => { nn } Result::Err(_e) => { return 96i32; }
-    };
-    if n2 != 0i64 { return 97i32; }
-    let fv: Vec<(i64, i64, i64, i64, i64, f64)> = match q_snapshot(&h1) {
-        Result::Ok(v)   => { v } Result::Err(_e) => { return 98i32; }
-    };
-    if fv.len() != bv.len() { return 99i32; }
-    let mut m: i64 = 0i64;
-    while m < bv.len() {
-        if fv.get(m).2 != bv.get(m).2 { return 100i32; }
-        if fv.get(m).5 != bv.get(m).5 { return 101i32; }
-        m = m + 1i64;
-    }
+    let c0: QCircuit = QCircuit::new();
+    if c0.snapshot().len() != 0 { return 91i32; }
+    let mut c1: QCircuit = QCircuit::new();
+    let none: QDeltaIn = QDeltaIn::new();
+    match c1.step(&none) { Result::Ok(o) => { if o.len() != 0 { return 93i32; } } Result::Err(_e) => { return 92i32; } }
+    let mut d: QDeltaIn = QDeltaIn::new();
+    let mut j: usize = 0;
+    while j < all.len() { d.ss.insert(q_row_ss(&all.get(j)), 1i64); j = j + 1; }
+    match c1.step(&d) { Result::Ok(o) => { if o.len() != 3 { return 95i32; } } Result::Err(_e) => { return 94i32; } }
+    match c1.step(&none) { Result::Ok(o) => { if o.len() != 0 { return 97i32; } } Result::Err(_e) => { return 96i32; } }
+    if !same(c1.snapshot(), &bz) { return 99i32; }
 
-    // ── (vi) SNAPSHOT DOES NOT CONSUME THE HANDLE ──────────────────────────
-    // Two snapshots of the same state are the same rows: `snapshot` reads the
-    // accumulators and derives, it does not finalize them in place.
-    let gv: Vec<(i64, i64, i64, i64, i64, f64)> = match q_snapshot(&h1) {
-        Result::Ok(v)   => { v } Result::Err(_e) => { return 110i32; }
-    };
-    if gv.len() != fv.len() { return 111i32; }
-    let mut r: i64 = 0i64;
-    while r < gv.len() {
-        if gv.get(r).2 != fv.get(r).2 { return 112i32; }
-        if gv.get(r).1 != fv.get(r).1 { return 113i32; }
-        r = r + 1i64;
-    }
+    // ── (vi) READING THE SNAPSHOT DOES NOT CONSUME THE CIRCUIT ─────────────
+    // A step after two reads still folds against the same state: retracting
+    // every row empties it.
+    let mut r: QDeltaIn = QDeltaIn::new();
+    r.ss = d.ss.negated();
+    if !same(c1.snapshot(), &bz) { return 111i32; }
+    match c1.step(&r) { Result::Ok(_o) => {} Result::Err(_e) => { return 112i32; } }
+    if c1.snapshot().len() != 0 { return 113i32; }
     return 0i32;
 }

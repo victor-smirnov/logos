@@ -94,13 +94,13 @@ void MLIRGenImpl::bind_enum_payload(mlir::Value enum_ptr,
     for (size_t bi = 0; bi < bindings.size() && bi < vp->field_types.size(); ++bi) {
         if (bi < subs.size() && subs[bi]) {
             // A position with a sub-pattern binds its names from the field's place.
-            llvm::SmallVector<mlir::LLVM::GEPArg> sfi{int32_t(0), int32_t(bi)};
+            llvm::SmallVector<mlir::LLVM::GEPArg> sfi{int32_t(0), vp->field_base + int32_t(bi)};
             auto sfp = builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), pay_struct, pay_ptr, sfi);
             pat_bind(subs[bi], sfp, bi < vp->logos_types.size() ? vp->logos_types[bi] : TypeRef{}, shared);
             continue;
         }
         if (bindings[bi] == "_") continue;
-        llvm::SmallVector<mlir::LLVM::GEPArg> fi{int32_t(0), int32_t(bi)};
+        llvm::SmallVector<mlir::LLVM::GEPArg> fi{int32_t(0), vp->field_base + int32_t(bi)};
         auto fp = builder_.create<mlir::LLVM::GEPOp>(
             loc_, ptr_type(), pay_struct, pay_ptr, fi);
         TypeRef lt = bi < vp->logos_types.size() ? vp->logos_types[bi] : nullptr;
@@ -1189,7 +1189,8 @@ void MLIRGenImpl::gen_drop_value(mlir::Value value_ptr, TypeRef ty, bool run_use
             std::set<std::string> variant_skips;
             if (split_skip_paths(skip_paths, "#" + std::to_string(vp->disc), variant_skips)) continue;
             auto pay = variant_payload_struct(*vp);
-            auto dc = builder_.create<mlir::arith::ConstantIntOp>(loc_, vp->disc, 32);
+            auto dc = builder_.create<mlir::arith::ConstantIntOp>(
+                loc_, vp->disc, disc.getType().getIntOrFloatBitWidth());
             auto eq = builder_.create<mlir::arith::CmpIOp>(
                 loc_, mlir::arith::CmpIPredicate::eq, disc, dc);
             auto* then_blk = new mlir::Block();
@@ -1205,7 +1206,7 @@ void MLIRGenImpl::gen_drop_value(mlir::Value value_ptr, TypeRef ty, bool run_use
                 if (!value_needs_drop(ft)) continue;
                 std::set<std::string> child_skips;
                 if (split_skip_paths(&variant_skips, std::to_string(fi), child_skips)) continue;
-                gen_drop_value(child_value_ptr(pay_ptr, pay, (int)fi, fk), ft, /*run_user_drop=*/true,
+                gen_drop_value(child_value_ptr(pay_ptr, pay, vp->field_base + (int)fi, fk), ft, /*run_user_drop=*/true,
                                child_skips.empty() ? nullptr : &child_skips);
             }
             builder_.create<mlir::cf::BranchOp>(loc_, cont_blk);
@@ -2314,10 +2315,9 @@ void MLIRGenImpl::gen_let_inner(lir_view::SLetView v) {
             auto sv_ref = s.value;
             if (sv_ref.kind() == lir_schema::expr::Code::MethodCall) {
                 src_is_accessor_ret = true;
-            } else if (sv_ref.kind() == lir_schema::expr::Code::VarRef) {
-                lir_view::EVarRefView vr(sv_ref);
+            } else if (bool(var_name_of_(sv_ref))) {
                 src_is_accessor_ret =
-                    dyn_ptr_to_handle_vars_.count(std::string(vr.name())) > 0;
+                    dyn_ptr_to_handle_vars_.count(*var_name_of_(sv_ref)) > 0;
             }
         }
         evict_var_shapes(s.name);
@@ -3283,8 +3283,10 @@ void MLIRGenImpl::gen_index_write(lir_view::SIndexWriteView v) {
     if (!v.index() || !v.value()) return;
     TypeRef idx_ty = v.index().type(pool_impl());
     TypeRef val_ty = v.value().type(pool_impl());
-    auto idx = gen_expr(v.index());
+    // `place = value`: the value first, then the place (rustc; FLS
+    // assignment expressions) — `a[f()] = g()` calls g before f.
     auto val = gen_expr(v.value());
+    auto idx = gen_expr(v.index());
     if (!idx || !val) return;
     // Bounds: a slice's {ptr, len} pair, or the array slot's LLVM array type.
     {
@@ -3386,8 +3388,10 @@ void MLIRGenImpl::gen_field_index_write(lir_view::SFieldIndexWriteView v) {
     mlir::Type val_type = val_ty ? logos_to_mlir(val_ty) : builder_.getI32Type();
     if (!val_type) val_type = builder_.getI32Type();
 
-    auto idx = gen_expr(v.index());
+    // `place = value`: the value first, then the place (rustc; FLS
+    // assignment expressions) — `a[f()] = g()` calls g before f.
     auto val = gen_expr(v.value());
+    auto idx = gen_expr(v.index());
     if (!idx || !val) return;
     val = coerce_int(val, val_type);
     // Bounds: an inline array field's LLVM length.
@@ -3646,7 +3650,7 @@ mlir::Value MLIRGenImpl::variant_subs_test(lir_view::PatVariantDataView pvd, mli
     mlir::Value cond = builder_.create<mlir::arith::ConstantIntOp>(loc_, 1, 1);
     for (size_t i = 0; i < subs.size() && i < vp->field_types.size(); ++i) {
         if (!subs[i]) continue;
-        llvm::SmallVector<mlir::LLVM::GEPArg> fi{int32_t(0), int32_t(i)};
+        llvm::SmallVector<mlir::LLVM::GEPArg> fi{int32_t(0), vp->field_base + int32_t(i)};
         mlir::Value fp = builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), pay_struct, pay_ptr, fi);
         TypeRef lt = i < vp->logos_types.size() ? vp->logos_types[i] : TypeRef{};
         cond = builder_.create<mlir::arith::AndIOp>(loc_, cond, pat_test(subs[i], fp, lt));
@@ -3746,13 +3750,20 @@ mlir::Value MLIRGenImpl::pat_test(lir_view::PatRef pat, mlir::Value slot_ptr, Ty
         auto* te = resolve_tagged_enum(ename, via_ref_enum ? enum_ty : ty);
         if (!te) {
             // C-like enum (all-nullary, no TaggedEnumInfo): the value IS the
-            // i32 discriminant — there is no heap struct. Peel arbitrary-depth
-            // refs by chaining LoadOps before loading the disc.
+            // discriminant, at its declared width (`#[repr(u8)]` is one byte;
+            // an i32 read takes the next three bytes with it) — there is no
+            // heap struct. Peel arbitrary-depth refs by chaining LoadOps
+            // before loading the disc.
             mlir::Value base = slot_ptr;
             for (int li = 0; li < enum_ref_depth; ++li)
                 base = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), base);
-            auto dv = builder_.create<mlir::LLVM::LoadOp>(loc_, builder_.getI32Type(), base);
-            auto dc = builder_.create<mlir::arith::ConstantIntOp>(loc_, disc, 32);
+            mlir::Type dt = builder_.getI32Type();
+            if (auto et = logos_to_mlir(via_ref_enum ? enum_ty : ty);
+                et && mlir::isa<mlir::IntegerType>(et))
+                dt = et;
+            auto dv = builder_.create<mlir::LLVM::LoadOp>(loc_, dt, base);
+            auto dc = builder_.create<mlir::arith::ConstantIntOp>(
+                loc_, disc, dt.getIntOrFloatBitWidth());
             return builder_.create<mlir::arith::CmpIOp>(
                 loc_, mlir::arith::CmpIPredicate::eq, dv, dc);
         }
@@ -3764,7 +3775,8 @@ mlir::Value MLIRGenImpl::pat_test(lir_view::PatRef pat, mlir::Value slot_ptr, Ty
         for (int li = 0; li < enum_ref_depth; ++li)
             enum_ptr = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), enum_ptr);
         auto dv = enum_load_disc(enum_ptr, *te);
-        auto dc = builder_.create<mlir::arith::ConstantIntOp>(loc_, disc, 32);
+        auto dc = builder_.create<mlir::arith::ConstantIntOp>(
+            loc_, disc, dv.getType().getIntOrFloatBitWidth());
         mlir::Value eq = builder_.create<mlir::arith::CmpIOp>(loc_, mlir::arith::CmpIPredicate::eq, dv, dc);
         // Payload sub-patterns (ADR 0030 S3) are tested only once the disc
         // matched: another variant's payload bytes are not this one's fields.
@@ -4639,17 +4651,17 @@ bool MLIRGenImpl::match_arms_cover(const std::vector<lir_view::EMatchArmRef>& ar
         t = TypeRef(t).pointee();
     if (!t) return false;
     bool has_true = false, has_false = false;
-    std::set<int32_t> covered;
+    std::set<int64_t> covered;
     std::function<void(lir_view::PatRef)> cover = [&](lir_view::PatRef p) {
         if (!p) return;
         switch (p.kind()) {
         case pc::Code::Bool: (lir_view::PatBoolView{p}.value() ? has_true : has_false) = true; break;
-        case pc::Code::Variant: covered.insert((int32_t)lir_view::PatVariantView{p}.disc()); break;
+        case pc::Code::Variant: covered.insert(lir_view::PatVariantView{p}.disc()); break;
         case pc::Code::VariantData: {
             lir_view::PatVariantDataView pv{p};
             for (auto s : pv.subs())
                 if (s && !lir_view::is_irrefutable_pattern(s)) return;
-            covered.insert((int32_t)pv.disc());
+            covered.insert(pv.disc());
             break;
         }
         case pc::Code::RefPat: cover(lir_view::PatRefPatView{p}.inner()); break;

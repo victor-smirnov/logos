@@ -20,7 +20,7 @@ pub container Vled {
     measure count;
 }
 
-fn digest(s: &Arc<dyn Snapshot>, id: u64) -> u64 {
+fn digest(s: &Rc<dyn Snapshot>, id: u64) -> u64 {
     let c = open_ctr::<typeof(Vled)>(s, id);
     let n: u64 = c.size();
     let mut h: u64 = n;
@@ -31,7 +31,7 @@ fn digest(s: &Arc<dyn Snapshot>, id: u64) -> u64 {
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let s1: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     let mut id: u64 = 1u64;
     while id <= 5u64 {
         let mut c = create_ctr::<typeof(Vled)>(&s1, id);
@@ -43,7 +43,7 @@ fn main() -> i32 {
     let before: u64 = digest(&s1, 1u64);
     let mut k: u64 = 0u64;
     while k < 5u64 {
-        let s2: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+        let s2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
         {
             let mut c2 = open_ctr::<typeof(Vled)>(&s2, k + 1u64);
             if k == 0u64 { c2.set(1500u64, 999999u64); }

@@ -122,10 +122,10 @@ pub struct ModelError {
 
 impl MemoryModel {
     pub fn level(self: &MemoryModel, name: &str) -> Option<&Level> {
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i < self.levels.len() {
             if self.levels[i].name.as_str() == name { return Option::Some(&self.levels[i]); }
-            i = i + 1i64;
+            i = i + 1;
         }
         return Option::None;
     }
@@ -136,10 +136,10 @@ impl MemoryModel {
     /// The edges leaving level `name`, in document order.
     pub fn edges_from(self: &MemoryModel, name: &str) -> Vec<&Edge> {
         let mut out: Vec<&Edge> = Vec::new();
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i < self.edges.len() {
             if self.edges[i].from.as_str() == name { out.push(&self.edges[i]); }
-            i = i + 1i64;
+            i = i + 1;
         }
         return out;
     }
@@ -163,8 +163,8 @@ fn only_keys(m: &WMap<WString, WAny>, keys: &[&str]) -> Result<(), ModelError> {
         if !k.is_null() {
             let ks: &str = k.as_string().as_str();
             let mut known: bool = false;
-            let mut j: i64 = 0i64;
-            while j < keys.len() { if keys[j] == ks { known = true; } j = j + 1i64; }
+            let mut j: usize = 0;
+            while j < keys.len() { if keys[j] == ks { known = true; } j = j + 1; }
             if !known { return Result::Err(fail("unknown key", ks)); }
         }
         i = i + 1i64;

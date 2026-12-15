@@ -13,7 +13,7 @@ impl Clone for Boxed {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Primitives with explicit Clone impls in stdlib.
     if !has_trait::<i32,  Clone>() { return 41; }
     if !has_trait::<bool, Clone>() { return 42; }
@@ -25,4 +25,4 @@ unsafe fn main() -> i32 {
     if  has_trait::<Plain, Clone>() { return 44; }
 
     return 0;
-}
+} }

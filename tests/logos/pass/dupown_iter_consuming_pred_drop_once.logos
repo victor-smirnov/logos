@@ -34,7 +34,7 @@ fn is_two(x: Inner) -> bool { return x.n % 10i64 == 2i64; }
 fn sum_n(acc: i64, x: Inner) -> i64 { return acc + x.n; }
 fn shout(x: Inner) { println!("saw {}", x.n); }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     println!("-- any");
     let a: bool = mkv(11i64, 12i64, 13i64).into_iter().any(is_two);
     println!("any={}", a);
@@ -42,7 +42,7 @@ unsafe fn main() -> i32 {
     let b: bool = mkv(21i64, 22i64, 23i64).into_iter().all(is_two);
     println!("all={}", b);
     println!("-- position");
-    let p: Option<i64> = mkv(31i64, 32i64, 33i64).into_iter().position(is_two);
+    let p: Option<usize> = mkv(31i64, 32i64, 33i64).into_iter().position(is_two);
     match p { Option::Some(i) => { println!("pos={}", i); } Option::None => { println!("pos=none"); } }
     println!("-- fold");
     let f: i64 = mkv(41i64, 42i64, 43i64).into_iter().fold(0i64, sum_n);
@@ -51,4 +51,4 @@ unsafe fn main() -> i32 {
     mkv(51i64, 52i64, 53i64).into_iter().for_each(shout);
     println!("-- end");
     return 0i32;
-}
+} }

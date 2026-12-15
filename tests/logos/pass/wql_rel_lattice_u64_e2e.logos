@@ -27,8 +27,8 @@ fn main() -> i32 {
                              Edge { src: 1i64, dst: 3i64, w: 3u64 },
                              Edge { src: 3i64, dst: 2i64, w: 4u64 } ];
     let out: Vec<(i64, u64)> = dist(&src[..], &edges[..]).unwrap();
-    if out.len() != 3i64 { return 1i32; }
-    if out.get(1i64).0 != 2i64 || out.get(1i64).1 != 7u64 { return 2i32; }
-    if out.get(2i64).0 != 3i64 || out.get(2i64).1 != 3u64 { return 3i32; }
+    if out.len() != 3 { return 1i32; }
+    if out.get(1).0 != 2i64 || out.get(1).1 != 7u64 { return 2i32; }
+    if out.get(2).0 != 3i64 || out.get(2).1 != 3u64 { return 3i32; }
     return 0i32;
 }

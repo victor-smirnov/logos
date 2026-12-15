@@ -75,40 +75,40 @@ fn main() -> i32 {
     // (a) rename w→g works: both engines found through the fused rules.
     let e: Vec<(i64, &str)> = match all_engines(&doc)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if e.len() != 2i64 { return 2i32; }
+    if e.len() != 2 { return 2i32; }
 
     // (e) parity with the hand-written program.
     let hd: Vec<(i64, &str)> = match all_engines_hand(&doc)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 3i32; } };
     if hd.len() != e.len() { return 4i32; }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < e.len() {
         let a: (i64, &str) = e.get(i);
         let b: (i64, &str) = hd.get(i);
         if a.0 != b.0 { return 5i32; }
         if !str_eq(a.1, b.1) { return 6i32; }
-        i = i + 1i64;
+        i = i + 1;
     }
 
     // (b) mapping rel joined with the graph param itself: the owner handle of
     // the "pg" engine is the db map — kind "map".
     let ks: Vec<&str> = match pg_owner_kind(&doc)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 7i32; } };
-    if ks.len() != 1i64 { return 8i32; }
-    if !str_eq(ks.get(0i64), "map") { return 9i32; }
+    if ks.len() != 1 { return 8i32; }
+    if !str_eq(ks.get(0), "map") { return 9i32; }
 
     // (c) mapping rel ⋈ consumer slice.
     let svcs: [Svc; 2] = [ Svc { id: 80i64, label: "http" },
                            Svc { id: 8443i64, label: "https" } ];
     let pl: Vec<(i64, &str)> = match port_labels(&doc, &svcs[..])
     { Result::Ok(v) => { v } Result::Err(_e) => { return 10i32; } };
-    if pl.len() != 2i64 { return 11i32; }
+    if pl.len() != 2 { return 11i32; }
 
     // (d) consumer rel over a spliced rel.
     let bp: Vec<i64> = match big_ports(&doc)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 12i32; } };
-    if bp.len() != 1i64 { return 13i32; }
-    if bp.get(0i64) != 8443i64 { return 14i32; }
+    if bp.len() != 1 { return 13i32; }
+    if bp.get(0) != 8443i64 { return 14i32; }
 
     return 0i32;
 }

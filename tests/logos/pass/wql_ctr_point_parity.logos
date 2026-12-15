@@ -38,7 +38,7 @@ const P: u64 = 4000u64;
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     let mut c = create_ctr::<typeof(Led)>(&snap, 1u64);
     let mut i: u64 = 0u64;
     while i < N { c.insert(i * 2u64, i * 10u64); i = i + 1u64; }
@@ -59,8 +59,8 @@ fn main() -> i32 {
         let k: u64 = (p * 7919u64) % (2u64 * N);
         let v: Vec<u64> = match at_key(&c, k)
         { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-        if v.len() > 1i64 { return 2i32; }
-        if v.len() == 1i64 { hits_q = hits_q + 1u64; sum_q = sum_q + v.get(0i64); }
+        if v.len() > 1 { return 2i32; }
+        if v.len() == 1 { hits_q = hits_q + 1u64; sum_q = sum_q + v.get(0); }
         p = p + 1u64;
     }
     // Half the probe keys are odd (7919 is odd, so p*7919 alternates parity).

@@ -97,17 +97,17 @@ fn main() -> i32 {
     // ══ A. DIVISION — the operator that had no unsigned form at all ══════════
     let a: Vec<u64> = match divd(&rs[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 10i32; } };
-    if a.len() != 3i64                        { return 11i32; }
-    if a.get(0i64) != 6148914691236517205u64  { return 12i32; }   // signed: 0
-    if a.get(1i64) != 3074457345618258602u64  { return 13i32; }   // signed: negative
-    if a.get(2i64) != 2u64                    { return 14i32; }
+    if a.len() != 3                        { return 11i32; }
+    if a.get(0) != 6148914691236517205u64  { return 12i32; }   // signed: 0
+    if a.get(1) != 3074457345618258602u64  { return 13i32; }   // signed: negative
+    if a.get(2) != 2u64                    { return 14i32; }
 
     // ══ B. REMAINDER — the other one ════════════════════════════════════════
     let b: Vec<u64> = match remd(&rs[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 20i32; } };
-    if b.get(0i64) != 5u64  { return 21i32; }                     // signed: −1
-    if b.get(1i64) != 8u64  { return 22i32; }                     // signed: −8
-    if b.get(2i64) != 7u64  { return 23i32; }
+    if b.get(0) != 5u64  { return 21i32; }                     // signed: −1
+    if b.get(1) != 8u64  { return 22i32; }                     // signed: −8
+    if b.get(2) != 7u64  { return 23i32; }
 
     // ══ C. A COMPUTED u64 KEY — the census row this arm was built for ═══════
     //     The key vector is `Vec<u64>` because the NODE is u64, so the sort
@@ -117,10 +117,10 @@ fn main() -> i32 {
     //     permutation, which is what makes this claim a measurement.
     let c: Vec<i64> = match by_div(&rs[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 30i32; } };
-    if c.len() != 3i64      { return 31i32; }
-    if c.get(0i64) != 3i64  { return 32i32; }
-    if c.get(1i64) != 2i64  { return 33i32; }
-    if c.get(2i64) != 1i64  { return 34i32; }
+    if c.len() != 3      { return 31i32; }
+    if c.get(0) != 3i64  { return 32i32; }
+    if c.get(1) != 2i64  { return 33i32; }
+    if c.get(2) != 1i64  { return 34i32; }
 
     // ══ D. THE UNSIGNED PREDICATES ══════════════════════════════════════════
     // D1. `+ 1` at 2^64−1 OVERFLOWS u64. The i64 reading of those bits is −1,
@@ -138,9 +138,9 @@ fn main() -> i32 {
     // D3. `− 1` is fine at the top and at 2^63, and its answers are unsigned.
     let d3: Vec<u64> = match minus1(&rs[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 42i32; } };
-    if d3.get(0i64) != 18446744073709551614u64 { return 43i32; }
-    if d3.get(1i64) !=  9223372036854775807u64 { return 44i32; }
-    if d3.get(2i64) != 6u64                    { return 45i32; }
+    if d3.get(0) != 18446744073709551614u64 { return 43i32; }
+    if d3.get(1) !=  9223372036854775807u64 { return 44i32; }
+    if d3.get(2) != 6u64                    { return 45i32; }
 
     // D4. UNDERFLOW — a fault the signed tower cannot express. `0 − 1` over u64
     //     is below the floor; over i64 it is −1 and no fault at all.
@@ -164,7 +164,7 @@ fn main() -> i32 {
     //     would not type-check against this binding at all.
     let d6: Vec<u64> = match summed(&rs[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 50i32; } };
-    if d6.len() != 3i64 { return 51i32; }
+    if d6.len() != 3 { return 51i32; }
 
     // ══ E. THE SIGNED CONTROL — the i64 tower, unmoved ══════════════════════
     let is: [IRec; 3] = [
@@ -174,14 +174,14 @@ fn main() -> i32 {
     ];
     let e1: Vec<i64> = match idivd(&is[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 60i32; } };
-    if e1.get(0i64) != 0i64                     { return 61i32; }
-    if e1.get(1i64) != -3074457345618258602i64  { return 62i32; }
-    if e1.get(2i64) != 2i64                     { return 63i32; }
+    if e1.get(0) != 0i64                     { return 61i32; }
+    if e1.get(1) != -3074457345618258602i64  { return 62i32; }
+    if e1.get(2) != 2i64                     { return 63i32; }
     let e2: Vec<i64> = match iremd(&is[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 64i32; } };
-    if e2.get(0i64) != -1i64 { return 65i32; }
-    if e2.get(1i64) != -8i64 { return 66i32; }
-    if e2.get(2i64) != 7i64  { return 67i32; }
+    if e2.get(0) != -1i64 { return 65i32; }
+    if e2.get(1) != -8i64 { return 66i32; }
+    if e2.get(2) != 7i64  { return 67i32; }
     // i64::MAX + 1 overflows the SIGNED tower — the control's own error arm.
     let im: [IRec; 1] = [IRec { id: 1i64, v: 9223372036854775807i64 }];
     match iplus(&im[..]) {

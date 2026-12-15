@@ -10,7 +10,7 @@ struct Counter {
     value: i32,
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(4096);
     let h: &Writ = rc.deref();
     let hp: *mut Writ = h as *const Writ as *mut Writ;
@@ -30,4 +30,4 @@ unsafe fn main() -> i32 {
     let sum: i32 = c0.value + c1.value + c2.value;   // 42
     if sum != 42 { return 2; }
     return sum;   // both Rcs drop at scope end → holder freed once
-}
+} }

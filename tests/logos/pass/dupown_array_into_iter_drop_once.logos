@@ -30,7 +30,7 @@ fn main() -> i32 {
     {
         let arr: [Inner; 3] = [mk(1i64), mk(2i64), mk(3i64)];
         let mut it: ArrayIntoIter<Inner, 3> = array_into_iter::<Inner, 3>(arr);
-        let c: i64 = it.count();
+        let c: usize = it.count();
         println!("count={}", c);
     }
     println!("-- partial");

@@ -1,0 +1,1 @@
+'mk': the trait bound `X: From<u8>` is not satisfied, required by its where clause (E0277)

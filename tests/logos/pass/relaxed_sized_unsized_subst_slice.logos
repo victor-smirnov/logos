@@ -11,7 +11,7 @@ fn ref_len<T: ?Sized>(x: &T) -> i64 {
     return 42 as i64;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let buf: [i32; 3] = [1, 2, 3];
     // Take an &[i32] from the array, then call the unsized-bound fn with
     // explicit turbofish `[i32]` — the substitution canonicalises &[i32]
@@ -19,4 +19,4 @@ unsafe fn main() -> i32 {
     // existing Slice<i32> fat-pointer kind, so the call site type-checks.
     let r: i64 = ref_len::<[i32]>(&buf);
     return (r - 42 as i64) as i32;
-}
+} }

@@ -29,8 +29,8 @@ fn get_inner<T: Wrap>(w: T) -> T::Inner {
     return w.unwrap();
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let b: BoxI32 = BoxI32 { val: 42 };
     // get_inner resolves T::Inner = i32 when T = BoxI32
     return get_inner::<BoxI32>(b);
-}
+} }

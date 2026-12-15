@@ -453,7 +453,7 @@ Evidence: `src/compiler/sema_collect.cpp#L1604-L1631`
 
 ### `item.struct.attr-flags` — structural struct attribute flags
 
-Recognised structural struct attributes set (OR-accumulate) per-struct SemaStructInfo bit flags: no_auto_drop, self_describing, rel_ptr, pinned, zone_mut, zoned (zoned2), borrow_carrying, non_null.
+Recognised structural struct attributes set (OR-accumulate) per-struct SemaStructInfo bit flags: no_auto_drop, self_describing, rel_ptr, pinned, zone_mut, zoned (zoned2), borrow_carrying, non_null, non_exhaustive. `#[non_exhaustive]` (Rust; on a struct or an enum) acts across modules — the crate boundary: another module cannot build the struct with a literal (E0639) nor match the enum without a catch-all arm (E0004); its own module may do both. (A struct pattern without `..` across modules, Rust's E0638, is not yet checked.)
 
 **Divergence:** A6: these are Logos-only zone/memory-model struct attributes with no Rust counterpart.
 
@@ -1093,9 +1093,9 @@ Every `static [mut]` item has link symbol `<pkg>$<NAME>` (extern-block-declared 
 
 Evidence: `src/compiler/sema_impl.hpp#L2910-L2916`, `src/compiler/sema_impl.hpp#L2929-L2934`
 
-### `item.static.shadowing-by-binding` — Local/param binding shadows a module static
+### `item.static.shadowing-by-binding` — A binding may not shadow a module static
 
-A module static name is treated as a static reference only when not shadowed by an in-scope local binding or a type/const-generic parameter of the same name.
+A `let`, parameter or pattern binding named like an in-scope module static is refused (E0530, "bindings cannot shadow statics", as rustc). A const-generic parameter of the same name does shadow it: inside its fn the name is the parameter, not the static.
 
 Evidence: `src/compiler/sema_impl.hpp#L2918-L2927`
 
@@ -1210,7 +1210,7 @@ Evidence: `tools/peg_gen_cpp/grammars/logos.peg#L1209-L1216`, `tools/peg_gen_cpp
 
 ### `item.extern.abi-whitelist` — extern ABI string whitelist
 
-The ABI string of an `extern "ABI" { … }` block or an `extern "ABI" fn …` item must be one of "C", "C-unwind", "system", or "Rust" (enclosing quotes optional-stripped); any other string is rejected.
+The ABI string of an `extern "ABI" { … }` block or an `extern "ABI" fn …` item must be one of "C", "C-unwind", "system", "system-unwind", or "Rust" (enclosing quotes optional-stripped); any other string is rejected. A DEFINED fn keeps its qualifier (`extern fn` alone is "C"); an unknown string there is E0703, and `main` must be a "Rust" fn (`extern "C" fn main` is E0580).
 
 ```logos
 extern "C" { fn puts(s: *const u8) -> i32; }
@@ -1293,8 +1293,8 @@ Evidence: `tools/peg_gen_cpp/grammars/logos.peg#L261-L263`
 An attribute is `#[ NAME (args) ]`, `#[ NAME = val ]`, or `#[ NAME ]`. The `= val` form admits an enum-literal value `IDENT::IDENT` or an integer.
 
 ```logos
-#[derive(Debug)]
-#[repr = 8]
+#[repr(C)]
+#[doc = "a doc string"]
 #[inline]
 ```
 
@@ -1316,8 +1316,8 @@ Within an attribute's argument list, an argument is one of: `IDENT(args)` (neste
 
 ```logos
 #[cfg(target = "x86")]
-#[align(8)]
-#[list([1, 2, 3])]
+#[doc(8)]
+#[doc([1, 2, 3])]
 ```
 
 Evidence: `tools/peg_gen_cpp/grammars/logos.peg#L671-L700`
@@ -1338,9 +1338,9 @@ A struct-syntax item annotated `#[datatype]` or `#[annotation]` is treated as a 
 
 Evidence: `src/compiler/sema_collect.cpp#L367-L373`, `src/compiler/sema_collect.cpp#L374`, `src/compiler/sema_collect.cpp#L435`
 
-### `item.attr.unknown-warn` — unknown attribute is warned
+### `item.attr.unknown-error` — unknown attribute is an error
 
-A top-level user `#[name]` attribute that is neither a builtin attribute target, a registered metaprog-handler trigger, nor the name of an `#[annotation]` datatype is a warning (likely typo, missing import, or removed handler). Evaluated only after all modules are collected, so the handler/annotation-type registries are complete.
+A user `#[name]` attribute that is neither a builtin attribute target, a registered metaprog-handler trigger, nor the name of an `#[annotation]` datatype is an error, as rustc's "cannot find attribute" (likely a typo, or a missing `use` of the package that registers the handler). A Rust attribute whose effect Logos does not implement — `global_allocator`, `link`, `link_name`, `link_section`, `export_name` — is an error too ("not supported"): compiling without its effect would compile a different program. Evaluated only after all modules are collected, so the handler/annotation-type registries are complete.
 
 Evidence: `src/compiler/sema_collect.cpp#L628-L686`
 

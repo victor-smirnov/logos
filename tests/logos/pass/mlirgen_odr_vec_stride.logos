@@ -15,8 +15,8 @@ fn main() -> i32 {
     let mut i: i64 = 0i64;
     while i < 8i64 { xs.push(ExprBlob { a: i, b: i + 100i64 }); i = i + 1i64; }
     let mut s: i64 = 0i64;
-    let mut j: i64 = 0i64;
-    while j < 8i64 { s = s + xs.get(j).a * 1000i64 + xs.get(j).b; j = j + 1i64; }
-    println!("n={} s={} a7={} b7={}", xs.len(), s, xs.get(7i64).a, xs.get(7i64).b);
+    let mut j: usize = 0;
+    while j < 8 { s = s + xs.get(j).a * 1000i64 + xs.get(j).b; j = j + 1; }
+    println!("n={} s={} a7={} b7={}", xs.len(), s, xs.get(7).a, xs.get(7).b);
     return 0i32;
 }

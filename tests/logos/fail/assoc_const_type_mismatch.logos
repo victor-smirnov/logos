@@ -7,4 +7,4 @@ struct Buf {}
 impl Sized for Buf {
     const LEN: i64 = 10;
 }
-unsafe fn main() -> i32 { return 0; }
+fn main() -> i32 { unsafe { return 0; } }

@@ -1,0 +1,5 @@
+exit: 0
+stdout:
+sum small: keys 306 values 4943 level 2
+sum wide: keys 701 values 2543 level 1
+max small: keys 327 values 5264 level 2

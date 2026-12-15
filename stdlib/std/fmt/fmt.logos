@@ -59,15 +59,15 @@ use logos.std.io;
 // at runtime would duplicate the sema-time parser; not worth the
 // complexity until a real use-case surfaces.
 
-unsafe fn fmt_into(pat: &str, fi: i64, flen: i64, f: &mut Formatter) {
-    let mut i: i64 = fi;
+unsafe fn fmt_into(pat: &str, fi: usize, flen: usize, f: &mut Formatter) {
+    let mut i: usize = fi;
     while i < flen { unsafe { { let _ = (*f.w).write_char(pat[i]); } } i = i + 1; }
 }
 
-unsafe fn fmt_into<H: Display + Debug, T...>(pat: &str, fi: i64, flen: i64,
+unsafe fn fmt_into<H: Display + Debug, T...>(pat: &str, fi: usize, flen: usize,
                                                    f: &mut Formatter,
                                                    first: H, rest: T...) {
-    let mut i: i64 = fi;
+    let mut i: usize = fi;
     while i < flen {
         let c: i32 = pat[i] as i32;
         if c == 123 && i + 1 < flen && (pat[i + 1] as i32) == 123 {
@@ -118,7 +118,7 @@ unsafe fn fmt_into<H: Display + Debug, T...>(pat: &str, fi: i64, flen: i64,
 pub fn format_args_str<T...: Display + Debug>(pat: &str, args: T...) -> String {
     let mut buf: String = String::new();
     let mut f: Formatter = Formatter::new(&mut buf);
-    unsafe { fmt_into(pat, 0i64, pat.len(), &mut f, args...); }
+    unsafe { fmt_into(pat, 0, pat.len(), &mut f, args...); }
     return buf;
 }
 
@@ -175,7 +175,7 @@ pub fn print(args: Vec<ExprBlob>) -> ExprBlob {
 #[fn_macro]
 pub fn println(args: Vec<ExprBlob>) -> ExprBlob {
     // `println!()` — Rust prints just the newline.
-    if args.length() == 0i64 { return quote_expr! { __fmt_println("") }; }
+    if args.length() == 0 { return quote_expr! { __fmt_println("") }; }
     return quote_expr! {
         { let __s: String = format_args_str(#(#args),*); __fmt_println(__s.as_str()); }
     };
@@ -195,7 +195,7 @@ pub fn eprint(args: Vec<ExprBlob>) -> ExprBlob {
 #[fn_macro]
 pub fn eprintln(args: Vec<ExprBlob>) -> ExprBlob {
     // `eprintln!()` — Rust prints just the newline.
-    if args.length() == 0i64 { return quote_expr! { __fmt_eprintln("") }; }
+    if args.length() == 0 { return quote_expr! { __fmt_eprintln("") }; }
     return quote_expr! {
         { let __s: String = format_args_str(#(#args),*); __fmt_eprintln(__s.as_str()); }
     };
@@ -212,11 +212,11 @@ pub fn eprintln(args: Vec<ExprBlob>) -> ExprBlob {
 /// `Result<(), Error>`. Invocation: `write!(f, "({}, {})", self.x, self.y)`.
 #[fn_macro]
 pub fn write(args: Vec<ExprBlob>) -> ExprBlob {
-    let sink: ExprBlob = args.get(0i64);
+    let sink: ExprBlob = args.get(0);
     let mut rest: Vec<ExprBlob> = vec_new::<ExprBlob>();
-    let n: i64 = args.length();
-    let mut i: i64 = 1i64;
-    while i < n { rest.push(args.get(i)); i = i + 1i64; }
+    let n: usize = args.length();
+    let mut i: usize = 1;
+    while i < n { rest.push(args.get(i)); i = i + 1; }
     return quote_expr! {
         { let __s: String = format_args_str(#(#rest),*); (#sink).write_str(__s.as_str()) }
     };
@@ -226,13 +226,13 @@ pub fn write(args: Vec<ExprBlob>) -> ExprBlob {
 /// Invocation: `writeln!(sink, "m={}", 7)`.
 #[fn_macro]
 pub fn writeln(args: Vec<ExprBlob>) -> ExprBlob {
-    let sink: ExprBlob = args.get(0i64);
+    let sink: ExprBlob = args.get(0);
     let mut rest: Vec<ExprBlob> = vec_new::<ExprBlob>();
-    let n: i64 = args.length();
-    let mut i: i64 = 1i64;
-    while i < n { rest.push(args.get(i)); i = i + 1i64; }
+    let n: usize = args.length();
+    let mut i: usize = 1;
+    while i < n { rest.push(args.get(i)); i = i + 1; }
     // `writeln!(sink)` — Rust writes just the newline.
-    if n == 1i64 { return quote_expr! { (#sink).write_str("\n") }; }
+    if n == 1 { return quote_expr! { (#sink).write_str("\n") }; }
     return quote_expr! {
         { let mut __s: String = format_args_str(#(#rest),*); __s.push_str("\n"); (#sink).write_str(__s.as_str()) }
     };
@@ -253,18 +253,17 @@ pub fn writeln(args: Vec<ExprBlob>) -> ExprBlob {
 #[lang = "__fmt_panic"]
 pub fn __fmt_panic(msg: &str) -> ! { panic(msg); }
 
-// `panic!(...)` macro — formats per Rust's panic! and aborts.
-// Bodies emit `format!(...)` (not `format_args_str(...)`) so sema's
-// format-family interception fires on the per-placeholder dispatch and
-// the variadic bound `T...: Display + Debug` on the runtime fn
-// never has to bind to non-Display types (Result<i32, str>, tuples
-// with only Debug, etc.).
+// `panic!(...)` macro — formats per Rust's panic! and aborts. A literal
+// format string is expanded by the compiler's HIR pass (per-placeholder
+// dispatch); this body sees only the rest. A nested `format!(#(#args),*)`
+// is not an option: a quote keeps a macro call's arguments as token text,
+// so the antiquote would never be substituted.
 /// Implements the `panic!` macro: formats a message and aborts; the expansion types as `!`.
 /// Invocation: `panic!("bad state: {}", x);`.
 #[fn_macro]
 pub fn panic(args: Vec<ExprBlob>) -> ExprBlob {
     return quote_expr! {
-        { let __m: String = format!(#(#args),*); __fmt_panic(__m.as_str()); }
+        { let __m: String = format_args_str(#(#args),*); __fmt_panic(__m.as_str()); }
     };
 }
 
@@ -274,27 +273,29 @@ pub fn panic(args: Vec<ExprBlob>) -> ExprBlob {
 // invocation's value. `panic` aborts, so the `()` tail in the panic
 // branch is unreachable — type-checker only sees that both branches
 // produce ().
+// The compiler's HIR pass expands `assert!` itself (rustc's messages);
+// this macro is its registration.
 /// Implements the `assert!` macro: panics if the condition is false.
 /// Invocation: `assert!(a < b)` or `assert!(ok, "bad n={}", n)` (custom formatted message).
 #[fn_macro]
 pub fn assert(args: Vec<ExprBlob>) -> ExprBlob {
-    let n: i64 = args.length();
-    if n == 1i64 {
-        let cond: ExprBlob = args.get(0i64);
+    let n: usize = args.length();
+    if n == 1 {
+        let cond: ExprBlob = args.get(0);
         return quote_expr! {
             if !(#cond) { __fmt_panic("assertion failed"); () } else { () }
         };
     }
-    let cond: ExprBlob = args.get(0i64);
+    let cond: ExprBlob = args.get(0);
     let mut tail: Vec<ExprBlob> = vec_new::<ExprBlob>();
-    let mut i: i64 = 1i64;
+    let mut i: usize = 1;
     while i < n {
         tail.push(args.get(i));
-        i = i + 1i64;
+        i = i + 1;
     }
     return quote_expr! {
         if !(#cond) {
-            let __m: String = format!(#(#tail),*);
+            let __m: String = format_args_str(#(#tail),*);
             __fmt_panic(__m.as_str());
             ()
         } else { () }
@@ -317,8 +318,8 @@ pub fn assert_eq(args: Vec<ExprBlob>) -> ExprBlob {
     // local `__b` binding (`#b` re-evaluated only when the assertion
     // actually fails). Pure value RHS double-evals are cheap; side-
     // effectful RHS still gets at-most one extra eval (failure-only).
-    let a: ExprBlob = args.get(0i64);
-    let b: ExprBlob = args.get(1i64);
+    let a: ExprBlob = args.get(0);
+    let b: ExprBlob = args.get(1);
     return quote_expr! {
         {
             let __a = #a;
@@ -338,8 +339,8 @@ pub fn assert_eq(args: Vec<ExprBlob>) -> ExprBlob {
 /// The RHS is re-evaluated for the message on failure (at most one extra eval, failure-only).
 #[fn_macro]
 pub fn assert_ne(args: Vec<ExprBlob>) -> ExprBlob {
-    let a: ExprBlob = args.get(0i64);
-    let b: ExprBlob = args.get(1i64);
+    let a: ExprBlob = args.get(0);
+    let b: ExprBlob = args.get(1);
     return quote_expr! {
         {
             let __a = #a;

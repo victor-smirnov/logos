@@ -18,7 +18,7 @@ fn emit_wrapper() -> QuoteItemBlob {
 
 metacall emit_wrapper();
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let w: Wrap = Wrap { v: 42 };
     return w.v;
-}
+} }

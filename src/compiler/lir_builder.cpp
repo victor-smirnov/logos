@@ -53,8 +53,11 @@ lir_view::ExprRef LirBuilder::lit_float(double v, TypeRef ty) {
 
 lir_view::ExprRef LirBuilder::addr_of(std::string var_name, TypeRef ty,
                                       lir_schema::expr::BorrowOrigin origin) {
-    return direct(prog_, ty,
+    auto e = direct(prog_, ty,
         [&](auto& p, TypeRef t){ return lir_mirror_emit_addr_of(p, t, var_name, origin); });
+    // The borrowed binding's slot, as a VarRef carries it (ADR 0029 S3.2).
+    if (obs_ && obs_->slot_of && e) lir_mirror_set_var_slot(prog_, e.addr(), obs_->slot_of(obs_->ctx, var_name));
+    return e;
 }
 
 lir_view::ExprRef LirBuilder::pack_expand(std::string var_name, TypeRef ty) {
@@ -120,6 +123,11 @@ lir_view::ExprRef LirBuilder::field_read(lir::LExprPtr receiver, std::string fie
 lir_view::ExprRef LirBuilder::index_read(lir::LExprPtr receiver, lir::LExprPtr index, TypeRef ty) {
     return direct(prog_, ty,
         [&](auto& p, TypeRef t){ return lir_mirror_emit_index_read(p, t, receiver, index); });
+}
+
+lir_view::ExprRef LirBuilder::env_field(uint32_t index, TypeRef ty) {
+    return direct(prog_, ty,
+        [&](auto& p, TypeRef t){ return lir_mirror_emit_env_field(p, t, index); });
 }
 
 lir_view::ExprRef LirBuilder::tuple_index(lir::LExprPtr receiver, uint32_t index, TypeRef ty) {
@@ -335,8 +343,9 @@ lir_view::StmtRef LirBuilder::stmt_return(lir::LExprPtr value, uint32_t line) {
 }
 
 lir_view::StmtRef LirBuilder::stmt_assign(std::string name, lir::LExprPtr value, uint32_t line, bool drop_old) {
-    return lir_view::StmtRef(prog_.type_pool.arena(),
-        lir_mirror_emit_assign(prog_, line, name, value, drop_old));
+    auto st = lir_mirror_emit_assign(prog_, line, name, value, drop_old);
+    if (obs_ && obs_->slot_of) lir_mirror_set_root_slot(prog_, st, obs_->slot_of(obs_->ctx, name));
+    return lir_view::StmtRef(prog_.type_pool.arena(), st);
 }
 
 lir_view::StmtRef LirBuilder::stmt_deref_write(lir::LExprPtr ptr, lir::LExprPtr value, uint32_t line, bool drop_old) {

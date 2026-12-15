@@ -39,7 +39,7 @@ fn derive_debug_e2e_hook(target_offset: u32) -> () {
     em.emit_raw("use logos.mem.string;\nuse logos.lang.str;\nuse logos.lang.result;");
 
     em.buf.push_str("impl Debug for ");
-    unsafe { em.buf.push_bytes(name.ptr, name.len as i64); }
+    unsafe { em.buf.push_bytes(name.ptr, name.len as usize); }
     em.buf.push_str(" {");
     em.buf.push_u8(10 as u8);
 
@@ -47,7 +47,7 @@ fn derive_debug_e2e_hook(target_offset: u32) -> () {
     em.buf.push_u8(10 as u8);
 
     em.buf.push_str("        let _ = __f.write_str(\"");
-    unsafe { em.buf.push_bytes(name.ptr, name.len as i64); }
+    unsafe { em.buf.push_bytes(name.ptr, name.len as usize); }
     em.buf.push_str(" {\");");
     em.buf.push_u8(10 as u8);
 
@@ -64,12 +64,12 @@ fn derive_debug_e2e_hook(target_offset: u32) -> () {
         em.buf.push_u8(10 as u8);
 
         em.buf.push_str("        let _ = __f.write_str(\"");
-        unsafe { em.buf.push_bytes(fname.ptr, fname.len as i64); }
+        unsafe { em.buf.push_bytes(fname.ptr, fname.len as usize); }
         em.buf.push_str(": \");");
         em.buf.push_u8(10 as u8);
 
         em.buf.push_str("        let _ = fmt_debug(&self.");
-        unsafe { em.buf.push_bytes(fname.ptr, fname.len as i64); }
+        unsafe { em.buf.push_bytes(fname.ptr, fname.len as usize); }
         em.buf.push_str(", __f);");
         em.buf.push_u8(10 as u8);
 
@@ -89,9 +89,9 @@ fn derive_debug_e2e_hook(target_offset: u32) -> () {
 #[derive_debug_e2e]
 struct Widget { x: i32, y: i32 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let w: Widget = Widget { x: 1, y: 2 };
     let s: String = fmt_debug_to_string::<Widget>(&w);
     println_string(&s);
     return s.len() as i32;
-}
+} }

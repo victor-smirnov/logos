@@ -80,98 +80,98 @@ pub deem q5(as_: &[A], bs: &[B], cs: &[C], ds: &[D]) {
 
 // ── The ORACLES: the join in QUERY order, base-major, no sort ────────────────
 fn oracle3(as_: &[A], bs: &[B], cs: &[C], out: &mut Vec<i64>) {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < as_.len() {
-        let mut j: i64 = 0i64;
+        let mut j: usize = 0;
         while j < bs.len() {
             if as_[i].k == bs[j].k {
-                let mut n: i64 = 0i64;
+                let mut n: usize = 0;
                 while n < cs.len() {
                     if bs[j].m == cs[n].m { out.push(as_[i].v * 100i64 + cs[n].w); }
-                    n = n + 1i64;
+                    n = n + 1;
                 }
             }
-            j = j + 1i64;
+            j = j + 1;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
 fn oracle4(as_: &[A], bs: &[B], ws: &[W], cs: &[C], out: &mut Vec<i64>) {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < as_.len() {
-        let mut j: i64 = 0i64;
+        let mut j: usize = 0;
         while j < bs.len() {
             if as_[i].k == bs[j].k {
                 // The anti step: `b` survives only with NO matching `w`.
                 let mut hit: bool = false;
-                let mut q: i64 = 0i64;
+                let mut q: usize = 0;
                 while q < ws.len() {
                     if bs[j].k == ws[q].k { hit = true; }
-                    q = q + 1i64;
+                    q = q + 1;
                 }
                 if !hit {
-                    let mut n: i64 = 0i64;
+                    let mut n: usize = 0;
                     while n < cs.len() {
                         if bs[j].m == cs[n].m { out.push(as_[i].v * 100i64 + cs[n].w); }
-                        n = n + 1i64;
+                        n = n + 1;
                     }
                 }
             }
-            j = j + 1i64;
+            j = j + 1;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
 fn oracle_self(as_: &[A], bs: &[B], out: &mut Vec<i64>) {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < as_.len() {
-        let mut j: i64 = 0i64;
+        let mut j: usize = 0;
         while j < bs.len() {
             if as_[i].k == bs[j].k {
-                let mut n: i64 = 0i64;
+                let mut n: usize = 0;
                 while n < as_.len() {
                     if bs[j].m == as_[n].k { out.push(as_[i].v * 100i64 + as_[n].v); }
-                    n = n + 1i64;
+                    n = n + 1;
                 }
             }
-            j = j + 1i64;
+            j = j + 1;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
 fn oracle5(as_: &[A], bs: &[B], cs: &[C], ds: &[D], out: &mut Vec<i64>) {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < as_.len() {
-        let mut j: i64 = 0i64;
+        let mut j: usize = 0;
         while j < bs.len() {
             if as_[i].k == bs[j].k {
-                let mut n: i64 = 0i64;
+                let mut n: usize = 0;
                 while n < cs.len() {
                     if bs[j].m == cs[n].m {
-                        let mut p: i64 = 0i64;
+                        let mut p: usize = 0;
                         while p < ds.len() {
                             if cs[n].w == ds[p].w { out.push(as_[i].v * 100i64 + ds[p].z); }
-                            p = p + 1i64;
+                            p = p + 1;
                         }
                     }
-                    n = n + 1i64;
+                    n = n + 1;
                 }
             }
-            j = j + 1i64;
+            j = j + 1;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
 fn same(got: &Vec<i64>, want: &Vec<i64>) -> bool {
     if got.len() != want.len() { return false; }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < got.len() {
         if got.get(i) != want.get(i) { return false; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
@@ -197,7 +197,7 @@ fn main() -> i32 {
     let mut w3: Vec<i64> = Vec::new();
     oracle3(&as_[..], &bs[..], &cs[..], &mut w3);
     // 10 pairs: a(k=1)×{b0→c1, b2→c0,c2} = 3 each, a(k=2)×{b1→c0,c2} = 2 each.
-    if w3.len() != 10i64 { return 1i32; }
+    if w3.len() != 10 { return 1i32; }
 
     let mut p3: Q3Plan = q3_prepare(&as_[..], &bs[..], &cs[..]);
     // Four orders were derived and carried, and the plan says how many.
@@ -264,7 +264,7 @@ fn main() -> i32 {
     while ke < 4i64 {
         pe.order_ix = ke;
         let ge: Vec<i64> = q3_run(&pe, &as_[..], &none_bs[..], &cs[..]).unwrap();
-        if ge.len() != 0i64 { return (40i64 + ke) as i32; }
+        if ge.len() != 0 { return (40i64 + ke) as i32; }
         ke = ke + 1i64;
     }
 
@@ -274,7 +274,7 @@ fn main() -> i32 {
     oracle4(&as_[..], &bs[..], &ws[..], &cs[..], &mut w4);
     // `ws` names k=3 and k=4, and no `b` that reaches an `a` carries either, so the
     // anti removes nothing here — the same 10 rows, through a chain one step longer.
-    if w4.len() != 10i64 { return 50i32; }
+    if w4.len() != 10 { return 50i32; }
     let mut p4: Q4Plan = q4_prepare(&as_[..], &bs[..], &ws[..], &cs[..]);
     if p4.considered() != 4i64 { return 51i32; }
     let mut k4: i64 = 0i64;
@@ -308,7 +308,7 @@ fn main() -> i32 {
     // remain differ in a real way (which side is scanned).
     if psf.considered() != 2i64 { return 80i32; }
     if !psf.dyn_order       { return 81i32; }
-    if psf.explain().len() == 0i64 { return 82i32; }
+    if psf.explain().len() == 0 { return 82i32; }
     let gsf: Vec<i64> = q3self(&as_[..], &bs[..]).unwrap();
     if !same(&gsf, &wsf) { return 83i32; }
     let mut ksf: i64 = 0i64;
@@ -323,10 +323,10 @@ fn main() -> i32 {
     let ds: [D; 3] = [ D { w: 10i64, z: 1i64 }, D { w: 20i64, z: 2i64 }, D { w: 10i64, z: 3i64 } ];
     let mut w5: Vec<i64> = Vec::new();
     oracle5(&as_[..], &bs[..], &cs[..], &ds[..], &mut w5);
-    if w5.len() == 0i64 { return 90i32; }
+    if w5.len() == 0 { return 90i32; }
     let p5: Q5Plan = q5_prepare(&as_[..], &bs[..], &cs[..], &ds[..]);
     if p5.dyn_order { return 91i32; }
-    if p5.explain().len() == 0i64 { return 92i32; }
+    if p5.explain().len() == 0 { return 92i32; }
     let g5: Vec<i64> = q5(&as_[..], &bs[..], &cs[..], &ds[..]).unwrap();
     if !same(&g5, &w5) { return 93i32; }
 

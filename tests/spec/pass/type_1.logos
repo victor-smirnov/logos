@@ -41,12 +41,12 @@ fn need_tsum<T: TSum>(v: &T) -> i64 { return v.ts(); }
 // never-typed divergent fn.
 fn boom() -> ! { loop {} }
 
-unsafe fn main() -> i64 {
+fn main() -> i64 { unsafe {
 
     // @rule type.char.is-u32
     // char is a 32-bit (4-byte, 4-align) Unicode scalar value.
-    if sizeof::<char>() != 4i64 { return 1; }
-    if align_of::<char>() != 4i64 { return 2; }
+    if sizeof::<char>() != 4 { return 1; }
+    if align_of::<char>() != 4 { return 2; }
     {
         let ch: char = 'A';
         if (ch as i64) != 65i64 { return 3; }     // Unicode scalar 65
@@ -56,16 +56,16 @@ unsafe fn main() -> i64 {
     // Thin/fat is decided by the OUTERMOST kind: &T/*T to a Sized pointee and fn
     // pointers are thin (8B); bare &[T]/&dyn values are the fat pair (16B).
     // (The *const-dyn-stays-thin sub-clause is a known divergence — see untestable.)
-    if sizeof::<&i64>() != 8i64 { return 4; }            // thin &Sized
-    if sizeof::<*const i64>() != 8i64 { return 5; }      // thin raw
-    if sizeof::<fn(i64) -> i64>() != 8i64 { return 6; }  // fn pointer thin
-    if sizeof::<&[i64]>() != 16i64 { return 8; }         // slice value fat
-    if sizeof::<&dyn Tr>() != 16i64 { return 9; }        // dyn value fat
+    if sizeof::<&i64>() != 8 { return 4; }            // thin &Sized
+    if sizeof::<*const i64>() != 8 { return 5; }      // thin raw
+    if sizeof::<fn(i64) -> i64>() != 8 { return 6; }  // fn pointer thin
+    if sizeof::<&[i64]>() != 16 { return 8; }         // slice value fat
+    if sizeof::<&dyn Tr>() != 16 { return 9; }        // dyn value fat
 
     // @rule type.ref-repr.zone-mut-fat
     // A &mut Cell (#[zone_mut]) is a fat {data, zone}: the data half reaches the
     // field and the zone half is carried; a *const Cell stays thin (8B).
-    if sizeof::<*const Cell>() != 8i64 { return 10; }     // shared/raw stays thin
+    if sizeof::<*const Cell>() != 8 { return 10; }     // shared/raw stays thin
     {
         let p: *mut Cell = malloc(8i64) as *mut Cell;
         (*p).v = 42i64;
@@ -80,7 +80,7 @@ unsafe fn main() -> i64 {
     // resolved to an absolute thin pointer on access.
     {
         let mem: *mut u8 = malloc(64i64);
-        let target: *mut i64 = mem.byte_add(24i64) as *mut i64;
+        let target: *mut i64 = mem.byte_add(24) as *mut i64;
         *target = 777i64;
         let nd: *mut Node = malloc(16i64) as *mut Node;
         nd.next = target;                                  // lower to self-relative offset
@@ -115,7 +115,7 @@ unsafe fn main() -> i64 {
     // @rule type.ref.double-ref-nesting
     // `&&T` resolves to a nested reference `&(&T)`: double-deref reaches T, and
     // it is pointer-sized (8B) like any thin ref-to-ref.
-    if sizeof::<&&i64>() != 8i64 { return 18; }
+    if sizeof::<&&i64>() != 8 { return 18; }
     {
         let v: i64 = 99i64;
         let r1: &i64 = &v;
@@ -129,7 +129,7 @@ unsafe fn main() -> i64 {
     {
         let arr: [i64; 3] = [10i64, 20i64, 30i64];
         let sl: &[i64] = &arr;                             // [T] only behind &
-        if sl.len() != 3i64 { return 20; }
+        if sl.len() != 3 { return 20; }
         if sl[1] != 20i64 { return 21; }
     }
 
@@ -144,7 +144,7 @@ unsafe fn main() -> i64 {
 
     // @rule type.tuple.unit
     // `()` is the unit type: the empty tuple, size 0.
-    if sizeof::<()>() != 0i64 { return 23; }
+    if sizeof::<()>() != 0 { return 23; }
     {
         let u: () = ();
     }
@@ -170,12 +170,12 @@ unsafe fn main() -> i64 {
     // @rule type.ptr.raw-slice
     // `*const [T]` / `*mut [T]` are raw fat pointers to a slice, sharing the
     // {*const T, usize} ABI of `&[T]` (16B); the len half is readable.
-    if sizeof::<*const [i64]>() != 16i64 { return 28; }    // raw fat = &[T] ABI
+    if sizeof::<*const [i64]>() != 16 { return 28; }    // raw fat = &[T] ABI
     if sizeof::<*const [i64]>() != sizeof::<&[i64]>() { return 29; }
     {
         let arr: [i64; 4] = [3i64, 4i64, 5i64, 6i64];
         let sp: *const [i64] = &arr as *const [i64];
-        if (*sp).len() != 4i64 { return 30; }              // len half
+        if (*sp).len() != 4 { return 30; }              // len half
     }
 
     // @rule type.ptr.raw
@@ -192,7 +192,7 @@ unsafe fn main() -> i64 {
     // @rule type.array.sized
     // `[T; N]` is a fixed-size array; N may be an integer literal (here 4),
     // size = N * sizeof(T).
-    if sizeof::<[i64; 4]>() != 32i64 { return 32; }        // 4 * 8
+    if sizeof::<[i64; 4]>() != 32 { return 32; }        // 4 * 8
     {
         let a: [i64; 4] = [1i64, 2i64, 3i64, 4i64];
         if a[3] != 4i64 { return 33; }
@@ -236,10 +236,10 @@ unsafe fn main() -> i64 {
         {
             let b: Box<[Noisy]> =
                 box_new::<[Noisy; 2]>([Noisy { id: 6i64 }, Noisy { id: 1i64 }]) as Box<[Noisy]>;
-            if b.len() != 2i64 { return 39; }
+            if b.len() != 2 { return 39; }
         }
         if DROP_LOG != 61i64 { return 40; }                // both owned elements dropped
     }
 
     return 0;
-}
+} }

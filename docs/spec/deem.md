@@ -312,13 +312,13 @@ One shared `agg_result_ty(fn, arg_ty) -> ty` table maps `count:()→INT`, `sum/m
 
 *Evidence:* `stdlib/mem/wql/el.logos` (`agg_result_ty`, `el_quot_ty`); float-repr emission `stdlib/mem/wql/rexpr_walk.logos` (`compute_agg_reprs`, `stamp_agg_out_types`); ADR 0012-queue2 §6
 
-### `deem.agg.avg-float` — avg accumulates and divides as f64
+### `deem.agg.avg-float` — integer avg is exact; f64 sum and avg add in canonical order
 
-`avg` casts an integer argument to f64, accumulates a f64 sum, and divides by the count as f64, so its result is always FLT regardless of argument type.
+`avg` returns f64 (`deem.agg.result-ty-table`). Over an integer or bool column it keeps an exact running sum in i128 (u128 for an unsigned column), checked, and the count, and rounds to f64 once at the read (`el_avg_q`, `el_avg_qu`). An f64 `sum`, and the sum under an f64 `avg`, adds each group's values in canonical order: ascending `f64_data_key`, from +0.0, with a canonical result. The answer is a function of the group's multiset, so join order, batch split and Z-set hash order cannot change it; the one-shot query and the circuit (`deem.exec.incremental`) agree bit for bit. An f64 `min` / `max` returns the canonical value of the winning key's class (+0.0, the quiet NaN).
 
-*Divergence:* differs from SQL engines where `AVG` of an integer column may stay integer or decimal; Deem fixes `avg → f64`.
+*Divergence:* integer `avg` as PostgreSQL's `avg(int)` (exact sum, one rounding), but the result is f64, not numeric. Canonical summation order is an EXTENSION: SQL engines sum floats in scan order.
 
-*Evidence:* `stdlib/mem/wql/rexpr_walk.logos` (`agg_fold_frag`, `group_binds_frag`); `stdlib/mem/wql/el.logos` (`el_quot_ty`)
+*Evidence:* `stdlib/mem/wql/el.logos` (`el_addq`, `el_addqu`, `el_avg_q`, `el_avg_qu`, `el_fsum_settle`, `el_fcanon`, `el_quot_ty`); `stdlib/mem/wql/rexpr_walk.logos` (`agg_fold_frag`, `agg_fsum_canon`, `group_binds_frag`); `stdlib/lang/num/float.logos` (`f64_data_key`); ADR 0033 D5
 
 ## Graph sources and the edge vocabulary
 
@@ -682,32 +682,36 @@ Two SOURCE bindings remain. `bind_source` (a Writ array of schema'd rows, `QB_SR
 *Evidence:* `stdlib/mem/deem/deem.logos` (`QB_SRC`, `QB_EDGE`, `QEnv::bind_source`, `QEnv::bind_edge_rows`); `stdlib/mem/deem/tpl.logos` (`env_val`, `check_root`, `src_elem_ty` — no `QB_EDGE` arm); `stdlib/mem/deem/graphsrc.logos` (`dyn_graph_edges`, `dyn_graph_edge_rows`)
 <!-- spec-gone: stdlib/mem/deem/check.logos — deleted at P5: the dynamic query CHECKER; its template half had already been ported to stdlib/mem/deem/tpl.logos -->
 
-### `deem.exec.incremental` — the compiled incremental handle of a group entry
+### `deem.exec.incremental` — the DBSP circuit of an entry
 
-A `deem` entry with `group by` gets an incremental HANDLE when the planner admits its shape. No syntax opts in. `dplan::plan_incremental` returns `DIncr { admit, retract, dred, rowid }`, and an entry without a group gets `dincr_none()`. The emitter (`emit_incremental`) generates free fns beside `<q>()`:
+A `deem` entry is translated to a DBSP circuit (ADR 0033): the one-shot plan, rewritten operator by operator into its Δ form. No syntax opts in. The circuit type is emitted when the program names it (`<Q>Circuit`, O1); otherwise only the facts line is written. Generated beside `<q>()`:
 
-- `<q>_incremental()` returns the empty handle.
-- `<q>_epoch(&mut h, <q>'s parameters verbatim)` folds a batch in at weight +1.
-- `<q>_retract(&mut h, …)` takes a batch out at weight −1.
-- `<q>_apply(&mut h, src: i32, w: i64, …)` is the primitive, with the source tag as the join-chain position and one scalar weight per batch. An out-of-range tag is `Err(ElError::SrcUnknown)`.
-- `<q>_snapshot(&h)` returns the group rows in the shape `<q>()` returns them.
+- `<Q>Circuit::new()` returns the circuit with empty state.
+- `<Q>DeltaIn::new()` returns an empty input delta: one public `ZSet` field per source parameter, named as the parameter.
+- `<q>_row_<src>(&r)` maps a source row to the owned tuple the input Z-set holds. A `str` field becomes `String`; an `f64` / `f32` field is keyed by `f64_canon_bits` / `f32_canon_bits`.
+- `step(&mut self, &<Q>DeltaIn) -> Result<Delta<Out>, ElError>` runs one tick over every source's delta and returns the output delta. A tick is transactional: on `Err` the state is the pre-tick state. The one-row relation a FROM-less rule or a demand seed reads has no field: the circuit feeds its row at the first `Ok` tick. `Overflow` / `Underflow` come from checked accumulators; `RetractAbsent` is a source weight driven below zero.
+- `snapshot(&self) -> &ZSet<Out>` is the maintained output. Under an envelope (`order by`, `limit`, `select first`) `read(&self) -> Vec<Out>` applies it to the maintained output.
+- `explain_<rel>(&self, &row)` returns one derivation (rule and support rows) of a row of a recursive rel (D8), where the program names it.
+- A top-level circuit whose source and output rows all have a row codec also implements `StoredCircuit` (ADR 0039 M8).
 
-Delta rows have the source's own element type, passed in the query's slice parameter. The handle owns its state and borrows nothing. Every call is transactional: it runs on a shadow copy that is committed only on `Ok`, so an `Err(ElError)` (`Overflow`, `RetractAbsent` for a row never folded, `SrcUnknown`) leaves the handle unchanged.
+An `f64` / `f32` output column is `F64Data` / `F32Data` (`logos.lang.num.float`): Eq and Hash by canonical bits, Ord by `f64_data_key`, the value in `.0`.
 
-What the handle maintains: group keys and counts; one accumulator per aggregate; for a retracting `min`/`max`, a value→multiplicity map per group, rescanned when the best is retracted; the two stored sides of a one-step join as weighted rows; and, for a rel-backed entry, the recursive SCC's fixpoint total. A group emptied by retraction is tombstoned: `<q>_snapshot` skips it, and the key vector `__gk` never shrinks. Which fns exist depends on the shape:
+Translation, per operator (D1): Scan is the source Δ; Filter, Project and union carry weights; a join is the product rule over two arranged integrals; anti-join and `distinct` emit on threshold crossings; an equi `on` indexes both sides of a join, an anti-join and a left join over a source (the Arrangement), so a tick costs its delta, and without one the join walks the other side; a group aggregate by its algebra class (D5): `count` and integer `sum` by inverse under checked arithmetic, integer `avg` as an exact i128 / u128 sum and count, `min` / `max` (any `Ord`) by a per-group value multiset rescanned when the best is retracted, `f64` `sum` / `avg` recomputed per touched group in canonical order (`deem.agg.avg-float`), `f64` `min` / `max` as the class's canonical value. A recursive SCC is an inner circuit iterated to quiescence per tick (nested time, D3); a recursive `min` / `max` rel is a lattice member of it (D4); an SCC without a Δ-rule (a subsumptive rel) translates to RECOMPUTE, which rebuilds its slices from the node's integral and re-runs the one-shot prelude.
 
-- **Bare scan, every aggregate invertible** (`retract_ok`: no `f64` `sum`/`avg`): `_epoch`, `_retract`, `_apply` and `_snapshot`. A retracted row is identified by its value, or by its key footprint when its columns cannot be owned and compared (`rowid`, `incr_rowid_text`).
-- **Bare scan with an `f64` `sum`/`avg`**: insert-only, so there is no `_retract` and no `_apply`.
-- **One-step join of two distinct sources**: admitted only with the retracting surface, and it has only `_apply` and `_snapshot`. Snapshot order is the order groups are first matched, so a check against `<q>()` compares by key.
-- **Base source is a recursive `rel` whose SCC contains every declared rel** (no aggregate, native or streaming member, and no lower-stratum rel; `stamp_rel_incr_shape`): `_epoch` extends the fixpoint insert-only through the `_scc<c>_i` driver. When the aggregates are invertible and none is `min`/`max`, `_retract` is DRed through the `_scc<c>_dred` driver (`_od`, `_odp`, `_cpt`, then `_i`). Its own ground text (`DR_EMIT`) records it as measured at 1.15–1.9x a from-scratch recompute.
+Admission is the translation succeeding. A query that does not translate gets no circuit and keeps `<q>()`; the facts line names the gap and its ADR row: `[facts] <q> circuit rule=translated out=…`, or `rule=gap at=<node> row=<row>`, and per SCC `scc=<rel> rule=nested|recompute …`. Gaps today, by stage.
 
-Everything else gets no handle, and the caller recomputes by calling `<q>()`. `incr_admit` declines on the first of 24 grounds (`IR_JOIN_SRC_REL` … `IR_REL_NOT_INCR`, texts in `why.logos`). Among them: a join chain of two or more steps, anti-join, edge traversal, self-join, `where` before the group, `order by` / `limit` / `distinct`, a generic query, a user aggregate, a `str` key, aggregate or result, a non-recursive or outside-the-SCC `rel`, and a recursive aggregate rel. Each decision is traced with its ground under `LOGOS_TRACE_PLAN`. There is no Z-set type and no change capture from containers: the caller hands in delta rows. The interpreter-era `Query::incremental` (`FactStore`, `IncrJoin`, `IncrRec`, `FactHistory`) was deleted at P5 (census §6 L1–L6, L10) and is not this mechanism.
+- Translation (I2–I4): a clause or condition before any source; an outer first atom; a full outer join; an outer join over a rel; a negated first atom; a negation over the SCC's own rows; a user aggregate; an f64 aggregate other than `sum` / `avg` / `min` / `max`; an aggregate whose accumulator is neither i64 nor u64 (nor the i128 / u128 of an integer `avg`); a clause above the group (select, having, order by) that reads the representative row; rel nesting deeper than 32.
+- Emission (S3–S5, I4, I6, I8): a recursive rel over a `str` column; a recompute inside an SCC member, over a slice no clause types, over a source row with a `str` field, or over a map source; a projection below the output; a source that is neither a slice nor a map of scalar columns; a limit without an order; an order over a distinct output; a generic query; a parameter not held by value.
+- `explain_<rel>` is not emitted for a rel with a `str` column.
 
-ADR 0033 (PROPOSED) replaces this handle with a DBSP translator over DPlan, whose generated circuit exposes one `step` per tick instead of `_apply` / `_epoch` / `_retract`.
+*Divergence:* EXTENSION — materialized-view maintenance of a query under weighted ticks (DBSP); no Rust analogue. The compiled incremental handle that preceded it (`<q>_incremental` / `_epoch` / `_retract` / `_apply` / `_snapshot`, admission by a list of 24 shapes, DRed for recursion) is deleted at ADR 0033 I5.
 
-*Divergence:* EXTENSION — per-query materialized-view maintenance under ±-weighted batches, with DRed for recursion. There is no Rust analogue. Admission is a list of shapes, not an algebra (ADR 0033 "Diagnosis").
-
-*Evidence:* `stdlib/mem/wql/dplan.logos` (`DIncr`, `plan_incremental`, `incr_admit`, `incr_retract_eligible`, `retract_ok`, `incr_ty_ok`, `incr_row_ty_ok`, `incr_rowid_text`); `stdlib/mem/wql/params.logos` (`stamp_rel_incr_shape`); `stdlib/mem/wql/rexpr_walk.logos` (`emit_incremental`, the `<q>_incremental` / `<q>_apply` / `<q>_snapshot` emission, the `_scc<c>_i` and `_dred` drivers); `stdlib/mem/wql/why.logos` (`IR_*` decline grounds, `RT_REC_REL`, `DR_EMIT`); `stdlib/mem/wql/el.logos` (`ElError`); `tests/logos/pass/deem_incr_static_retract_e2e.logos`, `tests/logos/pass/wql_incr_retract_matrix.logos`, `tests/logos/pass/wql_incr_retract_two_ways.logos`, `tests/logos/pass/deem_incr_join_e2e.logos`, `tests/logos/pass/wql_incr_epoch_atomic_e2e.logos`, `tests/logos/pass/wql_incr_eligibility_matrix.logos`, `tests/logos/pass/wql_incr_rel_rec_epochs.logos`, `tests/logos/pass/wql_incr_rel_mutrec_epochs.logos`, `tests/logos/pass/wql_incr_rel_dred_driver.logos`; refusals `tests/logos/fail/wql_incr_rel_no_retract_float.logos`, `tests/logos/fail/wql_incr_rel_no_retract_minmax.logos`, `tests/logos/fail/wql_incr_mutrec_outside_rel.logos`; gates `tests/logos/incr_eligibility_gate.sh`, `tests/logos/incr_retraction_gate.sh` (the SCC driver and mutual-recursion refusal gates went at ADR 0033 I4: their fixtures run as circuits, `tests/logos/circuit_shape_gate.sh`); planner ownership b6978bdc8, 61b257315 (ADR 0031 R7.4b/c); ADR 0033
+*Evidence:* `stdlib/mem/wql/circuit.logos` (`translate_program`, `circuit_emit_gap`, `emit_circuit`, `circuit_facts`); `stdlib/mem/collections/zset/zset.logos` (`ZSet`, `Delta`); `stdlib/lang/num/float.logos` (`F64Data`, `F32Data`); `stdlib/mem/wql/el.logos` (`ElError`); `tests/logos/pass/deem_circuit_group_e2e.logos`, `tests/logos/pass/deem_circuit_rec_e2e.logos`, `tests/logos/pass/deem_circuit_f64_out_e2e.logos`, `tests/logos/pass/deem_circuit_rederived_refusals_e2e.logos`, `tests/logos/pass/deem_circuit_unit_source_e2e.logos`, `tests/logos/pass/deem_circuit_keyed_anti_e2e.logos`, `tests/logos/deem_circuit_tick_scale_gate.sh`, `tests/logos/pass/wql_incr_eligibility_matrix.logos`; `tests/logos/plan_ground_facts_gate.sh`; ADR 0033
+<!-- spec-gone: tests/logos/fail/wql_incr_rel_no_retract_float.logos — deleted at ADR 0033 I5: the circuit answers it -->
+<!-- spec-gone: tests/logos/fail/wql_incr_rel_no_retract_minmax.logos — deleted at ADR 0033 I5: the circuit answers it -->
+<!-- spec-gone: tests/logos/fail/wql_incr_mutrec_outside_rel.logos — deleted at ADR 0033 I5: the circuit answers it -->
+<!-- spec-gone: tests/logos/incr_eligibility_gate.sh — deleted at ADR 0033 I5 -->
+<!-- spec-gone: tests/logos/incr_retraction_gate.sh — deleted at ADR 0033 I5: every circuit retracts (D2, D5); wql_incr_retract_matrix runs on the circuit -->
 <!-- spec-gone: stdlib/mem/deem/incr.logos — deleted at P5: the DBSP incremental engine (IncrJoin, FactStore, AggState) -->
 <!-- spec-gone: stdlib/mem/deem/incr_rec.logos — deleted at P5: the recursive incremental engine (IncrRec, dred) -->
 

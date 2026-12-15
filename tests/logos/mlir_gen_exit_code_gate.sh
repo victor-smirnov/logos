@@ -347,10 +347,18 @@ fi
 # of the module declares now reports in the final gen (bug_raw) where it reached
 # the verifier with no location; in a metaprog round it is a loud trap (cell III
 # row above). mlir_gen.cpp 5 -> 6.
+#, moved DELIBERATELY in the ADDING direction: an env projection
+# (`EnvField{i}`, ADR 0029 S3.2) met outside the closure body whose env it
+# indexes now reports (bug_printf) where it would have lowered to nothing.
+# mlir_gen_expr.cpp 17 -> 18.
+#, moved DELIBERATELY in the ADDING direction: a closure value cast to
+# a fn pointer (closure_fnptr_thunk_) reports (bug_null) when no capture-free
+# literal of its type was emitted, or when the thunk's and the literal's
+# signatures disagree, where it would have produced no value. mlir_gen_dyn.cpp 1 -> 3.
 REPORT_PIN=$(cat <<'REPORTS'
 mlir_gen.cpp 6
-mlir_gen_dyn.cpp 1
-mlir_gen_expr.cpp 17
+mlir_gen_dyn.cpp 3
+mlir_gen_expr.cpp 18
 mlir_gen_impl.hpp 11
 mlir_gen_stmt.cpp 15
 mlir_gen_types.cpp 5

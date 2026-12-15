@@ -38,7 +38,7 @@ pub fn push_blob_ascii(p: *const u8, n: u64, out: &mut String, max: u64) {
     let lim: u64 = if n < max { n } else { max };
     let mut i: u64 = 0u64;
     while i < lim {
-        let c: u8 = unsafe { *p.byte_add(i as i64) };
+        let c: u8 = unsafe { *p.byte_add(i as usize) };
         if c >= 32u8 && c < 127u8 { out.push_u8(c); } else { out.push_u8(46u8); }
         i = i + 1u64;
     }
@@ -87,8 +87,8 @@ pub fn ssrle_dump(pk: &PkdSsrle, out: &mut String, ind: u32) {
     push_indent(out, ind + 1u32);
     out.push_str("run  offset  patLen  runLen  symbols\n");
     let mut off: u64 = 0u64;
-    let mut i: i64 = 0i64;
-    let n: i64 = runs.len();
+    let mut i: usize = 0;
+    let n: usize = runs.len();
     while i < n {
         let r: SsrleRun = runs.get(i);
         push_indent(out, ind + 1u32);
@@ -104,7 +104,7 @@ pub fn ssrle_dump(pk: &PkdSsrle, out: &mut String, ind: u32) {
         }
         out.push_str("]\n");
         off = off + r.full_run_length();
-        i = i + 1i64;
+        i = i + 1;
     }
     // The DECODED sequence as a 2D grid (Memoria dumpSymbols): position-labelled
     // rows, `cols` symbols per row, with a column-index header — the readable
@@ -120,7 +120,7 @@ pub fn ssrle_dump(pk: &PkdSsrle, out: &mut String, ind: u32) {
     out.push_str("\n");
     let mut pos: u64 = 0u64;
     let mut col: u64 = 0u64;
-    let mut ri: i64 = 0i64;
+    let mut ri: usize = 0;
     while ri < n {
         let r: SsrleRun = runs.get(ri);
         let reps: u64 = r.run_length;
@@ -141,7 +141,7 @@ pub fn ssrle_dump(pk: &PkdSsrle, out: &mut String, ind: u32) {
             }
             rep = rep + 1u64;
         }
-        ri = ri + 1i64;
+        ri = ri + 1;
     }
     if col != 0u64 { out.push_str("\n"); }
 
@@ -363,13 +363,13 @@ pub fn path_dump<S: BlockStore>(s: &S, root: *mut u8, level: u32, key: u64, keep
             node = s.resolve_at(cb.get(0u32, ci as u64)).ptr();
             lvl = lvl - 1u32;
         }
-        let total: i64 = path.len();
-        let mut start: i64 = 0i64;
-        if keep != 0u32 && (keep as i64) < total { start = total - (keep as i64); }
-        let mut i: i64 = start;
+        let total: usize = path.len();
+        let mut start: usize = 0;
+        if keep != 0u32 && (keep as usize) < total { start = total - (keep as usize); }
+        let mut i: usize = start;
         while i < total {
             node_dump(path.get(i) as *mut u8, out, (i - start) as u32);
-            i = i + 1i64;
+            i = i + 1;
         }
     }
 }

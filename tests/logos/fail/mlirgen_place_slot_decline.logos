@@ -40,9 +40,9 @@ package mlirgen_place_slot_decline;
 
 pub struct W { pub s: &'static str, pub n: i64 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let __slotmiss_canary_st: W;
     __slotmiss_canary_st = W { s: "abcde", n: 9i64 };
     if __slotmiss_canary_st.n != 9i64 { return 1; }
     return 0;
-}
+} }

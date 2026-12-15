@@ -22,7 +22,7 @@ pub schema Emp : code(0x0B14_0000_0000_0001) {
 resource cat = schema_catalog!{ Emp };
 
 fn twice<'s>(args: &[RtVal<'s>]) -> RtVal<'s> {
-    match args[0i64] {
+    match args[0] {
         RtVal::I(x) => { return RtVal::I(x * 2i64); }
         _ => { return RtVal::Null; }
     }
@@ -30,7 +30,7 @@ fn twice<'s>(args: &[RtVal<'s>]) -> RtVal<'s> {
 
 // A UDF SHADOWING a builtin name — the builtin must still win.
 fn upper<'s>(args: &[RtVal<'s>]) -> RtVal<'s> {
-    let _x: RtVal = args[0i64];
+    let _x: RtVal = args[0];
     return RtVal::I(-1i64);
 }
 

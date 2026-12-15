@@ -7,9 +7,9 @@ enum Inner { V(N), Nil }
 impl Drop for Inner { fn drop(self: Inner) { } }
 enum Outer { W(Inner), Nil }
 impl Drop for Outer { fn drop(self: Outer) { } }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let c: *mut i64 = malloc(8) as *mut i64;
     c[0] = 0i64;
     { let o: Outer = Outer::W(Inner::V(N { w: 1i64, c: c })); }
     return c[0] as i32;
-}
+} }

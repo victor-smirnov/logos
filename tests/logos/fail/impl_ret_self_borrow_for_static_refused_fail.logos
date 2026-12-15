@@ -1,0 +1,7 @@
+// The other direction: a trait's `-> &'static str` is not met by an impl returning a borrow of `self`
+// (rustc: `impl` item signature doesn't match `trait` item signature).
+package impl_ret_self_borrow_for_static_refused_fail;
+trait St { fn s(&self) -> &'static str; }
+struct T3 { v: String }
+impl St for T3 { fn s(&self) -> &str { return self.v.as_str(); } }
+fn main() -> i32 { return 0; }

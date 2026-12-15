@@ -1,0 +1,7 @@
+// A generic impl binding an associated type to its parameter needs the parameter to carry the trait's bound (rustc E0277).
+package assoc_type_bound_generic_unbounded_fail;
+use logos.mem.string;
+trait Container { type Item: Clone; fn get(&self) -> i32; }
+struct W<T> { v: T }
+impl<T> Container for W<T> { type Item = T; fn get(&self) -> i32 { return 0; } }
+fn main() -> i32 { return 0; }

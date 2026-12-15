@@ -69,8 +69,8 @@ fn same(a: &ZSet<i64>, b: &ZSet<i64>) -> bool {
 
 fn zi(v: &Vec<i64>) -> ZSet<i64> {
     let mut z: ZSet<i64> = ZSet::new();
-    let mut i: i64 = 0i64;
-    while i < v.len() { z.insert(v[i], 1i64); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v[i], 1i64); i = i + 1; }
     return z;
 }
 
@@ -107,13 +107,13 @@ fn main() -> i32 {
                 let mut e: Edge = Edge { src: (rng.next() % 5u64) as i64, dst: (rng.next() % 5u64) as i64,
                                          c: 1i64 + (rng.next() % 3u64) as i64, t: 1i64 + (rng.next() % 3u64) as i64 };
                 let mut w: i64 = 1i64;
-                if del && es.len() > 0i64 { e = es.remove((rng.next() % (es.len() as u64)) as i64); w = -1i64; }
+                if del && es.len() > 0 { e = es.remove((rng.next() % (es.len() as u64)) as usize); w = -1i64; }
                 e1.es.insert(p1_row_es(&e), w); e2.es.insert(p2_row_es(&e), w); e3.es.insert(p3_row_es(&e), w);
                 if w > 0i64 { es.push(e); }
             } else {
                 let mut m: Node = Node { id: (rng.next() % 5u64) as i64 };
                 let mut w: i64 = 1i64;
-                if del && ns.len() > 0i64 { m = ns.remove((rng.next() % (ns.len() as u64)) as i64); w = -1i64; }
+                if del && ns.len() > 0 { m = ns.remove((rng.next() % (ns.len() as u64)) as usize); w = -1i64; }
                 e2.ns.insert(p2_row_ns(&m), w); e3.ns.insert(p3_row_ns(&m), w);
                 if w > 0i64 { ns.push(m); }
             }
@@ -141,23 +141,23 @@ fn main() -> i32 {
     s0.ns.insert(p2_row_ns(&Node { id: 0 }), 1i64);
     match h.step(&s0) { Result::Ok(_o) => {} Result::Err(_) => { return 30i32; } }
     if ed2(&mut h, 0i64, 1i64, 5i64, 1i64) + ed2(&mut h, 0i64, 2i64, 1i64, 1i64) + ed2(&mut h, 2i64, 1i64, 1i64, 1i64) != 0i64 { return 31i32; }
-    if h.snapshot().weight(&1002i64) != 1i64 || h.snapshot().weight(&2001i64) != 1i64 || h.snapshot().weight(&0i64) != 1i64 || h.snapshot().len() != 3i64 { return 32i32; }
+    if h.snapshot().weight(&1002i64) != 1i64 || h.snapshot().weight(&2001i64) != 1i64 || h.snapshot().weight(&0i64) != 1i64 || h.snapshot().len() != 3 { return 32i32; }
     // the shortcut goes: d(1) falls back to 5; it comes back: 2 again
     if ed2(&mut h, 2i64, 1i64, 1i64, -1i64) != 0i64 { return 33i32; }
-    if h.snapshot().weight(&1005i64) != 1i64 || h.snapshot().weight(&1002i64) != 0i64 || h.snapshot().len() != 3i64 { return 34i32; }
+    if h.snapshot().weight(&1005i64) != 1i64 || h.snapshot().weight(&1002i64) != 0i64 || h.snapshot().len() != 3 { return 34i32; }
     if ed2(&mut h, 2i64, 1i64, 1i64, 1i64) != 0i64 { return 35i32; }
     if h.snapshot().weight(&1002i64) != 1i64 || h.snapshot().weight(&1005i64) != 0i64 { return 36i32; }
     // a retraction of an edge never added: RetractAbsent, the state unchanged
     if ed2(&mut h, 3i64, 4i64, 1i64, -1i64) != 1i64 { return 37i32; }
-    if h.snapshot().weight(&1002i64) != 1i64 || h.snapshot().len() != 3i64 { return 38i32; }
+    if h.snapshot().weight(&1002i64) != 1i64 || h.snapshot().len() != 3 { return 38i32; }
     // a front: 1→2 (1, 5), 1→3 (2, 1), 3→2 (1, 1) — 1 reaches 2 at (1, 5) and
     // (3, 2), neither dominating; 3→2 goes: only (1, 5) is left; it comes back
     let mut f: P1Circuit = P1Circuit::new();
     if ed1(&mut f, 1i64, 2i64, 1i64, 5i64, 1i64) + ed1(&mut f, 1i64, 3i64, 2i64, 1i64, 1i64) + ed1(&mut f, 3i64, 2i64, 1i64, 1i64, 1i64) != 0i64 { return 40i32; }
-    if f.snapshot().weight(&12001005i64) != 1i64 || f.snapshot().weight(&12003002i64) != 1i64 || f.snapshot().len() != 4i64 { return 41i32; }
+    if f.snapshot().weight(&12001005i64) != 1i64 || f.snapshot().weight(&12003002i64) != 1i64 || f.snapshot().len() != 4 { return 41i32; }
     if ed1(&mut f, 3i64, 2i64, 1i64, 1i64, -1i64) != 0i64 { return 42i32; }
-    if f.snapshot().weight(&12001005i64) != 1i64 || f.snapshot().weight(&12003002i64) != 0i64 || f.snapshot().len() != 2i64 { return 43i32; }
+    if f.snapshot().weight(&12001005i64) != 1i64 || f.snapshot().weight(&12003002i64) != 0i64 || f.snapshot().len() != 2 { return 43i32; }
     if ed1(&mut f, 3i64, 2i64, 1i64, 1i64, 1i64) != 0i64 { return 44i32; }
-    if f.snapshot().weight(&12003002i64) != 1i64 || f.snapshot().len() != 4i64 { return 45i32; }
+    if f.snapshot().weight(&12003002i64) != 1i64 || f.snapshot().len() != 4 { return 45i32; }
     return 0i32;
 }

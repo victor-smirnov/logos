@@ -1,0 +1,1 @@
+associated type 'X' is unsized, and `Foo::X` is `Sized`

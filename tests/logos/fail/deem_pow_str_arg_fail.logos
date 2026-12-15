@@ -3,6 +3,6 @@
 package test;
 use logos.std.wql.wql;
 use logos.mem.collections.vec;
-struct P { pub s: str, pub e: i64 }
+struct P { pub s: &'static str, pub e: i64 }
 pub deem q(ps: &[P]) { from ps x select pow(x.s, x.e) }
 fn main() -> i32 { return 0i32; }

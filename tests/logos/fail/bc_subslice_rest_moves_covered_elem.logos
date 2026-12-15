@@ -18,6 +18,6 @@ fn main() -> i32 {
     match a {
         [_, _, x @ ..] => { }
     }
-    a[0u64] = String::from("z");
+    a[0] = String::from("z");
     return 0i32;
 }

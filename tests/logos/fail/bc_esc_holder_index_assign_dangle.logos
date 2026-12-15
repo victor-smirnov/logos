@@ -1,10 +1,10 @@
 // #86 MISS-C — THE INDEX-ASSIGN, WHICH WAS NEVER ASKED.
 //
-// `v[0i64] = o.as_str(); return v;` — MEASURED rc 0, a runtime dangle in the
+// `v[0] = o.as_str(); return v;` — MEASURED rc 0, a runtime dangle in the
 // same three lines as MISS-B, and it reaches NEITHER door that had been
 // looked at. It is not `Code::IndexWrite` and it is not an `AddrOfTemp` place:
 // sema lowers it to
-//   SDerefWrite(ptr = MethodCall(index_mut, recv = AddrOf(v), args = [0i64]),
+//   SDerefWrite(ptr = MethodCall(index_mut, recv = AddrOf(v), args = [0]),
 //               value = o.as_str())
 // so the whole AddrOfTemp branch of the DerefWrite arm is skipped, and the
 // receiver-store door — which DOES see `index_mut` — is handed the INDEX as
@@ -25,11 +25,11 @@ pub fn bad() -> Vec<&'static str> {
     let o: String = String::from("hello");
     let mut v: Vec<&str> = Vec::<&str>::new();
     v.push("x");
-    v[0i64] = o.as_str();
+    v[0] = o.as_str();
     return v;
 }
 
 fn main() -> i32 {
-    if bad().len() == 1i64 { return 0i32; }
+    if bad().len() == 1 { return 0i32; }
     return 1i32;
 }

@@ -1,0 +1,29 @@
+// An impl's associated types satisfy the trait's bounds on them: through the impl's
+// own bounds, a trait argument, a Copy-implies-Clone step, and a projection bound
+// written in the impl header's `where` clause. Output is rustc's for the twin.
+package assoc_type_bound_conformance;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+trait Container { type Item: Clone; fn get(&self) -> Self::Item; }
+struct W<T> { v: T }
+impl<T: Clone> Container for W<T> { type Item = T; fn get(&self) -> T { return self.v.clone(); } }
+trait Conv<U> { type Out: Into<U>; fn out(&self) -> Self::Out; }
+struct S;
+impl Conv<i64> for S { type Out = i32; fn out(&self) -> i32 { return 5; } }
+trait Cp { type C: Copy; fn c(&self) -> Self::C; }
+impl Cp for S { type C = u8; fn c(&self) -> u8 { return 3; } }
+struct Pr<I> { it: I }
+impl<I: Iterator> Container for Pr<I> where I::Item: Clone, I: Clone { type Item = I::Item; fn get(&self) -> I::Item { return self.it.clone().next().unwrap(); } }
+
+struct Cnt { n: i32 }
+impl Clone for Cnt { fn clone(&self) -> Cnt { return Cnt { n: self.n }; } }
+impl Iterator for Cnt { type Item = i32; fn next(&mut self) -> Option<i32> { self.n = self.n + 1; return Some(self.n); } }
+struct A<I> { it: I }
+impl<I: Iterator> Container for A<I> where I::Item: Copy, I: Clone { type Item = I::Item; fn get(&self) -> I::Item { return self.it.clone().next().unwrap(); } }
+fn main() -> i32 {
+    let w = W { v: 7i64 };
+    let p = Pr { it: Cnt { n: 3 } };
+    let x: i64 = S.out().into();
+    println!("{} {} {} {} {}", w.get(), x, S.c(), p.get(), (A { it: Cnt { n: 8 } }).get());
+    return 0;
+}

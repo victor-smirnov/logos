@@ -29,7 +29,7 @@ struct Pad { a: i32, b: i64 }
 
 // Annotation machinery for get_annotation.
 #[annotation]
-#[datatype] struct Deprecated { msg: str, since: str }
+#[datatype] struct Deprecated { msg: &'static str, since: str }
 #[annotation]
 #[datatype] struct Priority { level: i32 }
 
@@ -48,7 +48,7 @@ unsafe fn pack_first_uid<A, B>() -> u64 {
     return ts[0].uid;
 }
 
-unsafe fn main() -> i64 {
+fn main() -> i64 { unsafe {
     // @rule intrinsic.generic-of.unapplied-ctor
     let g = generic_of::<Pair>();
     if g.kind != (37 as u32) { return 1; }      // Kind::Generic == 37
@@ -78,13 +78,13 @@ unsafe fn main() -> i64 {
     if pack_first_uid::<u8, i64>() != type_of::<u8>().uid { return 18; }
 
     // @rule intrinsic.sizeof.byte-size
-    if sizeof::<i64>() != (8 as i64) { return 19; }
-    if sizeof::<Pad>() != (16 as i64) { return 20; }   // padding accounted
+    if sizeof::<i64>() != (8 as usize) { return 19; }
+    if sizeof::<Pad>() != (16 as usize) { return 20; }   // padding accounted
 
     // @rule intrinsic.align-of.alignment
-    if align_of::<i8>() != (1 as i64) { return 21; }
-    if align_of::<i64>() != (8 as i64) { return 22; }
-    if align_of::<Pad>() != (8 as i64) { return 23; }
+    if align_of::<i8>() != (1 as usize) { return 21; }
+    if align_of::<i64>() != (8 as usize) { return 22; }
+    if align_of::<Pad>() != (8 as usize) { return 23; }
 
     // @rule intrinsic.type-code-of.writ-code
     let tc: u64 = type_code_of::<Point>();
@@ -120,4 +120,4 @@ unsafe fn main() -> i64 {
     if ordinary_add(40, 2) != 42 { return 33; }
 
     return 0;
-}
+} }

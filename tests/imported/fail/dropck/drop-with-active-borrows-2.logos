@@ -6,8 +6,8 @@ package drop_with_active_borrows_2;
 fn read_lines_borrowed() -> Vec<&'static i64> {
   let raw: Vec<i64> = Vec::new();
   let mut out: Vec<&i64> = Vec::new();
-  let mut i: i64 = 0i64;
-  while i < raw.len() { out.push(&raw[i]); i += 1i64; }
+  let mut i: usize = 0;
+  while i < raw.len() { out.push(&raw[i]); i += 1; }
   return out;
 }
 fn main() -> i32 { let v: Vec<&i64> = read_lines_borrowed(); return 0i32; }

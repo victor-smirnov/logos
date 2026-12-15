@@ -32,7 +32,7 @@ fn main() -> i32 {
     // `str` assigned inside a block read a wrong length — 1 for a 5-byte
     // literal). #80 is fixed (declare_local_place), so the debt is paid and
     // the fixture pins the real answer: `my_as_str3` returns "abcde".
-    let n: i64 = v.len();
-    if n == 5i64 { return 0i32; }
+    let n: usize = v.len();
+    if n == 5 { return 0i32; }
     return 1i32;
 }

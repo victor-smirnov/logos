@@ -32,7 +32,7 @@ fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
 
     // ── v1: create N containers, one entry each, commit ──────────────────
-    let s1: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
         let mut id: u64 = 1u64;
         while id <= N {
@@ -58,11 +58,11 @@ fn run_all() -> i32 {
     // the directory registered exactly N containers
     {
         let msr: &MemorySnapshot = memory_snapshot_of(&*s1);
-        if msr.container_ids().len() != (N as i64) { return 4i32; }
+        if msr.container_ids().len() != (N as usize) { return 4i32; }
     }
 
     // ── v2: fork (O(1) — shares the directory tree), mutate a HANDFUL ─────
-    let s2: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let s2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
         let mut a = open_ctr::<typeof(Ledger)>(&s2, 5u64);
         a.insert(5u64, 999u64);               // overwrite in v2 only
@@ -85,7 +85,7 @@ fn run_all() -> i32 {
 
     // ── remove a container's entry at scale; its other entry survives ────
     // (in a fork of v2: a committed snapshot never changes, ADR 0039 law 1)
-    let s3: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let s3: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
         let mut c = open_ctr::<typeof(Ledger)>(&s3, 1500u64);
         if !c.remove(1500u64) { return 9i32; }

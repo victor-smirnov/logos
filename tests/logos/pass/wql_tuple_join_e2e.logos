@@ -36,12 +36,12 @@ fn main() -> i32 {
     ];
 
     let rows: Vec<(&str, i64, &str)> = emp_geo(&emps[..], &depts[..], &regs[..]).unwrap();
-    if rows.len() != 2i64 { return 1i32; }
-    let r0: (&str, i64, &str) = rows.get(0i64);
+    if rows.len() != 2 { return 1i32; }
+    let r0: (&str, i64, &str) = rows.get(0);
     if !str_eq(r0.0, "ann") { return 2i32; }
     if r0.1 != 10i64 { return 3i32; }
     if !str_eq(r0.2, "north") { return 4i32; }
-    let r1: (&str, i64, &str) = rows.get(1i64);
+    let r1: (&str, i64, &str) = rows.get(1);
     if !str_eq(r1.0, "bob") { return 5i32; }
     if r1.1 != 20i64 { return 6i32; }
     if !str_eq(r1.2, "south") { return 7i32; }

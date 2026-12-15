@@ -12,7 +12,7 @@ impl B {
 
 fn main() -> i32 {
     let mut b = [B { hit: 0i64 }];
-    b[1i64 - 1i64].init();
-    if b[0i64].hit == 1i64 { return 0i32; }
+    b[1 - 1].init();
+    if b[0].hit == 1i64 { return 0i32; }
     return 1i32;
 }

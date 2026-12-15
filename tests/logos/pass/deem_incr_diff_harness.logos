@@ -367,6 +367,36 @@
 // `Err`), reachable only from a broken toolchain or a stdlib edit, which this
 // slice is forbidden. They were not proven before this slice either.
 //
+// ── PORTED AT ADR 0033 I5 ───────────────────────────────────────────────────
+// The compiled tier (`<q>_incremental` / `_epoch` / `_retract` / `_snapshot`)
+// is deleted; arm (1) is now the DBSP CIRCUIT of each query. The mapping:
+//   · `<q>_incremental()`  → `<Q>Circuit::new()` — still constructs EMPTY, so
+//     epoch 0 is still an explicit tick;
+//   · an epoch            → ONE `step` of a `<Q>DeltaIn` whose `rs` Z-set holds
+//     the epoch's inserts at +1 and its retractions at −1. Phase B's ep4 used to
+//     be two calls (inserts, then retracts); it is one tick now, and §1's
+//     derivation that those rows land on the same cells in either order is what
+//     makes the merged tick the same question;
+//   · `<q>_snapshot()`    → `snapshot()`, a Z-set; `snap_*` unrolls it into the
+//     batch fn's own tuple type (each row as many times as its weight, an f64
+//     column read through `F64Data`'s `.0`), so `cells_of` / `rcells_of` stay the
+//     ONE spelling both arms share. Order never mattered: `cells_eq` finds a cell
+//     by (group, slot).
+//   · RETIRED: the per-handle row-count checks (codes 25 and 14). `<q>_epoch`
+//     returned how many rows it folded; `step` returns the output delta, and the
+//     input is a Z-set, so "how many rows were folded" has no counterpart. A
+//     `snapshot()` cannot fail, so arm (1)'s K_MATH_ERR branches went with it.
+// Every hand constant, every phase, every remaining code and the census are
+// unchanged. ⚠ AND D4 IS DECIDED (D5, User: an f64 sum/avg adds
+// the group's multiset in CANONICAL order — ascending `f64_data_key`, from +0.0
+// — and an integer avg is exact, i128 sum / count rounded once), so q2/q3's
+// circuits retract and the header's own prescription is taken: phase B grows
+// slots 4, 5 and 6 (`avg(xs)`, `sum(xf)`, `avg(xf)`), h2/h3 are stepped through
+// ep3/ep4, and `rcells_of` reads them. 12 → 18 cells per phase-B comparison, so
+// the census moves cells=120 → 144 (4 phase-B comparisons × 6); cmp stays 8.
+// ⚠ PHASE A's g1 ep2 `sum(xf)` WAS DERIVED AS A ROW-ORDER LEFT FOLD and holds
+// under the canonical order too, by a different route — derived at the cell.
+//
 // exit 0 = the three arms agree, cell for cell, on every epoch of both phases —
 //          across RETRACTIONS as well as inserts; the maintained static state
 //          agrees with a batch recompute at the end of each phase; the overflow
@@ -390,6 +420,7 @@ use logos.mem.collections.vec;
 use logos.std.wql.el;    // ElError — §6 asserts the error ARM by name, not by `_`
 use logos.std.fmt;       // println! — the failure channel that is not eight bits
 use logos.std.io;
+use logos.lang.option;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // THE ROW. `struct Row` is what `deem!` folds. ⚠ IT USED TO HAVE A TWIN: a Writ
@@ -450,9 +481,10 @@ fn neg_zero() -> f64 { return f64_from_bits(9223372036854775808u64); }
 // — with one survivor the rescan loop returns it whatever the comparator is
 // (the cell `deem_incr_static_retract_e2e` A6b was built for, on the u64 side).
 //   ep3 −id0 takes g0's `min(xi)` = i64::MIN AND g0's `max(xf)` = 0.5, leaving
-//       {−1, 0} and {−0.0, −0.5}: the re-max lands on **−0.0**, whose BITS are
-//       0x8000000000000000 while `== 0.0` is true. This is the −0.0 identity
-//       cell, on the retraction path, and only the bit comparator sees it.
+//       {−1, 0} and {−0.0, −0.5}: the re-max lands on the zero class and must
+//       answer its canonical +0.0 (ADR 0033 D5), not the survivor's own bits
+//       0x8000000000000000 — `== 0.0` holds for both, so only the bit
+//       comparator sees it, on the retraction path.
 //       Its `xs` is 0, so g0's `sum(xs)` must NOT move — a control inside the
 //       same epoch, against a fold that ignores the weight and subtracts a row.
 //   ep3 −id2 takes g1's `max(xi)` = i64::MAX and g1's `max(xf)` = 1e16, leaving
@@ -714,7 +746,7 @@ fn check_layout() -> i32 {
 // The running census `.expected` pins. Threaded through every comparison rather
 // than counted in a comment, because a count in a comment is the thing being
 // guarded against.
-struct Tally { pub cmp: i64, pub cells: i64 }
+struct Tally { pub cmp: i64, pub cells: usize }
 
 fn K_VALUE()     -> i32 { return 0i32; }
 fn K_MATH_ERR()  -> i32 { return 1i32; }
@@ -737,12 +769,12 @@ fn cerr(grp: i64, slot: i32, kind: i32) -> Cell {
 }
 
 fn cell_find(v: &Vec<Cell>, grp: i64, slot: i32) -> i64 {
-    let n: i64 = v.len();
-    let mut i: i64 = 0i64;
+    let n: usize = v.len();
+    let mut i: usize = 0;
     while i < n {
         let c: Cell = v.get(i);
-        if c.grp == grp && c.slot == slot { return i; }
-        i = i + 1i64;
+        if c.grp == grp && c.slot == slot { return i as i64; }
+        i = i + 1;
     }
     return 0i64 - 1i64;
 }
@@ -766,16 +798,16 @@ fn CELLS_LEN_MISMATCH() -> i64 { return 0i64 - 1i64; }
 
 fn cells_eq(a: &Vec<Cell>, b: &Vec<Cell>) -> i64 {
     if a.len() != b.len() { return CELLS_LEN_MISMATCH(); }
-    let n: i64 = a.len();
-    let mut i: i64 = 0i64;
+    let n: usize = a.len();
+    let mut i: usize = 0;
     while i < n {
         let ca: Cell = a.get(i);
         let j: i64 = cell_find(b, ca.grp, ca.slot);
-        if j < 0i64 { return 1i64 + i; }
-        let cb: Cell = b.get(j);
-        if ca.kind != cb.kind { return 1i64 + i; }
-        if ca.bits != cb.bits { return 1i64 + i; }
-        i = i + 1i64;
+        if j < 0i64 { return 1i64 + i as i64; }
+        let cb: Cell = b.get(j as usize);
+        if ca.kind != cb.kind { return 1i64 + i as i64; }
+        if ca.bits != cb.bits { return 1i64 + i as i64; }
+        i = i + 1;
     }
     return 0i64;
 }
@@ -841,12 +873,11 @@ fn arm_hand(ep: i64) -> Vec<Cell> {
     // g0 xf: ep0 {0.5, −0.0}
     //          sum: 0.5 + (−0.0) = 0.5        (IEEE: x + (−0.0) = x for x ≠ 0)
     //          avg: 0.5 / 2      = 0.25
-    //          min: −0.0  ⚠ ASSERTED ON THE BITS 0x8000000000000000. A `!=`
-    //               would accept +0.0 here, and reading back +0.0 for a −0.0
-    //               argument is EXACTLY the identity loss that the 2026-08-04
-    //               f64 defect was. `agg_val_key` keys on `f64_to_bits` and
-    //               orders on `f64_data_key` precisely so this survives
-    //               (incr.logos:542-551).
+    //          min: +0.0  ⚠ ASSERTED ON THE BITS 0. ADR 0033 D5 (decided
+    //): f64 min/max compare by `f64_data_key` and return
+    //               the CLASS's canonical value, so the −0.0 argument reads back
+    //               +0.0 in every tier. A row-order tier that returns the
+    //               argument's own bits (0x8000000000000000) is the red here.
     //          max: 0.5
     //        ep1 {0.5, −0.0, −0.5}
     //          sum: (0.5 + (−0.0)) + (−0.5) = 0.5 − 0.5 = +0.0
@@ -859,7 +890,7 @@ fn arm_hand(ep: i64) -> Vec<Cell> {
     if ep == 0i64 {
         v.push(cf(0i64, 5i32, 0.5f64));
         v.push(cf(0i64, 6i32, 0.25f64));
-        v.push(cf(0i64, 7i32, neg_zero()));
+        v.push(cf(0i64, 7i32, 0.0f64));
         v.push(cf(0i64, 8i32, 0.5f64));
     } else {
         v.push(cf(0i64, 5i32, 0.0f64));
@@ -894,6 +925,11 @@ fn arm_hand(ep: i64) -> Vec<Cell> {
     //               is decided the cell becomes a MEASUREMENT and phase B grows
     //               three slots.
     //          avg: +0.0 / 3 = +0.0
+    //          ⚠ UNDER D5 (canonical order −1e16, 1.0, 1e16 from +0.0): −1e16 +
+    //          1.0 = −9999999999999999 exactly, a tie between −1e16 (significand
+    //          5e15, EVEN) and −9999999999999998 (4999999999999999, odd), so it
+    //          rounds to −1e16 — the 1.0 is annihilated in this order too — and
+    //          + 1e16 gives +0.0. Same bits, by a different route.
     //          min: −1e16      max: 1e16
     if ep < 2i64 {
         v.push(cf(1i64, 5i32, 10000000000000000.0f64));
@@ -939,17 +975,12 @@ fn arm_hand(ep: i64) -> Vec<Cell> {
 //            count 2         sum(xs) 3  ⚠ THE CONTROL: id0 carried xs = 0, so a
 //                             correct fold moves the count and NOT the sum.
 //            min(xf) −0.5    (untouched)
-//            max(xf) −0.0   ⚠⚠ THE RE-MAX, AND THE BIT CELL. 0.5 was retracted;
-//                             the survivors are {−0.0, −0.5} and −0.0 is the
-//                             greater. ASSERTED ON THE BITS 0x8000000000000000:
-//                             a tier that canonicalises −0.0 to +0.0 anywhere
-//                             on the retraction path answers bits 0 and passes
-//                             every `!=` in sight. The static map keys on
-//                             `f64_to_bits` (injective) precisely so −0.0 comes
-//                             back −0.0; `f64_data_key` — which maps both zeros
-//                             onto one key — is the ORDER and not the identity,
-//                             and this cell is where the two must not be
-//                             confused.
+//            max(xf) +0.0   ⚠⚠ THE RE-MAX, AND THE BIT CELL. 0.5 was retracted;
+//                             the survivors are {−0.0, −0.5} and the zero class
+//                             is the greater. ASSERTED ON THE BITS 0: ADR 0033
+//                             D5 returns the class's canonical value, so a
+//                             retraction path that hands back the surviving
+//                             row's own bits (0x8000000000000000) is the red.
 //        g1  min(xi) −1      (untouched)
 //            max(xi) 5      ⚠ THE RE-MAX at i64::MAX, survivors {5, −1}.
 //            count 2         sum(xs) 1   (3 − 2; this one MUST move)
@@ -964,6 +995,33 @@ fn arm_hand(ep: i64) -> Vec<Cell> {
 //        g1  min(xi) 5       (−1 retracted, ONE survivor)
 //            max(xi) 5       count 1         sum(xs) 4   (1 + 3)
 //            min(xf) 1.0     max(xf) 1.0
+//
+// ⚠ SLOTS 4/5/6 — `avg(xs)`, `sum(xf)`, `avg(xf)` — JOINED AT ADR 0033 I5, when
+// D5 decided D4. `avg(xs)` is exact: Σ / n, rounded once. `sum(xf)` adds the
+// group's multiset in ascending `f64_data_key` from +0.0 (−0.0 and +0.0 share a
+// key and never move a sum), and `avg(xf)` is that sum / n. Every value below is
+// a function of the surviving MULTISET; no order of retraction enters it.
+//   ep2  g0  avg(xs) 3/3 = 1.0
+//            sum(xf) order −0.5, −0.0, 0.5: −0.5, −0.5, then −0.5 + 0.5 = +0.0
+//            avg(xf) +0.0 / 3 = +0.0
+//        g1  avg(xs) 3/3 = 1.0
+//            sum(xf) order −1e16, 1.0, 1e16: −1e16 + 1.0 is the TIE between
+//                             −1e16 and −9999999999999998 and rounds to the even
+//                             significand, −1e16; + 1e16 = +0.0 (phase A's cell)
+//            avg(xf) +0.0
+//   ep3  g0  avg(xs) {6, −3} = 3/2 = 1.5
+//            sum(xf) order −0.5, −0.0: −0.5 + (−0.0) = −0.5
+//            avg(xf) −0.5 / 2 = −0.25
+//        g1  avg(xs) {4, −3} = 1/2 = 0.5
+//            sum(xf) order −1e16, 1.0: −1e16 ⚠⚠ THE RAZOR, NOW ASKED. The
+//                             mathematical sum is −9999999999999999; the same tie
+//                             rounds it to −1e16, so the 1.0 is annihilated AFTER
+//                             a retraction exactly as the multiset dictates —
+//                             not by what the state held before (+0.0).
+//            avg(xf) −1e16 / 2 = −5e15 (exact)
+//   ep4  g0  avg(xs) {−3, 10} = 7/2 = 3.5
+//            sum(xf) order −0.5, 2.0: 1.5      avg(xf) 1.5 / 2 = 0.75
+//        g1  avg(xs) {4} = 4.0   sum(xf) 1.0   avg(xf) 1.0
 // ═══════════════════════════════════════════════════════════════════════════
 fn arm_hand_r(ep: i64) -> Vec<Cell> {
     let mut v: Vec<Cell> = vec_new::<Cell>();
@@ -972,31 +1030,39 @@ fn arm_hand_r(ep: i64) -> Vec<Cell> {
         v.push(ci(0i64, 2i32, 3i64));           v.push(ci(0i64, 3i32, 3i64));
         v.push(cf(0i64, 7i32, 0.0f64 - 0.5f64));
         v.push(cf(0i64, 8i32, 0.5f64));
+        v.push(cf(0i64, 4i32, 1.0f64));  v.push(cf(0i64, 5i32, 0.0f64));  v.push(cf(0i64, 6i32, 0.0f64));
         v.push(ci(1i64, 0i32, 0i64 - 1i64));    v.push(ci(1i64, 1i32, i64_max()));
         v.push(ci(1i64, 2i32, 3i64));           v.push(ci(1i64, 3i32, 3i64));
         v.push(cf(1i64, 7i32, 0.0f64 - 10000000000000000.0f64));
         v.push(cf(1i64, 8i32, 10000000000000000.0f64));
+        v.push(cf(1i64, 4i32, 1.0f64));  v.push(cf(1i64, 5i32, 0.0f64));  v.push(cf(1i64, 6i32, 0.0f64));
         return v;
     }
     if ep == 3i64 {
         v.push(ci(0i64, 0i32, 0i64 - 1i64));    v.push(ci(0i64, 1i32, 0i64));
         v.push(ci(0i64, 2i32, 2i64));           v.push(ci(0i64, 3i32, 3i64));
         v.push(cf(0i64, 7i32, 0.0f64 - 0.5f64));
-        v.push(cf(0i64, 8i32, neg_zero()));
+        v.push(cf(0i64, 8i32, 0.0f64));
+        v.push(cf(0i64, 4i32, 1.5f64));  v.push(cf(0i64, 5i32, 0.0f64 - 0.5f64));  v.push(cf(0i64, 6i32, 0.0f64 - 0.25f64));
         v.push(ci(1i64, 0i32, 0i64 - 1i64));    v.push(ci(1i64, 1i32, 5i64));
         v.push(ci(1i64, 2i32, 2i64));           v.push(ci(1i64, 3i32, 1i64));
         v.push(cf(1i64, 7i32, 0.0f64 - 10000000000000000.0f64));
         v.push(cf(1i64, 8i32, 1.0f64));
+        v.push(cf(1i64, 4i32, 0.5f64));
+        v.push(cf(1i64, 5i32, 0.0f64 - 10000000000000000.0f64));
+        v.push(cf(1i64, 6i32, 0.0f64 - 5000000000000000.0f64));
         return v;
     }
     v.push(ci(0i64, 0i32, 0i64));               v.push(ci(0i64, 1i32, 7i64));
     v.push(ci(0i64, 2i32, 2i64));               v.push(ci(0i64, 3i32, 7i64));
     v.push(cf(0i64, 7i32, 0.0f64 - 0.5f64));
     v.push(cf(0i64, 8i32, 2.0f64));
+    v.push(cf(0i64, 4i32, 3.5f64));      v.push(cf(0i64, 5i32, 1.5f64));      v.push(cf(0i64, 6i32, 0.75f64));
     v.push(ci(1i64, 0i32, 5i64));               v.push(ci(1i64, 1i32, 5i64));
     v.push(ci(1i64, 2i32, 1i64));               v.push(ci(1i64, 3i32, 4i64));
     v.push(cf(1i64, 7i32, 1.0f64));
     v.push(cf(1i64, 8i32, 1.0f64));
+    v.push(cf(1i64, 4i32, 4.0f64));      v.push(cf(1i64, 5i32, 1.0f64));      v.push(cf(1i64, 6i32, 1.0f64));
     return v;
 }
 
@@ -1018,10 +1084,9 @@ fn arm_hand_r(ep: i64) -> Vec<Cell> {
 // entire reason arms (2) and (3) exist and stay per-epoch.
 //
 // ⚠ PREDICTED BEFORE THE FIRST RUN, from reading both emitters and not from a
-// run: the two static folds AGREE on every cell of this data, including −0.0's
-// sign bit (both seed `min` with the canonical NaN and compare STRICTLY through
-// `f64_data_key`, which maps ±0.0 to 0, so first-in-row-order wins and the
-// incremental preserves the batch's relative row order), including the 1e16
+// run: the two static folds AGREE on every cell of this data, including the
+// zero class (both compare through `f64_data_key`, which maps ±0.0 to 0, and
+// return the canonical +0.0 — ADR 0033 D5), including the 1e16
 // annihilation, and including g0's `sum(xf)` being +0.0 while its `min(xf)` is
 // −0.5. If a cell disagrees, the defect is in a path no other fixture reaches.
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1064,18 +1129,70 @@ pub deem q5_icnt(rs: &[Row]) {
 // ── ARM (1), THE ONE THAT MATTERS: the maintained handles ──────────────────
 // Structurally the same fn as `arm_dyn` below — three handle refs in, cells out
 // — which is what makes P5's deletion an arm removal rather than a rewrite.
-fn arm_static(h1: &Q1IminmaxIncr, h2: &Q2IsumIncr, h3: &Q3FaggIncr) -> Vec<Cell> {
-    let mut v: Vec<Cell> = vec_new::<Cell>();
-    let r1: Vec<(i64, i64, i64)> = match q1_iminmax_snapshot(h1) {
-        Result::Ok(x) => { x } Result::Err(_e) => { v.push(cerr(0i64, 0i32, K_MATH_ERR())); return v; }
-    };
-    let r2: Vec<(i64, i64, i64, f64)> = match q2_isum_snapshot(h2) {
-        Result::Ok(x) => { x } Result::Err(_e) => { v.push(cerr(0i64, 2i32, K_MATH_ERR())); return v; }
-    };
-    let r3: Vec<(i64, f64, f64, f64, f64)> = match q3_fagg_snapshot(h3) {
-        Result::Ok(x) => { x } Result::Err(_e) => { v.push(cerr(0i64, 5i32, K_MATH_ERR())); return v; }
-    };
+fn arm_static(h1: &Q1IminmaxCircuit, h2: &Q2IsumCircuit, h3: &Q3FaggCircuit) -> Vec<Cell> {
+    let r1: Vec<(i64, i64, i64)> = snap_1(h1);
+    let r2: Vec<(i64, i64, i64, f64)> = snap_2(h2);
+    let r3: Vec<(i64, f64, f64, f64, f64)> = snap_3(h3);
     return cells_of(&r1, &r2, &r3);
+}
+
+// A circuit's snapshot, unrolled into the batch fn's tuple type: each row as
+// many times as its weight (a weight other than 1 then shows as a LENGTH
+// mismatch in `cells_eq`, never as a quietly merged cell).
+fn snap_1(h: &Q1IminmaxCircuit) -> Vec<(i64, i64, i64)> {
+    let mut v: Vec<(i64, i64, i64)> = vec_new::<(i64, i64, i64)>();
+    let mut it = h.snapshot().iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => { let mut w: i64 = 0i64; while w < kw.1 { v.push((kw.0.0, kw.0.1, kw.0.2)); w = w + 1i64; } }
+            Option::None => { break; }
+        }
+    }
+    return v;
+}
+fn snap_2(h: &Q2IsumCircuit) -> Vec<(i64, i64, i64, f64)> {
+    let mut v: Vec<(i64, i64, i64, f64)> = vec_new::<(i64, i64, i64, f64)>();
+    let mut it = h.snapshot().iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => { let mut w: i64 = 0i64; while w < kw.1 { v.push((kw.0.0, kw.0.1, kw.0.2, kw.0.3.0)); w = w + 1i64; } }
+            Option::None => { break; }
+        }
+    }
+    return v;
+}
+fn snap_3(h: &Q3FaggCircuit) -> Vec<(i64, f64, f64, f64, f64)> {
+    let mut v: Vec<(i64, f64, f64, f64, f64)> = vec_new::<(i64, f64, f64, f64, f64)>();
+    let mut it = h.snapshot().iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => { let mut w: i64 = 0i64; while w < kw.1 { v.push((kw.0.0, kw.0.1.0, kw.0.2.0, kw.0.3.0, kw.0.4.0)); w = w + 1i64; } }
+            Option::None => { break; }
+        }
+    }
+    return v;
+}
+fn snap_4(h: &Q4FextCircuit) -> Vec<(i64, f64, f64)> {
+    let mut v: Vec<(i64, f64, f64)> = vec_new::<(i64, f64, f64)>();
+    let mut it = h.snapshot().iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => { let mut w: i64 = 0i64; while w < kw.1 { v.push((kw.0.0, kw.0.1.0, kw.0.2.0)); w = w + 1i64; } }
+            Option::None => { break; }
+        }
+    }
+    return v;
+}
+fn snap_5(h: &Q5IcntCircuit) -> Vec<(i64, i64, i64)> {
+    let mut v: Vec<(i64, i64, i64)> = vec_new::<(i64, i64, i64)>();
+    let mut it = h.snapshot().iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => { let mut w: i64 = 0i64; while w < kw.1 { v.push((kw.0.0, kw.0.1, kw.0.2)); w = w + 1i64; } }
+            Option::None => { break; }
+        }
+    }
+    return v;
 }
 
 // ── THE BATCH WITNESS: the P0 arm, kept ────────────────────────────────────
@@ -1096,18 +1213,14 @@ fn arm_batch(rows: &Vec<Row>) -> Vec<Cell> {
 // ── PHASE B's ARM (1) AND ITS BATCH WITNESS ────────────────────────────────
 // Same shape, same rule: `rcells_of` is written once and both callers use it,
 // because `<q>_snapshot` returns exactly what `<q>()` returns.
-fn arm_static_r(h1: &Q1IminmaxIncr, h5: &Q5IcntIncr, h4: &Q4FextIncr) -> Vec<Cell> {
-    let mut v: Vec<Cell> = vec_new::<Cell>();
-    let r1: Vec<(i64, i64, i64)> = match q1_iminmax_snapshot(h1) {
-        Result::Ok(x) => { x } Result::Err(_e) => { v.push(cerr(0i64, 0i32, K_MATH_ERR())); return v; }
-    };
-    let r5: Vec<(i64, i64, i64)> = match q5_icnt_snapshot(h5) {
-        Result::Ok(x) => { x } Result::Err(_e) => { v.push(cerr(0i64, 2i32, K_MATH_ERR())); return v; }
-    };
-    let r4: Vec<(i64, f64, f64)> = match q4_fext_snapshot(h4) {
-        Result::Ok(x) => { x } Result::Err(_e) => { v.push(cerr(0i64, 7i32, K_MATH_ERR())); return v; }
-    };
-    return rcells_of(&r1, &r5, &r4);
+fn arm_static_r(h1: &Q1IminmaxCircuit, h5: &Q5IcntCircuit, h4: &Q4FextCircuit,
+                h2: &Q2IsumCircuit, h3: &Q3FaggCircuit) -> Vec<Cell> {
+    let r1: Vec<(i64, i64, i64)> = snap_1(h1);
+    let r5: Vec<(i64, i64, i64)> = snap_5(h5);
+    let r4: Vec<(i64, f64, f64)> = snap_4(h4);
+    let r2: Vec<(i64, i64, i64, f64)> = snap_2(h2);
+    let r3: Vec<(i64, f64, f64, f64, f64)> = snap_3(h3);
+    return rcells_of(&r1, &r5, &r4, &r2, &r3);
 }
 
 // The batch recompute over the SURVIVING rows — the third witness, and the one
@@ -1127,34 +1240,54 @@ fn arm_batch_r(rows: &Vec<Row>) -> Vec<Cell> {
     let r4: Vec<(i64, f64, f64)> = match q4_fext(rows.as_slice()) {
         Result::Ok(x) => { x } Result::Err(_e) => { v.push(cerr(0i64, 7i32, K_MATH_ERR())); return v; }
     };
-    return rcells_of(&r1, &r5, &r4);
+    let r2: Vec<(i64, i64, i64, f64)> = match q2_isum(rows.as_slice()) {
+        Result::Ok(x) => { x } Result::Err(_e) => { v.push(cerr(0i64, 4i32, K_MATH_ERR())); return v; }
+    };
+    let r3: Vec<(i64, f64, f64, f64, f64)> = match q3_fagg(rows.as_slice()) {
+        Result::Ok(x) => { x } Result::Err(_e) => { v.push(cerr(0i64, 5i32, K_MATH_ERR())); return v; }
+    };
+    return rcells_of(&r1, &r5, &r4, &r2, &r3);
 }
 
-// (g, mn, mx) · (g, n, sm) · (g, mn, mx) → the six retracting slots.
+// (g, mn, mx) · (g, n, sm) · (g, mn, mx) → the six slots D4 admitted, plus —
+// since D5 (ADR 0033 I5) — `avg(xs)` off q2 and `sum`/`avg(xf)` off q3: slots
+// 4, 5, 6. q2's `count`/`sum` and q3's `min`/`max` are NOT read here: q5 and q4
+// carry them, and reading both would assert one cell twice.
 fn rcells_of(r1: &Vec<(i64, i64, i64)>,
              r5: &Vec<(i64, i64, i64)>,
-             r4: &Vec<(i64, f64, f64)>) -> Vec<Cell> {
+             r4: &Vec<(i64, f64, f64)>,
+             r2: &Vec<(i64, i64, i64, f64)>,
+             r3: &Vec<(i64, f64, f64, f64, f64)>) -> Vec<Cell> {
     let mut v: Vec<Cell> = vec_new::<Cell>();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < r1.len() {
         let t: (i64, i64, i64) = r1.get(i);
         v.push(ci(t.0, 0i32, t.1));
         v.push(ci(t.0, 1i32, t.2));
-        i = i + 1i64;
+        i = i + 1;
     }
-    let mut j: i64 = 0i64;
+    let mut j: usize = 0;
     while j < r5.len() {
         let t: (i64, i64, i64) = r5.get(j);
         v.push(ci(t.0, 2i32, t.1));
         v.push(ci(t.0, 3i32, t.2));
-        j = j + 1i64;
+        j = j + 1;
     }
-    let mut k: i64 = 0i64;
+    let mut k: usize = 0;
     while k < r4.len() {
         let t: (i64, f64, f64) = r4.get(k);
         v.push(cf(t.0, 7i32, t.1));
         v.push(cf(t.0, 8i32, t.2));
-        k = k + 1i64;
+        k = k + 1;
+    }
+    let mut a: usize = 0;
+    while a < r2.len() { let t: (i64, i64, i64, f64) = r2.get(a); v.push(cf(t.0, 4i32, t.3)); a = a + 1; }
+    let mut b: usize = 0;
+    while b < r3.len() {
+        let t: (i64, f64, f64, f64, f64) = r3.get(b);
+        v.push(cf(t.0, 5i32, t.1));
+        v.push(cf(t.0, 6i32, t.2));
+        b = b + 1;
     }
     return v;
 }
@@ -1168,29 +1301,29 @@ fn cells_of(r1: &Vec<(i64, i64, i64)>,
             r2: &Vec<(i64, i64, i64, f64)>,
             r3: &Vec<(i64, f64, f64, f64, f64)>) -> Vec<Cell> {
     let mut v: Vec<Cell> = vec_new::<Cell>();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < r1.len() {
         let t: (i64, i64, i64) = r1.get(i);
         v.push(ci(t.0, 0i32, t.1));
         v.push(ci(t.0, 1i32, t.2));
-        i = i + 1i64;
+        i = i + 1;
     }
-    let mut j: i64 = 0i64;
+    let mut j: usize = 0;
     while j < r2.len() {
         let t: (i64, i64, i64, f64) = r2.get(j);
         v.push(ci(t.0, 2i32, t.1));
         v.push(ci(t.0, 3i32, t.2));
         v.push(cf(t.0, 4i32, t.3));
-        j = j + 1i64;
+        j = j + 1;
     }
-    let mut k: i64 = 0i64;
+    let mut k: usize = 0;
     while k < r3.len() {
         let t: (i64, f64, f64, f64, f64) = r3.get(k);
         v.push(cf(t.0, 5i32, t.1));
         v.push(cf(t.0, 6i32, t.2));
         v.push(cf(t.0, 7i32, t.3));
         v.push(cf(t.0, 8i32, t.4));
-        k = k + 1i64;
+        k = k + 1;
     }
     return v;
 }
@@ -1239,14 +1372,14 @@ fn apply_insert(rows: &mut Vec<Row>, d: Delta) {
 // fold identical sequences and a disagreement cannot be blamed on the input.
 fn ep_inserts(ds: &Vec<Delta>, ep: i64) -> Vec<Row> {
     let mut v: Vec<Row> = vec_new::<Row>();
-    let n: i64 = ds.len();
-    let mut i: i64 = 0i64;
+    let n: usize = ds.len();
+    let mut i: usize = 0;
     while i < n {
         let d: Delta = ds.get(i);
         if d.ep == ep && d.sign > 0i64 {
             v.push(Row { id: d.id, g: d.g, xi: d.xi, xs: d.xs, xf: d.xf, xu: d.xu });
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return v;
 }
@@ -1261,110 +1394,56 @@ fn ep_inserts(ds: &Vec<Delta>, ep: i64) -> Vec<Row> {
 // five handles can be handed this.
 fn ep_retract_rows(ds: &Vec<Delta>, ep: i64) -> Vec<Row> {
     let mut v: Vec<Row> = vec_new::<Row>();
-    let n: i64 = ds.len();
-    let mut i: i64 = 0i64;
+    let n: usize = ds.len();
+    let mut i: usize = 0;
     while i < n {
         let d: Delta = ds.get(i);
         if d.ep == ep && d.sign < 0i64 {
             v.push(Row { id: d.id, g: d.g, xi: d.xi, xs: d.xs, xf: d.xf, xu: d.xu });
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return v;
 }
 
-// Fold one epoch into all three handles. Returns 0, or the exit code that names
-// which query refused and how. The row COUNT `<q>_epoch` returns is asserted
-// against the epoch's own length: a handle that silently folded a different
-// number of rows than it was handed would otherwise only show up as a wrong
-// `count()` cell, and only when `count()` happens to be in the query.
-// ⚠ ONE CODE PER CLASS, THE QUERY ON STDOUT — these were 211..216 (one code per
-// query per class) plus 217/218, and 217/218 each carried TWO return sites with
-// no `println!` at all, so "q4 refused" and "q5 refused" were literally the same
-// number. That is the file's own rule ("the code names the STATE CLASS,
-// `println!` names the PARAMETERS") applied where it had never been retrofitted:
-// the query is a parameter, and five queries do not need five codes.
-fn pump(h1: &mut Q1IminmaxIncr, h2: &mut Q2IsumIncr, h3: &mut Q3FaggIncr,
-        h4: &mut Q4FextIncr, h5: &mut Q5IcntIncr,
-        er: &Vec<Row>) -> i32 {
-    let want: i64 = er.len();
-    let n1: i64 = match q1_iminmax_epoch(h1, er.as_slice()) {
-        Result::Ok(n) => { n } Result::Err(_e) => { println!("phaseA epoch q1 Err"); return 24i32; }
-    };
-    if n1 != want { println!("phaseA epoch q1 rows={} want={}", n1, want); return 25i32; }
-    let n2: i64 = match q2_isum_epoch(h2, er.as_slice()) {
-        Result::Ok(n) => { n } Result::Err(_e) => { println!("phaseA epoch q2 Err"); return 24i32; }
-    };
-    if n2 != want { println!("phaseA epoch q2 rows={} want={}", n2, want); return 25i32; }
-    let n3: i64 = match q3_fagg_epoch(h3, er.as_slice()) {
-        Result::Ok(n) => { n } Result::Err(_e) => { println!("phaseA epoch q3 Err"); return 24i32; }
-    };
-    if n3 != want { println!("phaseA epoch q3 rows={} want={}", n3, want); return 25i32; }
-    // Phase B's two handles ride the insert epochs as well, or they would reach
-    // ep2 empty and the control would be comparing nothing to nothing.
-    let n4: i64 = match q4_fext_epoch(h4, er.as_slice()) {
-        Result::Ok(n) => { n } Result::Err(_e) => { println!("phaseA epoch q4 Err"); return 24i32; }
-    };
-    if n4 != want { println!("phaseA epoch q4 rows={} want={}", n4, want); return 25i32; }
-    let n5: i64 = match q5_icnt_epoch(h5, er.as_slice()) {
-        Result::Ok(n) => { n } Result::Err(_e) => { println!("phaseA epoch q5 Err"); return 24i32; }
-    };
-    if n5 != want { println!("phaseA epoch q5 rows={} want={}", n5, want); return 25i32; }
+// Fold one epoch into the circuits: ONE tick each, the epoch's inserts at +1
+// and its retractions at −1 in the same delta, all five circuits in both phases
+// (since D5, h2/h3 retract too and phase B reads their slots 4-6). `all` names
+// the phase: the class code is 24 in phase A, 13 in phase B, with the query on
+// stdout. The phase-A witness reads h2/h3 BEFORE phase B steps them.
+// ⚠ THE ROW-COUNT CHECK (25 / 14) IS RETIRED, not renumbered: `<q>_epoch`
+// returned how many rows it folded and `step` returns the output delta.
+fn pump(h1: &mut Q1IminmaxCircuit, h2: &mut Q2IsumCircuit, h3: &mut Q3FaggCircuit,
+        h4: &mut Q4FextCircuit, h5: &mut Q5IcntCircuit,
+        er: &Vec<Row>, rr: &Vec<Row>, all: bool) -> i32 {
+    let code: i32 = if all { 24i32 } else { 13i32 };
+    let ph: &str = if all { "phaseA" } else { "phaseB" };
+    let mut d1: Q1IminmaxDeltaIn = Q1IminmaxDeltaIn::new();
+    let mut d2: Q2IsumDeltaIn = Q2IsumDeltaIn::new();
+    let mut d3: Q3FaggDeltaIn = Q3FaggDeltaIn::new();
+    let mut d4: Q4FextDeltaIn = Q4FextDeltaIn::new();
+    let mut d5: Q5IcntDeltaIn = Q5IcntDeltaIn::new();
+    let mut k: usize = 0;
+    while k < er.len() + rr.len() {
+        let w: i64 = if k < er.len() { 1i64 } else { 0i64 - 1i64 };
+        let r: Row = if k < er.len() { er.get(k) } else { rr.get(k - er.len()) };
+        d1.rs.insert(q1_iminmax_row_rs(&r), w);
+        d2.rs.insert(q2_isum_row_rs(&r), w);
+        d3.rs.insert(q3_fagg_row_rs(&r), w);
+        d4.rs.insert(q4_fext_row_rs(&r), w);
+        d5.rs.insert(q5_icnt_row_rs(&r), w);
+        k = k + 1;
+    }
+    match h1.step(&d1) { Result::Ok(_o) => {} Result::Err(_e) => { println!("{} step q1 Err", ph); return code; } }
+    match h2.step(&d2) { Result::Ok(_o) => {} Result::Err(_e) => { println!("{} step q2 Err", ph); return code; } }
+    match h3.step(&d3) { Result::Ok(_o) => {} Result::Err(_e) => { println!("{} step q3 Err", ph); return code; } }
+    // Phase B's two circuits ride the insert epochs as well, or they would
+    // reach ep2 empty and the control would be comparing nothing to nothing.
+    match h4.step(&d4) { Result::Ok(_o) => {} Result::Err(_e) => { println!("{} step q4 Err", ph); return code; } }
+    match h5.step(&d5) { Result::Ok(_o) => {} Result::Err(_e) => { println!("{} step q5 Err", ph); return code; } }
     return 0i32;
 }
 
-// PHASE B's pump. `<q>_retract` is `<q>_apply(&h, 0i32, -1i64, …)`
-// (rexpr_walk.logos:5000-5005) — the SAME primitive `<q>_epoch` forwards into
-// at +1, which is why an insert half and a retract half of one epoch are two
-// calls and not two code paths.
-//
-// ⚠ INSERTS FIRST, THEN RETRACTIONS, AND THE INTERPRETER IS DRIVEN THE OTHER
-// WAY. The store hands e1/e4/e5 one `ZBatch` in §1's table order, which at ep4
-// is (−id1, +id6, −id5). This split is therefore a REAL difference between the
-// two arms, not a formality, and §1 derives — from the semilattice's improve/
-// rescan rule and `count`/`sum`'s additivity — that these rows land on the same
-// cells either way. If a later epoch empties a group in one order and not the
-// other, that derivation stops holding and this comment is the place that says
-// so before the cells do.
-//
-// ⚠ AND ON `Err` THIS RETURNS. Since 2026-10-03 `_apply` is atomic per call
-// (a refused call leaves the handle as it was), but an `Err` here means the
-// harness's two arms already disagree about what the store holds, and the
-// cells after it would compare a handle against a table that moved without it.
-fn pump_r(h1: &mut Q1IminmaxIncr, h4: &mut Q4FextIncr, h5: &mut Q5IcntIncr,
-          er: &Vec<Row>, rr: &Vec<Row>) -> i32 {
-    let wi: i64 = er.len();
-    if wi > 0i64 {
-        let a1: i64 = match q1_iminmax_epoch(h1, er.as_slice()) {
-            Result::Ok(n) => { n } Result::Err(_e) => { println!("phaseB epoch q1 Err"); return 13i32; }
-        };
-        if a1 != wi { println!("phaseB epoch q1 rows={} want={}", a1, wi); return 14i32; }
-        let a4: i64 = match q4_fext_epoch(h4, er.as_slice()) {
-            Result::Ok(n) => { n } Result::Err(_e) => { println!("phaseB epoch q4 Err"); return 13i32; }
-        };
-        if a4 != wi { println!("phaseB epoch q4 rows={} want={}", a4, wi); return 14i32; }
-        let a5: i64 = match q5_icnt_epoch(h5, er.as_slice()) {
-            Result::Ok(n) => { n } Result::Err(_e) => { println!("phaseB epoch q5 Err"); return 13i32; }
-        };
-        if a5 != wi { println!("phaseB epoch q5 rows={} want={}", a5, wi); return 14i32; }
-    }
-    let wr: i64 = rr.len();
-    if wr > 0i64 {
-        let b1: i64 = match q1_iminmax_retract(h1, rr.as_slice()) {
-            Result::Ok(n) => { n } Result::Err(_e) => { println!("phaseB retract q1 Err"); return 13i32; }
-        };
-        if b1 != wr { println!("phaseB retract q1 rows={} want={}", b1, wr); return 14i32; }
-        let b4: i64 = match q4_fext_retract(h4, rr.as_slice()) {
-            Result::Ok(n) => { n } Result::Err(_e) => { println!("phaseB retract q4 Err"); return 13i32; }
-        };
-        if b4 != wr { println!("phaseB retract q4 rows={} want={}", b4, wr); return 14i32; }
-        let b5: i64 = match q5_icnt_retract(h5, rr.as_slice()) {
-            Result::Ok(n) => { n } Result::Err(_e) => { println!("phaseB retract q5 Err"); return 13i32; }
-        };
-        if b5 != wr { println!("phaseB retract q5 rows={} want={}", b5, wr); return 14i32; }
-    }
-    return 0i32;
-}
 // The `sign < 0` half of the driver. WRITTEN AT P0 AND UNREACHED UNTIL NOW; it
 // existed so that P2 would add TABLE ROWS and not plumbing, and that half of the
 // promise held — this function is called for the first time at ep3 and did not
@@ -1373,17 +1452,17 @@ fn pump_r(h1: &mut Q1IminmaxIncr, h4: &mut Q4FextIncr, h5: &mut Q5IcntIncr,
 // very thing `arm_batch_r` turns on.
 fn apply_retract(rows: &mut Vec<Row>, d: Delta) {
     let mut out: Vec<Row> = vec_new::<Row>();
-    let n: i64 = rows.len();
-    let mut i: i64 = 0i64;
+    let n: usize = rows.len();
+    let mut i: usize = 0;
     while i < n {
         let r: Row = rows.get(i);
         if r.id != d.id { out.push(r); }
-        i = i + 1i64;
+        i = i + 1;
     }
-    let m: i64 = out.len();
+    let m: usize = out.len();
     let mut fresh: Vec<Row> = vec_new::<Row>();
-    let mut k: i64 = 0i64;
-    while k < m { fresh.push(out.get(k)); k = k + 1i64; }
+    let mut k: usize = 0;
+    while k < m { fresh.push(out.get(k)); k = k + 1; }
     *rows = fresh;
 }
 
@@ -1393,44 +1472,45 @@ fn run_spine(t: &mut Tally) -> i32 {
 
     // ARM (1)'s state. Constructed EMPTY — `<q>_incremental()` does not base-fill
     // (rexpr_walk.logos:4470-4479) — and pumped once per epoch, epoch 0 included.
-    let mut h1: Q1IminmaxIncr = q1_iminmax_incremental();
-    let mut h2: Q2IsumIncr    = q2_isum_incremental();
-    let mut h3: Q3FaggIncr    = q3_fagg_incremental();
+    let mut h1: Q1IminmaxCircuit = Q1IminmaxCircuit::new();
+    let mut h2: Q2IsumCircuit    = Q2IsumCircuit::new();
+    let mut h3: Q3FaggCircuit    = Q3FaggCircuit::new();
     // …and phase B's two, constructed HERE and pumped through phase A, so that
     // at ep2 they hold a state built by inserts alone. See the control.
-    let mut h4: Q4FextIncr    = q4_fext_incremental();
-    let mut h5: Q5IcntIncr    = q5_icnt_incremental();
+    let mut h4: Q4FextCircuit    = Q4FextCircuit::new();
+    let mut h5: Q5IcntCircuit    = Q5IcntCircuit::new();
 
     // ── epoch 0: the CONSTRUCTION fill ─────────────────────────────────────
-    let nd: i64 = ds.len();
-    let mut i0: i64 = 0i64;
+    let nd: usize = ds.len();
+    let mut i0: usize = 0;
     while i0 < nd {
         let d: Delta = ds.get(i0);
         if d.ep == 0i64 {
             if d.sign > 0i64 { apply_insert(&mut rows, d); }
             else             { apply_retract(&mut rows, d); }
         }
-        i0 = i0 + 1i64;
+        i0 = i0 + 1;
     }
     let er0: Vec<Row> = ep_inserts(&ds, 0i64);
-    let pr0: i32 = pump(&mut h1, &mut h2, &mut h3, &mut h4, &mut h5, &er0);
+    let none: Vec<Row> = vec_new::<Row>();
+    let pr0: i32 = pump(&mut h1, &mut h2, &mut h3, &mut h4, &mut h5, &er0, &none, true);
     if pr0 != 0i32 { return pr0; }
 
     // ══ PHASE A — epochs 0 .. n_ins_epochs()−1, INSERTS ONLY ═══════════════
     let mut ep: i64 = 0i64;
     while ep < n_ins_epochs() {
         if ep > 0i64 {
-            let mut ii: i64 = 0i64;
+            let mut ii: usize = 0;
             while ii < nd {
                 let d: Delta = ds.get(ii);
                 if d.ep == ep {
                     if d.sign > 0i64 { apply_insert(&mut rows, d); }
                     else             { apply_retract(&mut rows, d); }
                 }
-                ii = ii + 1i64;
+                ii = ii + 1;
             }
             let er: Vec<Row> = ep_inserts(&ds, ep);
-            let pr: i32 = pump(&mut h1, &mut h2, &mut h3, &mut h4, &mut h5, &er);
+            let pr: i32 = pump(&mut h1, &mut h2, &mut h3, &mut h4, &mut h5, &er, &none, true);
             if pr != 0i32 { return pr; }
         }
 
@@ -1479,23 +1559,23 @@ fn run_spine(t: &mut Tally) -> i32 {
     let mut rp: i64 = n_ins_epochs() - 1i64;
     while rp < n_epochs() {
         if rp >= n_ins_epochs() {
-            let mut ji: i64 = 0i64;
+            let mut ji: usize = 0;
             while ji < nd {
                 let d: Delta = ds.get(ji);
                 if d.ep == rp {
                     if d.sign > 0i64 { apply_insert(&mut rows, d); }
                     else             { apply_retract(&mut rows, d); }
                 }
-                ji = ji + 1i64;
+                ji = ji + 1;
             }
             let er: Vec<Row> = ep_inserts(&ds, rp);
             let rr: Vec<Row> = ep_retract_rows(&ds, rp);
-            let pr: i32 = pump_r(&mut h1, &mut h4, &mut h5, &er, &rr);
+            let pr: i32 = pump(&mut h1, &mut h2, &mut h3, &mut h4, &mut h5, &er, &rr, false);
             if pr != 0i32 { return pr; }
         }
 
         let h: Vec<Cell> = arm_hand_r(rp);
-        let s: Vec<Cell> = arm_static_r(&h1, &h5, &h4);
+        let s: Vec<Cell> = arm_static_r(&h1, &h5, &h4, &h2, &h3);
 
         let a: i64 = cmp_cells(t, &h, &s);
         if a != 0i64 { println!("phaseB ep={} hand-vs-static cell={} (len hand={} static={})", rp, a, h.len(), s.len()); return 10i32; }
@@ -1510,7 +1590,7 @@ fn run_spine(t: &mut Tally) -> i32 {
     // best would agree with the hand table only if the hand table were wrong,
     // and disagree with this.
     let bwr: Vec<Cell> = arm_batch_r(&rows);
-    let swr: Vec<Cell> = arm_static_r(&h1, &h5, &h4);
+    let swr: Vec<Cell> = arm_static_r(&h1, &h5, &h4, &h2, &h3);
     let bqr: i64 = cmp_cells(t, &bwr, &swr);
     if bqr != 0i64 { println!("phaseB batch-witness cell={} (len batch={} static={})", bqr, bwr.len(), swr.len()); return 15i32; }
     return 0i32;
@@ -1592,7 +1672,7 @@ fn main() -> i32 {
     let lay: i32 = check_layout();
     if lay != 0i32 { return lay; }
 
-    let mut t: Tally = Tally { cmp: 0i64, cells: 0i64 };
+    let mut t: Tally = Tally { cmp: 0i64, cells: 0 };
 
     // ⚠ THE DYNAMIC HALF: EVERY BLOCK'S RETURN IS CHECKED AGAINST ITS DECLARED
     // SPAN BEFORE IT IS FOLDED INTO A BASE. `check_layout` proves the DECLARED

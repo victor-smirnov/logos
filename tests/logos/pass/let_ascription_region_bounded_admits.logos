@@ -1,0 +1,15 @@
+// `let z: Cov<'short> = c;` ties z's region to 'short (user type ascription);
+// the declared `'long: 'short` makes the flow legal. Twin of
+// regions-variance-covariant-use-contravariant (no bound: refused).
+package let_ascription_region_bounded_admits;
+struct Cov<'a> { f: &'a i64 }
+fn pick<'short, 'long: 'short>(c: Cov<'long>, s: &'short i64) -> i64 {
+    let z: Cov<'short> = c;
+    let w: &'short i64 = if *z.f > 0i64 { z.f } else { s };
+    return *w;
+}
+fn main() -> i32 {
+    let a: i64 = 5i64;
+    let b: i64 = 7i64;
+    return pick(Cov { f: &a }, &b) as i32;
+}

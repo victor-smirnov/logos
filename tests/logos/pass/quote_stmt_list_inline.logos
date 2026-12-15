@@ -30,13 +30,13 @@ fn gen(nruns: i64) -> QuoteItemBlob {
     // so the only question is whether each element flattens too.
     let mut frags: Vec<ExprBlob> = vec_new::<ExprBlob>();
     let mut names: Vec<String> = vec_new::<String>();
-    let mut k: i64 = 0i64;
-    while k < nruns {
+    let mut k: usize = 0;
+    while k < nruns as usize {
         // ⚠ `Ident::new` BORROWS, so the String must outlive the quote that
         // packs it — hence the `names` vec rather than a local per turn.
         let mut s: String = String::new();
         s.push_str("__r");
-        s.push_i64(k);
+        s.push_i64(k as i64);
         names.push(s);
         let nk: Ident = Ident::new(names.borrow(k).as_str());
         // Two statements per run, and the second reads the first — a run is a
@@ -45,7 +45,7 @@ fn gen(nruns: i64) -> QuoteItemBlob {
             let #nk: i64 = 1i64;
             acc = acc + #nk;
         });
-        k = k + 1i64;
+        k = k + 1;
     }
 
     // An expression fragment at statement position stays an expression

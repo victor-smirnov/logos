@@ -27,7 +27,7 @@ unsafe fn sum(b: &Buf) -> i64 {
     return b.tail[0] + b.tail[1] + b.tail[2];
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let raw: *mut u8 = malloc(8i64 + 3i64 * 8i64);
     let b: *mut Buf = raw as *mut Buf;
     (*b).count = 3i64;
@@ -41,4 +41,4 @@ unsafe fn main() -> i32 {
     if sum(f) != 42i64 { free(raw); return 1i32; }
     free(raw);
     return 0i32;
-}
+} }

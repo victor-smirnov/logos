@@ -6,8 +6,8 @@ use logos.lang.writ.tmpl;
 use logos.lang.writ.container;
 use logos.lang.rc;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let x: i32 = 5i32;
     let _ctr: Rc<Writ> = x as <I32>[];
     return 0i32;
-}
+} }

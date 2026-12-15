@@ -90,6 +90,10 @@ enum class Code : int32_t {
     ReflectOf     = 40,
     AlignOf       = 41,
     GenericRef    = 42,
+    // ADR 0029 S3.2: field i of a closure body's env (TUPLE_INDEX_VAL) — a
+    // place ROOT, as VarRef is; its type is what the field holds
+    // (CAPTURE_FIELD_REPRS: the capture's value, or a reference to it).
+    EnvField      = 43,
 };
 inline constexpr int32_t Count = 43;
 } // namespace expr
@@ -360,6 +364,15 @@ inline constexpr Key PARAM_SLOTS       {"CL_PARAM_SLOTS",   16}; // Array<u32>
 // The literal is FnOnce; per capture, 1 when the BODY moves it out (EClosure).
 inline constexpr Key FN_ONCE           {"CL_FN_ONCE",       17}; // u8
 inline constexpr Key BODY_MOVES        {"CL_BODY_MOVES",    18}; // Array<u8>
+// ADR 0029 S3.2: what each env field HOLDS — 0 the capture's value, 1 a
+// shared reference to it, 2 a mutable one. Parallel to CAPTURE_NAMES.
+inline constexpr Key CAPTURE_FIELD_REPRS {"CL_CAPTURE_FIELD_REPRS", 19}; // Array<u8>
+// 1 where the body writes or `&mut`-borrows the captured BINDING itself, not
+// only through it (a reference capture then needs the binding's storage).
+inline constexpr Key CAPTURE_BINDING_STORED {"CL_CAPTURE_BINDING_STORED", 20}; // Array<u8>
+// ADR 0029 S3.2 R0: the PLACE each capture is taken from, in the creating
+// body (a VarRef, or an env projection inside an enclosing closure body).
+inline constexpr Key CAPTURE_SOURCES   {"CL_CAPTURE_SOURCES", 21}; // Array<RelPtr<LExpr>>
 } // namespace closure_keys
 
 // Keys for the EPtrDiff LExpr variant map (in addition to expr_common::TYPE,
@@ -472,6 +485,15 @@ inline constexpr Key ANNOT_LIFETIME    {"ANNOT_LIFETIME",  44};   // bool (spars
 // INFER_SUBSTS array (decl_keys::INFER_SUBSTS): the body is what a consumer
 // reads cross-arena, the declaration is not.
 inline constexpr Key INFER_SUBSTS      {"INFER_SUBSTS",    45};   // RelPtr<Array<param sub-map>> (sparse) — SBlock
+// ADR 0029 S3.2: the SLOT of the binding a string-rooted write names
+// (Assign's NAME, a field / index / tuple write's RECEIVER or ARR), as a
+// VarRef carries VAR_SLOT: a closure body's rewrite finds a capture by it.
+inline constexpr Key ROOT_SLOT         {"ROOT_SLOT",       46};   // i64 (sparse)
+// An exit's value bound ahead of the scope's drops (`let t = v; <drops>;
+// return t`, also `break` / a match arm / a block tail). In Rust the value goes
+// straight into the exit's destination and is no scope local, so no
+// destructor of the scope is ordered against it.
+inline constexpr Key EXIT_VALUE        {"EXIT_VALUE",      47};   // bool (sparse) — SLet
 } // namespace stmt_keys
 
 // ── Declaration variant codes (Stage E: LProgram decl layer → Writ mirror) ─
@@ -651,6 +673,20 @@ inline constexpr Key INFER_SUBSTS       {"INFER_SUBSTS",       44}; // Array<Rel
 // from (the first template, for a clone of a clone). An impl's METHOD_SYMBOLS
 // name templates; this is how an instance is found by the impl item it is.
 inline constexpr Key ORIGIN             {"ORIGIN",             45}; // Varchar (sparse)
+// ADR 0029 S3.1: a closure literal's body as a function. CLOSURE_OF names the
+// function the literal sits in; its parameters lead with the captures
+// (P_CAPTURE_MODE set), then the literal's own.
+inline constexpr Key CLOSURE_OF         {"CLOSURE_OF",         46}; // Varchar (sparse)
+inline constexpr Key CLOSURE_RET_TIED   {"CLOSURE_RET_TIED",   47}; // bool (sparse)
+// ADR 0029 S3.2 R3: the literal's captures (param sub-maps: name — for
+// diagnostics only, type, P_CAPTURE_MODE, P_CAPTURE_REPR), in env field order.
+// The body reaches them through its env parameter, never by name.
+inline constexpr Key CLOSURE_CAPTURES   {"CLOSURE_CAPTURES",   48}; // Array<param sub-map> (sparse)
+// The variance sema's fixpoint gives each parameter (an enum's): one char per
+// type parameter, then '|', then one per lifetime parameter — 'b' bivariant,
+// 'c' co-, 'x' contra-, 'i' invariant. The borrow checker reads it rather than
+// re-deriving it.
+inline constexpr Key VARIANCES {"VARIANCES", 49};  // Varchar (sparse)
 } // namespace decl_keys
 
 // Function PARAM sub-map keys (own small key space — distinct map schema).
@@ -661,6 +697,9 @@ inline constexpr Key P_IS_VARIADIC   {"P_IS_VARIADIC",   3};  // bool (sparse)
 inline constexpr Key P_OWNING_BOX_DYN{"P_OWNING_BOX_DYN",4};  // bool (sparse)
 inline constexpr Key P_SLOT          {"P_SLOT",          5};  // i64 (sparse: omit when 0xFFFFFFFF)
 inline constexpr Key P_DECL_TYPE     {"P_DECL_TYPE",     6};  // RelPtr<LogosType> (sparse) — see DECL_RET_TYPE
+inline constexpr Key P_CAPTURE_MODE  {"P_CAPTURE_MODE",  7};  // i64 (sparse): a closure body's capture, its CAPTURE_MODES value
+inline constexpr Key P_CAPTURE_REPR  {"P_CAPTURE_REPR",  8};  // i64 (sparse): its CAPTURE_FIELD_REPRS value
+inline constexpr Key P_IS_ENV        {"P_IS_ENV",        9};  // bool (sparse): a closure body's env parameter
 } // namespace param_keys
 
 // Function TYPE_PARAM sub-map keys (own space; richer than enum's — carries
@@ -747,6 +786,8 @@ inline constexpr Key SPEC_PATTERNS     {"SPEC_PATTERNS",     27}; // Array<RelPt
 // so mlir-gen's recursive field walk had no way to ask and dropped a suppressed
 // field whenever ANY sibling made the container droppable.
 inline constexpr Key NO_AUTO_DROP      {"NO_AUTO_DROP",      28}; // bool (sparse)
+// A struct's parameter variances, as decl_keys::VARIANCES.
+inline constexpr Key VARIANCES {"VARIANCES", 29};  // Varchar (sparse)
 } // namespace struct_keys
 
 // LStructDef FIELD sub-map keys (own space — element schema of FIELDS).

@@ -16,7 +16,7 @@ fn emit_synth() -> QuoteItemBlob {
 
 metacall emit_synth();
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let s: Synth = Synth { x: 42 };
     return s.x;
-}
+} }

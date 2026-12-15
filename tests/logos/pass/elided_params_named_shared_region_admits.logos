@@ -1,0 +1,16 @@
+// Two parameters that share a NAMED region may exchange data; with two elided
+// regions they may not (ex3-both-anon-regions*, refused).
+package elided_params_named_shared_region_admits;
+use logos.mem.collections.vec;
+struct Ref<'a> { x: &'a i64 }
+fn push<'a>(v: &mut Vec<&'a i64>, y: &'a i64) { v.push(y); }
+fn store<'a>(r: &mut Ref<'a>, y: &'a i64) { r.x = y; }
+fn main() -> i32 {
+    let a: i64 = 3i64;
+    let b: i64 = 4i64;
+    let mut v: Vec<&i64> = Vec::new();
+    push(&mut v, &a);
+    let mut r: Ref = Ref { x: &a };
+    store(&mut r, &b);
+    return (*v[0usize] + *r.x) as i32;
+}

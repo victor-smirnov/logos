@@ -23,7 +23,7 @@ unsafe fn sv(s: &str, n: u64) -> StringView {
     return StringView { ptr: s.as_ptr(), len: n };
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut b: Buffer<StrDt> = Buffer::<StrDt>::new();
     if b.len() != 0 as u64 { return 1; }
 
@@ -57,4 +57,4 @@ unsafe fn main() -> i32 {
     if !bytes_eq(last.ptr, "lorem-ipsum".as_ptr(), 11 as u64) { return 42; }
 
     return 0;
-}
+} }

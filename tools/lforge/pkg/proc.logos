@@ -29,12 +29,12 @@ pub fn push_string_arg(args: &mut Vec<String>, s: &String) {
 // (no manual alloc/dealloc). The stored pointers borrow `argv_strs`, which
 // the caller keeps alive for the whole spawn. Pass `buf.as_ptr()` to spawn.
 fn build_argv_buf(argv_strs: &Vec<String>) -> Vec<*const u8> {
-    let n: i64 = argv_strs.length();
+    let n: usize = argv_strs.length();
     let mut buf: Vec<*const u8> = vec_new::<*const u8>();
-    let mut i: i64 = 0 as i64;
+    let mut i: usize = 0;
     while i < n {
         buf.push(argv_strs.borrow(i).as_ptr());
-        i = i + 1 as i64;
+        i = i + 1;
     }
     buf.push(0 as *const u8);
     return buf;
@@ -95,7 +95,7 @@ pub fn run_child_capture_stdout(argv_strs: &Vec<String>) -> (i32, String) {
         loop {
             match lr_out.next() {
                 Option::Some(line) => {
-                    if out.len() > 0 as i64 { out.push_u8(10 as u8); }
+                    if out.len() > 0 { out.push_u8(10 as u8); }
                     out.push_str(line.as_str());
                 }
                 Option::None => { break; }
@@ -135,31 +135,32 @@ pub fn job_slots(dflt: i64) -> i64 {
 /// Run every argv in `jobs` with at most `max_par` in flight; returns each
 /// job's exit code, in order. A job that fails to spawn gets -1.
 pub fn run_jobs(jobs: &Vec<Vec<String>>, max_par: i64) -> Vec<i32> {
-    let n: i64 = jobs.length();
+    let n: usize = jobs.length();
     let mut codes: Vec<i32> = vec_new::<i32>();
-    let mut z: i64 = 0 as i64;
-    while z < n { codes.push(0); z = z + 1 as i64; }
-    let mut cap: i64 = max_par;
-    if cap < 1 as i64 { cap = 1 as i64; }
+    let mut z: usize = 0;
+    while z < n { codes.push(0); z = z + 1; }
+    let mut cap: usize = 1;
+    if max_par > 1 { cap = max_par as usize; }
 
-    let mut base: i64 = 0 as i64;
+    let mut base: usize = 0;
     while base < n {
-        let mut end: i64 = base + cap;
+        let mut end: usize = base + cap;
         if end > n { end = n; }
         // spawn the wave
         let mut kids: Vec<Child> = vec_new::<Child>();
-        let mut spawned: i64 = base;
+        let mut spawned: usize = base;
         while spawned < end {
             let argv: &Vec<String> = jobs.borrow(spawned);
             let c: Child = spawn_inherit_argv(argv);
             kids.push(c);
-            spawned = spawned + 1 as i64;
+            spawned = spawned + 1;
         }
         // reap it (pop yields reverse spawn order — index accordingly)
-        let mut k: i64 = end - 1 as i64;
-        while k >= base {
+        let mut k: usize = end;
+        while k > base {
+            k = k - 1;
             match kids.pop() {
-                Option::None    => { k = base - 1 as i64; }
+                Option::None    => { k = base; }
                 Option::Some(c) => {
                     let mut ch: Child = c;
                     if ch.pid() < 0 {
@@ -168,7 +169,6 @@ pub fn run_jobs(jobs: &Vec<Vec<String>>, max_par: i64) -> Vec<i32> {
                         let st: ExitStatus = ch.wait();
                         codes.set(k, if st.success() { 0 } else { 1 });
                     }
-                    k = k - 1 as i64;
                 }
             }
         }
@@ -188,15 +188,15 @@ fn spawn_inherit_argv(argv_strs: &Vec<String>) -> Child {
 }
 
 fn parse_i64_or(s: &str, dflt: i64) -> i64 {
-    let n: i64 = s.len();
-    if n == 0 as i64 { return dflt; }
+    let n: usize = s.len();
+    if n == 0 { return dflt; }
     let mut v: i64 = 0 as i64;
-    let mut i: i64 = 0 as i64;
+    let mut i: usize = 0;
     while i < n {
         let c: u8 = s[i];
         if c < 48 as u8 || c > 57 as u8 { return dflt; }
         v = v * 10 as i64 + ((c as i64) - 48 as i64);
-        i = i + 1 as i64;
+        i = i + 1;
     }
     return v;
 }

@@ -22,7 +22,7 @@ fn get(v: Val) -> i32 {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: Val = Val::Int(21);
     let b: Val = negate(a);    // Neg(21) => get = -21
     let c: Val = negate(b);    // Int(21) => get = 21
@@ -31,4 +31,4 @@ unsafe fn main() -> i32 {
     // 21 + (-21) + 0 = 0; not useful.
     // get(c)*2 = 42
     return get(c) * 2;
-}
+} }

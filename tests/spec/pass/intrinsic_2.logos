@@ -33,7 +33,7 @@ struct OffP { a: i32, b: i64, c: u8 }       // a@0, b@8 (pad), c@16
 
 fn pack_len<T...>() -> i64 { return sizeof...(T) as i64; }
 
-unsafe fn main() -> i64 {
+fn main() -> i64 { unsafe {
     // Kind tags (LogosType::Kind): I32=1, Bool=5, U8=6, Struct/Generic per producer.
 
     // @rule intrinsic.reflect.typelist-len
@@ -68,8 +68,8 @@ unsafe fn main() -> i64 {
 
     // @rule intrinsic.reflect.tuple-elems-of
     let te = tuple_elems_of::<(i32, bool, u8)>();
-    if te[0i64].kind != 1u32 { return 16; }
-    if te[2i64].kind != 6u32 { return 17; }
+    if te[0].kind != 1u32 { return 16; }
+    if te[2].kind != 6u32 { return 17; }
 
     // @rule intrinsic.reflect.field-count-of
     if field_count_of::<Empty>() != 0i64 { return 18; }
@@ -109,11 +109,11 @@ unsafe fn main() -> i64 {
     if pack_len::<i64>()           != 1i64 { return 38; }
 
     // @rule intrinsic.offset-of.compile-time-byte-offset
-    if offset_of!(OffP, a) != 0i64  { return 39; }
-    if offset_of!(OffP, c) != 16i64 { return 40; }             // i64 const offset incl. padding
+    if offset_of!(OffP, a) != 0  { return 39; }
+    if offset_of!(OffP, c) != 16 { return 40; }             // i64 const offset incl. padding
 
     // @rule intrinsic.offset-of.form
-    if offset_of!(OffP, b) != 8i64 { return 41; }              // field byte offset within type
+    if offset_of!(OffP, b) != 8 { return 41; }              // field byte offset within type
 
     // ── Drop-glue runtime behavior ──────────────────────────────────────────
 
@@ -148,4 +148,4 @@ unsafe fn main() -> i64 {
     if c4 != 1i64 { return 46; }                               // dropped exactly once at refcount 0
 
     return 0;
-}
+} }

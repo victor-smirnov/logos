@@ -1,0 +1,22 @@
+// Enum variance is the variance its payloads give each parameter, as a
+// struct's is (rustc): covariant through `&'w T`, contravariant through
+// `fn(T)`, so both narrowings below are legal. An enum over `&mut T` is
+// invariant (fail/enum_mutref_payload_invariant_fail). Stdout from rustc 1.98.1.
+package enum_variance_from_payloads;
+use logos.std.fmt;
+
+enum Wrap<'w, T> { W(&'w T), Nothing }
+enum Sink<T> { S(fn(T) -> i64) }
+fn shrink<'long: 'short, 'short, 'w>(w: Wrap<'w, &'long i64>) -> Wrap<'w, &'short i64> { return w; }
+fn widen<'long: 'short, 'short>(s: Sink<&'short i64>) -> Sink<&'long i64> { return s; }
+fn read(x: &i64) -> i64 { return *x + 1; }
+
+fn main() {
+    let a: i64 = 41;
+    let r: &i64 = &a;
+    let w = shrink(Wrap::W(&r));
+    let v = match w { Wrap::W(p) => **p, Wrap::Nothing => 0 };
+    let s: Sink<&i64> = widen(Sink::S(read));
+    let u = match s { Sink::S(f) => f(&a) };
+    println!("{} {}", v, u);
+}

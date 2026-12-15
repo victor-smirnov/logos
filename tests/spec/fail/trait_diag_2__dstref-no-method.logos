@@ -15,4 +15,4 @@ unsafe fn call(f: &Foo) -> i64 {
     return f.nonexistent();
 }
 
-unsafe fn main() -> i32 { return 0i32; }
+fn main() -> i32 { unsafe { return 0i32; } }

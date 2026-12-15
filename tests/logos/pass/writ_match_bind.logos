@@ -17,7 +17,7 @@ unsafe fn nested(d: &WritStatic) -> i32 {
     match d {
         @{"data": @[a, b]} => {
             if a.is_int() && b.is_int() {
-                return a.as_i24() * 10 + b.as_i24();
+                return (a.as_i24() * 10 + b.as_i24()) as i32;
             }
             return -1;
         }
@@ -26,7 +26,7 @@ unsafe fn nested(d: &WritStatic) -> i32 {
     return 0;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: WritStatic = @[1, 2, 3];
     let b: WritStatic = @[1, 42, 3];
     let c: WritStatic = @{"k": 7};
@@ -38,4 +38,4 @@ unsafe fn main() -> i32 {
     let r2: i32 = nested(&e);
     // 151 + 49 = 200
     return r1 + r2;
-}
+} }

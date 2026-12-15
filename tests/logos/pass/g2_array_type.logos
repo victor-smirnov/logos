@@ -2,9 +2,9 @@ package g2_array_type;
 
 fn sum(a: [i32; 5]) -> i32 {
     let mut total: i32 = 0;
-    let mut i: i32 = 0;
+    let mut i: usize = 0;
     while i < 5 {
-        total += a[i as u64];
+        total += a[i];
         i += 1;
     }
     return total;

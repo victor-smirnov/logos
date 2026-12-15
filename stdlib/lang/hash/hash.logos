@@ -20,7 +20,7 @@ pub unsafe fn fnv1a_bytes(ptr: *const u8, len: u64) -> u64 {
     let prime: u64 = 0x100000001b3;
     let mut i: u64 = 0;
     while i < len {
-        let b: u64 = (*ptr.byte_add(i as i64)) as u64;
+        let b: u64 = (*ptr.byte_add(i as usize)) as u64;
         h = h ^ b;
         h = wrapping_mul(h, prime);   // FNV intentionally wraps
         i = wrapping_add(i, 1u64);
@@ -100,10 +100,10 @@ impl Hash for u64 {
     fn hash<H: Hasher>(&self, state: &mut H) { state.write_u64(*self); }
 }
 // Raw pointers hash their ADDRESS (Rust: `impl<T: ?Sized> Hash for *const T` / `*mut T`).
-impl<T> Hash for *const T {
+impl<T: ?Sized> Hash for *const T {
     fn hash<H: Hasher>(&self, state: &mut H) { state.write_u64(*self as u64); }
 }
-impl<T> Hash for *mut T {
+impl<T: ?Sized> Hash for *mut T {
     fn hash<H: Hasher>(&self, state: &mut H) { state.write_u64(*self as u64); }
 }
 impl Hash for u8 {
@@ -291,10 +291,10 @@ impl<T: Hash, const N: usize> Hash for [T; N] {
 }
 impl<T: Hash> Hash for [T] {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        let n: i64 = self.len() as i64;
+        let n: usize = self.len();
         state.write_u64(n as u64);
-        let mut i: i64 = 0i64;
-        while i < n { self[i].hash(state); i = i + 1i64; }
+        let mut i: usize = 0;
+        while i < n { self[i].hash(state); i = i + 1; }
     }
 }
 

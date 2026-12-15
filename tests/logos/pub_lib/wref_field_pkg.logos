@@ -38,7 +38,7 @@ fn wf_edge_val(hd: &WFHolder) -> i64 {
     let e: WRef<WFNode> = hd.edge;              // generic-WritField field read; targs=[WFNode]
     let node: WFNode = e.any().view::<WFNode>();
     match node {
-        WFNode::L(l) => { return l.v; }
+        WFNode::L(l) => { return l.v as i64; }
     }
 }
 

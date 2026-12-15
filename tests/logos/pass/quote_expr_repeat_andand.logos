@@ -23,7 +23,7 @@ fn build_expr() -> ExprBlob {
     return quote_expr! { #(#xs)&&* };
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: bool = true;
     let b: bool = true;
     let c: bool = true;
@@ -32,4 +32,4 @@ unsafe fn main() -> i32 {
         return 7;
     }
     return 1;
-}
+} }

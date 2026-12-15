@@ -1,0 +1,6 @@
+filter [4, 5, 6]
+rev [6, 5, 4]
+take_while [1, 2, 3]
+skip_while [3, 4, 5, 6]
+inspect 21 21
+count 3 calls 6

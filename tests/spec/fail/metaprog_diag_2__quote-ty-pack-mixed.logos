@@ -11,7 +11,7 @@ unsafe fn mk<A, B>() -> Type {
     return quote_ty! { Triple<$ti, $ts...> };
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let t = mk::<bool, u8>();
     return 0;
-}
+} }

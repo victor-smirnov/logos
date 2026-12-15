@@ -5,7 +5,7 @@
 // sentinels.
 package move_arg_2_test;
 
-fn test(foo: Vec<i64>) -> i64 { foo.get(0i64) }
+fn test(foo: Vec<i64>) -> i64 { foo.get(0) }
 
 fn main() -> i32 {
     // forget a local by move-in

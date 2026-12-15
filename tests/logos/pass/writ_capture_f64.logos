@@ -7,7 +7,7 @@ use logos.lang.writ.anyval;
 use logos.lang.writ.static_view;
 use logos.lang.rc;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let v0: WView2 = WView2 { base: 0 as *const u8 };
 
     // Capture an f64 into a map.
@@ -46,4 +46,4 @@ unsafe fn main() -> i32 {
     if v0.map_get(mix_root, "r").as_f64() != 0.5 { return 92; }
 
     return 0;
-}
+} }

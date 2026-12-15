@@ -3,7 +3,7 @@
 // the entry named, taken once listcomp_value_elem_type_refused closed.
 package localvec_homonym_listcomp_drops;
 use logos.mem.collections.vec;
-pub struct Vec<T> { a: i64, b: i64 }
+pub struct Vec<T> { a: i64, b: i64, _t: PhantomData<T> }
 struct D { c: *mut i64 }
 impl Drop for D {
     fn drop(&mut self) { unsafe { *self.c = *self.c + 1i64; } }

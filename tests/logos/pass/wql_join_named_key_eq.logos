@@ -1,0 +1,23 @@
+// WQL — the admit twin of `wql_join_key_no_eq_fail`: the same join over a key
+// struct that derives `PartialEq` compiles and joins (one pair: 1→2, 2→3).
+package test;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.std.compiler.metaprog;
+#[derive_clone]
+#[derive_partial_eq]
+struct Tag { pub a: i64 }
+impl Copy for Tag { }
+struct Edge { pub src: Tag, pub dst: Tag }
+pub deem same(l: &[Edge], r: &[Edge]) {
+    from l x join r y on x.dst == y.src select y.dst
+}
+fn main() -> i32 {
+    let mut l: Vec<Edge> = Vec::<Edge>::new();
+    l.push(Edge { src: Tag { a: 1 }, dst: Tag { a: 2 } });
+    l.push(Edge { src: Tag { a: 2 }, dst: Tag { a: 3 } });
+    let r: Vec<Tag> = same(l.as_slice(), l.as_slice()).unwrap();
+    if r.len() != 1 { return 1i32; }
+    if r[0].a != 3 { return 2i32; }
+    return 0i32;
+}

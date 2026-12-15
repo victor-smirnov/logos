@@ -39,7 +39,7 @@ fn mask_low(k: u32) -> u64 {
     return (1u64 << k) - 1u64;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut fails: i32 = 0;
 
     // ── Known vectors ────────────────────────────────────────────
@@ -71,10 +71,10 @@ unsafe fn main() -> i32 {
 
     // ── Algebraic laws over the vector cross-product ─────────────
     let mut law_fails: i32 = 0;
-    let mut i: i64 = 0;
-    while i < 7i64 {
-        let mut j: i64 = 0;
-        while j < 7i64 {
+    let mut i: usize = 0;
+    while i < 7 {
+        let mut j: usize = 0;
+        while j < 7 {
             let x: u64 = xs[i];
             let m: u64 = ms[j];
             // pdep into the full mask / empty mask.
@@ -102,9 +102,9 @@ unsafe fn main() -> i32 {
             if pdep_u64(pext_u64(x, m), m) != x & m {
                 law_fails = law_fails + 1;
             }
-            j = j + 1i64;
+            j = j + 1;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     if law_fails == 0 {
         print_s("laws ok\n");
@@ -120,8 +120,8 @@ unsafe fn main() -> i32 {
                          0x8000000000000001u64, 0x00FF00FF00FF00FFu64,
                          0xDEADBEEFCAFEBABEu64];
     let mut sel_fails: i32 = 0;
-    let mut wi: i64 = 0;
-    while wi < 10i64 {
+    let mut wi: usize = 0;
+    while wi < 10 {
         let w: u64 = ws[wi];
         let n: u64 = popcount_u64(w) as u64;
         let mut r: u64 = 0u64;
@@ -132,7 +132,7 @@ unsafe fn main() -> i32 {
             }
             r = r + 1u64;
         }
-        wi = wi + 1i64;
+        wi = wi + 1;
     }
     if sel_fails == 0 {
         print_s("select ok\n");
@@ -143,10 +143,10 @@ unsafe fn main() -> i32 {
 
     // ── Portable rt fallback ≡ dispatched intrinsic ──────────────
     let mut soft_fails: i32 = 0;
-    let mut si: i64 = 0;
-    while si < 7i64 {
-        let mut sj: i64 = 0;
-        while sj < 7i64 {
+    let mut si: usize = 0;
+    while si < 7 {
+        let mut sj: usize = 0;
+        while sj < 7 {
             let x: u64 = xs[si];
             let m: u64 = ms[sj];
             if logos_pdep_u64_soft(x, m) != pdep_u64(x, m) {
@@ -155,9 +155,9 @@ unsafe fn main() -> i32 {
             if logos_pext_u64_soft(x, m) != pext_u64(x, m) {
                 soft_fails = soft_fails + 1;
             }
-            sj = sj + 1i64;
+            sj = sj + 1;
         }
-        si = si + 1i64;
+        si = si + 1;
     }
     if soft_fails == 0 {
         print_s("soft ok\n");
@@ -182,4 +182,4 @@ unsafe fn main() -> i32 {
         print_s("all ok\n");
     }
     return fails;
-}
+} }

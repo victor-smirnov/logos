@@ -28,7 +28,7 @@ fn main() -> i32 {
         Option::Some(r) => {
             if r.a != 1i64 || r.b != 10i64 { return 1i32; }
             // it must be a BORROW of the source row, not a copy
-            if (r as *const Row) != (&rs[0i64] as *const Row) { return 2i32; }
+            if (r as *const Row) != (&rs[0] as *const Row) { return 2i32; }
         }
         Option::None => { return 3i32; }
     }

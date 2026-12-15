@@ -13,8 +13,8 @@ package borrowck_assign_comp_idx;
 fn main() -> i32 {
     let mut p: [i64; 1] = [1i64];
     let r: &[i64; 1] = &p;
-    let mut c = || { p[0i64] = 5i64; };
+    let mut c = || { p[0] = 5i64; };
     c();
-    let _ = r[0i64];
+    let _ = r[0];
     return 0i32;
 }

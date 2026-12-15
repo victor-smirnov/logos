@@ -25,11 +25,11 @@ fn main() -> i32 {
     let big: [R; 1] = [ R { q: 170141183460469231731687303715884105727i128, u: 340282366920938463463374607431768211455u128 } ];
     let sm: [R; 2] = [ R { q: -5i128, u: 9u128 }, R { q: 7i128, u: 300000000000000000000000u128 } ];
     match qplus(&big[..]) { Result::Err(ElError::Overflow) => { } _ => { return 1i32; } }
-    if qplus(&sm[..]).unwrap().get(0i64) != -4i128 { return 2i32; }
-    if qneg(&sm[..]).unwrap().get(0i64) != 5i128 { return 3i32; }
+    if qplus(&sm[..]).unwrap().get(0) != -4i128 { return 2i32; }
+    if qneg(&sm[..]).unwrap().get(0) != 5i128 { return 3i32; }
     match umul(&big[..]) { Result::Err(ElError::Overflow) => { } _ => { return 4i32; } }
-    if udiv(&big[..]).unwrap().get(0i64) != 113427455640312821154458202477256070485u128 { return 5i32; }
+    if udiv(&big[..]).unwrap().get(0) != 113427455640312821154458202477256070485u128 { return 5i32; }
     let o: Vec<i128> = uord(&sm[..]).unwrap();
-    if o.get(0i64) != 7i128 { return 6i32; }
+    if o.get(0) != 7i128 { return 6i32; }
     return 0i32;
 }

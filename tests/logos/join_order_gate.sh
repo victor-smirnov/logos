@@ -100,7 +100,7 @@ if [ "$n_tbl" -ne 4 ]; then
     grep -n 'JCTable {' "${DUMPS[@]}" || true
     fail=1
 fi
-if ! grep -Fq 'let __n1: i64 = (rs).len();' "${DUMPS[@]}"; then
+if ! grep -Fq 'let __n1: i64 = (((rs).len() as i64));' "${DUMPS[@]}"; then
     echo "FAIL: the prepare fn does not measure the step side"
     fail=1
 fi
@@ -122,12 +122,12 @@ fi
 
 # The sort is TOTAL: equal keys fall back to the row-index tuple, lexicographic
 # in query source order. This is the licence for two nests to exist.
-if ! grep -Fq '__ix0.get((__b - 1i64)) > __iv0' "${DUMPS[@]}"; then
+if ! grep -Fq '__ix0.get((__b - 1)) > __iv0' "${DUMPS[@]}"; then
     echo "FAIL: the sort has no row-index tiebreak — equal keys would keep collection order"
-    grep -n '__b - 1i64' "${DUMPS[@]}" | head -5 || true
+    grep -n '__b - 1' "${DUMPS[@]}" | head -5 || true
     fail=1
 fi
-if ! grep -Fq '__ix0.get((__b - 1i64)) == __iv0' "${DUMPS[@]}"; then
+if ! grep -Fq '__ix0.get((__b - 1)) == __iv0' "${DUMPS[@]}"; then
     echo "FAIL: the tiebreak is not lexicographic (no equal-component descent)"
     fail=1
 fi

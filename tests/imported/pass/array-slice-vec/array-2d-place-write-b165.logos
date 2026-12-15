@@ -6,11 +6,11 @@ package array_2d_place_write_b165;
 
 fn main() -> i32 {
     let mut grid: [[i64; 3]; 2] = [[0i64, 0i64, 0i64], [0i64, 0i64, 0i64]];
-    grid[0i64][2i64] = 7i64;
-    grid[1i64][0i64] = 9i64;
-    grid[1i64][2i64] = grid[0i64][2i64] + 1i64;
-    if grid[0i64][2i64] != 7i64 { return 1i32; }
-    if grid[1i64][0i64] != 9i64 { return 2i32; }
-    if grid[1i64][2i64] != 8i64 { return 3i32; }
+    grid[0][2] = 7i64;
+    grid[1][0] = 9i64;
+    grid[1][2] = grid[0][2] + 1i64;
+    if grid[0][2] != 7i64 { return 1i32; }
+    if grid[1][0] != 9i64 { return 2i32; }
+    if grid[1][2] != 8i64 { return 3i32; }
     return 0i32;
 }

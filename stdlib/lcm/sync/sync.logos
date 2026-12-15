@@ -55,7 +55,7 @@ pub struct Mutex<T> {
 
 /// Creates a new `Mutex` wrapping `data`, initializing the underlying `pthread_mutex_t`.
 pub fn mutex_new<T: Send>(data: T) -> Mutex<T> {
-    let raw: *mut u8 = alloc(40 as i64);
+    let raw: *mut u8 = alloc(40);
     unsafe {
         let null_attr: *const u8 = 0 as *const u8;
         pthread_mutex_init(raw, null_attr);
@@ -131,7 +131,7 @@ pub struct RwLock<T> {
 
 /// Creates a new `RwLock` wrapping `data`, initializing the underlying `pthread_rwlock_t`.
 pub fn rwlock_new<T: Send + Sync>(data: T) -> RwLock<T> {
-    let raw: *mut u8 = alloc(56 as i64);
+    let raw: *mut u8 = alloc(56);
     unsafe {
         let null_attr: *const u8 = 0 as *const u8;
         pthread_rwlock_init(raw, null_attr);
@@ -230,6 +230,8 @@ pub enum TryLockError<G> {
 #[borrow_carrying]
 pub struct MutexGuard<'a, T> {
     m: *const Mutex<T>,
+    /// Mentions the parameters no other field reaches (E0392; their variance).
+    _t: PhantomData<&'a Mutex<T>>,
 }
 
 impl<T: Send> Mutex<T> {
@@ -239,14 +241,14 @@ impl<T: Send> Mutex<T> {
     /// Blocks until the lock is acquired; the guard releases it on drop.
     pub fn lock<'a>(self: &'a Mutex<T>) -> Result<MutexGuard<'a, T>, PoisonError<MutexGuard<'a, T>>> {
         unsafe { pthread_mutex_lock(self.raw); }
-        return Result::Ok(MutexGuard { m: self as *const Mutex<T> });
+        return Result::Ok(MutexGuard { m: self as *const Mutex<T>, _t: PhantomData {} });
     }
 
     /// Acquires the lock if it is free, else `Err(WouldBlock)`.
     pub fn try_lock<'a>(self: &'a Mutex<T>) -> Result<MutexGuard<'a, T>, TryLockError<MutexGuard<'a, T>>> {
         let rc: i32 = unsafe { pthread_mutex_trylock(self.raw) };
         if rc != 0 { return Result::Err(TryLockError::WouldBlock); }
-        return Result::Ok(MutexGuard { m: self as *const Mutex<T> });
+        return Result::Ok(MutexGuard { m: self as *const Mutex<T>, _t: PhantomData {} });
     }
 
     /// `&mut self` proves exclusivity: the data, with no locking.
@@ -286,12 +288,16 @@ impl<'a, T> Drop for MutexGuard<'a, T> {
 #[borrow_carrying]
 pub struct RwLockReadGuard<'a, T> {
     l: *const RwLock<T>,
+    /// Mentions the parameters no other field reaches (E0392; their variance).
+    _t: PhantomData<&'a RwLock<T>>,
 }
 
 /// Holds an `RwLock` write-locked; derefs (mutably) to the data; unlocks on drop.
 #[borrow_carrying]
 pub struct RwLockWriteGuard<'a, T> {
     l: *const RwLock<T>,
+    /// Mentions the parameters no other field reaches (E0392; their variance).
+    _t: PhantomData<&'a RwLock<T>>,
 }
 
 impl<T: Send + Sync> RwLock<T> {
@@ -301,27 +307,27 @@ impl<T: Send + Sync> RwLock<T> {
     /// Blocks until a shared (read) lock is acquired.
     pub fn read<'a>(self: &'a RwLock<T>) -> Result<RwLockReadGuard<'a, T>, PoisonError<RwLockReadGuard<'a, T>>> {
         unsafe { pthread_rwlock_rdlock(self.raw); }
-        return Result::Ok(RwLockReadGuard { l: self as *const RwLock<T> });
+        return Result::Ok(RwLockReadGuard { l: self as *const RwLock<T>, _t: PhantomData {} });
     }
 
     /// Blocks until the exclusive (write) lock is acquired.
     pub fn write<'a>(self: &'a RwLock<T>) -> Result<RwLockWriteGuard<'a, T>, PoisonError<RwLockWriteGuard<'a, T>>> {
         unsafe { pthread_rwlock_wrlock(self.raw); }
-        return Result::Ok(RwLockWriteGuard { l: self as *const RwLock<T> });
+        return Result::Ok(RwLockWriteGuard { l: self as *const RwLock<T>, _t: PhantomData {} });
     }
 
     /// A shared lock if one is available now, else `Err(WouldBlock)`.
     pub fn try_read<'a>(self: &'a RwLock<T>) -> Result<RwLockReadGuard<'a, T>, TryLockError<RwLockReadGuard<'a, T>>> {
         let rc: i32 = unsafe { pthread_rwlock_tryrdlock(self.raw) };
         if rc != 0 { return Result::Err(TryLockError::WouldBlock); }
-        return Result::Ok(RwLockReadGuard { l: self as *const RwLock<T> });
+        return Result::Ok(RwLockReadGuard { l: self as *const RwLock<T>, _t: PhantomData {} });
     }
 
     /// The exclusive lock if it is free now, else `Err(WouldBlock)`.
     pub fn try_write<'a>(self: &'a RwLock<T>) -> Result<RwLockWriteGuard<'a, T>, TryLockError<RwLockWriteGuard<'a, T>>> {
         let rc: i32 = unsafe { pthread_rwlock_trywrlock(self.raw) };
         if rc != 0 { return Result::Err(TryLockError::WouldBlock); }
-        return Result::Ok(RwLockWriteGuard { l: self as *const RwLock<T> });
+        return Result::Ok(RwLockWriteGuard { l: self as *const RwLock<T>, _t: PhantomData {} });
     }
 
     /// `&mut self` proves exclusivity: the data, with no locking.

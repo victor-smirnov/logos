@@ -31,7 +31,7 @@ pub fn vec_push_u8(v: &mut Vec<u8>, b: u8) {
 pub fn vec_len_u8(v: &Vec<u8>) -> i64 {
     unsafe {
         let p: *mut Vec<u8> = v as *const Vec<u8> as *mut Vec<u8>;
-        return (*p).length();
+        return (*p).length() as i64;
     }
 }
 
@@ -39,7 +39,7 @@ pub fn vec_len_u8(v: &Vec<u8>) -> i64 {
 pub fn vec_get_u8(v: &Vec<u8>, i: i64) -> u8 {
     unsafe {
         let p: *mut Vec<u8> = v as *const Vec<u8> as *mut Vec<u8>;
-        return (*p).get(i);
+        return (*p).get(i as usize);
     }
 }
 
@@ -47,7 +47,7 @@ pub fn vec_get_u8(v: &Vec<u8>, i: i64) -> u8 {
 pub fn vec_at_const_u8(v: &Vec<u8>, i: i64) -> *const u8 {
     unsafe {
         let p: *mut Vec<u8> = v as *const Vec<u8> as *mut Vec<u8>;
-        return (*p).at_const(i) as *const u8;
+        return (*p).at_const(i as usize) as *const u8;
     }
 }
 
@@ -130,7 +130,7 @@ impl Method {
 /// Unknown tokens return `code == 7` with the original name preserved.
 pub fn method_parse(s: &str) -> Method {
     let p: *const u8 = s.as_ptr();
-    let n: i64 = s.len();
+    let n: i64 = s.len() as i64;
     if bytes_eq(p, n, "GET"    .as_ptr(), 3) { return Method::get();     }
     if bytes_eq(p, n, "PUT"    .as_ptr(), 3) { return Method::put();     }
     if bytes_eq(p, n, "POST"   .as_ptr(), 4) { return Method::post();    }
@@ -185,16 +185,16 @@ impl Headers {
     }
 
     /// Returns the number of header entries.
-    pub fn len(&self) -> i64 {
+    pub fn len(&self) -> usize {
         return (&self.entries).length();
     }
 
     unsafe fn name_ptr(&self, h: Header) -> *const u8 {
-        return (&self.buf).as_ptr().byte_add(h.name_off as i64);
+        return (&self.buf).as_ptr().byte_add(h.name_off as usize);
     }
 
     unsafe fn value_ptr(&self, h: Header) -> *const u8 {
-        return (&self.buf).as_ptr().byte_add(h.value_off as i64);
+        return (&self.buf).as_ptr().byte_add(h.value_off as usize);
     }
 
     /// Appends a `(name, value)` pair unconditionally (preserves duplicates).
@@ -222,9 +222,9 @@ impl Headers {
     /// Returns `true` if any header matches `name` (ASCII case-insensitive).
     pub fn contains(&self, name: &str) -> bool {
         let nptr: *const u8 = name.as_ptr();
-        let nlen: i64 = name.len();
-        let total: i64 = (&self.entries).length();
-        let mut i: i64 = 0;
+        let nlen: i64 = name.len() as i64;
+        let total: usize = (&self.entries).length();
+        let mut i: usize = 0;
         unsafe {
             let ep: *mut Vec<Header> = &self.entries as *const Vec<Header> as *mut Vec<Header>;
             while i < total {
@@ -241,16 +241,16 @@ impl Headers {
     /// Returns the value of the first header matching `name`, or `None`.
     pub fn get(&self, name: &str) -> Option<String> {
         let nptr: *const u8 = name.as_ptr();
-        let nlen: i64 = name.len();
-        let total: i64 = (&self.entries).length();
-        let mut i: i64 = 0;
+        let nlen: i64 = name.len() as i64;
+        let total: usize = (&self.entries).length();
+        let mut i: usize = 0;
         unsafe {
             let ep: *mut Vec<Header> = &self.entries as *const Vec<Header> as *mut Vec<Header>;
             while i < total {
                 let h: Header = (*ep).get(i);
                 if ascii_ieq(self.name_ptr(h), h.name_len as i64, nptr, nlen) {
                     let s: String = String::from_bytes(
-                        self.value_ptr(h), h.value_len as i64);
+                        self.value_ptr(h), h.value_len as usize);
                     return Option::Some(s);
                 }
                 i = i + 1;
@@ -263,9 +263,9 @@ impl Headers {
     /// Later duplicates of `name` are left in place.
     pub fn set(&mut self, name: &str, value: &str) {
         let nptr: *const u8 = name.as_ptr();
-        let nlen: i64 = name.len();
-        let total: i64 = (&self.entries).length();
-        let mut i: i64 = 0;
+        let nlen: i64 = name.len() as i64;
+        let total: usize = (&self.entries).length();
+        let mut i: usize = 0;
         unsafe {
             let ep: *mut Vec<Header> = &mut self.entries;
             while i < total {
@@ -295,9 +295,9 @@ impl Headers {
     /// Removes all headers matching `name`; returns the number removed.
     pub fn remove(&mut self, name: &str) -> i64 {
         let nptr: *const u8 = name.as_ptr();
-        let nlen: i64 = name.len();
+        let nlen: i64 = name.len() as i64;
         let mut removed: i64 = 0;
-        let mut i: i64 = 0;
+        let mut i: usize = 0;
         unsafe {
             let ep: *mut Vec<Header> = &mut self.entries;
             while i < (*ep).length() {

@@ -519,6 +519,7 @@ void Mono::scan_expr(lir_view::ExprRef e) {
     case ECode::SizeOf:
     case ECode::AlignOf:
     case ECode::GenericRef:  // rewritten to VarRef during subst_expr; never reaches here
+    case ECode::EnvField:    // a closure body's env field: nothing to instantiate
     case ECode::TypeCodeOf:
     case ECode::ReflectOf:
         break;

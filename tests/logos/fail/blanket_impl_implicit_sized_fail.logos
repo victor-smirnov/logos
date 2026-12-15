@@ -1,0 +1,12 @@
+// `impl<T> Tr for T` does not hold at `[u8]`: T is implicitly Sized (rustc E0277).
+// It was admitted, and the blanket method ran with sizeof::<[u8]>().
+package blanket_impl_implicit_sized_fail;
+
+pub trait Tr { fn k(self: *const Self) -> i64; }
+impl<T> Tr for T { fn k(self: *const T) -> i64 { return 1; } }
+
+fn ask<T: Tr + ?Sized>() -> i64 { return 0; }
+
+fn main() -> i32 {
+    return ask::<[u8]>() as i32;
+}

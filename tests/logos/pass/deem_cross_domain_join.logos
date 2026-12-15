@@ -58,7 +58,7 @@ pub deem enrich(c: &<typeof(Led) as CtrFamily>::Handle, h: &HashMap<i64, i64>) {
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     let mut c = create_ctr::<typeof(Led)>(&snap, 1u64);
     let mut k: i64 = 0i64;
     while k < 6i64 { c.insert(k, k * 10i64); k = k + 1i64; }
@@ -75,17 +75,17 @@ fn main() -> i32 {
     // it here would let key 1 through.
     let r: Vec<(i64, i64)> = match enrich(&c, &h)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if r.len() != 2i64 { return 2i32; }
+    if r.len() != 2 { return 2i32; }
 
     let mut seen3: bool = false;
     let mut seen4: bool = false;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < r.len() {
         let row: (i64, i64) = r.get(i);
         if row.0 == 3i64 && row.1 == 300i64 { seen3 = true; }
         else if row.0 == 4i64 && row.1 == 400i64 { seen4 = true; }
         else { return 3i32; }
-        i = i + 1i64;
+        i = i + 1;
     }
     if !seen3 { return 4i32; }
     if !seen4 { return 5i32; }

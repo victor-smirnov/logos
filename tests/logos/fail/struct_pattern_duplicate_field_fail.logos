@@ -1,0 +1,7 @@
+// A struct pattern naming one field twice (rustc E0025).
+package struct_pattern_duplicate_field_fail;
+struct S { a: i32, b: i32 }
+fn main() -> i32 {
+    let s = S { a: 1, b: 2 };
+    match s { S { a: x, a: y, .. } => x+y, _ => 0 }
+}

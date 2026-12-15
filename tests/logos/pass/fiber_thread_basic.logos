@@ -12,7 +12,7 @@ fn do_increment(arg: i64) {
     unsafe { *ptr = *ptr + 1; }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let pool: *mut ThreadPool = thread_pool_new(1);
     thread_pool_start(pool);
 
@@ -24,4 +24,4 @@ unsafe fn main() -> i32 {
 
     if counter == 1 { return 42; }
     return counter;
-}
+} }

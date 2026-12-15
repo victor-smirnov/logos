@@ -39,7 +39,7 @@ package index_place_through_refmut_never_drops_old;
 extern fn printf(fmt: *const u8, ...) -> i32;
 struct D { v: i64, c: *mut i64 }
 impl Drop for D { fn drop(self: &mut D) { unsafe { *self.c = *self.c + self.v; } } }
-fn put(q: &mut [D; 2], p: *mut i64) -> i64 { q[0i64] = D { v: 100i64, c: p }; return 0i64; }
+fn put(q: &mut [D; 2], p: *mut i64) -> i64 { q[0] = D { v: 100i64, c: p }; return 0i64; }
 fn main() -> i32 {
     let mut n: i64 = 0i64;
     let p: *mut i64 = &mut n;
@@ -53,4 +53,4 @@ fn main() -> i32 {
     if got != 111i64 { return 1i32; }
     return 0i32;
 }
-// rustc 1.98.1 --edition 2024 (round 2026-09-15f-rustcaudit, class CONFIRMED): COMPILES and RUNS exit 0 (stdout "n=111"). Twin src/compiler/probes/2026-09-15f-rustcaudit/rust/index_place_through_refmut_never_drops_old.rs. Audit note: q[0] = .. through &mut [D;2] drops the old element; twin: q[0i64] -> q[0] (usize); control n=0 exit 1.
+// rustc 1.98.1 --edition 2024 (round rustcaudit, class CONFIRMED): COMPILES and RUNS exit 0 (stdout "n=111"). Twin src/compiler/probes/2026-09-15f-rustcaudit/rust/index_place_through_refmut_never_drops_old.rs. Audit note: q[0] = .. through &mut [D;2] drops the old element; twin: q[0] -> q[0] (usize); control n=0 exit 1.

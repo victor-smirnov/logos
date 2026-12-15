@@ -40,26 +40,27 @@ fn viol_i(out: &mut String, node: *mut u8, msg: &str, i: u64, a: u64, b: u64) {
     out.push_str(" exp="); out.push_u64(b); out.push_str("]\n");
 }
 
-/// The maximum key reachable through `(node, level)` — descend the rightmost
-/// child to the rightmost leaf and read its last slot-0 cell. GROUND TRUTH,
-/// independent of the separators being checked.
-unsafe fn subtree_max_key<S: BlockStore>(s: &S, node: *mut u8, level: u32) -> u64 {
-    let mut n: *mut u8 = node;
-    let mut lv: u32 = level;
-    while lv > 0u32 {
-        let a: *mut PkdAlloc = node_pkd(n);
-        let cs: u32 = node_child_slot(n);
-        if cs == NODE_NO_CHILDREN { return 0u64; }
-        let cb: PdtBuf = pdtbuf_adopt((*a).get::<u8>(cs));
-        let cnt: u64 = cb.size();
-        if cnt == 0u64 { return 0u64; }
-        n = s.resolve_at(cb.get(0u32, cnt - 1u64)).ptr();
-        lv = lv - 1u32;
+/// The maximum key reachable through `(node, level)`, and whether the subtree
+/// holds a key at all: the last slot-0 cell of the rightmost leaf that has one.
+/// A BTFL run continues in leaves holding no key (ADR 0027 S5(a)), so the
+/// rightmost leaf may be keyless. GROUND TRUTH, independent of the separators.
+unsafe fn subtree_max_opt<S: BlockStore>(s: &S, node: *mut u8, level: u32) -> (bool, u64) {
+    if level == 0u32 {
+        let kb: PdtBuf = pdtbuf_adopt((*node_pkd(node)).get::<u8>(0u32));
+        let m: u64 = kb.size();
+        if m == 0u64 { return (false, 0u64); }
+        return (true, kb.get(0u32, m - 1u64));
     }
-    let kb: PdtBuf = pdtbuf_adopt((*node_pkd(n)).get::<u8>(0u32));
-    let m: u64 = kb.size();
-    if m == 0u64 { return 0u64; }
-    return kb.get(0u32, m - 1u64);
+    let cs: u32 = node_child_slot(node);
+    if cs == NODE_NO_CHILDREN { return (false, 0u64); }
+    let cb: PdtBuf = pdtbuf_adopt((*node_pkd(node)).get::<u8>(cs));
+    let mut i: u64 = cb.size();
+    while i > 0u64 {
+        i = i - 1u64;
+        let r: (bool, u64) = subtree_max_opt(s, s.resolve_at(cb.get(0u32, i)).ptr(), level - 1u32);
+        if r.0 { return r; }
+    }
+    return (false, 0u64);
 }
 
 // Verify a nested symbol sequence: its declared size equals the sum of its run
@@ -68,9 +69,9 @@ unsafe fn check_ssrle(pk: &PkdSsrle, node: *mut u8, out: &mut String) -> u64 {
     let mut v: u64 = 0u64;
     let runs: Vec<SsrleRun> = pk.as_runs();
     let mut total: u64 = 0u64;
-    let mut i: i64 = 0i64;
-    let n: i64 = runs.len();
-    while i < n { total = total + runs.get(i).full_run_length(); i = i + 1i64; }
+    let mut i: usize = 0;
+    let n: usize = runs.len();
+    while i < n { total = total + runs.get(i).full_run_length(); i = i + 1; }
     if total != pk.size() {
         viol_i(out, node, "ssrle size != sum of run lengths", 0u64, pk.size(), total);
         v = v + 1u64;
@@ -126,7 +127,7 @@ unsafe fn subtree_entry_count(node: *mut u8, level: u32) -> u64 {
     let nslots: u32 = (*a).elements();
     let mut s: u32 = 0u32;
     while s < nslots {
-        if s != cs && (*a).is_allocatable(s) {
+        if s != cs && s != 0u32 && (*a).is_allocatable(s) {
             let buf: PdtBuf = pdtbuf_adopt((*a).get::<u8>(s));
             if buf.ordering() == PDT_ORD_SUM && buf.columns() == 1u32 {
                 return buf.sum_all(0u32);
@@ -137,11 +138,40 @@ unsafe fn subtree_entry_count(node: *mut u8, level: u32) -> u64 {
     return 0u64;
 }
 
+/// The sum of the key gaps under `(node, level)` (ADR 0027 S14: a SUM key
+/// column holds each key's gap from the previous one). Read from the leaves,
+/// independent of the separators.
+unsafe fn subtree_gap_sum<S: BlockStore>(s: &S, node: *mut u8, level: u32) -> u64 {
+    if level == 0u32 {
+        return pdtbuf_adopt((*node_pkd(node)).get::<u8>(0u32)).sum_all(0u32);
+    }
+    let cb: PdtBuf = pdtbuf_adopt((*node_pkd(node)).get::<u8>(node_child_slot(node)));
+    let mut t: u64 = 0u64;
+    let mut i: u64 = 0u64;
+    while i < cb.size() {
+        t = t + subtree_gap_sum(s, s.resolve_at(cb.get(0u32, i)).ptr(), level - 1u32);
+        i = i + 1u64;
+    }
+    return t;
+}
+
 // slot-0 strictly increasing (keys/separators are a MAX-ordered, unique set).
+// A column of gaps: every gap after a leaf's first is positive.
 unsafe fn check_ordered(node: *mut u8, out: &mut String) -> u64 {
     let kb: PdtBuf = pdtbuf_adopt((*node_pkd(node)).get::<u8>(0u32));
     let n: u64 = kb.size();
     let mut v: u64 = 0u64;
+    if kb.ordering() == PDT_ORD_SUM {
+        let mut j: u64 = 1u64;
+        while j < n {
+            if kb.get(0u32, j) == 0u64 {
+                viol_i(out, node, "SUM key gap is zero", j, 0u64, 1u64);
+                v = v + 1u64;
+            }
+            j = j + 1u64;
+        }
+        return v;
+    }
     let mut i: u64 = 1u64;
     while i < n {
         if kb.get(0u32, i) <= kb.get(0u32, i - 1u64) {
@@ -155,17 +185,18 @@ unsafe fn check_ordered(node: *mut u8, out: &mut String) -> u64 {
 
 /// Recursively verify `(root, level)`, appending diagnostics to `out`. Returns
 /// the total violation count (0 = well-formed). Invariants:
-///   within a node — rc >= 1; slot 0 strictly increasing;
+///   within a node — rc >= 1; a leaf's slot 0 strictly increasing;
 ///   a branch      — sep count == child count; and per child i:
 ///                   child.level == level-1; child.snap <= node.snap (CoW);
-///                   sep[i] == the max key reachable through child i.
+///                   sep[i] == the max key reachable through child i, above
+///                   sep[i-1]; or, for a child holding no key, sep[i-1];
+///                   under SUM keys sep[i] == the gap sum through child i.
 pub fn check_tree<S: BlockStore>(s: &S, root: *mut u8, level: u32, out: &mut String) -> u64 {
     unsafe {
         let mut v: u64 = 0u64;
         if node_rc(root) == 0u32 { viol(out, root, "rc == 0"); v = v + 1u64; }
-        v = v + check_ordered(root, out);
         v = v + check_node_slots(root, out);       // internal index / symbol-seq consistency
-        if level == 0u32 { return v; }
+        if level == 0u32 { return v + check_ordered(root, out); }
 
         let a: *mut PkdAlloc = node_pkd(root);
         let cs: u32 = node_child_slot(root);
@@ -219,9 +250,29 @@ pub fn check_tree<S: BlockStore>(s: &S, root: *mut u8, level: u32, out: &mut Str
                        meta_size(child), 0u64);
                 v = v + 1u64;
             }
-            let cmax: u64 = subtree_max_key(s, child, level - 1u32);
-            if seps.get(0u32, i) != cmax {
-                viol_i(out, root, "separator != child subtree max", i, seps.get(0u32, i), cmax);
+            // A child holding a key: its separator is the subtree's max, above
+            // the previous one. A keyless child (a BTFL run's continuation)
+            // carries the FILL, the previous separator (0 at row 0).
+            // A SUM key column: the separator is the subtree's sum of gaps.
+            let cm: (bool, u64) = subtree_max_opt(s, child, level - 1u32);
+            let fill: u64 = if i == 0u64 { 0u64 } else { seps.get(0u32, i - 1u64) };
+            if seps.ordering() == PDT_ORD_SUM {
+                let gs: u64 = subtree_gap_sum(s, child, level - 1u32);
+                if seps.get(0u32, i) != gs {
+                    viol_i(out, root, "SUM separator != child subtree gap sum", i, seps.get(0u32, i), gs);
+                    v = v + 1u64;
+                }
+            } else if cm.0 {
+                if seps.get(0u32, i) != cm.1 {
+                    viol_i(out, root, "separator != child subtree max", i, seps.get(0u32, i), cm.1);
+                    v = v + 1u64;
+                }
+                if i > 0u64 && seps.get(0u32, i) <= fill {
+                    viol_i(out, root, "slot0 not strictly increasing", i, seps.get(0u32, i), fill);
+                    v = v + 1u64;
+                }
+            } else if seps.get(0u32, i) != fill {
+                viol_i(out, root, "keyless child's separator != the fill", i, seps.get(0u32, i), fill);
                 v = v + 1u64;
             }
             if sumslot != NODE_NO_CHILDREN {

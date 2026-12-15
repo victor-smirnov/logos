@@ -11,7 +11,7 @@ unsafe fn set_via_chain(h: *mut Hdr, v: Word) {
     h.root.w = v.w;          // 2-level chain through the single-word mid-field
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut a: Hdr = Hdr { root: Word { w: 0 } };
     let p: *mut Hdr = &mut a as *mut Hdr;
     set_via_chain(p, Word { w: 512 });
@@ -25,4 +25,4 @@ unsafe fn main() -> i32 {
     *hp = WAny::from(42 as i56);
     if hv.as_i64() != 42i64 { return 3; }
     return 42;
-}
+} }

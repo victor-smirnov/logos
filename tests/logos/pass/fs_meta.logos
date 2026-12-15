@@ -18,12 +18,12 @@ unsafe fn cstr(s: &str) -> *const u8 {
     // Leak the buffer for the lifetime of this call (test-only convenience).
     let p: *const u8 = buf.as_ptr();
     // Drop will free; we copy the data into a fresh heap allocation.
-    let len: i64 = buf.len();
-    let h: *mut u8 = alloc(len + 1 as i64);
-    let mut i: i64 = 0 as i64;
+    let len: usize = buf.len();
+    let h: *mut u8 = alloc(len + 1);
+    let mut i: usize = 0;
     while i < len {
         h[i] = p[i];
-        i = i + 1 as i64;
+        i = i + 1;
     }
     h[len] = 0 as u8;
     return h as *const u8;
@@ -83,18 +83,18 @@ fn main() -> i32 {
 
     // Walk: should yield the root + 3 subdirs = 4 entries.
     let mut entries: Vec<DirEntry> = walk_dir("/tmp/__lforge_fs_test__");
-    let count: i64 = unsafe { (*(&entries as *const Vec<DirEntry>)).length() };
+    let count: usize = unsafe { (*(&entries as *const Vec<DirEntry>)).length() };
     let mut dirs: i32 = 0;
-    let mut i: i64 = 0 as i64;
+    let mut i: usize = 0;
     while i < count {
         // borrow (not get) — DirEntry contains a String, so by-value
         // get() would create an aliased copy and double-free at scope exit.
         let e: &DirEntry = entries.borrow(i);
         if e.is_dir { dirs = dirs + 1; }
-        i = i + 1 as i64;
+        i = i + 1;
     }
-    if count < 4 as i64 { return 30 + count as i32; }
-    if count > 4 as i64 { return 130 + count as i32; }
+    if count < 4 { return 30 + count as i32; }
+    if count > 4 { return 130 + count as i32; }
     if dirs  != 4 { return 31; }
 
     // canonical resolves paths.

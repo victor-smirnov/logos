@@ -25,9 +25,9 @@ fn main() -> i32 {
     ];
 
     let r: Vec<i64> = nobody(&people[..]).unwrap();
-    if r.len() != 0i64 { return 1i32; }
+    if r.len() != 0 { return 1i32; }
 
     let z: Vec<i64> = none_now(&people[..]).unwrap();
-    if z.len() != 0i64 { return 2i32; }
+    if z.len() != 0 { return 2i32; }
     return 0i32;
 }

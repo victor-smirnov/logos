@@ -59,7 +59,7 @@ fn test_range_from() {
     let mut idx: i32 = 0;
     // RangeFrom { start: 2 }.take(10) — Logos's `.take` is the free fn
     // iter_take::<I, T>(iter, n, zero) (an unsafe iterator adapter).
-    let mut it = unsafe { iter_take::<RangeFromI32, i32>(range_from_i32(2i32), 10i64, 0i32) };
+    let mut it = unsafe { iter_take::<RangeFromI32, i32>(range_from_i32(2i32), 10, 0i32) };
     loop {
         match it.next() {
             Option::Some(ri) => {

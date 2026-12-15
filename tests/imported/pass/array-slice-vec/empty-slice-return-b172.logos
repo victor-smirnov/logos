@@ -19,7 +19,7 @@ fn get_slice() -> &'static [u64] {
 }
 
 fn main() -> i32 {
-    let output: i64 = get_slice().len();
-    if output != 0i64 { return 1i32; }
+    let output: usize = get_slice().len();
+    if output != 0 { return 1i32; }
     return 0i32;
 }

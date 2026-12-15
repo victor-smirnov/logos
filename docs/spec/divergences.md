@@ -626,8 +626,8 @@ Registered: `docs/DIVERGENCES.md` §A row **A7** (design model). 2 rule(s).
 - **Source**: `src/compiler/sema_expr.cpp#L3946-L3966`
 
 ### `item.extern.abi-whitelist` — extern ABI string whitelist
-- **Divergence**: A7: "C-unwind" is accepted as a whitelisted ABI string at parse time even though unwinding-across-FFI is moot (panic strategy is abort-only).
-- **Rule**: The ABI string of an `extern "ABI" { … }` block or an `extern "ABI" fn …` item must be one of "C", "C-unwind", "system", or "Rust" (enclosing quotes optional-stripped); any other string is rejected.
+- **Divergence**: A7: "C-unwind" and "system-unwind" are accepted as whitelisted ABI strings at parse time even though unwinding-across-FFI is moot (panic strategy is abort-only).
+- **Rule**: The ABI string of an `extern "ABI" { … }` block or an `extern "ABI" fn …` item must be one of "C", "C-unwind", "system", "system-unwind", or "Rust" (enclosing quotes optional-stripped); any other string is rejected.
 - **Source**: `src/compiler/sema_collect.cpp#L1355-L1366`, `src/compiler/sema_collect.cpp#L1400-L1401`
 
 ## A8 — `#[pinned]` type-level pinning coexisting with the `Pin<P>` API

@@ -89,7 +89,7 @@ fn main() -> i64 {
         // bytes verbatim, so it round-trips through render + re-parse byte-exact.
         let s: &str = metacall id_str("x\r\\\"z\n\t");
         let sb = s.as_bytes();
-        if s.len() != 7i64 { return 14; }
+        if s.len() != 7 { return 14; }
         if sb[0] != 120u8 { return 15; }   // x verbatim
         if sb[1] != 13u8  { return 16; }   // \r
         if sb[2] != 92u8  { return 17; }   // \\  (backslash)

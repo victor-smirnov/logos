@@ -145,31 +145,31 @@ pub struct BorrowedBuf {
     /// Base pointer of the underlying writable buffer.
     pub data:     *mut u8,
     /// Total buffer size in bytes.
-    pub capacity: i64,
+    pub capacity: usize,
     /// Count of valid bytes written so far, from the start of `data`.
-    pub filled:   i64,
+    pub filled:   usize,
 }
 
 /// Creates a `BorrowedBuf` over `capacity` writable bytes at `data`, with nothing filled.
 /// `data` must point to at least `capacity` writable bytes that outlive the buffer.
-pub unsafe fn borrowed_buf_new(data: *mut u8, capacity: i64) -> BorrowedBuf {
-    return BorrowedBuf { data: data, capacity: capacity, filled: 0i64 };
+pub unsafe fn borrowed_buf_new(data: *mut u8, capacity: usize) -> BorrowedBuf {
+    return BorrowedBuf { data: data, capacity: capacity, filled: 0 };
 }
 
 impl BorrowedBuf {
     /// Returns the total buffer size in bytes.
-    pub fn capacity(&self) -> i64 { return self.capacity; }
+    pub fn capacity(&self) -> usize { return self.capacity; }
     /// Returns the count of bytes filled so far.
-    pub fn filled(&self) -> i64   { return self.filled; }
+    pub fn filled(&self) -> usize   { return self.filled; }
     /// Returns the number of unfilled bytes remaining.
-    pub fn remaining(&self) -> i64 { return self.capacity - self.filled; }
+    pub fn remaining(&self) -> usize { return self.capacity - self.filled; }
 
     /// Advances `filled` by `n`; no bounds check against `capacity`.
     /// Caller asserts `n` bytes are valid in `[self.filled, self.filled + n)`.
-    pub unsafe fn advance(&mut self, n: i64) {
+    pub unsafe fn advance(&mut self, n: usize) {
         self.filled = self.filled + n;
     }
 
     /// Resets `filled` to `0`; the underlying bytes are untouched.
-    pub fn clear(&mut self) { self.filled = 0i64; }
+    pub fn clear(&mut self) { self.filled = 0; }
 }

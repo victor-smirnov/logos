@@ -3,7 +3,7 @@
 package bc_0914m_storeedgeland_hb_s28_admit;
 fn main() -> i32 {
     let mut x: i64 = 5i64;
-    let mut total: i64 = 0i64;
+    let mut total: usize = 0;
     {
         let mut v: Vec<&i64> = Vec::new();
         let mut w: Vec<&i64> = Vec::new();

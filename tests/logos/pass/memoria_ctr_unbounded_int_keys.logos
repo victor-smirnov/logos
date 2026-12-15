@@ -1,0 +1,141 @@
+// ctr_unbounded_int_keys — ADR 0027 S5(e1): a `value unbounded;` map keys by
+// any integer type or `bool`. The key's codec (`logos.mem.bt.keycodec::OrdU64`)
+// maps it into the BTFL key stream's u64 with order preserved — a signed key
+// sorts negatives first — and every surface takes and returns the declared
+// type: insert / get / contains_key / remove, the value handle's `key`, the
+// Deem key column and the eq / ge / le landings. Values span leaves.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.result;
+use logos.lang.option;
+use logos.std.io;
+use logos.std.fmt;
+
+container Signed { kind ordered_map; entry { key: i64, val: str } value unbounded; measure max(key); }
+container Small { kind ordered_map; entry { key: i8, val: str } value unbounded; measure max(key); }
+container Narrow { kind ordered_map; entry { key: u32, val: str } value unbounded; measure max(key); }
+container Flags { kind ordered_map; entry { key: bool, val: str } value unbounded; measure max(key); }
+
+pub deem s_keys(m: &<typeof(Signed) as CtrFamily>::Handle) {
+    from m e select e.key
+}
+pub deem s_between(m: &<typeof(Signed) as CtrFamily>::Handle, lo: i64, hi: i64) {
+    from m e where e.key >= lo && e.key <= hi select e.val
+}
+pub deem s_neg(m: &<typeof(Signed) as CtrFamily>::Handle) {
+    from m e where e.key < 0 select (e.key, e.val)
+}
+pub deem s_upto(m: &<typeof(Signed) as CtrFamily>::Handle, hi: i64) {
+    from m e where e.key <= hi select e.key
+}
+pub deem s_at(m: &<typeof(Signed) as CtrFamily>::Handle, k: i64) {
+    from m e where e.key == k select e.val
+}
+pub deem small_keys(m: &<typeof(Small) as CtrFamily>::Handle) {
+    from m e select e.key
+}
+pub deem narrow_from(m: &<typeof(Narrow) as CtrFamily>::Handle, lo: u32) {
+    from m e where e.key >= lo select e.key
+}
+
+fn vb(k: i64, i: u64) -> u8 {
+    return ((((k + 100000i64) as u64) * 131u64 + i * 7u64) % 251u64) as u8;
+}
+// Key k's value length: 1 to 9000 bytes, so many values span leaves.
+fn vlen(k: i64) -> u64 {
+    return 1u64 + (((k + 100000i64) as u64) * 7919u64) % 9000u64;
+}
+fn val(k: i64) -> Vec<u8> {
+    let mut v: Vec<u8> = vec_new::<u8>();
+    let mut i: u64 = 0u64;
+    while i < vlen(k) { v.push(vb(k, i)); i = i + 1u64; }
+    return v;
+}
+fn val_ok(b: &Vec<u8>, k: i64) -> bool {
+    if b.len() as u64 != vlen(k) { return false; }
+    let mut i: u64 = 0u64;
+    while i < vlen(k) { if b.get(i as usize) != vb(k, i) { return false; } i = i + 1u64; }
+    return true;
+}
+
+fn run_all() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+
+    // i64: keys -300, -290, …, 290 (60 keys), inserted in a scrambled order
+    let mut m = create_ctr::<typeof(Signed)>(&snap, 1u64);
+    let mut j: i64 = 0i64;
+    while j < 60i64 {
+        let k: i64 = ((j * 37i64) % 60i64) * 10i64 - 300i64;
+        m.insert(k, val(k).as_slice());
+        j = j + 1i64;
+    }
+    if !m.check() { return 1i32; }
+    if m.len() != 60u64 { return 2i32; }
+    let ks = s_keys(&m).unwrap();
+    if ks.len() != 60 { return 3i32; }
+    let mut i: usize = 0;
+    while i < ks.len() {
+        if ks.get(i) != i as i64 * 10i64 - 300i64 { return 4i32; }
+        i = i + 1;
+    }
+    let mut out: Vec<u8> = vec_new::<u8>();
+    if !m.get(-120i64, &mut out) || !val_ok(&out, -120i64) { return 5i32; }
+    if m.contains_key(-125i64) || !m.contains_key(290i64) { return 6i32; }
+    let mut nmid: usize = 0;
+    let mut nneg: usize = 0;
+    {   // the handles borrow `m`; they end before `remove`
+    let mid = s_between(&m, -25i64, 25i64).unwrap();       // -20 … 20
+    if mid.len() != 5 || mid.get(0).key() != -20i64 || mid.get(4).key() != 20i64 { return 7i32; }
+    i = 0;
+    while i < mid.len() { let h = mid.get(i); if !val_ok(&h.to_vec(), h.key()) { return 8i32; } i = i + 1; }
+    let neg = s_neg(&m).unwrap();                          // -300 … -10
+    if neg.len() != 30 || neg.get(29).0 != -10i64 { return 9i32; }
+    i = 0;
+    while i < neg.len() { let p = neg.get(i); if p.0 != p.1.key() || !val_ok(&p.1.to_vec(), p.0) { return 10i32; } i = i + 1; }
+    let up = s_upto(&m, -250i64).unwrap();                 // -300 … -250
+    if up.len() != 6 || up.get(0) != -300i64 || up.get(5) != -250i64 { return 14i32; }
+    if s_at(&m, -300i64).unwrap().len() != 1 || s_at(&m, -301i64).unwrap().len() != 0 { return 11i32; }
+    nmid = mid.len();
+    nneg = neg.len();
+    }
+    if !m.remove(-300i64) || m.remove(-300i64) { return 12i32; }
+    if s_keys(&m).unwrap().get(0) != -290i64 { return 13i32; }
+    println_string(&format!("i64: keys {} between {} negative {} level {}", ks.len(), nmid, nneg, m.level()));
+
+    // i8 over its whole range, u32 near its top, bool
+    let mut sm = create_ctr::<typeof(Small)>(&snap, 2u64);
+    let mut q: i64 = 127i64;
+    while q >= -128i64 { sm.insert(q as i8, val(q).as_slice()); q = q - 51i64; }   // 127 76 25 -26 -77 -128
+    let sk = small_keys(&sm).unwrap();
+    if sk.len() != 6 || sk.get(0) != -128i8 || sk.get(5) != 127i8 { return 20i32; }
+    let mut nr = create_ctr::<typeof(Narrow)>(&snap, 3u64);
+    nr.insert(4294967295u32, val(1i64).as_slice());
+    nr.insert(7u32, val(2i64).as_slice());
+    nr.insert(2147483648u32, val(3i64).as_slice());
+    let nf = narrow_from(&nr, 2147483648u32).unwrap();
+    if nf.len() != 2 || nf.get(0) != 2147483648u32 || nf.get(1) != 4294967295u32 { return 21i32; }
+    let mut fl = create_ctr::<typeof(Flags)>(&snap, 4u64);
+    fl.insert(true, val(5i64).as_slice());
+    fl.insert(false, val(6i64).as_slice());
+    out = vec_new::<u8>();
+    if !fl.get(false, &mut out) || !val_ok(&out, 6i64) { return 22i32; }
+    println_string(&format!("small: i8 {} u32 {} bool {}", sk.len(), nf.len(), fl.len()));
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    eprintln_string(&format!("FAIL ctr_unbounded_int_keys: diagnostic code {}", code));
+    return 1i32;
+}

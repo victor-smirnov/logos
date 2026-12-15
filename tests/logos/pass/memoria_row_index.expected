@@ -1,0 +1,2 @@
+unique: a set of (value, identity), one identity per value, misses between and under a prefix, refusal, no-op repeat, remove and reuse
+non-unique: value -> run of identities in order, a run past 3000 rows, no-op repeat, removal, the value gone with its last row, a fork apart

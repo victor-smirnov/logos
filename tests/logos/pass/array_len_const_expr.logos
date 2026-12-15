@@ -14,11 +14,11 @@ fn make<const N: u32>() -> Buf<N> {
     let mut b: Buf<N> = Buf::<N> { c: [0u64; N + 1u32] };
     let a: [u64; N * 2u32 - 1u32] = [9u64; N * 2u32 - 1u32];
     let mut i: u32 = 0u32;
-    while i < N + 1u32 { b.c[i as i64] = i as u64; i = i + 1u32; }
+    while i < N + 1u32 { b.c[i as usize] = i as u64; i = i + 1u32; }
     let mut s: u64 = 0u64;
     let mut j: u32 = 0u32;
-    while j < N * 2u32 - 1u32 { s = s + a[j as i64]; j = j + 1u32; }
-    b.c[N as i64] = s;
+    while j < N * 2u32 - 1u32 { s = s + a[j as usize]; j = j + 1u32; }
+    b.c[N as usize] = s;
     return b;
 }
 

@@ -29,14 +29,14 @@ struct Odd     { a: i24,  b: i64, c: u56 }
 
 fn sum_narrow(ss: &[Narrow]) -> i64 {
     let mut t: i64 = 0;
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < ss.len() { let s: &Narrow = &ss[i]; t = t + s.id; i = i + 1; }
     return t;
 }
 
 fn sum_narrow_b(ss: &[NarrowB]) -> i64 {
     let mut t: i64 = 0;
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < ss.len() { let s: &NarrowB = &ss[i]; t = t + s.id + s.f1 + s.f2; i = i + 1; }
     return t;
 }
@@ -48,7 +48,7 @@ fn main() -> i64 {
                           Narrow { f0: 2, id: 3000000000003 },
                           Narrow { f0: 3, id: 4000000000004 }];
     let mut t: i64 = 0;
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < 4 { t = t + a[i].id; i = i + 1; }
     if t != 10000000000010 { return 10; }
     // ... and the same array read through a SLICE in a callee.
@@ -81,7 +81,7 @@ fn main() -> i64 {
     while k < 9 { v56.push(k as i56); v24.push(k as u24); k = k + 1; }
     let mut s56: i64 = 0;
     let mut s24: i64 = 0;
-    let mut j: i64 = 0;
+    let mut j: usize = 0;
     while j < v56.len() { s56 = s56 + (v56.get(j) as i64); s24 = s24 + (v24.get(j) as i64); j = j + 1; }
     if s56 != 36 { return 40; }
     if s24 != 36 { return 41; }
@@ -93,7 +93,7 @@ fn main() -> i64 {
     let mut oa: i64 = 0;
     let mut ob: i64 = 0;
     let mut oc: i64 = 0;
-    let mut m: i64 = 0;
+    let mut m: usize = 0;
     while m < 3 { oa = oa + (o[m].a as i64); ob = ob + o[m].b; oc = oc + (o[m].c as i64); m = m + 1; }
     if oa != -200 { return 50; }
     if ob != 66   { return 51; }
@@ -102,7 +102,7 @@ fn main() -> i64 {
     // an odd-width array read back at its own stride
     let arr: [i24; 5] = [1, -2, 3, -4, 5];
     let mut sa: i64 = 0;
-    let mut n: i64 = 0;
+    let mut n: usize = 0;
     while n < 5 { sa = sa + (arr[n] as i64); n = n + 1; }
     if sa != 3 { return 60; }
 

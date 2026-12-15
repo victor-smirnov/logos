@@ -12,98 +12,22 @@
 #
 # ── GROUND: admission is the translation succeeding (D1), so every ground goes
 #    at I5; ROW names the row whose rule admits what the ground declined.
-GROUND	IR_JOIN_SRC_REL	DELETE	I4	a declared rel in join position: rels are integrals of the nested-time circuit — I4: a recursive rel translates to a Fix (nested time); the ground and its handle stay while fixtures still open handles, and go with the tier at I5
-GROUND	IR_BASE_REL_JOINS	DELETE	I4	rel base that also joins: same integral, product rule over it — I4: a recursive rel translates to a Fix (nested time); the ground and its handle stay while fixtures still open handles, and go with the tier at I5
-GROUND	IR_REL_SLICE_COUNT	DELETE	I4	one slice per rel-backed handle: `step` takes every input delta at once (D2) — I4: a recursive rel translates to a Fix (nested time); the ground and its handle stay while fixtures still open handles, and go with the tier at I5
-GROUND	IR_REL_ROW_TY	DELETE	I4	rel row identity: Z-set rows are values (D2) — I4: a recursive rel translates to a Fix (nested time); the ground and its handle stay while fixtures still open handles, and go with the tier at I5
-GROUND	IR_REL_COL_TY	DELETE	I3	str/f64 rel column: f64 by the D5 envelope, str rows owned in the Z-set
-GROUND	IR_REL_NOT_INCR	DELETE	I4	the rel's own incremental eligibility: recursion by nested time — I4: a recursive rel translates to a Fix (nested time); the ground and its handle stay while fixtures still open handles, and go with the tier at I5
-GROUND	IR_CHAIN_LONG	DELETE	I2	join chains of 2+ steps: the bilinear rule composes by the chain rule
-GROUND	IR_JOIN_INSERT_ONLY	DELETE	I2	joined insert-only surface: weights carry retraction through Probe
-GROUND	IR_JOIN_ANTI	DELETE	I2	anti-join: per-left-key match count, emit on 0<->positive crossings
-GROUND	IR_JOIN_OUTER	DELETE	I2	outer join: anti-join plus join, both with Δ rules
-GROUND	IR_JOIN_EDGE	DELETE	I2	traversal source: a Scan whose delta is re-derived per bound row
-GROUND	IR_JOIN_BYVAL	DELETE	I2	by-value binding: the integral owns its rows
-GROUND	IR_JOIN_STREAMS	DELETE	I2	streaming source: its delta is integrated once (Integrate node)
-GROUND	IR_SELF_JOIN	DELETE	I2	self-join: two Arrange integrals over one source
-GROUND	IR_JOIN_ROW_TY	DELETE	I2	join row identity: Z-set rows are values
-GROUND	IR_PRE_WHERE	DELETE	I2	pre-group where: Filter is linear
-GROUND	IR_MODIFIERS	DELETE	I2	distinct by threshold crossing; order by / limit read the integrated snapshot
-GROUND	IR_GENERIC	DELETE	I2	generic queries: the circuit type carries the parameters
-GROUND	IR_UDA	DELETE	I3	user aggregates by algebra class (D5)
-GROUND	IR_AGG_STR	DELETE	I2	str aggregate column: owned in the Z-set row
-GROUND	IR_KEY_STR	DELETE	I2	str group key: owned in the Z-set row
-GROUND	IR_RESULT_STR	DELETE	I2	str result: owned in the output delta
-GROUND	IR_SELECT_NAME	DELETE	I2	select over source columns: Project is linear
-GROUND	IR_HAVING_NAME	DELETE	I2	having over source columns: Filter after the group, linear
-GROUND	IR_PROJ_STR	DELETE	I2	str projected component: owned in the output delta
-GROUND	IR_EMIT_JOIN	DELETE	I5	an ADMITTED shape (one join step): shapes stop being enumerated
-GROUND	IR_EMIT_REL	DELETE	I5	an ADMITTED shape (bare scan over a recursive rel)
-GROUND	IR_EMIT_SCAN	DELETE	I5	an ADMITTED shape (one bare scan)
-GROUND	RT_REC_REL	DELETE	I4	no retraction over a recursive rel: nested time retracts through cycles (D3) — I4: a recursive rel translates to a Fix (nested time); the ground and its handle stay while fixtures still open handles, and go with the tier at I5
-GROUND	RT_FLOAT_ACC	DELETE	I3	no retraction of an f64 accumulator: D5 envelope on read
-GROUND	RT_EXACT	DELETE	I5	an ADMITTED retraction (exact): every circuit retracts
-GROUND	RI_ROW	DELETE	I5	retract identity by value: a Z-set row IS its value
-GROUND	RI_FOOTPRINT	DELETE	I5	retract identity by key footprint: same
-GROUND	DR_EMIT	MOVE	I6	DRed admitted: DRed becomes an alternative SCC translation with its own grounds
-GROUND	DR_FLOAT	DELETE	I3	DRed declined over f64: D5 envelope
-GROUND	DR_MINMAX	DELETE	I7	DRed declined over min/max: lattice recursion with support sets (D4)
 #
 # ── DERIVED: names derived from a query fn. The handle surface is replaced by
 #    the circuit's `step` (D2); the one-shot names stay.
-DERIVED	_incremental	REPLACE	I2	handle constructor -> the generated circuit type
-DERIVED	_apply	REPLACE	I2	one batch of input deltas -> `step`
-DERIVED	_epoch	REPLACE	I4	one epoch over a rel-backed handle -> `step` (one tick) — I4: a recursive rel translates to a Fix (nested time); the ground and its handle stay while fixtures still open handles, and go with the tier at I5
-DERIVED	_retract	REPLACE	I2	negative weights in the input delta of `step`
-DERIVED	_snapshot	REPLACE	I2	read accessors per maintained relation (D2)
 DERIVED	_prepare	KEEP	-	one-shot prepared plan
 DERIVED	_run	KEEP	-	one-shot run
 DERIVED	_stream	KEEP	-	one-shot streaming door
 #
 # ── EMITTER: the tier's own functions (D10). Deleted when the row replacing
 #    them lands (I5); the recursion helpers shared with one-shot stay.
-EMITTER	emit_incremental	DELETE	I5	the handle emitter
-EMITTER	emit_scc_od_fns	MOVE	I6	DRed phases _od / _odp / _cpt: kept only as the I6 alternative
-EMITTER	emit_scc_fn	KEEP	-	one-shot SCC fixpoint; its `incr` arm (`_scc<c>_i`) goes at I5
-EMITTER	incr_admit	DELETE	I5	the first-failure cascade of grounds
-EMITTER	incr_emit	DELETE	I5	admission -> emission seam
-EMITTER	incr_facts	DELETE	I5	incremental plan facts
-EMITTER	incr_decline	DELETE	I5	ground tracing
-EMITTER	incr_decline_r	DELETE	I5	ground tracing
-EMITTER	incr_decline_dyn	DELETE	I5	ground tracing
-EMITTER	incr_no_retract_r	DELETE	I5	retraction ground tracing
-EMITTER	incr_retract_eligible	DELETE	I5	retraction admission
-EMITTER	incr_rowid_text	DELETE	I5	retract identity
-EMITTER	incr_row_eq_text	DELETE	I5	retract identity
-EMITTER	incr_row_ty_ok	DELETE	I5	row ownability check
-EMITTER	incr_proj_ty_ok	DELETE	I5	projection ownability check
-EMITTER	incr_ty_ok	DELETE	I5	str/String exclusion
-EMITTER	incr_src_is_derived_rel	DELETE	I5	rel source detection
-EMITTER	retract_facts	DELETE	I5	retraction plan facts
-EMITTER	retract_ok	DELETE	I5	retraction admission
-EMITTER	dred_trace	DELETE	I5	DRed tracing (I6 traces its own grounds)
-EMITTER	stamp_rel_incr_shape	DELETE	I5	per-rel incremental shape stamp
-EMITTER	plan_incremental	DELETE	I5	incremental planning entry
-EMITTER	DIncr	DELETE	I5	the admission record
-EMITTER	dincr_none	DELETE	I5	the admission record
+EMITTER	emit_scc_fn	KEEP	-	one-shot SCC fixpoint; its `incr` arm (`_scc<c>_i`) went at I5
+EMITTER	incr_rowid_text	KEEP	-	a row as its owned field tuple: the circuit keys its input Z-sets by it (circuit.logos) — was DELETE I5, corrected when the tier went
 #
 # ── FIXTURE: every file that opens a handle. Pass fixtures move to `step` at the
 #    row that admits their shape; refusal fixtures are re-derived.
-FIXTURE	tests/logos/pass/deem_incr_diff_harness.logos	PORT	I3	differential harness: batch vs incremental — S6 measured: min/max and f64 handles are I3 gaps (q5_icnt emits). I3: q1_iminmax emits since I3 min/max; q2_isum (integer avg), q3/q4 (f64) stay gaps — f64 sum/avg and integer avg (an f64 sum in the one-shot) left a rule gap by User's choice
-FIXTURE	tests/logos/pass/deem_incr_fp_key_multiplicity.logos	PORT	I3	f64 key multiplicity
-FIXTURE	tests/logos/pass/deem_incr_static_retract_e2e.logos	PORT	I3	static retraction — S6 measured: min/max handles (I3). I3: iq/sq/tq/uq emit since I3 min/max; fq is a min/max over f64 (gap) — f64 sum/avg and integer avg (an f64 sum in the one-shot) left a rule gap by User's choice
-FIXTURE	tests/logos/pass/wql_incr_eligibility_matrix.logos	PORT	I4	the eligibility matrix: every row admitted under I2, refusals become rule gaps — S6 measured: ok_rel_rec is a recursive rel (I4), no_retract_avg an f64 aggregate (I3); the non-recursive rows emit — I4: ok_rel_rec now translates; the file stays on handles for no_retract_avg (an f64 aggregate, a rule gap by User's choice, I3)
-FIXTURE	tests/logos/pass/wql_incr_epoch_atomic_e2e.logos	PORT	I3	transactional step (Err keeps the pre-step state) — S6 measured: its handle holds an f64 avg (I3); the transactional step is pinned by deem_circuit_group_e2e
-FIXTURE	tests/logos/pass/wql_incr_retract_matrix.logos	PORT	I3	the retraction matrix — S6 measured: min/max and f64 rows are I3 gaps (inv_count_sum, inv_usum emit). I3: inv_min / inv_max emit since I3 min/max; no_avg, no_fsum stay gaps — f64 sum/avg and integer avg (an f64 sum in the one-shot) left a rule gap by User's choice
-FIXTURE	tests/logos/pass/wql_incr_static_two_ways.logos	PORT	I3	static handle two ways — S6 measured: its handle holds a min/max (I3). I3: its handle also holds an integer avg (gap) — f64 sum/avg and integer avg (an f64 sum in the one-shot) left a rule gap by User's choice
-FIXTURE	tests/logos/fail/wql_incr_mutrec_no_retract_minmax.logos	REDERIVE	I7	min/max under mutual recursion: admitted by support sets
-FIXTURE	tests/logos/fail/wql_incr_mutrec_outside_rel.logos	REDERIVE	I4	mutual recursion outside a rel: nested time — I4: the circuit admits the program (deem_circuit_rec_e2e r10); this file pins the handle tier's refusal, which lives until I5
-FIXTURE	tests/logos/fail/wql_incr_rel_no_retract_float.logos	REDERIVE	I3	f64 retraction: D5 envelope
-FIXTURE	tests/logos/fail/wql_incr_rel_no_retract_minmax.logos	REDERIVE	I7	min/max retraction over a rel: support sets
 #
 # ── GATE: gates that consume the tier.
-GATE	logos_09_incr_eligibility_population	DELETE	I5	pins the ground population; grounds go
-GATE	logos_09_incr_retraction_population	DELETE	I5	pins the retraction-ground population
-GATE	logos_09_plan_ground_census	PORT	I5	its incremental head (handles, epoch_in) re-pinned on circuits
-GATE	logos_09_souffle_oracle_%d	PORT	I4	the incremental snapshot tier becomes the D9 oracle per tick. S6: circuits log each tick (run 980, ISNAP floors re-derived; control run 981); the handles of the I3/I4 fixtures still log, so the row goes with the last of them
-GATEX	logos_00_agg_frag_single_site	PORT	I5	pins fragments shared by the batch and the incremental fold emitters
+GATE	logos_09_plan_ground_census	KEEP	-	no count reads the tier since I5: FACTs L, M, P and the over-deletion set left with their emitter, the pins re-derived by a per-fixture A/B; the tier's 19 heads stay named only in DEADHEADS, a clause that reds a line under any of them (control: a resurrected `over-deletion set` line reds it)
+# GATE logos_09_souffle_oracle_%d — retired (I5): every logged snapshot is a circuit tick; ISNAP floors renamed CIRCUIT_FLOORS and re-derived (run 1755)
+GATEX	logos_00_agg_frag_single_site	PORT	I5	pinned fragments shared by the batch and the incremental fold emitters — PORTED: the incremental emitter is gone; the builders' callers are the batch aggregate and the grouping rel body, and the gate also reads circuit.logos (control: a copied seed literal there reds it)

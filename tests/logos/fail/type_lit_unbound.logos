@@ -5,4 +5,4 @@ use logos.lang.writ.wstatic;
 
 pub const X: WritStatic = @{ "key": <type:NotAType> };
 
-pub unsafe fn main() -> i32 { return 0; }
+pub fn main() -> i32 { unsafe { return 0; } }

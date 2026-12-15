@@ -26,7 +26,7 @@ unsafe fn check(hs: &WritStatic, expected: &str, err: i32) -> i32 {
     return 42;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut rc: i32 = 0;
 
     let l1: WritStatic = @null;     rc = check(&l1, "null", 1);  if rc != 0 { return rc; }
@@ -54,4 +54,4 @@ unsafe fn main() -> i32 {
     if !bs.eq_str("9000000000") { return 12; }
 
     return 42;
-}
+} }

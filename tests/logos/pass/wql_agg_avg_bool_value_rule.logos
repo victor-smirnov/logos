@@ -177,14 +177,14 @@ fn rows_ilv() -> Vec<S> {
 // belongs to.
 fn ref_group_keys(ss: &Vec<S>) -> Vec<i64> {
     let mut ks: Vec<i64> = vec_new::<i64>();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < ss.len() {
         let k: i64 = ss.get(i).g;
         let mut seen: bool = false;
-        let mut j: i64 = 0i64;
-        while j < ks.len() { if ks.get(j) == k { seen = true; } j = j + 1i64; }
+        let mut j: usize = 0;
+        while j < ks.len() { if ks.get(j) == k { seen = true; } j = j + 1; }
         if !seen { ks.push(k); }
-        i = i + 1i64;
+        i = i + 1;
     }
     return ks;
 }
@@ -193,14 +193,14 @@ fn ref_group_keys(ss: &Vec<S>) -> Vec<i64> {
 fn ref_avg_bool(ss: &Vec<S>, g: i64) -> f64 {
     let mut sum: f64 = 0.0f64;
     let mut n: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < ss.len() {
         let r: S = ss.get(i);
         if r.g == g {
             if r.b { sum = sum + 1.0f64; } else { sum = sum + 0.0f64; }
             n = n + 1i64;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     if n == 0i64 { return 0.0f64; }
     return sum / (n as f64);
@@ -213,19 +213,19 @@ fn main() -> i32 {
         Result::Ok(v)  => { v }
         Result::Err(_e) => { return 10i32; }
     };
-    if sv.len() != 3i64                { return 11i32; }
-    if sv.get(0i64) == 0.0f64          { return 12i32; }   // the 0.0 signature
-    if sv.get(0i64) != 0.75f64         { return 13i32; }
-    if sv.get(1i64) != 1.0f64          { return 14i32; }
-    if sv.get(2i64) != 0.0f64          { return 15i32; }
+    if sv.len() != 3                { return 11i32; }
+    if sv.get(0) == 0.0f64          { return 12i32; }   // the 0.0 signature
+    if sv.get(0) != 0.75f64         { return 13i32; }
+    if sv.get(1) != 1.0f64          { return 14i32; }
+    if sv.get(2) != 0.0f64          { return 15i32; }
 
     // The independent arm, group by group. 16/17/18 are ITS exit codes; a red
     // here with 13/14/15 green would mean the constants and the walk disagree,
     // which cannot happen unless the fixture itself is wrong — and a red here
     // WITH 13/14/15 red says the engine moved, not the constants.
-    if sv.get(0i64) != ref_avg_bool(&ss, 0i64) { return 16i32; }
-    if sv.get(1i64) != ref_avg_bool(&ss, 1i64) { return 17i32; }
-    if sv.get(2i64) != ref_avg_bool(&ss, 2i64) { return 18i32; }
+    if sv.get(0) != ref_avg_bool(&ss, 0i64) { return 16i32; }
+    if sv.get(1) != ref_avg_bool(&ss, 1i64) { return 17i32; }
+    if sv.get(2) != ref_avg_bool(&ss, 2i64) { return 18i32; }
 
     // ── the interleaved corpus: the arm is the ONLY sensor here ─────────────
     // 40+ because 20–37 are retired names and must not be reused.
@@ -239,10 +239,10 @@ fn main() -> i32 {
     // Not `!= 2i64`: the expected count is WALKED, so this line stays true if the
     // corpus is ever edited. A group split shows up here first.
     if sv2.len() != ks2.len() { return 41i32; }
-    let mut i2: i64 = 0i64;
+    let mut i2: usize = 0;
     while i2 < ks2.len() {
         if sv2.get(i2) != ref_avg_bool(&ss2, ks2.get(i2)) { return 42i32 + (i2 as i32); }
-        i2 = i2 + 1i64;
+        i2 = i2 + 1;
     }
 
     return 0i32;

@@ -20,8 +20,8 @@ fn main() -> i32 {
         false => bar,
     };
 
-    arr[0i64]();
-    arr[1i64]();
+    arr[0]();
+    arr[1]();
     chosen_if();
     chosen_match();
     return 0;

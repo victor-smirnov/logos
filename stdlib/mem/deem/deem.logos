@@ -140,7 +140,7 @@ fn sstr(s: &String) -> &str {
 // SView2 (rodata-blob string view) → str.
 fn sview2_str<'a>(v: SView2) -> &'a str {
     if v.ptr == (0 as *const u8) { return ""; }
-    return unsafe { str_from_raw(v.ptr, v.len as i64) };
+    return unsafe { str_from_raw(v.ptr, v.len as usize) };
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -163,8 +163,8 @@ const FK_EARR:   i32 = 3i32;   // WRef<scalar> — a SCALAR-ELEMENT array edge
                                // the discriminator (primitive names cannot
                                // name schemas). I2 extension per I1's note.
 
-const CAT_SCHEMAS: i64 = 16i64;
-const CAT_FIELDS:  i64 = 96i64;
+const CAT_SCHEMAS: usize = 16;
+const CAT_FIELDS:  usize = 96;
 
 // LAYOUT NOTE (I3): the tables are Vec-BACKED. A SchemaCatalog rides inside
 // every Tpl/Query value; with inline fixed arrays the struct was ~3.6KB and
@@ -176,9 +176,9 @@ pub struct SchemaCatalog<'d> {
     // schemas
     s_names: Vec<&'d str>,
     pub s_codes: Vec<u64>,
-    s_n:     i64,
+    s_n:     usize,
     // fields (flat, owner-indexed)
-    pub f_owner:   Vec<i64>,   // index into the schema tables
+    pub f_owner:   Vec<usize>,   // index into the schema tables
     pub f_names:   Vec<&'d str>,
     pub f_keys:    Vec<i64>,   // TOM key code
     f_tys:     Vec<i64>,   // EL_TY_* (FK_SCALAR only)
@@ -191,63 +191,63 @@ pub struct SchemaCatalog<'d> {
     // their order is intact and this is false for them. Derived from the field's
     // own type name at registration, never re-derived per row.
     pub f_ordw:    Vec<bool>,
-    pub f_n:       i64,
+    pub f_n:       usize,
 }
 
 impl<'d> SchemaCatalog<'d> {
     pub fn new<'a>() -> SchemaCatalog<'a> {
         return SchemaCatalog {
-            s_names: vec_new::<&str>(), s_codes: vec_new::<u64>(), s_n: 0i64,
-            f_owner: vec_new::<i64>(), f_names: vec_new::<&str>(), f_keys: vec_new::<i64>(),
+            s_names: vec_new::<&str>(), s_codes: vec_new::<u64>(), s_n: 0,
+            f_owner: vec_new::<usize>(), f_names: vec_new::<&str>(), f_keys: vec_new::<i64>(),
             f_tys: vec_new::<i64>(), f_kinds: vec_new::<i64>(), f_targets: vec_new::<u64>(),
-            f_tnames: vec_new::<&str>(), f_ordw: vec_new::<bool>(), f_n: 0i64,
+            f_tnames: vec_new::<&str>(), f_ordw: vec_new::<bool>(), f_n: 0,
         };
     }
 
-    // Internal: schema index by name / code (-1 = absent).
-    pub fn sidx_of_name(self: &Self, name: &str) -> i64 {
-        let mut i: i64 = 0i64;
+    // Internal: schema index by name / code (None = absent).
+    pub fn sidx_of_name(self: &Self, name: &str) -> Option<usize> {
+        let mut i: usize = 0;
         while i < self.s_n {
-            if str_eq(self.s_names.get(i), name) { return i; }
-            i = i + 1i64;
+            if str_eq(self.s_names.get(i), name) { return Option::Some(i); }
+            i = i + 1;
         }
-        return -1i64;
+        return Option::None;
     }
-    fn sidx_of_code(self: &Self, code: u64) -> i64 {
-        if code == 0u64 { return -1i64; }
-        let mut i: i64 = 0i64;
+    fn sidx_of_code(self: &Self, code: u64) -> Option<usize> {
+        if code == 0u64 { return Option::None; }
+        let mut i: usize = 0;
         while i < self.s_n {
-            if self.s_codes.get(i) == code { return i; }
-            i = i + 1i64;
+            if self.s_codes.get(i) == code { return Option::Some(i); }
+            i = i + 1;
         }
-        return -1i64;
+        return Option::None;
     }
-    // Internal: field index within schema `si` (-1 = absent).
-    fn fidx(self: &Self, si: i64, fname: &str) -> i64 {
-        let mut i: i64 = 0i64;
+    // Internal: field index within schema `si` (None = absent).
+    fn fidx(self: &Self, si: usize, fname: &str) -> Option<usize> {
+        let mut i: usize = 0;
         while i < self.f_n {
-            if self.f_owner.get(i) == si && str_eq(self.f_names.get(i), fname) { return i; }
-            i = i + 1i64;
+            if self.f_owner.get(i) == si && str_eq(self.f_names.get(i), fname) { return Option::Some(i); }
+            i = i + 1;
         }
-        return -1i64;
+        return Option::None;
     }
     // ── Builder API (the catalog-entry representation; emitted by macros) ──
     // Register a schema (name + its `code(…)` value). Idempotent by name.
     // Backfills any edge fields whose target name matches (so multi-blob
     // aggregation — the decl-site annotation route — is order-independent).
     pub fn add_schema(self: &mut Self, name: &'d str, code: u64) {
-        if self.sidx_of_name(name) >= 0i64 { return; }
+        if self.sidx_of_name(name).is_some() { return; }
         if self.s_n >= CAT_SCHEMAS { return; }
         self.s_names.push(name);
         self.s_codes.push(code);
-        self.s_n = self.s_n + 1i64;
-        let mut i: i64 = 0i64;
+        self.s_n = self.s_n + 1;
+        let mut i: usize = 0;
         while i < self.f_n {
             if self.f_kinds.get(i) == (FK_EDGE as i64) && self.f_targets.get(i) == 0u64
                && str_eq(self.f_tnames.get(i), name) {
                 self.f_targets.set(i, code);
             }
-            i = i + 1i64;
+            i = i + 1;
         }
     }
 
@@ -272,8 +272,7 @@ impl<'d> SchemaCatalog<'d> {
     // adds is strictly a fact that had no carrier at all.
     pub fn add_field_src(self: &mut Self, sname: &str, field: &'d str, key: i64,
                          ty: &str, src: &str) {
-        let si: i64 = self.sidx_of_name(sname);
-        if si < 0i64 { return; }
+        let si: usize = match self.sidx_of_name(sname) { Option::Some(x) => x, Option::None => { return; } };
         if self.f_n >= CAT_FIELDS { return; }
         // ⚠ "CANONICAL value-type name" IS a fact about the type, not a list of
         // four spellings: `ElTy.canon` says the type is the one the EL actually
@@ -291,8 +290,8 @@ impl<'d> SchemaCatalog<'d> {
         self.f_kinds.push(k as i64);
         self.f_targets.push(0u64);
         self.f_tnames.push("");
-        self.f_ordw.push(if src.len() > 0i64 { el_ord_wraps(src) } else { false });
-        self.f_n = self.f_n + 1i64;
+        self.f_ordw.push(if src.len() > 0 { el_ord_wraps(src) } else { false });
+        self.f_n = self.f_n + 1;
     }
 
     // Register an EDGE field (`WRef<Target>` — by convention holds a Writ
@@ -307,8 +306,7 @@ impl<'d> SchemaCatalog<'d> {
     // schema_catalog! macro and the future decl-site annotation) use the SAME
     // blob entry shape — {"ty":"edge","target":"<name>"} — the name decides.
     pub fn add_edge(self: &mut Self, sname: &str, field: &'d str, key: i64, target: &'d str) {
-        let si: i64 = self.sidx_of_name(sname);
-        if si < 0i64 { return; }
+        let si: usize = match self.sidx_of_name(sname) { Option::Some(x) => x, Option::None => { return; } };
         if self.f_n >= CAT_FIELDS { return; }
         let scls: i32 = el_ret_class(target);
         if scls >= 0i32 {
@@ -323,11 +321,10 @@ impl<'d> SchemaCatalog<'d> {
             // is the same question one level down, and `target` IS the declared
             // element type name, so it is asked here rather than defaulted.
             self.f_ordw.push(el_ord_wraps(target));
-            self.f_n = self.f_n + 1i64;
+            self.f_n = self.f_n + 1;
             return;
         }
-        let ti: i64 = self.sidx_of_name(target);
-        let tcode: u64 = if ti >= 0i64 { self.s_codes.get(ti) } else { 0u64 };
+        let tcode: u64 = match self.sidx_of_name(target) { Option::Some(ti) => self.s_codes.get(ti), Option::None => 0u64 };
         self.f_owner.push(si);
         self.f_names.push(field);
         self.f_keys.push(key);
@@ -336,7 +333,7 @@ impl<'d> SchemaCatalog<'d> {
         self.f_targets.push(tcode);
         self.f_tnames.push(target);
         self.f_ordw.push(false);   // an object edge is not an ordered scalar
-        self.f_n = self.f_n + 1i64;
+        self.f_n = self.f_n + 1;
     }
 
     // ── The RODATA channel (ADR queue-2 §5 — the designated metadata path) ──
@@ -428,9 +425,10 @@ impl<'d> SchemaCatalog<'d> {
     // ── Probe API (tests / tooling) ────────────────────────────────────────
     // The registered code of schema `name` (0 = not in the catalog).
     pub fn schema_code(self: &Self, name: &str) -> u64 {
-        let si: i64 = self.sidx_of_name(name);
-        if si < 0i64 { return 0u64; }
-        return self.s_codes.get(si);
+        match self.sidx_of_name(name) {
+            Option::Some(si) => { return self.s_codes.get(si); }
+            Option::None => { return 0u64; }
+        }
     }
     // Did `schema.field`'s ORDER move when its value was normalized into the
     // EL's i64 (`ElTy.ord == EL_ORD_WRAP` — u64/usize)? False for an unknown
@@ -438,28 +436,22 @@ impl<'d> SchemaCatalog<'d> {
     // pin that the fact REACHED the runtime catalog, separately from anything
     // that consumes it — the plumb and its consumers fail independently.
     pub fn field_ord_wrap(self: &Self, sname: &str, field: &str) -> bool {
-        let si: i64 = self.sidx_of_name(sname);
-        if si < 0i64 { return false; }
-        let fi: i64 = self.fidx(si, field);
-        if fi < 0i64 { return false; }
+        let si: usize = match self.sidx_of_name(sname) { Option::Some(x) => x, Option::None => { return false; } };
+        let fi: usize = match self.fidx(si, field) { Option::Some(x) => x, Option::None => { return false; } };
         return self.f_ordw.get(fi);
     }
     // The TOM key of `schema.field` (-1 = unknown).
     pub fn field_key(self: &Self, sname: &str, field: &str) -> i64 {
-        let si: i64 = self.sidx_of_name(sname);
-        if si < 0i64 { return -1i64; }
-        let fi: i64 = self.fidx(si, field);
-        if fi < 0i64 { return -1i64; }
+        let si: usize = match self.sidx_of_name(sname) { Option::Some(x) => x, Option::None => { return -1i64; } };
+        let fi: usize = match self.fidx(si, field) { Option::Some(x) => x, Option::None => { return -1i64; } };
         return self.f_keys.get(fi);
     }
     // The value-type name of `schema.field`: "i64"/"f64"/"bool"/"str" for
     // scalars, "edge" for WRef<S> fields, "arr:i64"/"arr:f64"/"arr:bool"/
     // "arr:str" for scalar-element array edges, "any" for erased, "" unknown.
     pub fn field_ty(self: &Self, sname: &str, field: &str) -> &str {
-        let si: i64 = self.sidx_of_name(sname);
-        if si < 0i64 { return ""; }
-        let fi: i64 = self.fidx(si, field);
-        if fi < 0i64 { return ""; }
+        let si: usize = match self.sidx_of_name(sname) { Option::Some(x) => x, Option::None => { return ""; } };
+        let fi: usize = match self.fidx(si, field) { Option::Some(x) => x, Option::None => { return ""; } };
         if self.f_kinds.get(fi) == (FK_EDGE as i64) { return "edge"; }
         if self.f_kinds.get(fi) == (FK_EARR as i64) {
             let t2: i32 = self.f_tys.get(fi) as i32;
@@ -481,14 +473,14 @@ impl<'d> SchemaCatalog<'d> {
 // must not depend on the caller keeping the source catalog alive).
 fn catalog_clone<'d>(src: &SchemaCatalog<'d>) -> SchemaCatalog<'d> {
     let mut c: SchemaCatalog = SchemaCatalog::new();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < src.s_n {
         c.s_names.push(src.s_names.get(i));
         c.s_codes.push(src.s_codes.get(i));
-        i = i + 1i64;
+        i = i + 1;
     }
     c.s_n = src.s_n;
-    let mut j: i64 = 0i64;
+    let mut j: usize = 0;
     while j < src.f_n {
         c.f_owner.push(src.f_owner.get(j));
         c.f_names.push(src.f_names.get(j));
@@ -498,7 +490,7 @@ fn catalog_clone<'d>(src: &SchemaCatalog<'d>) -> SchemaCatalog<'d> {
         c.f_targets.push(src.f_targets.get(j));
         c.f_tnames.push(src.f_tnames.get(j));
         c.f_ordw.push(src.f_ordw.get(j));
-        j = j + 1i64;
+        j = j + 1;
     }
     c.f_n = src.f_n;
     return c;
@@ -529,11 +521,11 @@ const QB_EDGE:  i32 = 10i32;  // PRE-MATERIALIZED edge rows (bind_edge_rows):
                               // vi, vs) — the runtime twin of a
                               // #[derive_graph_source] materializer.
 
-const QENV_CAP: i64 = 24i64;
+const QENV_CAP: usize = 24;
 // UDF/UDA registry capacities (metadata tables — rows are Vec-backed).
-const QENV_FNS:     i64 = 8i64;
-const QENV_FN_ARGS: i64 = 4i64;   // max declared args per UDF
-const QENV_AGGS:    i64 = 4i64;
+const QENV_FNS:     usize = 8;
+const QENV_FN_ARGS: usize = 4;   // max declared args per UDF
+const QENV_AGGS:    usize = 4;
 
 /// Runtime binding environment for `Tpl::render` / `Query::run`: named scalar parameters,
 /// data nodes/sources, and the UDF/UDA registry.
@@ -548,14 +540,14 @@ pub struct QEnv<'d> {
     svals: [&'d str; 24],
     words: [i64; 24],   // node/source bindings: the WAny ref word
     codes: [u64; 24],   // node bindings: the object's schema code
-    n:     i64,
+    n:     usize,
     // ── UDF registry (ADR §6) — name + ptr + DECLARED signature ──────────
     f_names: [&'d str; 8],
     f_ptrs:  [QFn; 8],
-    f_arity: [i64; 8],
+    f_arity: [usize; 8],
     f_args:  [i32; 32],   // flattened [fn][arg] EL types (QENV_FN_ARGS stride)
     f_ret:   [i32; 8],    // EL return type
-    f_n:     i64,
+    f_n:     usize,
     // ── UDA registry — init/step/fin triple + declared arg/ret EL types ──
     a_names: [&'d str; 4],
     a_init:  [QAggInit; 4],
@@ -563,7 +555,7 @@ pub struct QEnv<'d> {
     a_fin:   [QAggFin; 4],
     a_argty: [i32; 4],
     a_ret:   [i32; 4],
-    a_n:     i64,
+    a_n:     usize,
 }
 
 impl<'d> QEnv<'d> {
@@ -576,67 +568,62 @@ impl<'d> QEnv<'d> {
         return QEnv {
             names: [""; 24], kinds: [0i32; 24], ivals: [0i64; 24],
             fvals: [0.0f64; 24], bvals: [false; 24], svals: [""; 24],
-            words: [0i64; 24], codes: [0u64; 24], n: 0i64,
-            f_names: [""; 8], f_ptrs: [dfn; 8], f_arity: [0i64; 8],
-            f_args: [0i32; 32], f_ret: [0i32; 8], f_n: 0i64,
+            words: [0i64; 24], codes: [0u64; 24], n: 0,
+            f_names: [""; 8], f_ptrs: [dfn; 8], f_arity: [0; 8],
+            f_args: [0i32; 32], f_ret: [0i32; 8], f_n: 0,
             a_names: [""; 4], a_init: [din; 4], a_step: [dst; 4],
-            a_fin: [dfi; 4], a_argty: [0i32; 4], a_ret: [0i32; 4], a_n: 0i64,
+            a_fin: [dfi; 4], a_argty: [0i32; 4], a_ret: [0i32; 4], a_n: 0,
         };
     }
 
-    fn find(self: &Self, name: &str) -> i64 {
-        let mut i: i64 = 0i64;
+    fn find(self: &Self, name: &str) -> Option<usize> {
+        let mut i: usize = 0;
         while i < self.n {
-            if str_eq(self.names[i], name) { return i; }
-            i = i + 1i64;
+            if str_eq(self.names[i], name) { return Option::Some(i); }
+            i = i + 1;
         }
-        return -1i64;
+        return Option::None;
     }
     // Rebind-aware slot allocation (last write wins per name).
-    fn slot(self: &mut Self, name: &'d str) -> i64 {
-        let i: i64 = self.find(name);
-        if i >= 0i64 { return i; }
-        if self.n >= QENV_CAP { return -1i64; }
+    fn slot(self: &mut Self, name: &'d str) -> Option<usize> {
+        let found: Option<usize> = self.find(name);
+        if found.is_some() { return found; }
+        if self.n >= QENV_CAP { return Option::None; }
         self.names[self.n] = name;
-        self.n = self.n + 1i64;
-        return self.n - 1i64;
+        self.n = self.n + 1;
+        return Option::Some(self.n - 1);
     }
 
     /// Binds `name` to a schema'd Writ object (a `WAny` ref to a schema-stamped TOM).
     /// The schema code is read off the object; a non-schema value binds with code 0 and is
     /// diagnosed by the strict checker on first use.
     pub fn bind_node(self: &mut Self, name: &'d str, node: WAny) {
-        let i: i64 = self.slot(name);
-        if i < 0i64 { return; }
+        let i: usize = match self.slot(name) { Option::Some(x) => x, Option::None => { return; } };
         self.kinds[i] = QB_NODE;
         self.words[i] = node.raw();
         self.codes[i] = node_schema_code(node);
     }
     /// Binds `name` to an `i64` query/template parameter.
     pub fn bind_i64(self: &mut Self, name: &'d str, v: i64) {
-        let i: i64 = self.slot(name);
-        if i < 0i64 { return; }
+        let i: usize = match self.slot(name) { Option::Some(x) => x, Option::None => { return; } };
         self.kinds[i] = QB_I64;
         self.ivals[i] = v;
     }
     /// Binds `name` to an `f64` query/template parameter.
     pub fn bind_f64(self: &mut Self, name: &'d str, v: f64) {
-        let i: i64 = self.slot(name);
-        if i < 0i64 { return; }
+        let i: usize = match self.slot(name) { Option::Some(x) => x, Option::None => { return; } };
         self.kinds[i] = QB_F64;
         self.fvals[i] = v;
     }
     /// Binds `name` to a `bool` query/template parameter.
     pub fn bind_bool(self: &mut Self, name: &'d str, v: bool) {
-        let i: i64 = self.slot(name);
-        if i < 0i64 { return; }
+        let i: usize = match self.slot(name) { Option::Some(x) => x, Option::None => { return; } };
         self.kinds[i] = QB_BOOL;
         self.bvals[i] = v;
     }
     /// Binds `name` to a `str` parameter; the view must stay valid across `render`/`run`.
     pub fn bind_str(self: &mut Self, name: &'d str, v: &'d str) {
-        let i: i64 = self.slot(name);
-        if i < 0i64 { return; }
+        let i: usize = match self.slot(name) { Option::Some(x) => x, Option::None => { return; } };
         self.kinds[i] = QB_STR;
         self.svals[i] = v;
     }
@@ -646,8 +633,7 @@ impl<'d> QEnv<'d> {
     /// empty array binds fine and yields no rows.
     /// The caller keeps the backing doc alive across `run`.
     pub fn bind_source(self: &mut Self, name: &'d str, arr: WAny) {
-        let i: i64 = self.slot(name);
-        if i < 0i64 { return; }
+        let i: usize = match self.slot(name) { Option::Some(x) => x, Option::None => { return; } };
         self.kinds[i] = QB_SRC;
         self.words[i] = arr.raw();
         self.codes[i] = 0u64;
@@ -675,8 +661,7 @@ impl<'d> QEnv<'d> {
     /// tag, vi, vs; see `edges_to_source`). Scanned like a tree source (the
     /// same dotted columns), but from the given rows instead of a walk.
     pub fn bind_edge_rows(self: &mut Self, name: &'d str, rows: WAny) {
-        let i: i64 = self.slot(name);
-        if i < 0i64 { return; }
+        let i: usize = match self.slot(name) { Option::Some(x) => x, Option::None => { return; } };
         self.kinds[i] = QB_EDGE;
         self.words[i] = rows.raw();
     }
@@ -691,38 +676,40 @@ impl<'d> QEnv<'d> {
     pub fn register_fn(self: &mut Self, name: &'d str, f: QFn, args: &[&str], ret: &str) -> bool {
         let rc: i32 = el_ret_class(ret);
         if rc < 0i32 { return false; }
-        let na: i64 = args.len();
+        let na: usize = args.len();
         if na > QENV_FN_ARGS { return false; }
         let mut ats: [i32; 4] = [0i32; 4];
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i < na {
             let ac: i32 = el_ret_class(args[i]);
             if ac < 0i32 { return false; }
             ats[i] = ac;
-            i = i + 1i64;
+            i = i + 1;
         }
-        let mut fi: i64 = self.find_fn(name);
-        if fi < 0i64 {
-            if self.f_n >= QENV_FNS { return false; }
-            fi = self.f_n;
-            self.f_n = self.f_n + 1i64;
-        }
+        let fi: usize = match self.find_fn(name) {
+            Option::Some(x) => x,
+            Option::None => {
+                if self.f_n >= QENV_FNS { return false; }
+                self.f_n = self.f_n + 1;
+                self.f_n - 1
+            }
+        };
         self.f_names[fi] = name;
         self.f_ptrs[fi]  = f;
         self.f_arity[fi] = na;
         self.f_ret[fi]   = rc;
-        let mut k: i64 = 0i64;
-        while k < na { self.f_args[fi * QENV_FN_ARGS + k] = ats[k]; k = k + 1i64; }
+        let mut k: usize = 0;
+        while k < na { self.f_args[fi * QENV_FN_ARGS + k] = ats[k]; k = k + 1; }
         return true;
     }
 
-    fn find_fn(self: &Self, name: &str) -> i64 {
-        let mut i: i64 = 0i64;
+    fn find_fn(self: &Self, name: &str) -> Option<usize> {
+        let mut i: usize = 0;
         while i < self.f_n {
-            if str_eq(self.f_names[i], name) { return i; }
-            i = i + 1i64;
+            if str_eq(self.f_names[i], name) { return Option::Some(i); }
+            i = i + 1;
         }
-        return -1i64;
+        return Option::None;
     }
 
     /// Registers a UDA: `init() -> acc`, `step(acc, arg) -> acc`, `fin(acc) -> result`.
@@ -734,12 +721,14 @@ impl<'d> QEnv<'d> {
         let ac: i32 = el_ret_class(arg_ty);
         let rc: i32 = el_ret_class(ret_ty);
         if ac < 0i32 || rc < 0i32 { return false; }
-        let mut ai: i64 = self.find_agg(name);
-        if ai < 0i64 {
-            if self.a_n >= QENV_AGGS { return false; }
-            ai = self.a_n;
-            self.a_n = self.a_n + 1i64;
-        }
+        let ai: usize = match self.find_agg(name) {
+            Option::Some(x) => x,
+            Option::None => {
+                if self.a_n >= QENV_AGGS { return false; }
+                self.a_n = self.a_n + 1;
+                self.a_n - 1
+            }
+        };
         self.a_names[ai] = name;
         self.a_init[ai]  = init;
         self.a_step[ai]  = step;
@@ -749,13 +738,13 @@ impl<'d> QEnv<'d> {
         return true;
     }
 
-    fn find_agg(self: &Self, name: &str) -> i64 {
-        let mut i: i64 = 0i64;
+    fn find_agg(self: &Self, name: &str) -> Option<usize> {
+        let mut i: usize = 0;
         while i < self.a_n {
-            if str_eq(self.a_names[i], name) { return i; }
-            i = i + 1i64;
+            if str_eq(self.a_names[i], name) { return Option::Some(i); }
+            i = i + 1;
         }
-        return -1i64;
+        return Option::None;
     }
 }
 
@@ -997,7 +986,7 @@ fn rt_truthy(v: RtVal) -> bool {
         RtVal::B(b)     => { return b; }
         RtVal::I(x)     => { return x != 0i64; }
         RtVal::F(x)     => { return x != 0.0f64; }
-        RtVal::S(s)     => { return s.len() != 0i64; }
+        RtVal::S(s)     => { return s.len() != 0; }
         RtVal::Node(_w) => { return true; }
         RtVal::Null     => { return false; }
         RtVal::Error    => { return false; }
@@ -1156,14 +1145,14 @@ fn ct_is_open(t: i32) -> bool { return t == CT_UNKNOWN || t == CT_DYN; }
 // are str views into the Query's own IR doc). The runtime counterpart of the
 // static walker's MacroParams rel section.
 // ═══════════════════════════════════════════════════════════════════════════
-const QREL_MAX:  i64 = 16i64;   // static parity (RQREL_MAX)
-const QRELC_MAX: i64 = 128i64;  // flat column table (16 rels × 8 cols)
+const QREL_MAX:  usize = 16;    // static parity (RQREL_MAX)
+const QRELC_MAX: usize = 128;   // flat column table (16 rels × 8 cols)
 
 pub struct QRelReg<'d> {
-    n:      i64,
+    n:      usize,
     names:  [&'d str; 16],
-    ncols:  [i64; 16],
-    coff:   [i64; 16],     // rel → first index into the flat column tables
+    ncols:  [usize; 16],
+    coff:   [usize; 16],   // rel → first index into the flat column tables
     cnames: Vec<&'d str>,     // flat, declaration order (Vec-backed: the Query
     ctys:   Vec<i64>,     // must stay SMALL — big by-value aggregates
                           // scalarize pathologically in codegen; CT_* tags)
@@ -1182,32 +1171,32 @@ pub struct QRelReg<'d> {
 
 fn qrelreg_new<'a>() -> QRelReg<'a> {
     return QRelReg {
-        n: 0i64, names: [""; 16], ncols: [0i64; 16], coff: [0i64; 16],
+        n: 0, names: [""; 16], ncols: [0; 16], coff: [0; 16],
         cnames: vec_new::<&str>(), ctys: vec_new::<i64>(),
         nscc: 0i64, comp: [0i64; 16], rec: [false; 16], order: [0i64; 16],
         rel_agg: [0i32; 16],
     };
 }
 
-// Rel index by name (-1 = not a rel).
-fn qreg_find(reg: &QRelReg, name: &str) -> i64 {
-    let mut i: i64 = 0i64;
+// Rel index by name (None = not a rel).
+fn qreg_find(reg: &QRelReg, name: &str) -> Option<usize> {
+    let mut i: usize = 0;
     while i < reg.n {
-        if str_eq(reg.names[i], name) { return i; }
-        i = i + 1i64;
+        if str_eq(reg.names[i], name) { return Option::Some(i); }
+        i = i + 1;
     }
-    return -1i64;
+    return Option::None;
 }
 
-// Column index WITHIN rel `ri` (-1 = unknown column).
-fn qreg_col(reg: &QRelReg, ri: i64, col: &str) -> i64 {
-    let off: i64 = reg.coff[ri];
-    let mut c: i64 = 0i64;
+// Column index WITHIN rel `ri` (None = unknown column).
+fn qreg_col(reg: &QRelReg, ri: usize, col: &str) -> Option<usize> {
+    let off: usize = reg.coff[ri];
+    let mut c: usize = 0;
     while c < reg.ncols[ri] {
-        if str_eq(reg.cnames.get(off + c), col) { return c; }
-        c = c + 1i64;
+        if str_eq(reg.cnames.get(off + c), col) { return Option::Some(c); }
+        c = c + 1;
     }
-    return -1i64;
+    return Option::None;
 }
 
 // "{p, q}" — the member list of SCC `c` (declaration order) appended to `out`
@@ -1215,33 +1204,33 @@ fn qreg_col(reg: &QRelReg, ri: i64, col: &str) -> i64 {
 fn qreg_push_scc_members(out: &mut String, reg: &QRelReg, c: i64) {
     out.push_str("{");
     let mut first: bool = true;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < reg.n {
         if reg.comp[i] == c {
             if !first { out.push_str(", "); }
             out.push_str(reg.names[i]);
             first = false;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     out.push_str("}");
 }
 
 // Split a DOTTED rel-column ident "<var>.<col>" (the rel-field rewrite's
-// output; user idents cannot contain '.'). Returns the dot index, -1 if none.
-fn dotted_at(name: &str) -> i64 {
-    let n: i64 = name.len();
-    let mut i: i64 = 0i64;
+// output; user idents cannot contain '.'). Returns the dot index, None if none.
+fn dotted_at(name: &str) -> Option<usize> {
+    let n: usize = name.len();
+    let mut i: usize = 0;
     while i < n {
-        if str_byte_at(name, i) == 46u8 { return i; }
-        i = i + 1i64;
+        if name[i] == 46u8 { return Option::Some(i); }
+        i = i + 1;
     }
-    return -1i64;
+    return Option::None;
 }
-fn str_prefix(s: &str, n: i64) -> &str {
+fn str_prefix(s: &str, n: usize) -> &str {
     return unsafe { str_from_raw(s.as_ptr(), n) };
 }
-fn str_suffix(s: &str, from: i64) -> &str {
-    return unsafe { str_from_raw((s.as_ptr() as i64 + from) as *const u8, s.len() - from) };
+fn str_suffix(s: &str, from: usize) -> &str {
+    return unsafe { str_from_raw(s.as_ptr().byte_add(from), s.len() - from) };
 }
 

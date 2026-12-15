@@ -10,5 +10,5 @@ impl<'b, 'c> Tr<'b> for S {
 }
 fn main() -> i32 {
     let s = S { };
-    return (s.get().len() + 3i64) as i32;
+    return (s.get().len() + 3) as i32;
 }

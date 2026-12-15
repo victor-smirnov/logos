@@ -9,6 +9,6 @@ fn main() -> i32 {
     let mut buf: Buffer = Buffer { data: [0; 201] };
     buf.data[200] = 1;          // canonical write: element 200 = 1
     let idx: u8 = 200u8;
-    buf.data[idx] = 42;         // should overwrite buf.data[200] with 42
+    buf.data[idx as usize] = 42;         // should overwrite buf.data[200] with 42
     return buf.data[200];       // 42 if fixed; 1 if index was sign-extended
 }

@@ -253,7 +253,7 @@ pub unsafe fn wod_from_raw(p: *const u8, len: i64, tag: u64) -> WritObjectData {
     if q.is_null() { panic("writ objdata: out of memory copying a run"); }
     memset(q, 0i32, off);
     let mut i: i64 = 0i64;
-    while i < len { *q.byte_add(off + i) = *p.byte_add(i); i = i + 1i64; }
+    while i < len { *q.byte_add((off + i) as usize) = *p.byte_add(i as usize); i = i + 1i64; }
     return WritObjectData { doc: d, off: off, len: len, tag: tag };
 }
 
@@ -302,6 +302,13 @@ pub unsafe fn wod_view_map<'a>(p: *const u8, tag: u64) -> &'a WMap<WString, WAny
 }
 
 impl WritObjectData {
+    /// The owning arena and the object's offset in its head segment's data
+    /// region: the `{ doc, off }` shape `RowBuf` holds, handed over without a
+    /// copy (`RowBuf::from_obj`).
+    pub fn into_arena(self: WritObjectData) -> (Writ, i64) {
+        return (self.doc, self.off);
+    }
+
     /// Read-only `&WString` view of a string run; PANICS on a non-string tag.
     pub fn as_string(self: &WritObjectData) -> &WString {
         return unsafe { wod_view_string(self.as_ptr(), self.tag) };

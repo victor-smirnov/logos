@@ -46,7 +46,6 @@ use logos.std.wql.el;
 use logos.std.wql.typing;
 use logos.std.wql.optimize;
 use logos.std.compiler.metaprog;
-use logos.std.io;
 use logos.std.wql.codegen;         // emit_sexpr
 use logos.std.wql.dplan;           // incr_rowid_text — a row as its owned field tuple
 use logos.std.wql.prepared;        // prep_type_name_sfx, prep_derived_name
@@ -59,6 +58,7 @@ use logos.std.wql.typecheck;         // key_norm_ok
 use logos.std.wql.rexpr_walk;        // key_norm_body / key_lt_frag — the one-shot sort's key and order
 
 extern fn getenv(name: *const u8) -> *const u8;
+extern fn write(fd: i32, buf: *const u8, n: i64) -> i64;
 
 pub fn CN_SCAN() -> i32     { return 1i32; }
 pub fn CN_FILTER() -> i32   { return 2i32; }
@@ -110,7 +110,7 @@ pub struct Circuit {
     pub tmode: Vec<i32>,
     /// Fix: its members' sub-circuits (indices into `subs`, in rel order) and
     /// the position of its own rel among them. `src` the rel, `var` the atom's.
-    pub fxs: Vec<Vec<i64>>,
+    pub fxs: Vec<Vec<usize>>,
     pub fxk: Vec<i64>,
     pub subs: Vec<Circuit>,
     /// Recompute: the one-shot prelude of its rel and the rels that one reads
@@ -129,8 +129,8 @@ pub struct Circuit {
     pub lnk: Vec<i64>,
     /// The type environment of the clause a node came from: its index in
     /// `plan_tys` (a rel's rule at `plan_ty_off[r] + k`, the entry last).
-    pub env: Vec<i64>,
-    pub out: i64,
+    pub env: Vec<usize>,
+    pub out: usize,
     /// The envelope applied to the maintained output on read (D1): `order
     /// by`, `limit`, `select first`.
     pub env_order: bool,
@@ -141,7 +141,7 @@ pub struct Circuit {
     pub gap_node: i64,
     pub gap_rule: String,
     pub gap_row: &'static str,
-    envc: i64,
+    envc: usize,
     ty_off: Vec<i64>,
     /// a sub-circuit's SCC: its members read as Rec (-1 outside any)
     scc_cur: i64,
@@ -153,16 +153,16 @@ pub struct Circuit {
 
 pub fn circuit_new() -> Circuit {
     return Circuit { kind: Vec::new(), in0: Vec::new(), in1: Vec::new(), src: Vec::new(),
-                     var: Vec::new(), rty: Vec::new(), expr: Vec::new(), aggs: Vec::new(), agn: Vec::new(), agv: Vec::new(), gkt: Vec::new(), got: Vec::new(), gac: Vec::new(), gsc: Vec::new(), onv: Vec::new(), tmode: Vec::new(), fxs: Vec::new(), fxk: Vec::new(), subs: Vec::new(), rtx: Vec::new(), rwy: Vec::new(), rrn: Vec::new(), lav: Vec::new(), ldir: Vec::new(), lnk: Vec::new(), env: Vec::new(), out: -1i64,
+                     var: Vec::new(), rty: Vec::new(), expr: Vec::new(), aggs: Vec::new(), agn: Vec::new(), agv: Vec::new(), gkt: Vec::new(), got: Vec::new(), gac: Vec::new(), gsc: Vec::new(), onv: Vec::new(), tmode: Vec::new(), fxs: Vec::new(), fxk: Vec::new(), subs: Vec::new(), rtx: Vec::new(), rwy: Vec::new(), rrn: Vec::new(), lav: Vec::new(), ldir: Vec::new(), lnk: Vec::new(), env: Vec::new(), out: 0,
                      env_order: false, env_limit: false, env_first: false,
                      gap_node: -1i64, gap_rule: String::new(), gap_row: "",
-                     envc: 0i64, ty_off: Vec::new(), scc_cur: -1i64, qn: String::new(), lat_cur: 0i32 };
+                     envc: 0, ty_off: Vec::new(), scc_cur: -1i64, qn: String::new(), lat_cur: 0i32 };
 }
 
 impl Circuit {
-    pub fn translated(self: &Circuit) -> bool { return self.gap_rule.len() == 0i64; }
+    pub fn translated(self: &Circuit) -> bool { return self.gap_rule.len() == 0; }
 
-    fn push(self: &mut Circuit, k: i32, a: i64, b: i64, src: &str, var: &str, e: WAny) -> i64 {
+    fn push(self: &mut Circuit, k: i32, a: i64, b: i64, src: &str, var: &str, e: WAny) -> usize {
         self.kind.push(k); self.in0.push(a); self.in1.push(b);
         self.src.push(String::from(src)); self.var.push(String::from(var)); self.rty.push(String::new()); self.expr.push(e);
         self.aggs.push(Vec::new());
@@ -171,11 +171,11 @@ impl Circuit {
         self.fxs.push(Vec::new()); self.fxk.push(-1i64); self.rtx.push(String::new()); self.rwy.push(String::new()); self.rrn.push(String::new());
         self.lav.push(WAny::null()); self.ldir.push(0i32); self.lnk.push(0i64);
         self.env.push(self.envc);
-        return self.kind.len() - 1i64;
+        return self.kind.len() - 1;
     }
 
     fn gap(self: &mut Circuit, node: i64, rule: &str, row: &'static str) -> i64 {
-        if self.gap_rule.len() == 0i64 {
+        if self.gap_rule.len() == 0 {
             self.gap_node = node;
             self.gap_rule.push_str(rule);
             self.gap_row = row;
@@ -186,22 +186,22 @@ impl Circuit {
 
 // The type environment node `i`'s expressions read: its clause's, and past a
 // `group by` the group's outputs.
-fn node_tys<'a>(c: &'a Circuit, prm: &MacroParams<'a>, i: i64) -> ElTypes<'a> {
+fn node_tys<'a>(c: &'a Circuit, prm: &MacroParams<'a>, i: usize) -> ElTypes<'a> {
     let mut ty: ElTypes = el_types_clone(&prm.plan_tys.as_slice()[c.env[i]]);
-    let g: i64 = c.gsc[i];
-    if g >= 0i64 {
+    if c.gsc[i] >= 0i64 {
+        let g: usize = c.gsc[i] as usize;
         ty.set_ty_named("key", c.gkt[g].as_str());
-        let mut k: i64 = 0i64;
-        while k < c.agn[g].len() { ty.set_ty_named(c.agn[g][k].as_str(), c.got[g][k].as_str()); k = k + 1i64; }
+        let mut k: usize = 0;
+        while k < c.agn[g].len() { ty.set_ty_named(c.agn[g][k].as_str(), c.got[g][k].as_str()); k = k + 1; }
     }
-    if c.onv[i].len() > 0i64 { ty.opt_set_live(c.onv[i].as_str(), false); }
+    if c.onv[i].len() > 0 { ty.opt_set_live(c.onv[i].as_str(), false); }
     return ty;
 }
 
 // The conjunction of a step's `on` conditions (null when there is none).
 fn conj(conds: &Vec<WAny>) -> WAny {
-    if conds.len() == 0i64 { return WAny::null(); }
-    return conds[0i64];
+    if conds.len() == 0 { return WAny::null(); }
+    return conds[0];
 }
 
 // One source atom as a circuit input: a slice parameter is a Scan; a
@@ -213,36 +213,36 @@ fn atom_input<'d>(c: &mut Circuit, prm: &MacroParams<'d>, scc: &RelScc, a: &CAto
             // a map source is read through its native rel: named by its parameter
             let mut nm: &str = a.name;
             let mut rt: &str = a.row_ty;
-            let mut r: i64 = 0i64;
-            while r < prm.rel_n {
+            let mut r: usize = 0;
+            while r < prm.rel_n as usize {
                 if prm.rel_native[r] && (str_eq(prm.rel_ssrc[r].as_str(), a.name) || str_eq(prm.rel_srcs[r].as_str(), a.name))
-                   && native_src(prm, prm.rel_marg[r]) == r {
-                    nm = prm.rel_marg[r]; rt = prm.rel_rowty[r].as_str();
+                   && native_src(prm, native_name(prm, r)) == r as i64 {
+                    nm = native_name(prm, r); rt = prm.rel_rowty[r].as_str();
                 }
-                r = r + 1i64;
+                r = r + 1;
             }
-            let n: i64 = c.push(CN_SCAN(), -1i64, -1i64, nm, a.var, WAny::null());
+            let n: usize = c.push(CN_SCAN(), -1i64, -1i64, nm, a.var, WAny::null());
             c.rty[n].push_str(rt);
-            return n;
+            return n as i64;
         }
-        CSrc::Unit => { return c.gap(-1i64, "a FROM-less select reads the one-row relation: no source delta", "I2"); }
+        CSrc::Unit => { logos.lang.panic::panic("ICE: deem circuit: a one-row atom survived core_desugar_facts"); }
         CSrc::Rel(ri) => {
-            let r: i64 = *ri;
+            let r: usize = *ri as usize;
             if depth > 32i64 { return c.gap(-1i64, "rel nesting deeper than 32", "I2"); }
             let rt: String = rel_row_ty(&pc.rels.as_slice()[r]);
-            if r < scc.comp.len() && scc.rec[scc.comp[r]] {
+            if r < scc.comp.len() && scc.rec[scc.comp[r] as usize] {
                 let cp: i64 = scc.comp[r];
                 // a member of the SCC being iterated: its previous round
                 if cp == c.scc_cur {
-                    let n: i64 = c.push(CN_REC(), -1i64, -1i64, pc.rels.as_slice()[r].name, a.var, WAny::null());
+                    let n: usize = c.push(CN_REC(), -1i64, -1i64, pc.rels.as_slice()[r].name, a.var, WAny::null());
                     c.rty[n].push_str(rt.as_str());
-                    return n;
+                    return n as i64;
                 }
-                let fx: i64 = c.push(CN_FIX(), -1i64, -1i64, pc.rels.as_slice()[r].name, a.var, WAny::null());
+                let fx: usize = c.push(CN_FIX(), -1i64, -1i64, pc.rels.as_slice()[r].name, a.var, WAny::null());
                 c.rty[fx].push_str(rt.as_str());
-                let mut m: i64 = 0i64;
+                let mut m: usize = 0;
                 let mut why: &'static str = "";
-                while m < scc.comp.len() && why.len() == 0i64 {
+                while m < scc.comp.len() && why.len() == 0 {
                     if scc.comp[m] == cp && pc.rels.as_slice()[m].dom >= 0i64 { why = "a subsumptive rel: dominance has no Δ-rule"; }
                     else if scc.comp[m] == cp {
                         let mut sub: Circuit = circuit_new();
@@ -250,30 +250,30 @@ fn atom_input<'d>(c: &mut Circuit, prm: &MacroParams<'d>, scc: &RelScc, a: &CAto
                         sub.envc = c.envc;
                         sub.scc_cur = cp;
                         let so: i64 = rel_circuit(&mut sub, prm, scc, m, pc.rels.as_slice()[m].name, depth + 1i64, h);
-                        if so < 0i64 { return c.gap(fx, sub.gap_rule.as_str(), sub_gap_row(&sub)); }
-                        let mut g: i64 = 0i64;
+                        if so < 0i64 { return c.gap(fx as i64, sub.gap_rule.as_str(), sub_gap_row(&sub)); }
+                        let mut g: usize = 0;
                         while g < sub.kind.len() {
-                            if sub.kind[g] == CN_GROUP() && reads_rec(&sub, g) {
+                            if sub.kind[g] == CN_GROUP() && reads_rec(&sub, g as i64) {
                                 why = "a recursive aggregate: no Δ-rule without the support of each best (D4)";
                             }
                             // a round tag passes a negation only from its kept side
                             if (sub.kind[g] == CN_ANTI() || sub.kind[g] == CN_OUTER()) && reads_rec(&sub, sub.in1[g]) {
-                                return c.gap(fx, "a negation over the SCC's own rows: not stratified", "I4");
+                                return c.gap(fx as i64, "a negation over the SCC's own rows: not stratified", "I4");
                             }
-                            g = g + 1i64;
+                            g = g + 1;
                         }
-                        if why.len() == 0i64 {
-                            sub.out = so;
-                            if m == r { c.fxk[fx] = c.fxs[fx].len(); }
+                        if why.len() == 0 {
+                            sub.out = so as usize;
+                            if m == r { c.fxk[fx] = c.fxs[fx].len() as i64; }
                             c.fxs[fx].push(c.subs.len());
                             c.subs.push(sub);
                         }
                     }
-                    m = m + 1i64;
+                    m = m + 1;
                 }
-                if why.len() == 0i64 && recompute_forced(c.qn.as_str()) { why = "forced by LOGOS_DEEM_RECOMPUTE (a measurement probe)"; }
-                if why.len() > 0i64 { return recompute_node(c, prm, scc, r, fx, why); }
-                return fx;
+                if why.len() == 0 && recompute_forced(c.qn.as_str()) { why = "forced by LOGOS_DEEM_RECOMPUTE (a measurement probe)"; }
+                if why.len() > 0 { return recompute_node(c, prm, scc, r, fx, why); }
+                return fx as i64;
             }
             return rel_circuit(c, prm, scc, r, a.var, depth, h);
         }
@@ -285,72 +285,73 @@ fn atom_input<'d>(c: &mut Circuit, prm: &MacroParams<'d>, scc: &RelScc, a: &CAto
 // one-shot's prelude for `r` and the rels it reads over the integrated
 // slices, and its delta is the new set minus the held one. Every slice
 // parameter is a hidden Scan (the one-shot rel helpers take them all).
-fn recompute_node<'d>(c: &mut Circuit, prm: &MacroParams<'d>, scc: &RelScc, r: i64, n: i64, why: &str) -> i64 {
-    if c.scc_cur >= 0i64 { return c.gap(n, "a recompute inside an SCC member", "I6"); }
-    c.kind.set(n, CN_RCMP());
+fn recompute_node<'d>(c: &mut Circuit, prm: &MacroParams<'d>, scc: &RelScc, r: usize, n: usize, why: &str) -> i64 {
+    if c.scc_cur >= 0i64 { return c.gap(n as i64, "a recompute inside an SCC member", "I6"); }
+    c.kind[n] = CN_RCMP();
     c.fxs[n].clear();
-    c.fxk.set(n, r);
+    c.fxk[n] = r as i64;
     c.rwy[n].push_str(why);
-    let mut q: i64 = 0i64;
-    while q < prm.n {
-        if native_src(prm, prm.names[q]) >= 0i64 { return c.gap(n, "a recompute over a map source: its prelude reads slices", "I8"); }
+    let mut q: usize = 0;
+    while q < prm.n as usize {
+        if native_src(prm, prm.names[q]) >= 0i64 { return c.gap(n as i64, "a recompute over a map source: its prelude reads slices", "I8"); }
         if prm.is_slice[q] {
-            let sn: i64 = c.push(CN_SCAN(), -1i64, -1i64, prm.names[q], "", WAny::null());
+            let sn: usize = c.push(CN_SCAN(), -1i64, -1i64, prm.names[q], "", WAny::null());
             c.rty[sn].push_str(prm.tys[q]);
             // typed in a clause that stamps the row type (the entry's may not read it)
-            let mut e: i64 = 0i64;
-            while e < prm.plan_tys.len() && !prm.plan_tys.as_slice()[e].type_stamped(prm.tys[q]) { e = e + 1i64; }
-            if e >= prm.plan_tys.len() { return c.gap(n, "a recompute over a slice no clause types", "I6"); }
-            c.env.set(sn, e);
+            let mut e: usize = 0;
+            while e < prm.plan_tys.len() && !prm.plan_tys.as_slice()[e].type_stamped(prm.tys[q]) { e = e + 1; }
+            if e >= prm.plan_tys.len() { return c.gap(n as i64, "a recompute over a slice no clause types", "I6"); }
+            c.env[sn] = e;
             c.fxs[n].push(sn);
         }
-        q = q + 1i64;
+        q = q + 1;
     }
-    return n;
+    return n as i64;
 }
 
 // A non-recursive rel, or one member of an SCC inside its sub-circuit: the
 // Union of its rules under their set reading.
-fn rel_circuit<'d>(c: &mut Circuit, prm: &MacroParams<'d>, scc: &RelScc, r: i64, var: &str, depth: i64, h: &Writ) -> i64 {
+fn rel_circuit<'d>(c: &mut Circuit, prm: &MacroParams<'d>, scc: &RelScc, r: usize, var: &str, depth: i64, h: &Writ) -> i64 {
     let pc: &CProgram<'d> = &prm.plan_core;
     let rel: &CRel<'d> = &pc.rels.as_slice()[r];
     let rt: String = rel_row_ty(rel);
-    let mut k: i64 = 0i64;
+    let mut k: usize = 0;
     let mut acc: i64 = -1i64;
-    let outer: i64 = c.envc;
+    let outer: usize = c.envc;
     let olat: i32 = c.lat_cur;
     // a lattice rel (a recursive min / max, D4): its rules' heads are candidates
     let lat: i32 = if prm.rel_is_agg[r] { prm.rel_agg_dir[r] } else { 0i32 };
     while k < rel.rules.len() {
-        c.envc = c.ty_off[r] + k;
+        c.envc = c.ty_off[r] as usize + k;
         c.lat_cur = lat;
-        let n: i64 = clause_circuit(c, prm, scc, &rel.rules.as_slice()[k].clause, depth + 1i64, h);
+        let cn: i64 = clause_circuit(c, prm, scc, &rel.rules.as_slice()[k].clause, depth + 1i64, h);
         c.envc = outer;
         c.lat_cur = olat;
-        if n < 0i64 { return -1i64; }
-        if c.kind[n] != CN_PROJECT() { return c.gap(n, "a rel rule without a head", "I2"); }
+        if cn < 0i64 { return -1i64; }
+        let n: usize = cn as usize;
+        if c.kind[n] != CN_PROJECT() { return c.gap(cn, "a rel rule without a head", "I2"); }
         c.rty[n].push_str(rt.as_str());
-        if !c.lav[n].is_null() { c.lnk.set(n, rel.cols.len() - 1i64); }
-        acc = if acc < 0i64 { n } else { c.push(CN_UNION(), acc, n, rel.name, "", WAny::null()) };
-        k = k + 1i64;
+        if !c.lav[n].is_null() { c.lnk[n] = rel.cols.len() as i64 - 1; }
+        acc = if acc < 0i64 { cn } else { c.push(CN_UNION(), acc, cn, rel.name, "", WAny::null()) as i64 };
+        k = k + 1;
     }
     if acc < 0i64 { return c.gap(-1i64, "a rel without rules", "I2"); }
     // a rel is a set: its rows are the distinct rows of its rules' union; a
     // lattice rel's, per key the best of its candidates
-    let dn: i64 = c.push(CN_DISTINCT(), acc, -1i64, rel.name, var, WAny::null());
+    let dn: usize = c.push(CN_DISTINCT(), acc, -1i64, rel.name, var, WAny::null());
     c.rty[dn].push_str(rt.as_str());
-    c.ldir.set(dn, lat);
-    c.lnk.set(dn, rel.cols.len() - 1i64);
-    return dn;
+    c.ldir[dn] = lat;
+    c.lnk[dn] = rel.cols.len() as i64 - 1;
+    return dn as i64;
 }
 
 // a rel's row: the one column's type, or the tuple of the columns'
 fn rel_row_ty(rel: &CRel) -> String {
     let mut rt: String = String::new();
-    let mut k: i64 = 0i64;
-    if rel.cols.len() != 1i64 { rt.push_str("("); }
-    while k < rel.cols.len() { if k > 0i64 { rt.push_str(", "); } rt.push_str(rel.cols.as_slice()[k].ty); k = k + 1i64; }
-    if rel.cols.len() != 1i64 { rt.push_str(")"); }
+    let mut k: usize = 0;
+    if rel.cols.len() != 1 { rt.push_str("("); }
+    while k < rel.cols.len() { if k > 0 { rt.push_str(", "); } rt.push_str(rel.cols.as_slice()[k].ty); k = k + 1; }
+    if rel.cols.len() != 1 { rt.push_str(")"); }
     return rt;
 }
 
@@ -359,14 +360,15 @@ fn sub_gap_row(c: &Circuit) -> &'static str { return c.gap_row; }
 // node `n` depends on a Rec: a member's previous round flows into it
 fn reads_rec(c: &Circuit, n: i64) -> bool {
     if n < 0i64 { return false; }
-    if c.kind[n] == CN_REC() { return true; }
-    return reads_rec(c, c.in0[n]) || reads_rec(c, c.in1[n]);
+    let u: usize = n as usize;
+    if c.kind[u] == CN_REC() { return true; }
+    return reads_rec(c, c.in0[u]) || reads_rec(c, c.in1[u]);
 }
 
 // The body, group and head of one clause; returns its output node or -1.
 fn clause_circuit<'d>(c: &mut Circuit, prm: &MacroParams<'d>, scc: &RelScc, cl: &CClause<'d>, depth: i64, h: &Writ) -> i64 {
     let mut cur: i64 = -1i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < cl.body.len() {
         match &cl.body.as_slice()[i] {
             CLit::Atom(a) => {
@@ -375,38 +377,39 @@ fn clause_circuit<'d>(c: &mut Circuit, prm: &MacroParams<'d>, scc: &RelScc, cl: 
                 if a.outer != 0i32 {
                     if cur < 0i64 { return c.gap(-1i64, "an outer first atom", "I2"); }
                     if a.outer == OUTER_FULL() { return c.gap(cur, "a full outer join: the left row is optional too", "I2"); }
-                    if c.kind[side] != CN_SCAN() { return c.gap(side, "an outer join over a rel: its optional fields read a struct row", "I2"); }
-                    let pm: i64 = c.push(CN_PROBE(), cur, side, "", "", conj(&a.conds));
+                    if c.kind[side as usize] != CN_SCAN() { return c.gap(side, "an outer join over a rel: its optional fields read a struct row", "I2"); }
+                    let pm: usize = c.push(CN_PROBE(), cur, side, "", "", conj(&a.conds));
                     c.onv[pm].push_str(a.var);
-                    let an: i64 = c.push(CN_ANTI(), cur, side, "", "", conj(&a.conds));
+                    let an: usize = c.push(CN_ANTI(), cur, side, "", "", conj(&a.conds));
                     c.onv[an].push_str(a.var);
-                    cur = c.push(CN_OUTER(), pm, an, "", a.var, WAny::null());
+                    cur = c.push(CN_OUTER(), pm as i64, an as i64, "", a.var, WAny::null()) as i64;
                 } else if cur < 0i64 {
                     if a.neg { return c.gap(-1i64, "a negated first atom", "I2"); }
                     cur = side;
                 } else if a.neg {
-                    cur = c.push(CN_ANTI(), cur, side, "", "", conj(&a.conds));
+                    cur = c.push(CN_ANTI(), cur, side, "", "", conj(&a.conds)) as i64;
                 } else {
-                    cur = c.push(CN_PROBE(), cur, side, "", "", conj(&a.conds));
+                    cur = c.push(CN_PROBE(), cur, side, "", "", conj(&a.conds)) as i64;
                     // a step's `on` past the first condition filters the joined row
-                    let mut j: i64 = 1i64;
-                    while j < a.conds.len() { cur = c.push(CN_FILTER(), cur, -1i64, "", "", a.conds[j]); j = j + 1i64; }
+                    let mut j: usize = 1;
+                    while j < a.conds.len() { cur = c.push(CN_FILTER(), cur, -1i64, "", "", a.conds[j]) as i64; j = j + 1; }
                 }
             }
             CLit::Trav(t) => {
                 if t.outer == OUTER_FULL() { logos.lang.panic::panic("ICE: deem circuit: a full outer traversal (the grammar has none)"); }
                 let md: i32 = if t.neg { 1i32 } else if t.outer != 0i32 { 2i32 } else { 0i32 };
-                cur = c.push(CN_TRAV(), cur, -1i64, t.name, t.var, if md == 0i32 { WAny::null() } else { conj(&t.conds) });
-                c.rty[cur].push_str(t.row_ty);
-                c.tmode[cur] = md;
-                if md != 0i32 { c.onv[cur].push_str(t.var); }
+                let tn: usize = c.push(CN_TRAV(), cur, -1i64, t.name, t.var, if md == 0i32 { WAny::null() } else { conj(&t.conds) });
+                c.rty[tn].push_str(t.row_ty);
+                c.tmode[tn] = md;
+                if md != 0i32 { c.onv[tn].push_str(t.var); }
+                cur = tn as i64;
             }
             CLit::Cond(k) => {
                 if cur < 0i64 { return c.gap(-1i64, "a condition before any source", "I2"); }
-                cur = c.push(CN_FILTER(), cur, -1i64, "", "", k.e);
+                cur = c.push(CN_FILTER(), cur, -1i64, "", "", k.e) as i64;
             }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     if cur < 0i64 { return c.gap(-1i64, "a clause without a source", "I2"); }
     let mut gsc: i64 = -1i64;
@@ -417,12 +420,12 @@ fn clause_circuit<'d>(c: &mut Circuit, prm: &MacroParams<'d>, scc: &RelScc, cl: 
         match &cl.group {
             Option::Some(g) => {
                 let hv: bool = match &g.having { Option::Some(_x) => true, Option::None => false };
-                if g.aggs.len() == 1i64 && agg_of_name(g.aggs.as_slice()[0].func) == c.lat_cur && !hv {
+                if g.aggs.len() == 1 && agg_of_name(g.aggs.as_slice()[0].func) == c.lat_cur && !hv {
                     match &g.aggs.as_slice()[0].arg {
                         Option::Some(x) => {
-                            let pn: i64 = c.push(CN_PROJECT(), cur, -1i64, "", "", g.key);
-                            c.lav.set(pn, *x);
-                            return pn;
+                            let pn: usize = c.push(CN_PROJECT(), cur, -1i64, "", "", g.key);
+                            c.lav[pn] = *x;
+                            return pn as i64;
                         }
                         Option::None => {}
                     }
@@ -433,51 +436,67 @@ fn clause_circuit<'d>(c: &mut Circuit, prm: &MacroParams<'d>, scc: &RelScc, cl: 
     }
     match &cl.group {
         Option::Some(g) => {
-            let gn: i64 = c.push(CN_GROUP(), cur, -1i64, "", "", g.key);
-            let mut k: i64 = 0i64;
+            let gn: usize = c.push(CN_GROUP(), cur, -1i64, "", "", g.key);
+            // after `group by` a source row var is the group's REPRESENTATIVE
+            // row, its first arrival (deem.md, stratified aggregates): order is
+            // not a Z-set fact
+            if !clause_group_pure(cl) { return c.gap(gn as i64, "a clause above the group reads its representative row: the first arrival is not a Z-set fact", "I2"); }
+            let mut k: usize = 0;
             while k < g.aggs.len() {
                 let ag: &CAgg<'d> = &g.aggs.as_slice()[k];
                 c.aggs[gn].push(String::from(ag.func));
                 c.agn[gn].push(String::from(ag.name));
                 c.agv[gn].push(match &ag.arg { Option::Some(x) => *x, Option::None => WAny::null() });
                 let id: i32 = agg_of_name(ag.func);
-                if id == 0i32 { return c.gap(gn, "a user aggregate: its algebra class is undeclared", "I3"); }
-                k = k + 1i64;
+                if id == 0i32 { return c.gap(gn as i64, "a user aggregate: its algebra class is undeclared", "I3"); }
+                k = k + 1;
             }
             // typed in the clause's environment: an f64 result has no exact
             // inverse (D5); a sum accumulates in its argument's accumulator
             // type, i64 or u64, under that type's overflow predicate
+            let gview: OView = oview_module_ast();
             let mut ty: ElTypes = el_types_clone(&prm.plan_tys.as_slice()[c.envc]);
             let key_opt: SExpr = simplify_sexpr(g.key.view::<SExpr>(), h).any().view::<SExpr>();
             let key_tys: String = group_key_ty(key_opt, &ty);
             ty.set_ty_named("key", key_tys.as_str());
             let mut gt: GroupTy = group_ty_new();
-            if !type_aggs(&oview_module_ast(), &g.aggs, &mut ty, h, &mut gt) { return c.gap(gn, "aggregate typing failed", "I2"); }
-            k = 0i64;
+            if !type_aggs(&gview, &g.aggs, &mut ty, h, &mut gt) { return c.gap(gn as i64, "aggregate typing failed", "I2"); }
+            k = 0;
             while k < gt.flt.len() {
-                if gt.flt[k] { return c.gap(gn, "an f64 aggregate: no exact inverse, per-group recompute in the integral's order", "I3"); }
+                // ADR 0033 I5 (User): an integer `avg` keeps an exact
+                // i128 / u128 sum; an f64 `sum` / `avg` keeps its values' multiset
+                // (by `f64_data_key`) and is summed in that order per touched key
+                if gt.flt[k] {
+                    let fid: i32 = agg_of_name(g.aggs.as_slice()[k].func);
+                    if gt.cast[k] { c.gac[gn].push(String::from(gt.acc[k])); k = k + 1; continue; }
+                    if fid == AGG_SUM() || fid == AGG_AVG() { c.gac[gn].push(String::from("fsum")); k = k + 1; continue; }
+                    // an f64 min / max: the semilattice over `f64_data_key`, read
+                    // back as the key's canonical value (User)
+                    if fid == AGG_MIN() || fid == AGG_MAX() { c.gac[gn].push(String::from("fkey")); k = k + 1; continue; }
+                    return c.gap(gn as i64, "an f64 aggregate other than sum / avg / min / max", "I3");
+                }
                 // a SEMILATTICE aggregate keeps its values, not an accumulator
                 if agg_algebra(agg_of_name(g.aggs.as_slice()[k].func)) == AGG_CLASS_SEMILATTICE() {
                     c.gac[gn].push(String::from("i64"));
-                    k = k + 1i64;
+                    k = k + 1;
                     continue;
                 }
                 if !str_eq(gt.acc[k], "i64") && !str_eq(gt.acc[k], "u64") {
-                    return c.gap(gn, "an aggregate whose accumulator is neither i64 nor u64", "I2");
+                    return c.gap(gn as i64, "an aggregate whose accumulator is neither i64 nor u64", "I2");
                 }
                 c.gac[gn].push(String::from(gt.acc[k]));
-                k = k + 1i64;
+                k = k + 1;
             }
             c.gkt[gn].push_str(key_tys.as_str());
-            k = 0i64;
-            while k < g.aggs.len() { c.got[gn].push(String::from(ty.ty_name_of(g.aggs.as_slice()[k].name))); k = k + 1i64; }
-            cur = gn;
-            gsc = gn;
-            match &g.having { Option::Some(hv) => { cur = c.push(CN_FILTER(), cur, -1i64, "", "", *hv); c.gsc[cur] = gsc; } Option::None => {} }
+            k = 0;
+            while k < g.aggs.len() { c.got[gn].push(String::from(ty.ty_name_of(g.aggs.as_slice()[k].name))); k = k + 1; }
+            cur = gn as i64;
+            gsc = gn as i64;
+            match &g.having { Option::Some(hv) => { let fh: usize = c.push(CN_FILTER(), cur, -1i64, "", "", *hv); c.gsc[fh] = gsc; cur = fh as i64; } Option::None => {} }
         }
         Option::None => {}
     }
-    if !cl.head.is_null() { cur = c.push(CN_PROJECT(), cur, -1i64, "", "", cl.head); c.gsc[cur] = gsc; }
+    if !cl.head.is_null() { let hn: usize = c.push(CN_PROJECT(), cur, -1i64, "", "", cl.head); c.gsc[hn] = gsc; cur = hn as i64; }
     return cur;
 }
 
@@ -488,13 +507,14 @@ pub fn translate_program<'d>(prm: &MacroParams<'d>, scc: &RelScc, name: &str, h:
     let mut c: Circuit = circuit_new();
     c.qn.push_str(name);
     c.ty_off = prm.plan_ty_off.clone();
-    c.envc = prm.plan_tys.len() - 1i64;
+    c.envc = prm.plan_tys.len() - 1;
     let pc: &CProgram<'d> = &prm.plan_core;
     let ru: &CRule<'d> = &pc.entry;
     let out: i64 = clause_circuit(&mut c, prm, scc, &ru.clause, 0i64, h);
     if out < 0i64 { return c; }
     let env: &CEnvelope = &ru.env;
-    if env.distinct { c.out = c.push(CN_DISTINCT(), out, -1i64, "", "", WAny::null()); } else { c.out = out; }
+    if ru.clause.group.is_some() && !plan_group_pure(ru) { c.gap(-1i64, "an order by the representative row: the first arrival is not a Z-set fact", "I2"); return c; }
+    if env.distinct { c.out = c.push(CN_DISTINCT(), out, -1i64, "", "", WAny::null()); } else { c.out = out as usize; }
     c.env_order = match &env.order { Option::Some(_o) => true, Option::None => false };
     c.env_limit = match &env.limit { CLimit::None => false, CLimit::N(_n) => true, CLimit::Param(_p) => true };
     c.env_first = match &env.mode { CMode::First => true, CMode::All => false, CMode::Find => false };
@@ -529,16 +549,16 @@ fn recompute_forced(qn: &str) -> bool {
         let v: *const u8 = getenv(n.as_ptr());
         if v == 0 as *const u8 { return false; }
         let l: &str = str_from_cstr(v);
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i <= l.len() {
-            let mut j: i64 = i;
-            while j < l.len() && str_byte_at(l, j) != 44u8 { j = j + 1i64; }
+            let mut j: usize = i;
+            while j < l.len() && str_byte_at(l, j as i64) != 44u8 { j = j + 1; }
             if j - i == qn.len() {
-                let mut k: i64 = 0i64;
-                while k < qn.len() && str_byte_at(l, i + k) == str_byte_at(qn, k) { k = k + 1i64; }
+                let mut k: usize = 0;
+                while k < qn.len() && str_byte_at(l, (i + k) as i64) == str_byte_at(qn, k as i64) { k = k + 1; }
                 if k == qn.len() { return true; }
             }
-            i = j + 1i64;
+            i = j + 1;
         }
         return false;
     }
@@ -562,25 +582,25 @@ pub fn circuit_dump(c: &Circuit, qn: &str, emit_gap: &str) {
     dump_nodes(c, qn, &mut s);
     s.push_str("[circuit] "); s.push_str(qn);
     if c.translated() {
-        s.push_str(" out n"); s.push_i64(c.out);
+        s.push_str(" out n"); s.push_i64(c.out as i64);
         if c.env_order { s.push_str(" +order"); }
         if c.env_limit { s.push_str(" +limit"); }
         if c.env_first { s.push_str(" +first"); }
-        if emit_gap.len() == 0i64 { s.push_str(" emitted"); } else { s.push_str(" (emission: "); s.push_str(emit_gap); s.push_str(")"); }
+        if emit_gap.len() == 0 { s.push_str(" emitted"); } else { s.push_str(" (emission: "); s.push_str(emit_gap); s.push_str(")"); }
     } else {
         s.push_str(" gap");
         if c.gap_node >= 0i64 { s.push_str(" n"); s.push_i64(c.gap_node); }
         s.push_str(" "); s.push_str(c.gap_rule.as_str()); s.push_str(" ("); s.push_str(c.gap_row); s.push_str(")");
     }
     s.push_str("\n");
-    eprint_string(&s);
+    unsafe { write(2, s.as_ptr(), s.len() as i64); }
 }
 
 // the node lines; a Fix's members follow it as `<q>/n<fix>/<rel>`, each with its out
 fn dump_nodes(c: &Circuit, qn: &str, s: &mut String) {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < c.kind.len() {
-        s.push_str("[circuit] "); s.push_str(qn); s.push_str(" n"); s.push_i64(i); s.push_str(" ");
+        s.push_str("[circuit] "); s.push_str(qn); s.push_str(" n"); s.push_i64(i as i64); s.push_str(" ");
         let k: i32 = c.kind[i];
         s.push_str(kind_name(k));
         if c.in0[i] >= 0i64 { s.push_str(" n"); s.push_i64(c.in0[i]); }
@@ -591,7 +611,7 @@ fn dump_nodes(c: &Circuit, qn: &str, s: &mut String) {
             if c.tmode[i] == 1i32 { s.push_str(" anti"); } else if c.tmode[i] == 2i32 { s.push_str(" outer"); }
             s.push_str(" "); s.push_str(c.src[i].as_str()); s.push_str(" as "); s.push_str(c.var[i].as_str());
         }
-        if k == CN_DISTINCT() && c.src[i].len() > 0i64 { s.push_str(" set of rel "); s.push_str(c.src[i].as_str()); }
+        if k == CN_DISTINCT() && c.src[i].len() > 0 { s.push_str(" set of rel "); s.push_str(c.src[i].as_str()); }
         if k == CN_REC() { s.push_str(" prev round of "); s.push_str(c.src[i].as_str()); s.push_str(" as "); s.push_str(c.var[i].as_str()); }
         if k == CN_FIX() { s.push_str(" rel "); s.push_str(c.src[i].as_str()); s.push_str(" as "); s.push_str(c.var[i].as_str()); }
         if k == CN_RCMP() {
@@ -601,23 +621,23 @@ fn dump_nodes(c: &Circuit, qn: &str, s: &mut String) {
         if (k == CN_PROBE() || k == CN_ANTI()) && c.expr[i].is_null() { s.push_str(" cross"); }
         if k == CN_GROUP() {
             s.push_str(" aggs");
-            let mut j: i64 = 0i64;
-            while j < c.aggs[i].len() { s.push_str(if j == 0i64 { " " } else { "," }); s.push_str(c.aggs[i][j].as_str()); j = j + 1i64; }
+            let mut j: usize = 0;
+            while j < c.aggs[i].len() { s.push_str(if j == 0 { " " } else { "," }); s.push_str(c.aggs[i][j].as_str()); j = j + 1; }
         }
         s.push_str("\n");
         if k == CN_FIX() {
-            let mut m: i64 = 0i64;
+            let mut m: usize = 0;
             while m < c.fxs[i].len() {
                 let sb: &Circuit = &c.subs[c.fxs[i][m]];
-                let mut sq: String = String::from(qn); sq.push_str("/n"); sq.push_i64(i); sq.push_str("/"); sq.push_str(sb.src[sb.out].as_str());
+                let mut sq: String = String::from(qn); sq.push_str("/n"); sq.push_i64(i as i64); sq.push_str("/"); sq.push_str(sb.src[sb.out].as_str());
                 dump_nodes(sb, sq.as_str(), s);
-                s.push_str("[circuit] "); s.push_str(sq.as_str()); s.push_str(" out n"); s.push_i64(sb.out);
-                if m == c.fxk[i] { s.push_str(" (the Fix's rows)"); }
+                s.push_str("[circuit] "); s.push_str(sq.as_str()); s.push_str(" out n"); s.push_i64(sb.out as i64);
+                if m as i64 == c.fxk[i] { s.push_str(" (the Fix's rows)"); }
                 s.push_str("\n");
-                m = m + 1i64;
+                m = m + 1;
             }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
@@ -633,13 +653,13 @@ pub fn circuit_facts(c: &Circuit, qn: &str) {
     s.push_str(qn); s.push_str(" circuit rule=");
     if c.translated() { s.push_str("translated out="); s.push_str(kind_name(c.kind[c.out])); }
     else {
-        s.push_str("gap at="); s.push_str(if c.gap_node >= 0i64 { kind_name(c.kind[c.gap_node]) } else { "program" });
+        s.push_str("gap at="); s.push_str(if c.gap_node >= 0i64 { kind_name(c.kind[c.gap_node as usize]) } else { "program" });
         s.push_str(" row="); s.push_str(c.gap_row);
     }
     s.push_str("\n");
     // each SCC's translation (I6: the planner's choice and its ground)
     if c.translated() {
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i < c.kind.len() {
             if c.kind[i] == CN_FIX() || c.kind[i] == CN_RCMP() {
                 s.push_str("[facts] "); s.push_str(qn); s.push_str(" circuit scc="); s.push_str(c.src[i].as_str());
@@ -647,19 +667,19 @@ pub fn circuit_facts(c: &Circuit, qn: &str) {
                     s.push_str(" rule=nested");
                     // its lattice members (a recursive min / max, D4)
                     let mut ln: String = String::new();
-                    let mut m: i64 = 0i64;
+                    let mut m: usize = 0;
                     while m < c.fxs[i].len() {
                         let sb: &Circuit = &c.subs[c.fxs[i][m]];
-                        if sb.ldir[sb.out] != 0i32 { if ln.len() > 0i64 { ln.push_str(","); } ln.push_str(sb.src[sb.out].as_str()); }
-                        m = m + 1i64;
+                        if sb.ldir[sb.out] != 0i32 { if ln.len() > 0 { ln.push_str(","); } ln.push_str(sb.src[sb.out].as_str()); }
+                        m = m + 1;
                     }
-                    if ln.len() > 0i64 { s.push_str(" lattice=["); s.push_str(ln.as_str()); s.push_str("]"); }
+                    if ln.len() > 0 { s.push_str(" lattice=["); s.push_str(ln.as_str()); s.push_str("]"); }
                     s.push_str("\n");
                     // its members' `explain_…` (I9, D8): emitted when the module names one
                     if explain_named() {
                         let eg: &'static str = explain_gap(c, i);
                         s.push_str("[facts] "); s.push_str(qn); s.push_str(" explain scc="); s.push_str(c.src[i].as_str());
-                        if eg.len() == 0i64 { s.push_str(" rule=witness\n"); }
+                        if eg.len() == 0 { s.push_str(" rule=witness\n"); }
                         else { s.push_str(" rule=gap why=\""); s.push_str(eg); s.push_str("\"\n"); }
                     }
                 }
@@ -669,7 +689,7 @@ pub fn circuit_facts(c: &Circuit, qn: &str) {
                     s.push_str("] ground=\""); s.push_str(c.rwy[i].as_str()); s.push_str("\"\n");
                 }
             }
-            i = i + 1i64;
+            i = i + 1;
         }
     }
     plan_trace_raw(s.as_str());
@@ -728,72 +748,90 @@ fn row_rebuild_text(t: &ElTypes, row_ty: &str, acc: &str, out: &mut String) -> b
 // type that is not a tuple.
 fn ty_comps(t: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    if t.len() < 2i64 || str_byte_at(t, 0i64) != 40u8 || str_byte_at(t, t.len() - 1i64) != 41u8 { return out; }
+    if t.len() < 2 || str_byte_at(t, 0i64) != 40u8 || str_byte_at(t, (t.len() - 1) as i64) != 41u8 { return out; }
     let mut w: String = String::new();
     let mut d: i64 = 0i64;
-    let mut i: i64 = 1i64;
-    while i < t.len() - 1i64 {
-        let c: u8 = str_byte_at(t, i);
+    let mut i: usize = 1;
+    while i < t.len() - 1 {
+        let c: u8 = str_byte_at(t, i as i64);
         if c == 40u8 || c == 60u8 { d = d + 1i64; }
         if c == 41u8 || c == 62u8 { d = d - 1i64; }
         if c == 44u8 && d == 0i64 { out.push(w); w = String::new(); }
-        else if !(c == 32u8 && w.len() == 0i64) { w.push_u8(c); }
-        i = i + 1i64;
+        else if !(c == 32u8 && w.len() == 0) { w.push_u8(c); }
+        i = i + 1;
     }
-    if w.len() > 0i64 { out.push(w); }
+    if w.len() > 0 { out.push(w); }
     return out;
 }
 
 // `str` behind any pointer spelling: `str`, `&str`, `&'a str`.
 fn ty_is_str(t: &str) -> bool {
-    let n: i64 = t.len();
-    if n < 3i64 || !str_ends_with(t, "str") { return false; }
-    if n == 3i64 { return true; }
-    let c: u8 = str_byte_at(t, n - 4i64);
+    let n: usize = t.len();
+    if n < 3 || !str_ends_with(t, "str") { return false; }
+    if n == 3 { return true; }
+    let c: u8 = str_byte_at(t, (n - 4) as i64);
     return c == 38u8 || (c == 32u8 && str_starts_with(t, "&'"));
 }
 
 fn ty_has_str(t: &str) -> bool {
     if ty_is_str(t) { return true; }
     let cs: Vec<String> = ty_comps(t);
-    let mut i: i64 = 0i64;
-    while i < cs.len() { if ty_has_str(cs[i].as_str()) { return true; } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < cs.len() { if ty_has_str(cs[i].as_str()) { return true; } i = i + 1; }
+    return false;
+}
+
+// A type whose held form differs from its read form: a `str` (held `String`)
+// or a float (held `F64Data` / `F32Data`, which key a Z-set; User).
+fn ty_owned(t: &str) -> bool {
+    if ty_has_str(t) { return true; }
+    if str_eq(t, "f64") || str_eq(t, "f32") { return true; }
+    let cs: Vec<String> = ty_comps(t);
+    let mut i: usize = 0;
+    while i < cs.len() { if ty_owned(cs[i].as_str()) { return true; } i = i + 1; }
     return false;
 }
 
 // The owned form of a value type the circuit holds (D2: Z-set rows are
-// values): each `str` component a `String`.
+// values): each `str` component a `String`, each float its data wrapper.
 fn own_ty(t: &str) -> String {
     if ty_is_str(t) { return String::from("String"); }
+    if str_eq(t, "f64") { return String::from("F64Data"); }
+    if str_eq(t, "f32") { return String::from("F32Data"); }
     let cs: Vec<String> = ty_comps(t);
-    if cs.len() == 0i64 { return String::from(t); }
+    if cs.len() == 0 { return String::from(t); }
     let mut o: String = String::from("(");
-    let mut i: i64 = 0i64;
-    while i < cs.len() { if i > 0i64 { o.push_str(", "); } o.push_str(own_ty(cs[i].as_str()).as_str()); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < cs.len() { if i > 0 { o.push_str(", "); } o.push_str(own_ty(cs[i].as_str()).as_str()); i = i + 1; }
     o.push_str(")");
     return o;
 }
 
 // `p` (a place of type `t`) owned or viewed: owning copies each `str` into a
-// `String`, viewing reads a held `String` back as `&str`.
+// `String` and wraps each float, viewing reads them back as `&str` / the float.
 fn own_view_at(t: &str, p: &str, own: bool, out: &mut String) {
     if ty_is_str(t) { out.push_str("("); out.push_str(p); out.push_str(if own { ").to_string()" } else { ").as_str()" }); return; }
+    if str_eq(t, "f64") || str_eq(t, "f32") {
+        if own { out.push_str(if str_eq(t, "f64") { "F64Data(" } else { "F32Data(" }); out.push_str(p); out.push_str(")"); }
+        else { out.push_str("("); out.push_str(p); out.push_str(").0"); }
+        return;
+    }
     let cs: Vec<String> = ty_comps(t);
-    if cs.len() == 0i64 { out.push_str("("); out.push_str(p); out.push_str(").clone()"); return; }
+    if cs.len() == 0 { out.push_str("("); out.push_str(p); out.push_str(").clone()"); return; }
     out.push_str("(");
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < cs.len() {
-        if i > 0i64 { out.push_str(", "); }
-        let mut q: String = String::from("("); q.push_str(p); q.push_str(")."); q.push_i64(i);
+        if i > 0 { out.push_str(", "); }
+        let mut q: String = String::from("("); q.push_str(p); q.push_str(")."); q.push_i64(i as i64);
         own_view_at(cs[i].as_str(), q.as_str(), own, out);
-        i = i + 1i64;
+        i = i + 1;
     }
     out.push_str(")");
 }
 
 // The value `e` of type `t`, owned; `e` itself when `t` holds no `str`.
 fn own_ex(t: &str, e: &str) -> String {
-    if !ty_has_str(t) { return String::from(e); }
+    if !ty_owned(t) { return String::from(e); }
     let mut o: String = String::from("{ let __ow = ("); o.push_str(e); o.push_str("); ");
     own_view_at(t, "__ow", true, &mut o);
     o.push_str(" }");
@@ -804,21 +842,21 @@ fn own_ex(t: &str, e: &str) -> String {
 // text, alone or in a tuple (f64 arrives with its owned form in I3).
 fn elem_hashable(elem: &str) -> bool {
     let mut w: String = String::new();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i <= elem.len() {
-        let c: u8 = if i < elem.len() { str_byte_at(elem, i) } else { 44u8 };
+        let c: u8 = if i < elem.len() { str_byte_at(elem, i as i64) } else { 44u8 };
         if c == 40u8 || c == 41u8 || c == 44u8 || c == 32u8 {
             let x: &str = w.as_str();
-            if x.len() > 0i64 && !(str_eq(x, "i64") || str_eq(x, "i32") || str_eq(x, "u64") || str_eq(x, "u32")
+            if x.len() > 0 && !(str_eq(x, "i64") || str_eq(x, "i32") || str_eq(x, "u64") || str_eq(x, "u32")
                                    || str_eq(x, "i16") || str_eq(x, "u16") || str_eq(x, "i8") || str_eq(x, "u8") || str_eq(x, "bool")
-                                   || str_eq(x, "String")) {
+                                   || str_eq(x, "String") || str_eq(x, "F64Data") || str_eq(x, "F32Data")) {
                 return false;
             }
             w = String::new();
         } else {
             w.push_u8(c);
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
@@ -835,19 +873,19 @@ fn circuit_type_named(fn_name: &str) -> bool {
     prep_type_name_sfx(vis_strip(fn_name), "Circuit", &mut cn);
     let v: OView = oview_module_ast();
     if v.base_ptr() == 0 as *const u8 { return true; }
-    let doc: &str = unsafe { str_from_raw(v.base_ptr(), v.size as i64) };
+    let doc: &str = unsafe { str_from_raw(v.base_ptr(), v.size as usize) };
     return str_contains(doc, cn.as_str());
 }
 
 // The entry's select: the output node, or the input of an output `distinct`.
-fn head_project(c: &Circuit) -> i64 {
-    if c.kind[c.out] == CN_DISTINCT() && c.in0[c.out] >= 0i64 { return c.in0[c.out]; }
+fn head_project(c: &Circuit) -> usize {
+    if c.kind[c.out] == CN_DISTINCT() && c.in0[c.out] >= 0i64 { return c.in0[c.out] as usize; }
     return c.out;
 }
 
 fn slice_param(prm: &MacroParams, nm: &str) -> bool {
-    let mut k: i64 = 0i64;
-    while k < prm.n { if prm.is_slice[k] && str_eq(prm.names[k], nm) { return true; } k = k + 1i64; }
+    let mut k: usize = 0;
+    while k < prm.n as usize { if prm.is_slice[k] && str_eq(prm.names[k], nm) { return true; } k = k + 1; }
     return false;
 }
 
@@ -855,19 +893,34 @@ fn slice_param(prm: &MacroParams, nm: &str) -> bool {
 // 0016; a `BTreeMap`, a Canon container) whose columns are scalars. Its rows
 // are the rel's column tuple, as `Versioned::delta_since` reports them. The
 // registry index of its rel, -1 if the parameter `nm` is not one.
+// The name a native rel is read by in the circuit: its parameter's, or for a
+// rel bound to no parameter — `__unit`, the one-row relation a FROM-less
+// select reads (crewrite::core_desugar_facts) — its own.
+fn native_name<'p>(prm: &'p MacroParams, r: usize) -> &'p str {
+    if prm.rel_marg[r].len() > 0 { return prm.rel_marg[r]; }
+    return prm.rel_srcs[r].as_str();
+}
+
 fn native_src(prm: &MacroParams, nm: &str) -> i64 {
-    let mut r: i64 = 0i64;
-    while r < prm.rel_n {
-        if prm.rel_native[r] && str_eq(prm.rel_marg[r], nm) && native_cols_ok(prm, r) { return r; }
-        r = r + 1i64;
+    let mut r: usize = 0;
+    while r < prm.rel_n as usize {
+        if prm.rel_native[r] && str_eq(native_name(prm, r), nm) && native_cols_ok(prm, r) { return r as i64; }
+        r = r + 1;
     }
     return -1i64;
 }
 
-fn native_cols_ok(prm: &MacroParams, r: i64) -> bool {
+// A native rel bound to no parameter (`__unit`): its rows are constant, so
+// its delta is all of them at the first tick and nothing after.
+fn unit_src(prm: &MacroParams, nm: &str) -> bool {
+    let r: i64 = native_src(prm, nm);
+    return r >= 0i64 && prm.rel_marg[r as usize].len() == 0;
+}
+
+fn native_cols_ok(prm: &MacroParams, r: usize) -> bool {
     let mut q: i64 = 0i64;
     while q < prm.rel_ccnt[r] {
-        let cls: i32 = el_class_lookup(prm.relc_ty[prm.rel_coff[r] + q]);
+        let cls: i32 = el_class_lookup(prm.relc_ty[(prm.rel_coff[r] + q) as usize]);
         if cls != EL_TY_INT() && cls != EL_TY_BOOL() { return false; }
         q = q + 1i64;
     }
@@ -879,13 +932,13 @@ fn source_param(prm: &MacroParams, nm: &str) -> bool { return slice_param(prm, n
 // a Recompute's emission: its rows held owned, and each slice row rebuilt from
 // the integral's owned tuple without a borrow (a str field would borrow it)
 fn recompute_emit_gap<'a>(c: &'a Circuit, prm: &MacroParams<'a>) -> &'static str {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < c.kind.len() {
         if c.kind[i] == CN_RCMP() {
             if ty_has_str(c.rty[i].as_str()) { return "a recursive rel over a str column: its rows are held owned (I4)"; }
-            let mut q: i64 = 0i64;
+            let mut q: usize = 0;
             while q < c.fxs[i].len() {
-                let sn: i64 = c.fxs[i][q];
+                let sn: usize = c.fxs[i][q];
                 let sty: ElTypes = node_tys(c, prm, sn);
                 let mut tty: String = String::new();
                 let mut tex: String = String::new();
@@ -893,35 +946,35 @@ fn recompute_emit_gap<'a>(c: &'a Circuit, prm: &MacroParams<'a>) -> &'static str
                 if !incr_rowid_text(&sty, c.rty[sn].as_str(), "r", &mut tty, &mut tex, &mut ow, true) || str_contains(tty.as_str(), "String") {
                     return "a recompute over a source row with a str field: its rebuilt row would borrow the integral (I6)";
                 }
-                q = q + 1i64;
+                q = q + 1;
             }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return "";
 }
 
 // a Fix member's emission: slices only, rows that need no owning
 fn fix_emit_gap(c: &Circuit, prm: &MacroParams) -> &'static str {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < c.kind.len() {
         if c.kind[i] == CN_FIX() {
             if ty_has_str(c.rty[i].as_str()) { return "a recursive rel over a str column: its rows are held owned (I4)"; }
-            let mut m: i64 = 0i64;
+            let mut m: usize = 0;
             while m < c.fxs[i].len() {
                 let sb: &Circuit = &c.subs[c.fxs[i][m]];
                 if ty_has_str(sb.rty[sb.out].as_str()) { return "a recursive rel over a str column: its rows are held owned (I4)"; }
-                let mut n: i64 = 0i64;
+                let mut n: usize = 0;
                 while n < sb.kind.len() {
                     if sb.kind[n] == CN_SCAN() && !source_param(prm, sb.src[n].as_str()) { return "a source that is neither a slice nor a map of scalar columns (I8)"; }
-                    n = n + 1i64;
+                    n = n + 1;
                 }
                 let g: &'static str = fix_emit_gap(sb, prm);
-                if g.len() > 0i64 { return g; }
-                m = m + 1i64;
+                if g.len() > 0 { return g; }
+                m = m + 1;
             }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return "";
 }
@@ -930,19 +983,19 @@ fn fix_emit_gap(c: &Circuit, prm: &MacroParams) -> &'static str {
 pub fn circuit_emit_gap<'a>(c: &'a Circuit, prm: &MacroParams<'a>, fn_name: &str) -> &'static str {
     if !c.translated() { return "not translated"; }
     let fg: &'static str = fix_emit_gap(c, prm);
-    if fg.len() > 0i64 { return fg; }
+    if fg.len() > 0 { return fg; }
     let rg: &'static str = recompute_emit_gap(c, prm);
-    if rg.len() > 0i64 { return rg; }
+    if rg.len() > 0 { return rg; }
     // the gravest node wins, whatever its place in the node order
     let mut rank: i64 = 5i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < c.kind.len() {
         let k: i32 = c.kind[i];
         let mut r: i64 = 5i64;
-        if k == CN_PROJECT() && i != head_project(c) && c.rty[i].len() == 0i64 { r = 3i64; }
+        if k == CN_PROJECT() && i != head_project(c) && c.rty[i].len() == 0 { r = 3i64; }
         else if k == CN_SCAN() && !source_param(prm, c.src[i].as_str()) { r = 4i64; }
         if r < rank { rank = r; }
-        i = i + 1i64;
+        i = i + 1;
     }
     if rank == 1i64 { return "a stateful operator (S4)"; }
     if rank == 3i64 { return "a projection below the output (S4)"; }
@@ -950,16 +1003,16 @@ pub fn circuit_emit_gap<'a>(c: &'a Circuit, prm: &MacroParams<'a>, fn_name: &str
     if (c.env_limit || c.env_first) && !c.env_order { return "a limit without an order: the scan order is not maintained (S5)"; }
     if c.env_order && c.kind[c.out] == CN_DISTINCT() { return "an order over a distinct output: its key is not the row (S5)"; }
     if c.kind[head_project(c)] != CN_PROJECT() { return "an entry without a select"; }
-    if prm.tparams.len() > 0i64 { return "a generic query (S3)"; }
-    let mut k: i64 = 0i64;
-    while k < prm.n {
+    if prm.tparams.len() > 0 { return "a generic query (S3)"; }
+    let mut k: usize = 0;
+    while k < prm.n as usize {
         if !source_param(prm, prm.names[k]) {
             let cls: i32 = el_class_lookup(prm.tys[k]);
             if !prm.by_val[k] || !(cls == EL_TY_INT() || cls == EL_TY_BOOL() || cls == EL_TY_FLT()) {
                 return "a parameter not held by value (S3)";
             }
         }
-        k = k + 1i64;
+        k = k + 1;
     }
     if !circuit_type_named(fn_name) { return "no use of the circuit type (O1)"; }
     return "";
@@ -976,20 +1029,20 @@ fn lat_key(v: &str, nk: i64) -> String {
     return t;
 }
 
-fn lat_key_ty(c: &Circuit, prm: &MacroParams, i: i64) -> String {
-    let mut r: i64 = 0i64;
-    while r < prm.rel_n && !str_eq(prm.rel_names[r], c.src[i].as_str()) { r = r + 1i64; }
-    if r >= prm.rel_n { logos.lang.panic::panic("ICE: deem circuit: a lattice member names no rel"); }
+fn lat_key_ty(c: &Circuit, prm: &MacroParams, i: usize) -> String {
+    let mut r: usize = 0;
+    while r < prm.rel_n as usize && !str_eq(prm.rel_names[r], c.src[i].as_str()) { r = r + 1; }
+    if r >= prm.rel_n as usize { logos.lang.panic::panic("ICE: deem circuit: a lattice member names no rel"); }
     let mut t: String = String::from("(");
     let mut q: i64 = 0i64;
-    while q < c.lnk[i] { if q > 0i64 { t.push_str(", "); } t.push_str(prm.relc_ty[prm.rel_coff[r] + q]); q = q + 1i64; }
+    while q < c.lnk[i] { if q > 0i64 { t.push_str(", "); } t.push_str(prm.relc_ty[(prm.rel_coff[r] + q) as usize]); q = q + 1i64; }
     t.push_str(")");
     return t;
 }
 
 // A lattice member's rows indexed by key: a row enters the index when its
 // trace is first touched (its siblings are decided with it at every round).
-fn lattice_index(c: &Circuit, prm: &MacroParams, i: i64, keep: &mut Vec<String>) -> ExprBlob {
+fn lattice_index(c: &Circuit, prm: &MacroParams, i: usize, keep: &mut Vec<String>) -> ExprBlob {
     let kt: ExprBlob = parse_type(lat_key_ty(c, prm, i).as_str());
     let rt: ExprBlob = parse_type(c.rty[i].as_str());
     let ke: ExprBlob = parse_expr(lat_key("__r", c.lnk[i]).as_str());
@@ -1000,8 +1053,9 @@ fn lattice_index(c: &Circuit, prm: &MacroParams, i: i64, keep: &mut Vec<String>)
             let __lkk: #(kt) = #(ke);
             let mut __lv: Vec<#(rt)> = match self.#lk1.remove(&__lkk) { Option::Some(__x) => __x, Option::None => Vec::new() };
             let mut __lf: bool = false;
-            let mut __lq: i64 = 0i64;
-            while __lq < __lv.len() { if __lv[__lq] == __r { __lf = true; } __lq = __lq + 1i64; }
+            let mut __lq: usize = 0;
+            while __lq < __lv.len() { if __lv[__lq] == __r { __lf = true; } __lq = __lq + 1; }
+
             if !__lf { __lv.push(__r.clone()); }
             let _ = self.#lk2.insert(__lkk, __lv);
         }
@@ -1020,7 +1074,7 @@ fn lattice_index(c: &Circuit, prm: &MacroParams, i: i64, keep: &mut Vec<String>)
 // a step of the one-shot's absorb over the rounds before it, so a lost best
 // falls back to the next present candidate. A cycle that mints ever-better
 // values has no least fixpoint: the rounds are capped as the one-shot's are.
-fn lattice_round(c: &Circuit, prm: &MacroParams, i: i64, keep: &mut Vec<String>) -> ExprBlob {
+fn lattice_round(c: &Circuit, prm: &MacroParams, i: usize, keep: &mut Vec<String>) -> ExprBlob {
     let nk: i64 = c.lnk[i];
     let kt1: ExprBlob = parse_type(lat_key_ty(c, prm, i).as_str()); let kt2: ExprBlob = parse_type(lat_key_ty(c, prm, i).as_str());
     let rt1: ExprBlob = parse_type(c.rty[i].as_str()); let rt2: ExprBlob = parse_type(c.rty[i].as_str());
@@ -1032,8 +1086,8 @@ fn lattice_round(c: &Circuit, prm: &MacroParams, i: i64, keep: &mut Vec<String>)
     let mut bo: String = String::from("__sb[__j]."); bo.push_i64(nk);
     bo.push_str(if c.ldir[i] == AGG_MAX() { " > " } else { " < " });
     let bn: String = bo.clone();
-    bo.push_str("__sb[__bo]."); bo.push_i64(nk);
-    let mut bn2: String = bn.clone(); bn2.push_str("__sb[__bn]."); bn2.push_i64(nk);
+    bo.push_str("__sb[__bo as usize]."); bo.push_i64(nk);
+    let mut bn2: String = bn.clone(); bn2.push_str("__sb[__bn as usize]."); bn2.push_i64(nk);
     let be1: ExprBlob = parse_expr(bo.as_str()); let be2: ExprBlob = parse_expr(bn2.as_str());
     let ag1: Ident = kid(keep, "__ag", i); let ag2: Ident = kid(keep, "__ag", i); let ag3: Ident = kid(keep, "__ag", i);
     let lk1: Ident = kid(keep, "__lk", i); let lk2: Ident = kid(keep, "__lk", i);
@@ -1046,14 +1100,14 @@ fn lattice_round(c: &Circuit, prm: &MacroParams, i: i64, keep: &mut Vec<String>)
         if __w >= 0i64 {
             match self.#ag1.remove(&__w) {
                 Option::Some(__v) => {
-                    if __w > 2i64 * self.#lk1.len() + 16i64 {
+                    if __w > 2i64 * (self.#lk1.len() as i64) + 16i64 {
                         logos.lang.panic::panic("deem circuit: a recursive min/max does not converge: a cycle mints ever-better values (no least fixpoint)");
                     }
                     let mut __kd: HashMap<#(kt1), bool> = HashMap::new();
-                    let mut __k: i64 = 0i64;
+                    let mut __k: usize = 0;
                     while __k < __v.len() {
                         let __r0: #(rt1) = __v[__k].clone();
-                        __k = __k + 1i64;
+                        __k = __k + 1;
                         let __kk: #(kt2) = #(ke);
                         if !__kd.contains_key(&__kk) {
                             let _ = __kd.insert(__kk.clone(), true);
@@ -1062,7 +1116,7 @@ fn lattice_round(c: &Circuit, prm: &MacroParams, i: i64, keep: &mut Vec<String>)
                             let mut __pn: Vec<i64> = Vec::new();
                             let mut __nx: i64 = -1i64;
                             let mut __df: bool = false;
-                            let mut __j: i64 = 0i64;
+                            let mut __j: usize = 0;
                             while __j < __sb.len() {
                                 let __r: #(rt3) = __sb[__j].clone();
                                 let mut __a: i64 = 0i64;
@@ -1102,38 +1156,39 @@ fn lattice_round(c: &Circuit, prm: &MacroParams, i: i64, keep: &mut Vec<String>)
                                 if __a != __b { __df = true; }
                                 __po.push(__a);
                                 __pn.push(__b);
-                                __j = __j + 1i64;
+                                __j = __j + 1;
                             }
                             // the best present sibling under each trace
                             let mut __bo: i64 = -1i64;
                             let mut __bn: i64 = -1i64;
-                            __j = 0i64;
+                            __j = 0;
                             while __j < __sb.len() {
-                                if __po[__j] > 0i64 && (__bo < 0i64 || #(be1)) { __bo = __j; }
-                                if __pn[__j] > 0i64 && (__bn < 0i64 || #(be2)) { __bn = __j; }
-                                __j = __j + 1i64;
+                                if __po[__j] > 0i64 && (__bo < 0i64 || #(be1)) { __bo = __j as i64; }
+                                if __pn[__j] > 0i64 && (__bn < 0i64 || #(be2)) { __bn = __j as i64; }
+                                __j = __j + 1;
                             }
-                            __j = 0i64;
+                            __j = 0;
                             while __j < __sb.len() {
-                                let __s: i64 = (if __j == __bn { 1i64 } else { 0i64 }) - (if __j == __bo { 1i64 } else { 0i64 });
+                                let __s: i64 = (if __j as i64 == __bn { 1i64 } else { 0i64 }) - (if __j as i64 == __bo { 1i64 } else { 0i64 });
                                 let __r: #(rt4) = __sb[__j].clone();
                                 let __pv: i64 = match self.#ds1.get(&__r) { Option::Some(__x) => *__x, Option::None => 0i64 };
                                 if __s != __pv { #dv1.insert((__r.clone(), __w), __s - __pv); }
                                 if __s != 0i64 { let _ = self.#ds2.insert(__r, __s); } else { let _ = self.#ds3.remove(&__r); }
-                                __j = __j + 1i64;
+                                __j = __j + 1;
                             }
                             let mut __kp: Vec<#(rt5)> = Vec::new();
                             let mut __pz: bool = false;
-                            __j = 0i64;
+                            __j = 0;
                             while __j < __sb.len() {
                                 let __r: #(rt6) = __sb[__j].clone();
                                 let __oe: bool = match self.#ol2.get(&__r) { Option::Some(__bm) => __bm.is_empty(), Option::None => !self.#tr3.contains_key(&__r) };
                                 let __ne: bool = match #trp2.get(&__r) { Option::Some(__bm) => __bm.is_empty(), Option::None => !self.#tr4.contains_key(&__r) };
                                 if __oe && __ne { __pz = true; } else { __kp.push(__r); }
-                                __j = __j + 1i64;
+                                __j = __j + 1;
+
                             }
                             if __pz {
-                                if __kp.len() > 0i64 { let _ = self.#lk3.insert(__kk.clone(), __kp); } else { let _ = self.#lk4.remove(&__kk); }
+                                if __kp.len() > 0 { let _ = self.#lk3.insert(__kk.clone(), __kp); } else { let _ = self.#lk4.remove(&__kk); }
                             }
                             if __df && __nx >= 0i64 {
                                 let mut __u = match self.#ag2.remove(&__nx) { Option::Some(__vv) => __vv, Option::None => Vec::new() };
@@ -1149,7 +1204,7 @@ fn lattice_round(c: &Circuit, prm: &MacroParams, i: i64, keep: &mut Vec<String>)
     };
 }
 
-fn kid(keep: &mut Vec<String>, p: &str, n: i64) -> Ident {
+fn kid(keep: &mut Vec<String>, p: &str, n: usize) -> Ident {
     let s: String = nm_n(p, n);
     let id: Ident = Ident::new(s.as_str());
     keep.push(s);
@@ -1159,20 +1214,20 @@ fn kid(keep: &mut Vec<String>, p: &str, n: i64) -> Ident {
 // an Ident over `s` as spelled (kid's without the node number)
 fn kname(keep: &mut Vec<String>, s: &str) -> Ident {
     keep.push(String::from(s));
-    return Ident::new(keep[keep.len() - 1i64].as_str());
+    return Ident::new(keep[keep.len() - 1].as_str());
 }
 
-fn nm_n(p: &str, n: i64) -> String {
+fn nm_n(p: &str, n: usize) -> String {
     let mut s: String = String::new();
-    s.push_str(p); s.push_i64(n);
+    s.push_str(p); s.push_i64(n as i64);
     return s;
 }
 
 // `__d<n>` as a `&ZSet`: a Scan's delta already is one (it borrows the input)
-fn dref(c: &Circuit, n: i64) -> String {
+fn dref(c: &Circuit, n: usize) -> String {
     let mut s: String = String::new();
     if c.kind[n] != CN_SCAN() && c.kind[n] != CN_REC() { s.push_str("&"); }
-    s.push_str("__d"); s.push_i64(n);
+    s.push_str("__d"); s.push_i64(n as i64);
     return s;
 }
 
@@ -1187,14 +1242,14 @@ fn rebuild_frags(ty: &ElTypes, sv: &Vec<String>, st: &Vec<String>, sp: &Vec<Stri
 // copied into a local a rebuilt `&str` would borrow
 fn rebuild_frags_m(ty: &ElTypes, sv: &Vec<String>, st: &Vec<String>, sp: &Vec<String>, b: &str, mode: i32) -> Vec<ExprBlob> {
     let mut out: Vec<ExprBlob> = Vec::new();
-    let mut j: i64 = 0i64;
+    let mut j: usize = 0;
     while j < sv.len() {
         let mut acc: String = String::new();
-        if sp[j].len() == 0i64 && mode == 1i32 { acc.push_str("(*"); acc.push_str(b); acc.push_str(")"); }
-        else if mode == 2i32 && sp[j].len() >= 2i64 && !str_starts_with(st[j].as_str(), "!") {
+        if sp[j].len() == 0 && mode == 1i32 { acc.push_str("(*"); acc.push_str(b); acc.push_str(")"); }
+        else if mode == 2i32 && sp[j].len() >= 2 && !str_starts_with(st[j].as_str(), "!") {
             acc.push_str("(*("); acc.push_str(b); acc.push_str(")");
-            acc.push_str(unsafe { str_from_raw(sp[j].as_ptr(), 2i64) }); acc.push_str(")");
-            acc.push_str(unsafe { str_from_raw((sp[j].as_ptr() as i64 + 2i64) as *const u8, sp[j].len() - 2i64) });
+            acc.push_str(unsafe { str_from_raw(sp[j].as_ptr(), 2) }); acc.push_str(")");
+            acc.push_str(unsafe { str_from_raw(sp[j].as_ptr().add(2), sp[j].len() - 2) });
         }
         else { acc.push_str("("); acc.push_str(b); acc.push_str(")"); acc.push_str(sp[j].as_str()); }
         let mut reb: String = String::new();
@@ -1202,22 +1257,22 @@ fn rebuild_frags_m(ty: &ElTypes, sv: &Vec<String>, st: &Vec<String>, sp: &Vec<St
         let nl: i64 = if str_starts_with(st[j].as_str(), "!") { str_index_of(st[j].as_str(), "\n") } else { -1i64 };
         if str_starts_with(st[j].as_str(), "&") { reb.push_str("&"); reb.push_str(acc.as_str()); }
         else if str_starts_with(st[j].as_str(), "~") {
-            own_view_at(unsafe { str_from_raw((st[j].as_ptr() as i64 + 1i64) as *const u8, st[j].len() - 1i64) }, acc.as_str(), false, &mut reb);
+            own_view_at(unsafe { str_from_raw(st[j].as_ptr().add(1), st[j].len() - 1) }, acc.as_str(), false, &mut reb);
         }
         else if str_starts_with(st[j].as_str(), "=") { reb.push_str("("); reb.push_str(acc.as_str()); reb.push_str(").clone()"); }
         else if nl > 0i64 {
             reb.push_str("match &"); reb.push_str(acc.as_str()); reb.push_str(" { Option::Some(__o) => ");
-            reb.push_str(unsafe { str_from_raw((st[j].as_ptr() as i64 + nl + 1i64) as *const u8, st[j].len() - nl - 1i64) });
+            reb.push_str(unsafe { str_from_raw(st[j].as_ptr().add(nl as usize + 1), st[j].len() - nl as usize - 1) });
             reb.push_str(", Option::None => Option::None }");
         }
         else { let _ = row_rebuild_text(ty, st[j].as_str(), acc.as_str(), &mut reb); }
         let vid: Ident = Ident::new(sv[j].as_str());
-        let rt: ExprBlob = parse_type(if str_starts_with(st[j].as_str(), "=") || str_starts_with(st[j].as_str(), "~") { unsafe { str_from_raw((st[j].as_ptr() as i64 + 1i64) as *const u8, st[j].len() - 1i64) } }
-                                      else if nl > 0i64 { unsafe { str_from_raw((st[j].as_ptr() as i64 + 1i64) as *const u8, nl - 1i64) } }
+        let rt: ExprBlob = parse_type(if str_starts_with(st[j].as_str(), "=") || str_starts_with(st[j].as_str(), "~") { unsafe { str_from_raw(st[j].as_ptr().add(1), st[j].len() - 1) } }
+                                      else if nl > 0i64 { unsafe { str_from_raw(st[j].as_ptr().add(1), nl as usize - 1) } }
                                       else { st[j].as_str() });
         let re: ExprBlob = parse_expr(reb.as_str());
         out.push(quote_block! { let #vid: #(rt) = #(re); });
-        j = j + 1i64;
+        j = j + 1;
     }
     return out;
 }
@@ -1226,7 +1281,7 @@ fn rebuild_frags_m(ty: &ElTypes, sv: &Vec<String>, st: &Vec<String>, sp: &Vec<St
 fn pred_push(out: &mut String, e: WAny, ty: &ElTypes, var0: &str, h: &Writ) {
     if e.is_null() { return; }
     let x: SExpr = simplify_sexpr(e.view::<SExpr>(), h).any().view::<SExpr>();
-    if out.len() > 0i64 { out.push_str(" && "); }
+    if out.len() > 0 { out.push_str(" && "); }
     out.push_str("(");
     emit_sexpr(out, x, ty, var0);
     out.push_str(")");
@@ -1234,7 +1289,7 @@ fn pred_push(out: &mut String, e: WAny, ty: &ElTypes, var0: &str, h: &Writ) {
 
 // a Fix member's rule head `n` over its bindings: the row, or for a lattice
 // candidate the row (key columns.., the argument)
-fn member_head_text(c: &Circuit, n: i64, ty: &ElTypes, var0: &str, h: &Writ) -> String {
+fn member_head_text(c: &Circuit, n: usize, ty: &ElTypes, var0: &str, h: &Writ) -> String {
     let mut hx: String = String::new();
     if c.lav[n].is_null() {
         emit_sexpr(&mut hx, simplify_sexpr(c.expr[n].view::<SExpr>(), h).any().view::<SExpr>(), ty, var0);
@@ -1260,27 +1315,27 @@ fn member_head_text(c: &Circuit, n: i64, ty: &ElTypes, var0: &str, h: &Writ) -> 
 
 // a node whose block walks rows: a Filter / Project right above it runs inside
 // that walk. A Scan's or a Rec's delta is the input itself; a Fix's is built.
-fn loops(c: &Circuit, n: i64) -> bool {
+fn loops(c: &Circuit, n: usize) -> bool {
     let k: i32 = c.kind[n];
     return k != CN_SCAN() && k != CN_REC() && k != CN_FIX() && k != CN_RCMP();
 }
 
 // the rule heads of a Fix member: the Projects its set reads through Unions
-fn mark_heads(c: &Circuit, n: i64, mh: &mut Vec<bool>) {
-    if c.kind[n] == CN_UNION() { mark_heads(c, c.in0[n], mh); mark_heads(c, c.in1[n], mh); return; }
-    mh.set(n, true);
+fn mark_heads(c: &Circuit, n: usize, mh: &mut Vec<bool>) {
+    if c.kind[n] == CN_UNION() { mark_heads(c, c.in0[n] as usize, mh); mark_heads(c, c.in1[n] as usize, mh); return; }
+    mh[n] = true;
 }
 
-fn last_project(c: &Circuit) -> i64 {
-    let mut i: i64 = c.kind.len() - 1i64;
-    while i >= 0i64 && c.kind[i] != CN_PROJECT() { i = i - 1i64; }
-    return i;
+fn last_project(c: &Circuit) -> usize {
+    let mut i: usize = c.kind.len();
+    while i > 0 && c.kind[i - 1] != CN_PROJECT() { i = i - 1; }
+    return i - 1;
 }
 
 // A slice source of Scan `i` once: its owned field tuple (returned; "" after
 // an error), the tuple's builder over `r`, the row, the row rebuilt over
 // `(*__tw.0)`.
-fn reg_src<'a>(c: &'a Circuit, prm: &MacroParams<'a>, i: i64, srcs: &mut Vec<String>, stup: &mut Vec<String>, stex: &mut Vec<String>,
+fn reg_src<'a>(c: &'a Circuit, prm: &MacroParams<'a>, i: usize, srcs: &mut Vec<String>, stup: &mut Vec<String>, stex: &mut Vec<String>,
            srow: &mut Vec<String>, srec: &mut Vec<bool>, sreb: &mut Vec<String>) -> String {
     let mut tty: String = String::new();
     let mut tex: String = String::new();
@@ -1289,8 +1344,8 @@ fn reg_src<'a>(c: &'a Circuit, prm: &MacroParams<'a>, i: i64, srcs: &mut Vec<Str
     if native_src(prm, c.src[i].as_str()) >= 0i64 {
         // a map source's row is its scalar column tuple, carried as it is
         tty.push_str(c.rty[i].as_str());
-        let mut q: i64 = 0i64;
-        while q < srcs.len() { if str_eq(srcs[q].as_str(), c.src[i].as_str()) { return tty; } q = q + 1i64; }
+        let mut q: usize = 0;
+        while q < srcs.len() { if str_eq(srcs[q].as_str(), c.src[i].as_str()) { return tty; } q = q + 1; }
         srcs.push(c.src[i].clone()); stup.push(tty.clone()); stex.push(String::from("(*r)")); srow.push(c.rty[i].clone()); srec.push(false);
         sreb.push(String::from("(*__tw.0)"));
         return tty;
@@ -1299,8 +1354,8 @@ fn reg_src<'a>(c: &'a Circuit, prm: &MacroParams<'a>, i: i64, srcs: &mut Vec<Str
         wql_error(prm, "the circuit cannot carry a source row as an owned field tuple");
         return String::new();
     }
-    let mut q: i64 = 0i64;
-    while q < srcs.len() { if str_eq(srcs[q].as_str(), c.src[i].as_str()) { return tty; } q = q + 1i64; }
+    let mut q: usize = 0;
+    while q < srcs.len() { if str_eq(srcs[q].as_str(), c.src[i].as_str()) { return tty; } q = q + 1; }
     let mut reb: String = String::new();
     let _ = row_rebuild_text(&sty, c.rty[i].as_str(), "(*__tw.0)", &mut reb);
     srcs.push(c.src[i].clone()); stup.push(tty.clone()); stex.push(tex); srow.push(c.rty[i].clone()); srec.push(false); sreb.push(reb);
@@ -1310,41 +1365,41 @@ fn reg_src<'a>(c: &'a Circuit, prm: &MacroParams<'a>, i: i64, srcs: &mut Vec<Str
 // the slice sources of a Fix member, through the Fixes inside it
 fn reg_sub_srcs<'a>(c: &'a Circuit, prm: &MacroParams<'a>, srcs: &mut Vec<String>, stup: &mut Vec<String>, stex: &mut Vec<String>,
                 srow: &mut Vec<String>, srec: &mut Vec<bool>, sreb: &mut Vec<String>) -> bool {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < c.kind.len() {
         if c.kind[i] == CN_SCAN() {
-            if reg_src(c, prm, i, srcs, stup, stex, srow, srec, sreb).len() == 0i64 { return false; }
+            if reg_src(c, prm, i, srcs, stup, stex, srow, srec, sreb).len() == 0 { return false; }
         } else if c.kind[i] == CN_FIX() {
-            let mut m: i64 = 0i64;
+            let mut m: usize = 0;
             while m < c.fxs[i].len() {
                 if !reg_sub_srcs(&c.subs[c.fxs[i][m]], prm, srcs, stup, stex, srow, srec, sreb) { return false; }
-                m = m + 1i64;
+                m = m + 1;
             }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
 
 // a Fix member's slice sources and the members whose previous round it reads
 fn sub_srcs(c: &Circuit, sl: &mut Vec<String>, rc: &mut Vec<String>) {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < c.kind.len() {
         let k: i32 = c.kind[i];
         if k == CN_SCAN() { push_once(sl, c.src[i].as_str()); }
         if k == CN_REC() { push_once(rc, c.src[i].as_str()); }
         if k == CN_FIX() {
-            let mut m: i64 = 0i64;
+            let mut m: usize = 0;
             let mut inner: Vec<String> = Vec::new();
-            while m < c.fxs[i].len() { sub_srcs(&c.subs[c.fxs[i][m]], sl, &mut inner); m = m + 1i64; }
+            while m < c.fxs[i].len() { sub_srcs(&c.subs[c.fxs[i][m]], sl, &mut inner); m = m + 1; }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
 fn push_once(v: &mut Vec<String>, nm: &str) {
-    let mut q: i64 = 0i64;
-    while q < v.len() { if str_eq(v[q].as_str(), nm) { return; } q = q + 1i64; }
+    let mut q: usize = 0;
+    while q < v.len() { if str_eq(v[q].as_str(), nm) { return; } q = q + 1; }
     v.push(String::from(nm));
 }
 
@@ -1360,9 +1415,9 @@ pub fn emit_circuit<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h:
 fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &Writ, body: bool) -> bool {
     let bare: &str = vis_strip(fn_name);
     // a body has no select of the entry: its expressions are its rules'
-    let hpx: i64 = if body { last_project(c) } else { head_project(c) };
+    let hpx: usize = if body { last_project(c) } else { head_project(c) };
     let ty: ElTypes = node_tys(c, prm, hpx);
-    let nn: i64 = c.kind.len();
+    let nn: usize = c.kind.len();
     let mut keep: Vec<String> = Vec::new();   // the names the Idents below point into
     let mut var0: String = String::new();
     // per node: its binding's type and the rows it binds (var, row type, path)
@@ -1376,7 +1431,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
     let mut stup: Vec<String> = Vec::new();
     let mut stex: Vec<String> = Vec::new();
     let mut srow: Vec<String> = Vec::new();
-    let mut uses: Vec<i64> = Vec::new();     // each node's consumers
+    let mut uses: Vec<usize> = Vec::new();   // each node's consumers
     let mut trex: Vec<String> = Vec::new();  // a Trav's element as carried, over `__e`
     let mut tbt: Vec<String> = Vec::new();   // a Trav's (row, element) binding: its `on` reads it
     let mut tsv: Vec<Vec<String>> = Vec::new();
@@ -1387,37 +1442,36 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
     // borrow: the kinds of the (row, element) binding and of the node's
     let mut tist: Vec<Vec<String>> = Vec::new();
     let mut nist: Vec<Vec<String>> = Vec::new();
-    let hp: i64 = if body { -1i64 } else { hpx };
     let po: SExpr = simplify_sexpr(c.expr[hpx].view::<SExpr>(), h).any().view::<SExpr>();
     let env: &CEnvelope = &prm.plan_core.entry.env;
-    let et: EntryTy = entry_result_ty(po, &ty, if body { "" } else { env.result_ty }, !body && env.result_ty.len() > 0i64);
+    let et: EntryTy = entry_result_ty(po, &ty, if body { "" } else { env.result_ty }, !body && env.result_ty.len() > 0);
     // the output element as the Z-set holds it: borrowed text owned (D2)
     let oel: String = if body { nm_pre("(", nm_pre(c.rty[c.out].as_str(), ", i64)").as_str()) } else { own_ty(et.elem.as_str()) };
     // a Fix member's rows carry their ROUND (DBSP nested time, D3): the
     // member's rule heads emit (row, round) and its set is the round each
     // row enters at; a Rec reads (row, round) and binds the round as `__tg<n>`
     let mut mh: Vec<bool> = Vec::new();
-    let mut mi: i64 = 0i64;
-    while mi < nn { mh.push(false); mi = mi + 1i64; }
-    if body { mark_heads(c, c.in0[c.out], &mut mh); }
+    let mut mi: usize = 0;
+    while mi < nn { mh.push(false); mi = mi + 1; }
+    if body { mark_heads(c, c.in0[c.out] as usize, &mut mh); }
     let mut srec: Vec<bool> = Vec::new();    // a source that is a member's previous round
     let mut sreb: Vec<String> = Vec::new();  // a source row rebuilt over `(*__tw.0)` (the oracle's)
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < nn {
-        uses.push(0i64); trex.push(String::new()); tbt.push(String::new());
+        uses.push(0); trex.push(String::new()); tbt.push(String::new());
         tsv.push(Vec::new()); tst.push(Vec::new()); tsp.push(Vec::new()); tist.push(Vec::new()); nist.push(Vec::new());
-        i = i + 1i64;
+        i = i + 1;
     }
-    i = 0i64;
+    i = 0;
     while i < nn {
         let k: i32 = c.kind[i];
-        if k == CN_FILTER() || k == CN_PROJECT() || k == CN_PROBE() || k == CN_TRAV() { uses[c.in0[i]] = uses[c.in0[i]] + 1i64; }
-        if k == CN_PROBE() || k == CN_ANTI() || k == CN_UNION() { uses[c.in1[i]] = uses[c.in1[i]] + 1i64; }
-        if k == CN_ANTI() || k == CN_DISTINCT() || k == CN_UNION() || k == CN_GROUP() { uses[c.in0[i]] = uses[c.in0[i]] + 1i64; }
-        if k == CN_OUTER() { uses[c.in0[i]] = uses[c.in0[i]] + 1i64; uses[c.in1[i]] = uses[c.in1[i]] + 1i64; }
-        i = i + 1i64;
+        if k == CN_FILTER() || k == CN_PROJECT() || k == CN_PROBE() || k == CN_TRAV() { let a: usize = c.in0[i] as usize; uses[a] = uses[a] + 1; }
+        if k == CN_PROBE() || k == CN_ANTI() || k == CN_UNION() { let b: usize = c.in1[i] as usize; uses[b] = uses[b] + 1; }
+        if k == CN_ANTI() || k == CN_DISTINCT() || k == CN_UNION() || k == CN_GROUP() { let a: usize = c.in0[i] as usize; uses[a] = uses[a] + 1; }
+        if k == CN_OUTER() { let a: usize = c.in0[i] as usize; let b: usize = c.in1[i] as usize; uses[a] = uses[a] + 1; uses[b] = uses[b] + 1; }
+        i = i + 1;
     }
-    i = 0i64;
+    i = 0;
     while i < nn {
         let k: i32 = c.kind[i];
         let mut b: String = String::new();
@@ -1426,87 +1480,87 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
         let mut p: Vec<String> = Vec::new();
         let mut fu: bool = false;
         if k == CN_SCAN() {
-            if var0.len() == 0i64 { var0.push_str(c.var[i].as_str()); }
+            if var0.len() == 0 { var0.push_str(c.var[i].as_str()); }
             let tty: String = reg_src(c, prm, i, &mut srcs, &mut stup, &mut stex, &mut srow, &mut srec, &mut sreb);
-            if tty.len() == 0i64 { return false; }
+            if tty.len() == 0 { return false; }
             b.push_str(tty.as_str());
             // a map source's row is the tuple itself, read as a rel's set is
             let nat: bool = native_src(prm, c.src[i].as_str()) >= 0i64;
             v.push(c.var[i].clone()); t.push(if nat { nm_pre("&", c.rty[i].as_str()) } else { c.rty[i].clone() }); p.push(String::new());
         } else if k == CN_REC() {
             // (row, round): the row read as the rel's set, the round as `__tg<n>`
-            if var0.len() == 0i64 { var0.push_str(c.var[i].as_str()); }
+            if var0.len() == 0 { var0.push_str(c.var[i].as_str()); }
             let tt: String = nm_pre("(", nm_pre(c.rty[i].as_str(), ", i64)").as_str());
             b.push_str(tt.as_str());
             v.push(c.var[i].clone()); t.push(nm_pre("&", c.rty[i].as_str())); p.push(String::from(".0"));
             v.push(nm_n("__tg", i)); t.push(String::from("=i64")); p.push(String::from(".1"));
             let rn: String = nm_pre("__x_", c.src[i].as_str());
             let mut seen: bool = false;
-            let mut q: i64 = 0i64;
-            while q < srcs.len() { if str_eq(srcs[q].as_str(), rn.as_str()) { seen = true; } q = q + 1i64; }
+            let mut q: usize = 0;
+            while q < srcs.len() { if str_eq(srcs[q].as_str(), rn.as_str()) { seen = true; } q = q + 1; }
             if !seen { srcs.push(rn); stup.push(tt.clone()); stex.push(String::new()); srow.push(tt); srec.push(true); sreb.push(String::new()); }
         } else if k == CN_RCMP() {
             // read as a rel's set; its hidden Scans register the slices
-            if var0.len() == 0i64 { var0.push_str(c.var[i].as_str()); }
+            if var0.len() == 0 { var0.push_str(c.var[i].as_str()); }
             b.push_str(c.rty[i].as_str());
             v.push(c.var[i].clone()); t.push(nm_pre("&", c.rty[i].as_str())); p.push(String::new());
         } else if k == CN_FIX() {
             // read as a rel's set: the row is the rel's column tuple
-            if var0.len() == 0i64 { var0.push_str(c.var[i].as_str()); }
+            if var0.len() == 0 { var0.push_str(c.var[i].as_str()); }
             b.push_str(c.rty[i].as_str());
             v.push(c.var[i].clone()); t.push(nm_pre("&", c.rty[i].as_str())); p.push(String::new());
             {
                 // the slices its members read are the circuit's sources too
-                let mut m: i64 = 0i64;
+                let mut m: usize = 0;
                 while m < c.fxs[i].len() {
                     if !reg_sub_srcs(&c.subs[c.fxs[i][m]], prm, &mut srcs, &mut stup, &mut stex, &mut srow, &mut srec, &mut sreb) { return false; }
-                    m = m + 1i64;
+                    m = m + 1;
                 }
             }
         } else if k == CN_PROBE() {
-            let a: i64 = c.in0[i];
-            let r: i64 = c.in1[i];
+            let a: usize = c.in0[i] as usize;
+            let r: usize = c.in1[i] as usize;
             need[a] = true; need[r] = true;
             b.push_str("("); b.push_str(bty[a].as_str()); b.push_str(", "); b.push_str(bty[r].as_str()); b.push_str(")");
-            let mut j: i64 = 0i64;
-            while j < sv[a].len() { v.push(sv[a][j].clone()); t.push(st[a][j].clone()); p.push(nm_pre(".0", sp[a][j].as_str())); j = j + 1i64; }
-            j = 0i64;
-            while j < sv[r].len() { v.push(sv[r][j].clone()); t.push(st[r][j].clone()); p.push(nm_pre(".1", sp[r][j].as_str())); j = j + 1i64; }
+            let mut j: usize = 0;
+            while j < sv[a].len() { v.push(sv[a][j].clone()); t.push(st[a][j].clone()); p.push(nm_pre(".0", sp[a][j].as_str())); j = j + 1; }
+            j = 0;
+            while j < sv[r].len() { v.push(sv[r][j].clone()); t.push(st[r][j].clone()); p.push(nm_pre(".1", sp[r][j].as_str())); j = j + 1; }
         } else if k == CN_GROUP() {
             // a `str` key is held as its `String` and read as `&str` past the group
             let mut kb: String = String::new(); push_logos_col_ty(&mut kb, c.gkt[i].as_str());
             b.push_str("("); b.push_str(own_ty(kb.as_str()).as_str());
-            v.push(String::from("key")); t.push(nm_pre(if ty_has_str(kb.as_str()) { "~" } else { "=" }, kb.as_str())); p.push(String::from(".0"));
-            let mut j: i64 = 0i64;
+            v.push(String::from("key")); t.push(nm_pre(if ty_owned(kb.as_str()) { "~" } else { "=" }, kb.as_str())); p.push(String::from(".0"));
+            let mut j: usize = 0;
             while j < c.agn[i].len() {
                 let mut vb: String = String::new(); push_logos_col_ty(&mut vb, c.got[i][j].as_str());
                 b.push_str(", "); b.push_str(own_ty(vb.as_str()).as_str());
-                v.push(c.agn[i][j].clone()); t.push(nm_pre(if ty_has_str(vb.as_str()) { "~" } else { "=" }, vb.as_str())); p.push(nm_n(".", j + 1i64));
-                j = j + 1i64;
+                v.push(c.agn[i][j].clone()); t.push(nm_pre(if ty_has_str(vb.as_str()) { "~" } else { "=" }, vb.as_str())); p.push(nm_n(".", j + 1));
+                j = j + 1;
             }
-            if c.agn[i].len() == 0i64 { b.push_str(", i64"); }
+            if c.agn[i].len() == 0 { b.push_str(", i64"); }
             b.push_str(")");
         } else if k == CN_OUTER() {
-            let an: i64 = c.in1[i];
-            let r: i64 = c.in1[c.in0[i]];
+            let an: usize = c.in1[i] as usize;
+            let r: usize = c.in1[c.in0[i] as usize] as usize;
             b.push_str("("); b.push_str(bty[an].as_str()); b.push_str(", Option<"); b.push_str(bty[r].as_str()); b.push_str(">)");
-            let mut j: i64 = 0i64;
-            while j < sv[an].len() { v.push(sv[an][j].clone()); t.push(st[an][j].clone()); p.push(nm_pre(".0", sp[an][j].as_str())); j = j + 1i64; }
+            let mut j: usize = 0;
+            while j < sv[an].len() { v.push(sv[an][j].clone()); t.push(st[an][j].clone()); p.push(nm_pre(".0", sp[an][j].as_str())); j = j + 1; }
             let oty: ElTypes = node_tys(c, prm, i);
             let mut reb: String = String::new();
             let _ = row_rebuild_text(&oty, st[r][0].as_str(), "(*__o)", &mut reb);
-            j = 0i64;
+            j = 0;
             while j < oty.ov_var.len() {
                 if str_eq(oty.ov_var[j].as_str(), c.var[i].as_str()) {
                     let mut ot: String = String::from("!"); ot.push_str(oty.ov_ty[j].as_str()); ot.push_str("\n");
                     ot.push_str("Option::Some(((");  ot.push_str(reb.as_str()); ot.push_str(")."); ot.push_str(oty.ov_col[j].as_str()); ot.push_str(").clone())");
                     v.push(oty.ov_local[j].clone()); t.push(ot); p.push(String::from(".1"));
                 }
-                j = j + 1i64;
+                j = j + 1;
             }
         } else if k == CN_TRAV() {
             // (the bound row, one element): a scalar by value, a struct as its field tuple
-            let a: i64 = c.in0[i];
+            let a: usize = c.in0[i] as usize;
             let sty: ElTypes = node_tys(c, prm, i);
             let cls: i32 = el_class_lookup(c.rty[i].as_str());
             let mut ety: String = String::new();
@@ -1524,8 +1578,8 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
             let mut xt: Vec<String> = Vec::new();
             let mut xp: Vec<String> = Vec::new();
             xb.push_str("("); xb.push_str(bty[a].as_str()); xb.push_str(", "); xb.push_str(ety.as_str()); xb.push_str(")");
-            let mut j: i64 = 0i64;
-            while j < sv[a].len() { xv.push(sv[a][j].clone()); xt.push(st[a][j].clone()); xp.push(nm_pre(".0", sp[a][j].as_str())); j = j + 1i64; }
+            let mut j: usize = 0;
+            while j < sv[a].len() { xv.push(sv[a][j].clone()); xt.push(st[a][j].clone()); xp.push(nm_pre(".0", sp[a][j].as_str())); j = j + 1; }
             if c.tmode[i] == 2i32 {
                 // (the bound row, the element or None): the element's fields read past the step are optional
                 b.push_str("("); b.push_str(bty[a].as_str()); b.push_str(", Option<"); b.push_str(ety.as_str()); b.push_str(">)");
@@ -1533,7 +1587,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                 let oty: ElTypes = node_tys(c, prm, i);
                 let mut reb: String = String::new();
                 let _ = row_rebuild_text(&oty, c.rty[i].as_str(), "(*__o)", &mut reb);
-                j = 0i64;
+                j = 0;
                 while j < oty.ov_var.len() {
                     if str_eq(oty.ov_var[j].as_str(), c.var[i].as_str()) {
                         let mut ot: String = String::from("!"); ot.push_str(oty.ov_ty[j].as_str()); ot.push_str("\n");
@@ -1543,49 +1597,50 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                         oi.push_str("Option::Some((((*__o))."); oi.push_str(oty.ov_col[j].as_str()); oi.push_str(").clone())");
                         nist[i].push(oi);
                     }
-                    j = j + 1i64;
+                    j = j + 1;
                 }
                 // the row's entries read as the node's, the element's off `&E`
                 let mut ni: Vec<String> = xt.clone();
-                j = 0i64;
-                while j < nist[i].len() { ni.push(nist[i][j].clone()); j = j + 1i64; }
+                j = 0;
+                while j < nist[i].len() { ni.push(nist[i][j].clone()); j = j + 1; }
                 nist[i] = ni;
             }
             xv.push(c.var[i].clone()); xt.push(if scalar { nm_pre("=", c.rty[i].as_str()) } else { c.rty[i].clone() }); xp.push(String::from(".1"));
             if c.tmode[i] == 0i32 { b = xb.clone(); v = xv.clone(); t = xt.clone(); p = xp.clone(); }
             if c.tmode[i] == 1i32 { b.push_str(bty[a].as_str()); v = sv[a].clone(); t = st[a].clone(); p = sp[a].clone(); }
             let mut xi: Vec<String> = xt.clone();
-            xi.set(xi.len() - 1i64, nm_pre("=", c.rty[i].as_str()));
+            let xl: usize = xi.len() - 1;
+            xi[xl] = nm_pre("=", c.rty[i].as_str());
             if c.tmode[i] == 0i32 { nist[i] = xi.clone(); }
             tbt[i] = xb; tsv[i] = xv; tst[i] = xt; tsp[i] = xp; tist[i] = xi;
-        } else if k == CN_DISTINCT() && c.rty[i].len() > 0i64 && body && i == c.out {
+        } else if k == CN_DISTINCT() && c.rty[i].len() > 0 && body && i == c.out {
             // a member's set: (row, round entered)
             b.push_str(oel.as_str());
             v.push(c.var[i].clone()); t.push(nm_pre("&", c.rty[i].as_str())); p.push(String::from(".0"));
-            need[c.in0[i]] = true;
-        } else if k == CN_DISTINCT() && c.rty[i].len() > 0i64 {
+            need[c.in0[i] as usize] = true;
+        } else if k == CN_DISTINCT() && c.rty[i].len() > 0 {
             b.push_str(c.rty[i].as_str());
             v.push(c.var[i].clone()); t.push(nm_pre("&", c.rty[i].as_str())); p.push(String::new());
-            need[c.in0[i]] = true;
-        } else if k == CN_PROJECT() && c.rty[i].len() > 0i64 {
+            need[c.in0[i] as usize] = true;
+        } else if k == CN_PROJECT() && c.rty[i].len() > 0 {
             if mh[i] { b.push_str(nm_pre("(", nm_pre(c.rty[i].as_str(), ", i64)").as_str()).as_str()); } else { b.push_str(c.rty[i].as_str()); }
-            let a: i64 = c.in0[i];
-            fu = a == i - 1i64 && uses[a] == 1i64 && loops(c, a);
-        } else if k == CN_PROJECT() && i == hp && hp != c.out {
+            let a: usize = c.in0[i] as usize;
+            fu = a + 1 == i && uses[a] == 1 && loops(c, a);
+        } else if k == CN_PROJECT() && !body && i == hpx && hpx != c.out {
             // the binding past the select is its value
             b.push_str(oel.as_str());
-            let a: i64 = c.in0[i];
-            fu = a == i - 1i64 && uses[a] == 1i64 && loops(c, a);
+            let a: usize = c.in0[i] as usize;
+            fu = a + 1 == i && uses[a] == 1 && loops(c, a);
         } else {
-            let a: i64 = c.in0[i];
+            let a: usize = c.in0[i] as usize;
             b.push_str(bty[a].as_str());
             v = sv[a].clone(); t = st[a].clone(); p = sp[a].clone();
-            if k == CN_ANTI() { need[a] = true; need[c.in1[i]] = true; }
+            if k == CN_ANTI() { need[a] = true; need[c.in1[i] as usize] = true; }
             if k == CN_DISTINCT() { need[a] = true; }
-            fu = (k == CN_FILTER() || k == CN_PROJECT()) && a == i - 1i64 && uses[a] == 1i64 && loops(c, a);
+            fu = (k == CN_FILTER() || k == CN_PROJECT()) && a + 1 == i && uses[a] == 1 && loops(c, a);
         }
         bty.push(b); sv.push(v); st.push(t); sp.push(p); fused.push(fu); need.push(false);
-        i = i + 1i64;
+        i = i + 1;
     }
     if !elem_hashable(oel.as_str()) { wql_error(prm, "the circuit's output element cannot key a Z-set (Hash + Eq)"); return false; }
     // an ordered output is kept as (order key, row): `read` sorts it (D1)
@@ -1615,12 +1670,12 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
 
     // per node: the key type of its arrangement, empty when its state is a flat integral
     let mut arr_kt: Vec<String> = Vec::new();
-    i = 0i64;
-    while i < nn { arr_kt.push(String::new()); i = i + 1i64; }
+    i = 0;
+    while i < nn { arr_kt.push(String::new()); i = i + 1; }
     // the node blocks of `step`, in node order (inputs precede consumers)
     let mut blocks: Vec<ExprBlob> = Vec::new();
     // a Group's state: its node, key type, accumulator type, and commit
-    let mut gst: Vec<i64> = Vec::new();
+    let mut gst: Vec<usize> = Vec::new();
     let mut gstk: Vec<String> = Vec::new();
     let mut gsta: Vec<String> = Vec::new();
     let mut gsl: Vec<String> = Vec::new();    // a SEMILATTICE aggregate's value multisets
@@ -1632,24 +1687,24 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
     let mut fxl: Vec<String> = Vec::new();
     let mut fxr: Vec<ExprBlob> = Vec::new();
     let mut fxu: Vec<ExprBlob> = Vec::new();
-    i = 0i64;
+    i = 0;
     while i < nn {
         let k: i32 = c.kind[i];
-        if fused[i] { i = i + 1i64; continue; }
-        let mut end: i64 = i;
-        while end + 1i64 < nn && fused[end + 1i64] { end = end + 1i64; }
+        if fused[i] { i = i + 1; continue; }
+        let mut end: usize = i;
+        while end + 1 < nn && fused[end + 1] { end = end + 1; }
         let dvi: Ident = kid(&mut keep, "__d", end);
         // the chain's clause: a fused tail and its head come from one clause
         let ty: ElTypes = node_tys(c, prm, end);
         let mut pr: String = String::new();
         if k == CN_FILTER() || k == CN_PROBE() { pred_push(&mut pr, c.expr[i], &ty, var0.as_str(), h); }
-        let mut f: i64 = i + 1i64;
-        while f <= end { if c.kind[f] == CN_FILTER() { pred_push(&mut pr, c.expr[f], &ty, var0.as_str(), h); } f = f + 1i64; }
-        if pr.len() == 0i64 { pr.push_str("true"); }
+        let mut f: usize = i + 1;
+        while f <= end { if c.kind[f] == CN_FILTER() { pred_push(&mut pr, c.expr[f], &ty, var0.as_str(), h); } f = f + 1; }
+        if pr.len() == 0 { pr.push_str("true"); }
         let proj: bool = c.kind[end] == CN_PROJECT();
         let mut ety: String = String::new();
         let mut ins: String = String::new();
-        if proj && end == hp {
+        if proj && !body && end == hpx {
             ety.push_str(oel.as_str());
             let mut se: String = String::new(); emit_sexpr(&mut se, po, &ty, var0.as_str());
             ins.push_str(own_ex(et.elem.as_str(), se.as_str()).as_str());
@@ -1660,15 +1715,15 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
             ety.push_str(bty[end].as_str());
             let hx: String = member_head_text(c, end, &ty, var0.as_str(), h);
             let mut tg: String = String::from("0i64");
-            let n0: i64 = c.in0[end];
-            let mut q: i64 = 0i64;
+            let n0: usize = c.in0[end] as usize;
+            let mut q: usize = 0;
             while q < sv[n0].len() {
                 if str_starts_with(sv[n0][q].as_str(), "__tg") {
                     let mut mx: String = String::from("(if "); mx.push_str(sv[n0][q].as_str()); mx.push_str(" > "); mx.push_str(tg.as_str());
                     mx.push_str(" { "); mx.push_str(sv[n0][q].as_str()); mx.push_str(" } else { "); mx.push_str(tg.as_str()); mx.push_str(" })");
                     tg = mx;
                 }
-                q = q + 1i64;
+                q = q + 1;
             }
             ins.push_str("("); ins.push_str(hx.as_str()); ins.push_str(", "); ins.push_str(tg.as_str()); ins.push_str(")");
         }
@@ -1681,7 +1736,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                      else if k == CN_OUTER() { "((*__b.0).clone(), match __b.1 { Option::Some(__r) => Option::Some((*__r).clone()), Option::None => Option::None })" }
                      else { "__b.clone()" });
             if k == CN_TRAV() && c.tmode[i] == 0i32 { ins.push_str("((*__b.0).clone(), "); ins.push_str(trex[i].as_str()); ins.push_str(")"); } }
-        if okty.len() > 0i64 && end == c.out {
+        if okty.len() > 0 && end == c.out {
             ety = nm_pre("(", nm_pre(okty.as_str(), nm_pre(", ", nm_pre(ety.as_str(), ")").as_str()).as_str()).as_str());
             ins = nm_pre("(", nm_pre(okb.as_str(), nm_pre(", ", nm_pre(ins.as_str(), ")").as_str()).as_str()).as_str());
         }
@@ -1702,11 +1757,11 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
             fxn.push(rcn.clone()); fxt.push(nm_pre("ZSet<", nm_pre(c.rty[i].as_str(), ">").as_str())); fxl.push(String::from("ZSet::new()"));
             let mut slb: Vec<ExprBlob> = Vec::new();
             let mut mv: String = String::from("(false");
-            let mut q: i64 = 0i64;
+            let mut q: usize = 0;
             while q < c.fxs[i].len() {
-                let sn: i64 = c.fxs[i][q];
-                let mut si: i64 = 0i64;
-                while si < srcs.len() && !str_eq(srcs[si].as_str(), c.src[sn].as_str()) { si = si + 1i64; }
+                let sn: usize = c.fxs[i][q];
+                let mut si: usize = 0;
+                while si < srcs.len() && !str_eq(srcs[si].as_str(), c.src[sn].as_str()) { si = si + 1; }
                 if si >= srcs.len() { logos.lang.panic::panic("ICE: deem circuit: a recompute's slice is no source"); }
                 // the Recompute's own integral of the source before the tick
                 // (another node's may be an arrangement, decided after this one)
@@ -1744,15 +1799,16 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                     let #p1: &[#(et2)] = #v3.as_slice();
                 });
                 keep.push(zn); keep.push(vn);
-                q = q + 1i64;
+                q = q + 1;
             }
             mv.push_str(")");
             // the one-shot's prelude, then the rel's rows as a set
             let mut bt: String = String::from("{\n");
             bt.push_str(c.rtx[i].as_str());
-            bt.push_str("let mut __j: i64 = 0i64;\nwhile __j < "); bt.push_str(prm.rel_srcs[c.fxk[i]].as_str());
-            bt.push_str(".len() { "); bt.push_str(rnn.as_str()); bt.push_str(".insert("); bt.push_str(prm.rel_srcs[c.fxk[i]].as_str());
-            bt.push_str("[__j].clone(), 1i64); __j = __j + 1i64; }\n}");
+            let rsl: &str = prm.rel_srcs[c.fxk[i] as usize].as_str();
+            bt.push_str("let mut __j: usize = 0;\nwhile __j < "); bt.push_str(rsl);
+            bt.push_str(".len() { "); bt.push_str(rnn.as_str()); bt.push_str(".insert("); bt.push_str(rsl);
+            bt.push_str("[__j].clone(), 1i64); __j = __j + 1; }\n}");
             let rbody: ExprBlob = parse_block(bt.as_str());
             let mve: ExprBlob = parse_expr(mv.as_str());
             let rt1: ExprBlob = parse_type(c.rty[i].as_str()); let rt2: ExprBlob = parse_type(c.rty[i].as_str());
@@ -1800,19 +1856,19 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
             // and stops when none is: the rounds' sets moved as far as the tick
             // moves them. The Fix's rows are its own member's, summed over
             // rounds (a row's changes telescope to its net membership).
-            let nm: i64 = c.fxs[i].len();
+            let nm: usize = c.fxs[i].len();
             let mut mrel: Vec<String> = Vec::new();
-            let mut m: i64 = 0i64;
-            while m < nm { let sb: &Circuit = &c.subs[c.fxs[i][m]]; mrel.push(sb.src[sb.out].clone()); m = m + 1i64; }
+            let mut m: usize = 0;
+            while m < nm { let sb: &Circuit = &c.subs[c.fxs[i][m]]; mrel.push(sb.src[sb.out].clone()); m = m + 1; }
             let mut pdecl: Vec<ExprBlob> = Vec::new();
             let mut stepj: Vec<ExprBlob> = Vec::new();
             let mut quietj: Vec<ExprBlob> = Vec::new();
             let mut duej: Vec<ExprBlob> = Vec::new();
             let mut shiftj: Vec<ExprBlob> = Vec::new();
-            m = 0i64;
+            m = 0;
             while m < nm {
                 let sb: &Circuit = &c.subs[c.fxs[i][m]];
-                let mut bb: String = String::from(bare); bb.push_str("__fx"); bb.push_i64(i); bb.push_str("_"); bb.push_i64(m);
+                let mut bb: String = String::from(bare); bb.push_str("__fx"); bb.push_i64(i as i64); bb.push_str("_"); bb.push_i64(m as i64);
                 if !emit_circuit_m(sb, bb.as_str(), prm, h, true) { return false; }
                 let mut bcn: String = String::new(); prep_type_name_sfx(bb.as_str(), "Circuit", &mut bcn);
                 let mut bdn: String = String::new(); prep_type_name_sfx(bb.as_str(), "DeltaIn", &mut bdn);
@@ -1824,9 +1880,9 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                 let fun: String = nm_pre(nm_n("__fu", i).as_str(), nm_n("_", m).as_str());
                 // `<B>::new(<the scalar parameters>)`
                 let mut nt: String = bcn.clone(); nt.push_str("::new(");
-                let mut q: i64 = 0i64;
-                let mut np: i64 = 0i64;
-                while q < prm.n { if !source_param(prm, prm.names[q]) { if np > 0i64 { nt.push_str(", "); } nt.push_str(prm.names[q]); np = np + 1i64; } q = q + 1i64; }
+                let mut q: usize = 0;
+                let mut np: usize = 0;
+                while q < prm.n as usize { if !source_param(prm, prm.names[q]) { if np > 0 { nt.push_str(", "); } nt.push_str(prm.names[q]); np = np + 1; } q = q + 1; }
                 nt.push_str(")");
                 fxn.push(fbn.clone()); fxt.push(bcn.clone()); fxl.push(nt);
                 fxn.push(fun.clone()); fxt.push(bdn.clone()); fxl.push(nm_pre(bdn.as_str(), "::new()"));
@@ -1836,7 +1892,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                 let mut sa: Vec<ExprBlob> = Vec::new();
                 let mut ua: Vec<ExprBlob> = Vec::new();
                 let mut na: Vec<ExprBlob> = Vec::new();
-                q = 0i64;
+                q = 0;
                 while q < sl.len() {
                     let f1: Ident = Ident::new(sl[q].as_str()); let f2: Ident = Ident::new(sl[q].as_str());
                     let f3: Ident = Ident::new(sl[q].as_str()); let f4: Ident = Ident::new(sl[q].as_str());
@@ -1845,13 +1901,13 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                     sa.push(quote_block! { __q.#f1 = d.#f2.clone_zset(); });
                     ua.push(quote_block! { self.#u1.#f3.add_all(&__q.#f4); });
                     na.push(quote_block! { __q.#f5 = self.#u2.#f6.negated(); });
-                    q = q + 1i64;
+                    q = q + 1;
                 }
                 let mut ra: Vec<ExprBlob> = Vec::new();
-                q = 0i64;
+                q = 0;
                 while q < rc.len() {
-                    let mut ix: i64 = 0i64;
-                    while ix < nm && !str_eq(mrel[ix].as_str(), rc[q].as_str()) { ix = ix + 1i64; }
+                    let mut ix: usize = 0;
+                    while ix < nm && !str_eq(mrel[ix].as_str(), rc[q].as_str()) { ix = ix + 1; }
                     if ix >= nm { logos.lang.panic::panic("ICE: deem circuit: a Rec names no member of its Fix"); }
                     let rn: String = nm_pre("__x_", rc[q].as_str());
                     let psn: String = nm_n("__p", ix);
@@ -1874,7 +1930,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                     ua.push(quote_block! { self.#u1.#r2.add_all(&__q.#r3); });
                     na.push(quote_block! { __q.#r4 = self.#u2.#r5.negated(); });
                     keep.push(rn); keep.push(psn);
-                    q = q + 1i64;
+                    q = q + 1;
                 }
                 let bd1: Ident = Ident::new(bdn.as_str()); let bd2: Ident = Ident::new(bdn.as_str());
                 let bd3: Ident = Ident::new(bdn.as_str()); let bd4: Ident = Ident::new(bdn.as_str());
@@ -1921,11 +1977,11 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                 });
                 keep.push(bcn); keep.push(bdn); keep.push(fbn); keep.push(fun);
                 // the Idents above point into these texts until the item is emitted
-                while sl.len() > 0i64 { match sl.pop() { Option::Some(x) => { keep.push(x); } Option::None => {} } }
-                m = m + 1i64;
+                while sl.len() > 0 { match sl.pop() { Option::Some(x) => { keep.push(x); } Option::None => {} } }
+                m = m + 1;
             }
             let dv2: Ident = kid(&mut keep, "__d", i);
-            let nk: Ident = kid(&mut keep, "__n", c.fxk[i]);
+            let nk: Ident = kid(&mut keep, "__n", c.fxk[i] as usize);
             let ot: ExprBlob = parse_type(c.rty[i].as_str());
             blocks.push(quote_block! {
                 let mut #dvi: ZSet<#(ot)> = ZSet::new();
@@ -1957,9 +2013,9 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                 }
             });
         } else if k == CN_FILTER() || k == CN_PROJECT() {
-            let di: Ident = kid(&mut keep, "__d", c.in0[i]);
             // the rows the loop binds are its input's (a select's own binding is its value)
-            let n0: i64 = c.in0[i];
+            let n0: usize = c.in0[i] as usize;
+            let di: Ident = kid(&mut keep, "__d", n0);
             let rbs: Vec<ExprBlob> = rebuild_frags(&ty, &sv[n0], &st[n0], &sp[n0], "__b", true);
             let pe: ExprBlob = parse_expr(pr.as_str());
             let ie: ExprBlob = parse_expr(ins.as_str());
@@ -1981,8 +2037,8 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                 }
             });
         } else if k == CN_GROUP() {
-            let a: i64 = c.in0[i];
-            let na: i64 = if c.agn[i].len() > 0i64 { c.agn[i].len() } else { 1i64 };
+            let a: usize = c.in0[i] as usize;
+            let na: usize = if c.agn[i].len() > 0 { c.agn[i].len() } else { 1 };
             // the accumulator: (Σw, one per aggregate); a key is out while Σw > 0
             let mut at: String = String::from("(i64");
             let mut zero: String = String::from("(0i64");
@@ -1990,22 +2046,63 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
             let mut rowo: String = String::from("(__k2.clone()");
             let mut rown: String = String::from("(__k2.clone()");
             let mut nz: String = String::from("__n.0 != 0i64");
-            let mut j: i64 = 0i64;
+            let mut j: usize = 0;
             while j < na {
-                let acc: &str = if j < c.gac[i].len() { c.gac[i][j].as_str() } else { "i64" };
-                let ix: String = nm_n("", j + 1i64);
+                let acc0: &str = if j < c.gac[i].len() { c.gac[i][j].as_str() } else { "i64" };
+                let fs: bool = str_eq(acc0, "fsum");
+                let fk: bool = str_eq(acc0, "fkey");
+                let acc: &str = if fs || fk { "i64" } else { acc0 };
+                let ix: String = nm_n("", j + 1);
                 at.push_str(", "); at.push_str(acc);
                 zero.push_str(", 0"); zero.push_str(acc);
                 let sum: bool = j < c.agv[i].len() && !c.agv[i][j].is_null() && str_eq(c.aggs[i][j].as_str(), "sum");
+                if fs {
+                    // the canonical-order f64 sum (`__om`/`__nm` below), over Σw for `avg`
+                    let av: bool = str_eq(c.aggs[i][j].as_str(), "avg");
+                    upd.push_str(", __a."); upd.push_str(ix.as_str());
+                    if av {
+                        rowo.push_str(", __om"); rowo.push_str(ix.as_str()); rowo.push_str(" / (__o.0 as f64)");
+                        rown.push_str(", __nm"); rown.push_str(ix.as_str()); rown.push_str(" / (__n.0 as f64)");
+                    } else {
+                        rowo.push_str(", __om"); rowo.push_str(ix.as_str());
+                        rown.push_str(", __nm"); rown.push_str(ix.as_str());
+                    }
+                    j = j + 1;
+                    continue;
+                }
                 if j < c.aggs[i].len() && agg_algebra(agg_of_name(c.aggs[i][j].as_str())) == AGG_CLASS_SEMILATTICE() {
                     upd.push_str(", __a."); upd.push_str(ix.as_str());
-                    rowo.push_str(", __om"); rowo.push_str(ix.as_str()); rowo.push_str(".clone().unwrap()");
-                    rown.push_str(", __nm"); rown.push_str(ix.as_str()); rown.push_str(".clone().unwrap()");
-                    j = j + 1i64;
+                    if fk { rowo.push_str(", el_f64_of_key(__om"); rown.push_str(", el_f64_of_key(__nm"); }
+                    else { rowo.push_str(", __om"); rown.push_str(", __nm"); }
+                    rowo.push_str(ix.as_str()); rowo.push_str(".clone().unwrap()");
+                    rown.push_str(ix.as_str()); rown.push_str(".clone().unwrap()");
+                    if fk { rowo.push_str(")"); rown.push_str(")"); }
+                    j = j + 1;
                     continue;
                 }
                 let mut arg: String = String::new();
                 if sum { emit_norm_operand(&mut arg, simplify_sexpr(c.agv[i][j].view::<SExpr>(), h).any().view::<SExpr>(), &ty, var0.as_str(), acc); }
+                if str_eq(acc, "i128") || str_eq(acc, "u128") {
+                    // an integer `avg`: the exact Σ w·x, read as el_avg_q[u](Σ w·x, Σ w)
+                    let mut aq: String = String::from("((");
+                    emit_sexpr(&mut aq, simplify_sexpr(c.agv[i][j].view::<SExpr>(), h).any().view::<SExpr>(), &ty, var0.as_str());
+                    aq.push_str(") as "); aq.push_str(acc); aq.push_str(")");
+                    if str_eq(acc, "u128") {
+                        upd.push_str(", if __tw.1 < 0i64 { el_subqu(__a."); upd.push_str(ix.as_str());
+                        upd.push_str(", el_mulqu("); upd.push_str(aq.as_str()); upd.push_str(", el_wmag(__tw.1)? as u128)?)? } else { el_addqu(__a.");
+                        upd.push_str(ix.as_str()); upd.push_str(", el_mulqu("); upd.push_str(aq.as_str()); upd.push_str(", el_wmag(__tw.1)? as u128)?)? }");
+                        rowo.push_str(", el_avg_qu(__o."); rowo.push_str(ix.as_str()); rowo.push_str(", __o.0)");
+                        rown.push_str(", el_avg_qu(__n."); rown.push_str(ix.as_str()); rown.push_str(", __n.0)");
+                    } else {
+                        upd.push_str(", el_addq(__a."); upd.push_str(ix.as_str()); upd.push_str(", el_mulq(__tw.1 as i128, ");
+                        upd.push_str(aq.as_str()); upd.push_str(")?)?");
+                        rowo.push_str(", el_avg_q(__o."); rowo.push_str(ix.as_str()); rowo.push_str(", __o.0)");
+                        rown.push_str(", el_avg_q(__n."); rown.push_str(ix.as_str()); rown.push_str(", __n.0)");
+                    }
+                    nz.push_str(" || __n."); nz.push_str(ix.as_str()); nz.push_str(" != 0"); nz.push_str(acc);
+                    j = j + 1;
+                    continue;
+                }
                 if str_eq(acc, "u64") {
                     // a u64 total takes |w| copies away or adds them: below zero
                     // is Underflow, past the ceiling Overflow (el_subu / el_addu)
@@ -2021,7 +2118,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                 rowo.push_str(", __o."); rowo.push_str(ix.as_str());
                 rown.push_str(", __n."); rown.push_str(ix.as_str());
                 nz.push_str(" || __n."); nz.push_str(ix.as_str()); nz.push_str(" != 0"); nz.push_str(acc);
-                j = j + 1i64;
+                j = j + 1;
             }
             at.push_str(")"); zero.push_str(")"); upd.push_str(")"); rowo.push_str(")"); rown.push_str(")");
             let mut ke: String = String::new();
@@ -2065,24 +2162,29 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
             let mut slr: Vec<ExprBlob> = Vec::new();
             let mut slk: Vec<ExprBlob> = Vec::new();
             let mut slc: Vec<ExprBlob> = Vec::new();
-            j = 0i64;
+            j = 0;
             while j < c.aggs[i].len() {
-                if agg_algebra(agg_of_name(c.aggs[i][j].as_str())) != AGG_CLASS_SEMILATTICE() { j = j + 1i64; continue; }
+                let fsj: bool = j < c.gac[i].len() && str_eq(c.gac[i][j].as_str(), "fsum");
+                let fkj: bool = j < c.gac[i].len() && str_eq(c.gac[i][j].as_str(), "fkey");
+                if !fsj && agg_algebra(agg_of_name(c.aggs[i][j].as_str())) != AGG_CLASS_SEMILATTICE() { j = j + 1; continue; }
                 let mx: bool = str_eq(c.aggs[i][j].as_str(), "max");
-                let mut vb: String = String::new(); push_logos_col_ty(&mut vb, c.got[i][j].as_str());
+                let mut vb: String = String::new();
+                if fsj || fkj { vb.push_str("i64"); } else { push_logos_col_ty(&mut vb, c.got[i][j].as_str()); }
                 let vo: String = own_ty(vb.as_str());
                 let mut av: String = String::new();
+                if fsj || fkj { av.push_str("el_fkey(("); }
                 emit_sexpr(&mut av, simplify_sexpr(c.agv[i][j].view::<SExpr>(), h).any().view::<SExpr>(), &ty, var0.as_str());
+                if fsj || fkj { av.push_str(") as f64)"); }
                 let ae: ExprBlob = parse_expr(own_ex(vb.as_str(), av.as_str()).as_str());
-                let sfx: String = nm_n("_", j + 1i64);
+                let sfx: String = nm_n("_", j + 1);
                 let mv: Ident = kid(&mut keep, nm_pre("__mv", sfx.as_str()).as_str(), i);
                 let mv2: Ident = kid(&mut keep, nm_pre("__mv", sfx.as_str()).as_str(), i);
                 let mv3: Ident = kid(&mut keep, nm_pre("__mv", sfx.as_str()).as_str(), i);
                 let mv4: Ident = kid(&mut keep, nm_pre("__mv", sfx.as_str()).as_str(), i);
                 let ms: Ident = kid(&mut keep, nm_pre("__m", sfx.as_str()).as_str(), i);
                 let ms2: Ident = kid(&mut keep, nm_pre("__m", sfx.as_str()).as_str(), i);
-                let om: Ident = kid(&mut keep, "__om", j + 1i64);
-                let nm: Ident = kid(&mut keep, "__nm", j + 1i64);
+                let om: Ident = kid(&mut keep, "__om", j + 1);
+                let nm: Ident = kid(&mut keep, "__nm", j + 1);
                 let gk3: Ident = kid(&mut keep, "__gk", i);
                 let kt4: ExprBlob = parse_type(ko.as_str());
                 let vt1: ExprBlob = parse_type(vo.as_str());
@@ -2099,7 +2201,78 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                         let _ = #mv2.insert(__k.clone(), __z);
                     }
                 });
-                if mx {
+                if fsj {
+                    // the old and the new multiset, each summed in key order from
+                    // +0.0, a value added once per row it stands for
+                    let _vt4: ExprBlob = vt4;
+                    let _vt5: ExprBlob = vt5;
+                    slk.push(quote_block! {
+                        let mut #om: f64 = 0.0f64;
+                        let mut #nm: f64 = 0.0f64;
+                        {
+                            let mut __t: BTreeMap<i64, i64> = BTreeMap::new();
+                            match self.#ms.get(&__k2) {
+                                Option::Some(__bm) => {
+                                    let mut __it = __bm.iter();
+                                    loop { match __it.next() {
+                                        Option::Some(__e) => {
+                                            let __x: f64 = el_f64_of_key(*__e.0);
+                                            let mut __r: i64 = 0i64;
+                                            while __r < *__e.1 { #om = #om + __x; __r = __r + 1i64; }
+                                            __t.insert(*__e.0, *__e.1);
+                                        }
+                                        Option::None => { break; } } }
+                                }
+                                Option::None => {}
+                            }
+                            match #mv3.get(&__k2) {
+                                Option::Some(__z) => {
+                                    let mut __jt = __z.iter();
+                                    loop { match __jt.next() {
+                                        Option::Some(__e) => {
+                                            let __c: i64 = __e.1 + match __t.remove(__e.0) { Option::Some(__o) => __o, Option::None => 0i64 };
+                                            if __c > 0i64 { __t.insert(*__e.0, __c); }
+                                        }
+                                        Option::None => { break; } } }
+                                }
+                                Option::None => {}
+                            }
+                            let mut __nt = __t.iter();
+                            loop { match __nt.next() {
+                                Option::Some(__e) => {
+                                    let __x: f64 = el_f64_of_key(*__e.0);
+                                    let mut __r: i64 = 0i64;
+                                    while __r < *__e.1 { #nm = #nm + __x; __r = __r + 1i64; }
+                                }
+                                Option::None => { break; } } }
+                            #om = el_fcanon(#om);
+                            #nm = el_fcanon(#nm);
+                        }
+                    });
+                    slc.push(quote_block! {
+                        {
+                            let mut __q: usize = 0;
+                            while __q < #gk3.len() {
+                                match #mv4.get(&#gk3[__q]) {
+                                    Option::Some(__z) => {
+                                        let mut __bm: BTreeMap<#(vt1), i64> = match self.#ms2.remove(&#gk3[__q]) { Option::Some(__m) => __m, Option::None => BTreeMap::new() };
+                                        let mut __jt = __z.iter();
+                                        loop { match __jt.next() {
+                                            Option::Some(__e) => {
+                                                let __c: i64 = __e.1 + match __bm.remove(__e.0) { Option::Some(__o) => __o, Option::None => 0i64 };
+                                                if __c < 0i64 { logos.lang.panic::panic("ICE: deem circuit: an f64 sum value's multiplicity went below zero"); }
+                                                if __c > 0i64 { __bm.insert((*__e.0).clone(), __c); }
+                                            }
+                                            Option::None => { break; } } }
+                                        if !__bm.is_empty() { let _ = self.#ms2.insert(#gk3[__q].clone(), __bm); }
+                                    }
+                                    Option::None => {}
+                                }
+                                __q = __q + 1;
+                            }
+                        }
+                    });
+                } else if mx {
                     slk.push(quote_block! {
                         let mut #om: Option<#(vt4)> = Option::None;
                         let mut #nm: Option<#(vt5)> = Option::None;
@@ -2130,7 +2303,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                     });
                     slc.push(quote_block! {
                         {
-                            let mut __q: i64 = 0i64;
+                            let mut __q: usize = 0;
                             while __q < #gk3.len() {
                                 match #mv4.get(&#gk3[__q]) {
                                     Option::Some(__z) => {
@@ -2147,7 +2320,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                                     }
                                     Option::None => {}
                                 }
-                                __q = __q + 1i64;
+                                __q = __q + 1;
                             }
                         }
                     });
@@ -2182,7 +2355,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                     });
                     slc.push(quote_block! {
                         {
-                            let mut __q: i64 = 0i64;
+                            let mut __q: usize = 0;
                             while __q < #gk3.len() {
                                 match #mv4.get(&#gk3[__q]) {
                                     Option::Some(__z) => {
@@ -2199,7 +2372,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                                     }
                                     Option::None => {}
                                 }
-                                __q = __q + 1i64;
+                                __q = __q + 1;
                             }
                         }
                     });
@@ -2208,7 +2381,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                 if mx { st.push_str("Reverse<"); st.push_str(vo.as_str()); st.push_str(">"); } else { st.push_str(vo.as_str()); }
                 st.push_str(", i64>>");
                 gsl.push(nm_n(nm_pre("__m", sfx.as_str()).as_str(), i)); gslt.push(st);
-                j = j + 1i64;
+                j = j + 1;
             }
             blocks.push(quote_block! { let mut #dvi: ZSet<#(eb)> = ZSet::new(); });
             blocks.push(quote_block! { let mut #gm: HashMap<#(kt1), #(at1)> = HashMap::new(); });
@@ -2242,7 +2415,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                     }
                     __ps = __ps + 1i64;
                     }
-                    let mut __q: i64 = 0i64;
+                    let mut __q: usize = 0;
                     while __q < #gk.len() {
                         let __k2 = #gk[__q].clone();
                         let mut __o: #(at4) = #(z2);
@@ -2260,7 +2433,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                             #( #rbn; )*
                             if #(pe2) { #dvi.insert(#(ie2), 1i64); }
                         }
-                        __q = __q + 1i64;
+                        __q = __q + 1;
                     }
                 }
             });
@@ -2270,7 +2443,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
             let si2: Ident = kid(&mut keep, "__s", i);
             gcommits.push(quote_block! {
                 {
-                    let mut __q: i64 = 0i64;
+                    let mut __q: usize = 0;
                     while __q < #gk2.len() {
                         match #gm2.get(&#gk2[__q]) {
                             Option::Some(__n) => {
@@ -2279,7 +2452,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                             }
                             Option::None => {}
                         }
-                        __q = __q + 1i64;
+                        __q = __q + 1;
                     }
                 }
             });
@@ -2288,8 +2461,10 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
         } else if k == CN_OUTER() {
             // a left row with each right row its `on` matches (the Probe's Δ),
             // or alone while none does (the Anti's Δ)
-            let dp: Ident = kid(&mut keep, "__d", c.in0[i]);
-            let dq: Ident = kid(&mut keep, "__d", c.in1[i]);
+            let i0: usize = c.in0[i] as usize;
+            let i1: usize = c.in1[i] as usize;
+            let dp: Ident = kid(&mut keep, "__d", i0);
+            let dq: Ident = kid(&mut keep, "__d", i1);
             let rb1: Vec<ExprBlob> = rebuild_frags_m(&ty, &sv[i], &st[i], &sp[i], "__b", 2i32);
             let rb2: Vec<ExprBlob> = rebuild_frags_m(&ty, &sv[i], &st[i], &sp[i], "__b", 2i32);
             let pe1: ExprBlob = parse_expr(pr.as_str());
@@ -2297,8 +2472,8 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
             let ie1: ExprBlob = parse_expr(ins.as_str());
             let ie2: ExprBlob = parse_expr(ins.as_str());
             let eb: ExprBlob = parse_type(ety.as_str());
-            let mut rbt: String = String::from("(&"); rbt.push_str(bty[c.in1[i]].as_str());
-            rbt.push_str(", Option<&"); rbt.push_str(bty[c.in1[c.in0[i]]].as_str()); rbt.push_str(">)");
+            let mut rbt: String = String::from("(&"); rbt.push_str(bty[i1].as_str());
+            rbt.push_str(", Option<&"); rbt.push_str(bty[c.in1[i0] as usize].as_str()); rbt.push_str(">)");
             let bt1: ExprBlob = parse_type(rbt.as_str());
             let bt2: ExprBlob = parse_type(rbt.as_str());
             blocks.push(quote_block! { let mut #dvi: ZSet<#(eb)> = ZSet::new(); });
@@ -2331,8 +2506,8 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
         } else if k == CN_TRAV() && c.tmode[i] != 0i32 {
             // anti: the row while no element passes the `on`; outer: the row with each
             // element that does, or with None while none does; at the row's weight
-            let da: Ident = kid(&mut keep, "__d", c.in0[i]);
-            let n0: i64 = c.in0[i];
+            let n0: usize = c.in0[i] as usize;
+            let da: Ident = kid(&mut keep, "__d", n0);
             let outer: bool = c.tmode[i] == 2i32;
             let tyo: ElTypes = node_tys(c, prm, i);
             let rba: Vec<ExprBlob> = rebuild_frags(&ty, &sv[n0], &st[n0], &sp[n0], "__a", true);
@@ -2347,7 +2522,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
             el.push_str("(("); el.push_str(c.src[i].as_str()); el.push_str("))[__j]");
             let mut on: String = String::new();
             pred_push(&mut on, c.expr[i], &tyo, var0.as_str(), h);
-            if on.len() == 0i64 { on.push_str("true"); }
+            if on.len() == 0 { on.push_str("true"); }
             let sx: ExprBlob = parse_expr(c.src[i].as_str());
             let ex: ExprBlob = parse_expr(el.as_str());
             let tx: ExprBlob = parse_expr(if scl { "&__e" } else { "__e" });
@@ -2384,13 +2559,13 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                                 let __a = __tw.0;
                                 #( #rba; )*
                                 let mut __m: bool = false;
-                                let mut __j: i64 = 0i64;
+                                let mut __j: usize = 0;
                                 while __j < (#(sx)).len() {
                                     let __e = #(ex);
                                     let __x = (__tw.0, #(tx));
                                     #( #rbx; )*
                                     if #(oe) { __m = true; #(hit) }
-                                    __j = __j + 1i64;
+                                    __j = __j + 1;
                                 }
                                 if !__m { #(none) }
                             }
@@ -2401,8 +2576,8 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
             });
         } else if k == CN_TRAV() {
             // each row of the input's Δ with each element its collection holds, at the row's weight
-            let da: Ident = kid(&mut keep, "__d", c.in0[i]);
-            let n0: i64 = c.in0[i];
+            let n0: usize = c.in0[i] as usize;
+            let da: Ident = kid(&mut keep, "__d", n0);
             let rba: Vec<ExprBlob> = rebuild_frags(&ty, &sv[n0], &st[n0], &sp[n0], "__a", true);
             let rbb: Vec<ExprBlob> = rebuild_frags_m(&ty, &sv[i], &nist[i], &sp[i], "__b", 2i32);
             let cls: i32 = el_class_lookup(c.rty[i].as_str());
@@ -2425,13 +2600,13 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                             Option::Some(__tw) => {
                                 let __a = __tw.0;
                                 #( #rba; )*
-                                let mut __j: i64 = 0i64;
+                                let mut __j: usize = 0;
                                 while __j < (#(sx)).len() {
                                     let __e = #(ex);
                                     let __b = (__tw.0, #(tx));
                                     #( #rbb; )*
                                     if #(pe) { #dvi.insert(#(ie), __tw.1); }
-                                    __j = __j + 1i64;
+                                    __j = __j + 1;
                                 }
                             }
                             Option::None => { break; }
@@ -2440,8 +2615,8 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                 }
             });
         } else if k == CN_UNION() {
-            let ar: ExprBlob = parse_expr(dref(c, c.in0[i]).as_str());
-            let br: ExprBlob = parse_expr(dref(c, c.in1[i]).as_str());
+            let ar: ExprBlob = parse_expr(dref(c, c.in0[i] as usize).as_str());
+            let br: ExprBlob = parse_expr(dref(c, c.in1[i] as usize).as_str());
             let eb: ExprBlob = parse_type(bty[i].as_str());
             blocks.push(quote_block! { let mut #dvi: ZSet<#(eb)> = ZSet::new(); });
             blocks.push(quote_block! { #dvi.add_all(#(ar)); #dvi.add_all(#(br)); });
@@ -2458,7 +2633,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
             // and an agenda of the rounds they are due at. A row's trace holds
             // the rounds its derivations enter at, not one entry per round
             // (memory O(derivations)). __wv < 0 is the undo: integrate only.
-            let da: Ident = kid(&mut keep, "__d", c.in0[i]);
+            let da: Ident = kid(&mut keep, "__d", c.in0[i] as usize);
             let rtt: ExprBlob = parse_type(c.rty[i].as_str()); let rt2: ExprBlob = parse_type(c.rty[i].as_str());
             let rt3: ExprBlob = parse_type(c.rty[i].as_str()); let rt4: ExprBlob = parse_type(c.rty[i].as_str());
             let rt5: ExprBlob = parse_type(c.rty[i].as_str());
@@ -2494,10 +2669,10 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                         match self.#ag4.remove(&__w) {
                             Option::Some(__v) => {
                                 let mut __sn: HashMap<#(rt7), bool> = HashMap::new();
-                                let mut __k: i64 = 0i64;
+                                let mut __k: usize = 0;
                                 while __k < __v.len() {
                                     let __r = __v[__k].clone();
-                                    __k = __k + 1i64;
+                                    __k = __k + 1;
                                     if !__sn.contains_key(&__r) {
                                         let _ = __sn.insert(__r.clone(), true);
                                         let mut __po: i64 = 0i64;
@@ -2562,7 +2737,9 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                 let mut #trk1: Vec<#(rt3)> = Vec::new();
                 {
                     let __w: i64 = self.__wv;
-                    if __w <= 0i64 { self.#ol1.clear(); self.#ds1.clear(); self.#ag1.clear(); }
+                    // a tick's logs, renewed: `clear` walks the capacity, and one large tick
+                    // would then charge every later tick for it
+                    if __w <= 0i64 { self.#ol1 = HashMap::new(); self.#ds1 = HashMap::new(); self.#ag1.clear(); }
                     let mut __g: HashMap<#(rt4), ZSet<i64>> = HashMap::new();
                     let mut __it = #da.iter();
                     loop {
@@ -2576,7 +2753,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                             Option::None => { break; }
                         }
                     }
-                    let mut __q: i64 = 0i64;
+                    let mut __q: usize = 0;
                     while __q < #trk3.len() {
                         let __r = #trk4[__q].clone();
                         let mut __nb: BTreeMap<i64, i64> = BTreeMap::new();
@@ -2617,14 +2794,14 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                         }
                         #(lix)
                         let _ = #trp2.insert(__r, __nb);
-                        __q = __q + 1i64;
+                        __q = __q + 1;
                     }
                     #(fin)
                 }
             });
             gcommits.push(quote_block! {
                 {
-                    let mut __q: i64 = 0i64;
+                    let mut __q: usize = 0;
                     while __q < #trk5.len() {
                         match #trp3.remove(&#trk6[__q]) {
                             Option::Some(__nb) => {
@@ -2633,15 +2810,15 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                             }
                             Option::None => {}
                         }
-                        __q = __q + 1i64;
+                        __q = __q + 1;
                     }
                 }
             });
         } else if k == CN_DISTINCT() {
             // a row's output weight is 1 while its integrated weight is positive:
             // Δ only where the input crosses 0
-            let da: Ident = kid(&mut keep, "__d", c.in0[i]);
-            let ia: Ident = kid(&mut keep, "__i", c.in0[i]);
+            let da: Ident = kid(&mut keep, "__d", c.in0[i] as usize);
+            let ia: Ident = kid(&mut keep, "__i", c.in0[i] as usize);
             let rbs: Vec<ExprBlob> = rebuild_frags(&ty, &sv[i], &st[i], &sp[i], "__b", true);
             let pe: ExprBlob = parse_expr(pr.as_str());
             let ie: ExprBlob = parse_expr(ins.as_str());
@@ -2674,19 +2851,150 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
             // a left row is out while no right row matches it: Δ over the rows
             // that can change, ΔA's and those of A + ΔA a ΔB row matches,
             // as (weight in A + ΔA if unmatched in B + ΔB) − (weight in A if unmatched in B)
-            let a: i64 = c.in0[i];
-            let r: i64 = c.in1[i];
+            let a: usize = c.in0[i] as usize;
+            let r: usize = c.in1[i] as usize;
             let mut pv: Vec<String> = Vec::new();
             let mut pt: Vec<String> = Vec::new();
             let mut pp: Vec<String> = Vec::new();
-            let mut j: i64 = 0i64;
-            while j < sv[a].len() { pv.push(sv[a][j].clone()); pt.push(st[a][j].clone()); pp.push(nm_pre(".0", sp[a][j].as_str())); j = j + 1i64; }
-            j = 0i64;
-            while j < sv[r].len() { pv.push(sv[r][j].clone()); pt.push(st[r][j].clone()); pp.push(nm_pre(".1", sp[r][j].as_str())); j = j + 1i64; }
+            let mut j: usize = 0;
+            while j < sv[a].len() { pv.push(sv[a][j].clone()); pt.push(st[a][j].clone()); pp.push(nm_pre(".0", sp[a][j].as_str())); j = j + 1; }
+            j = 0;
+            while j < sv[r].len() { pv.push(sv[r][j].clone()); pt.push(st[r][j].clone()); pp.push(nm_pre(".1", sp[r][j].as_str())); j = j + 1; }
             // the `on` tests existence: it filters the pairs, never the output
             let mut on: String = String::new();
             pred_push(&mut on, c.expr[i], &ty, var0.as_str(), h);
-            if on.len() == 0i64 { on.push_str("true"); }
+            if on.len() == 0 { on.push_str("true"); }
+            // the equi-key, as the Probe's rule: touched left rows come by index, and
+            // each is tested against the right rows under its key, so a tick costs its delta.
+            let oprobe: bool = i > 0 && c.kind[i - 1] == CN_PROBE() && c.in0[i - 1] == c.in0[i] && c.in1[i - 1] == c.in1[i];
+            let mut akt: String = String::new();
+            let mut abk: String = String::new();
+            let mut apk: String = String::new();
+            if !c.expr[i].is_null() && c.kind[r] == CN_SCAN() && ((!oprobe && uses[a] == 1 && uses[r] == 1) || (oprobe && arr_kt[a].len() > 0)) {
+                let stm: StepTerms = step_terms(WRef::<SExpr>::from_any(c.expr[i]), h);
+                let sk: StepKey = step_equi_key(&stm.tl, c.var[r].as_str(), &ty);
+                let kt: &str = sk.ktn;
+                if sk.sel >= 0i64 && circuit_key_hashable(kt) {
+                    let be: SExpr = unsafe { WAny::ref_to(sk.bw as *const u8) }.view::<SExpr>();
+                    let pe: SExpr = unsafe { WAny::ref_to(sk.pw as *const u8) }.view::<SExpr>();
+                    if str_eq(infer_emit_ty(be, &ty), infer_emit_ty(pe, &ty)) {
+                        akt.push_str(kt);
+                        emit_sexpr(&mut abk, be, &ty, var0.as_str());
+                        emit_sexpr(&mut apk, pe, &ty, var0.as_str());
+                    }
+                }
+            }
+            if akt.len() > 0 {
+                arr_kt[a] = akt.clone(); arr_kt[r] = akt.clone();
+                let xa: Ident = kid(&mut keep, "__x", a);
+                let xb1: Ident = kid(&mut keep, "__x", r);
+                let xb2: Ident = kid(&mut keep, "__x", r);
+                let yb: Ident = kid(&mut keep, "__y", r);
+                let da1: Ident = kid(&mut keep, "__d", a);
+                let da2: Ident = kid(&mut keep, "__d", a);
+                let db: Ident = kid(&mut keep, "__d", r);
+                let ca: Ident = kid(&mut keep, "__c", i);
+                let eb: ExprBlob = parse_type(ety.as_str());
+                let bta: ExprBlob = parse_type(bty[a].as_str());
+                let kt1: ExprBlob = parse_type(akt.as_str());
+                let kt2: ExprBlob = parse_type(akt.as_str());
+                let bk: ExprBlob = parse_expr(abk.as_str());
+                let pk1: ExprBlob = parse_expr(apk.as_str());
+                let rr: Vec<ExprBlob> = rebuild_frags(&ty, &sv[r], &st[r], &sp[r], "__r", true);
+                let lr1: Vec<ExprBlob> = rebuild_frags(&ty, &sv[a], &st[a], &sp[a], "__l", true);
+                let so: ExprBlob = anti_sum(&ty, &pv, &pt, &pp, on.as_str(), "__l", parse_expr("__z"));
+                let sn: ExprBlob = anti_sum(&ty, &pv, &pt, &pp, on.as_str(), "__l", parse_expr("__z"));
+                let sd: ExprBlob = anti_sum(&ty, &pv, &pt, &pp, on.as_str(), "__l", parse_expr("__z"));
+                let rbs: Vec<ExprBlob> = rebuild_frags(&ty, &sv[i], &st[i], &sp[i], "__b", true);
+                let pe: ExprBlob = parse_expr(pr.as_str());
+                let ie: ExprBlob = parse_expr(ins.as_str());
+                blocks.push(quote_block! { let mut #dvi: ZSet<#(eb)> = ZSet::new(); });
+                if !oprobe {
+                    let yab: ExprBlob = parse_type(arr_ty(akt.as_str(), bty[a].as_str()).as_str());
+                    let ybb: ExprBlob = parse_type(arr_ty(akt.as_str(), bty[r].as_str()).as_str());
+                    let ya0: Ident = kid(&mut keep, "__y", a);
+                    let ya1: Ident = kid(&mut keep, "__y", a);
+                    let yb0: Ident = kid(&mut keep, "__y", r);
+                    let yb1: Ident = kid(&mut keep, "__y", r);
+                    let db1: Ident = kid(&mut keep, "__d", r);
+                    let da0: Ident = kid(&mut keep, "__d", a);
+                    let rr0: Vec<ExprBlob> = rebuild_frags(&ty, &sv[r], &st[r], &sp[r], "__r", true);
+                    let lr0: Vec<ExprBlob> = rebuild_frags(&ty, &sv[a], &st[a], &sp[a], "__l", true);
+                    let bk0: ExprBlob = parse_expr(abk.as_str());
+                    let pk0: ExprBlob = parse_expr(apk.as_str());
+                    blocks.push(quote_block! { let mut #ya0: #(yab) = Arrangement::new(); });
+                    blocks.push(quote_block! { let mut #yb0: #(ybb) = Arrangement::new(); });
+                    blocks.push(quote_block! {
+                        {
+                            let mut __it = #db1.iter();
+                            loop { match __it.next() { Option::Some(__tw) => { let __r = __tw.0; #( #rr0; )* #yb1.insert((#(bk0)).clone(), __r.clone(), __tw.1); } Option::None => { break; } } }
+                            let mut __ia = #da0.iter();
+                            loop { match __ia.next() { Option::Some(__tw) => { let __l = __tw.0; #( #lr0; )* #ya1.insert((#(pk0)).clone(), __l.clone(), __tw.1); } Option::None => { break; } } }
+                        }
+                    });
+                }
+                blocks.push(quote_block! { let mut #ca: ZSet<#(bta)> = ZSet::new(); });
+                let ca2: Ident = kid(&mut keep, "__c", i);
+                let ca3: Ident = kid(&mut keep, "__c", i);
+                let xa2: Ident = kid(&mut keep, "__x", a);
+                blocks.push(quote_block! {
+                    {
+                        let mut __it = #da1.iter();
+                        loop { match __it.next() { Option::Some(__tw) => { #ca2.insert((__tw.0).clone(), 1i64); } Option::None => { break; } } }
+                        let mut __ib = #db.iter();
+                        loop {
+                            match __ib.next() {
+                                Option::Some(__tb) => {
+                                    let __r = __tb.0;
+                                    #( #rr; )*
+                                    let __k: #(kt1) = (#(bk)).clone();
+                                    match self.#xa.probe(&__k) {
+                                        Option::Some(__z) => {
+                                            let mut __ia = __z.iter();
+                                            loop { match __ia.next() { Option::Some(__ta) => { #ca3.insert((__ta.0).clone(), 1i64); } Option::None => { break; } } }
+                                        }
+                                        Option::None => {}
+                                    }
+                                }
+                                Option::None => { break; }
+                            }
+                        }
+                        let mut __ic = #ca.iter();
+                        loop {
+                            match __ic.next() {
+                                Option::Some(__tc) => {
+                                    let __l = __tc.0;
+                                    #( #lr1; )*
+                                    let __k: #(kt2) = (#(pk1)).clone();
+                                    let __wa: i64 = match self.#xa2.probe(&__k) { Option::Some(__z) => __z.weight(__l), Option::None => 0i64 };
+                                    let mut __wo: i64 = __wa;
+                                    if __wo != 0i64 {
+                                        let mut __s: i64 = 0i64;
+                                        match self.#xb1.probe(&__k) { Option::Some(__z) => { #(so) } Option::None => {} }
+                                        if __s > 0i64 { __wo = 0i64; }
+                                    }
+                                    let mut __wn: i64 = el_add(__wa, #da2.weight(__l))?;
+                                    if __wn != 0i64 {
+                                        let mut __s: i64 = 0i64;
+                                        match self.#xb2.probe(&__k) { Option::Some(__z) => { #(sn) } Option::None => {} }
+                                        match #yb.probe(&__k) { Option::Some(__z) => { #(sd) } Option::None => {} }
+                                        if __s > 0i64 { __wn = 0i64; }
+                                    }
+                                    if __wn != __wo {
+                                        let __w: i64 = el_sub(__wn, __wo)?;
+                                        let __b = __l;
+                                        #( #rbs; )*
+                                        if #(pe) { #dvi.insert(#(ie), __w); }
+                                    }
+                                }
+                                Option::None => { break; }
+                            }
+                        }
+                    }
+                });
+                i = i + 1;
+                continue;
+            }
             let da: Ident = kid(&mut keep, "__d", a);
             let ia: Ident = kid(&mut keep, "__i", a);
             let ib: Ident = kid(&mut keep, "__i", r);
@@ -2745,8 +3053,8 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                 }
             });
         } else if k == CN_PROBE() {
-            let a: i64 = c.in0[i];
-            let r: i64 = c.in1[i];
+            let a: usize = c.in0[i] as usize;
+            let r: usize = c.in1[i] as usize;
             // the equi-key, when join_sel's rule finds one and its type can key an
             // arrangement (join_sel again), and both halves emit one type: a right Scan and two sole-use inputs.
             // The `on` may sit on the Probe or on a Filter of its fused tail (a core
@@ -2754,8 +3062,10 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
             let mut ktn: String = String::new();
             let mut bkt: String = String::new();   // the key over the right row
             let mut pkt: String = String::new();   // the key over the left rows
-            let mut f: i64 = i;
-            while f <= end && ktn.len() == 0i64 && c.kind[r] == CN_SCAN() && uses[a] == 1i64 && uses[r] == 1i64 {
+            let mut f: usize = i;
+            // An outer join's Probe and Anti read one left and one right: they share the index.
+            let opair: bool = i + 1 < nn && c.kind[i + 1] == CN_ANTI() && c.in0[i + 1] == c.in0[i] && c.in1[i + 1] == c.in1[i] && uses[a] == 2 && uses[r] == 2;
+            while f <= end && ktn.len() == 0 && c.kind[r] == CN_SCAN() && ((uses[a] == 1 && uses[r] == 1) || opair) {
                 if !c.expr[f].is_null() && (f == i || c.kind[f] == CN_FILTER()) {
                     let stm: StepTerms = step_terms(WRef::<SExpr>::from_any(c.expr[f]), h);
                     let sk: StepKey = step_equi_key(&stm.tl, c.var[r].as_str(), &ty);
@@ -2772,9 +3082,9 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                         }
                     }
                 }
-                f = f + 1i64;
+                f = f + 1;
             }
-            if ktn.len() > 0i64 {
+            if ktn.len() > 0 {
                 arr_kt[a] = ktn.clone(); arr_kt[r] = ktn.clone();
                 let xa: Ident = kid(&mut keep, "__x", a);
                 let xb: Ident = kid(&mut keep, "__x", r);
@@ -2910,9 +3220,9 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                         }
                     }
                 });
-                // A ⋈ ΔB
+                // A ⋈ ΔB: an empty ΔB must not walk the whole of A (a tick's cost is its delta's)
                 blocks.push(quote_block! {
-                    {
+                    if !#db2.is_empty() {
                         let mut __ia = self.#ia.iter();
                         loop {
                             match __ia.next() {
@@ -2936,7 +3246,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                 });
             }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 
     // state: per Probe input, its arrangement or (no key) its flat integral
@@ -2945,9 +3255,9 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
     let mut commits: Vec<ExprBlob> = Vec::new();
     let mut lit: String = String::new();
     lit.push_str(cn.as_str()); lit.push_str(" { ");
-    i = 0i64;
+    i = 0;
     while i < nn {
-        if need[i] && arr_kt[i].len() > 0i64 {
+        if need[i] && arr_kt[i].len() > 0 {
             let xv: String = nm_n("__x", i);
             inm.push(kid(&mut keep, "__x", i)); ity.push(parse_type(arr_ty(arr_kt[i].as_str(), bty[i].as_str()).as_str()));
             let xi: Ident = kid(&mut keep, "__x", i);
@@ -2963,26 +3273,26 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
             commits.push(quote_block! { self.#ii.add_all(#(dir)); });
             lit.push_str(iv.as_str()); lit.push_str(": ZSet::new(), ");
         }
-        i = i + 1i64;
+        i = i + 1;
     }
-    i = 0i64;
+    i = 0;
     while i < gst.len() {
         let mut gt: String = String::from("HashMap<"); gt.push_str(gstk[i].as_str()); gt.push_str(", "); gt.push_str(gsta[i].as_str()); gt.push_str(">");
         inm.push(kid(&mut keep, "__s", gst[i])); ity.push(parse_type(gt.as_str()));
         lit.push_str(nm_n("__s", gst[i]).as_str()); lit.push_str(": HashMap::new(), ");
-        i = i + 1i64;
+        i = i + 1;
     }
-    i = 0i64;
+    i = 0;
     while i < gsl.len() {
         inm.push(Ident::new(gsl[i].as_str())); ity.push(parse_type(gslt[i].as_str()));
         lit.push_str(gsl[i].as_str()); lit.push_str(": HashMap::new(), ");
-        i = i + 1i64;
+        i = i + 1;
     }
-    i = 0i64;
+    i = 0;
     while i < fxn.len() {
         inm.push(Ident::new(fxn[i].as_str())); ity.push(parse_type(fxt[i].as_str()));
         lit.push_str(fxn[i].as_str()); lit.push_str(": "); lit.push_str(fxl[i].as_str()); lit.push_str(", ");
-        i = i + 1i64;
+        i = i + 1;
     }
     // the multiset domain: the oracle reads each integrated input as a bag
     // (D9), so a step taking a source row below zero is refused, RetractAbsent,
@@ -2990,17 +3300,17 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
     // checked against it, any other against an integral of its own.
     let mut checks: Vec<ExprBlob> = Vec::new();
     let mut siv: Vec<String> = Vec::new();   // each source's integral, as `explain` reads it
-    i = 0i64;
+    i = 0;
     while i < srcs.len() {
         // a member's previous round is the circuit's own output, never a caller's
-        if srec[i] { siv.push(String::new()); i = i + 1i64; continue; }
+        if srec[i] { siv.push(String::new()); i = i + 1; continue; }
         let mut iv: String = String::new();
-        let mut n: i64 = 0i64;
-        while n < nn && iv.len() == 0i64 {
-            if c.kind[n] == CN_SCAN() && str_eq(c.src[n].as_str(), srcs[i].as_str()) && need[n] && arr_kt[n].len() == 0i64 { iv = nm_n("self.__i", n); }
-            n = n + 1i64;
+        let mut n: usize = 0;
+        while n < nn && iv.len() == 0 {
+            if c.kind[n] == CN_SCAN() && str_eq(c.src[n].as_str(), srcs[i].as_str()) && need[n] && arr_kt[n].len() == 0 { iv = nm_n("self.__i", n); }
+            n = n + 1;
         }
-        if iv.len() == 0i64 {
+        if iv.len() == 0 {
             iv = nm_n("self.__v", i);
             inm.push(kid(&mut keep, "__v", i)); ity.push(parse_type(nm_pre("ZSet<", nm_pre(stup[i].as_str(), ">").as_str()).as_str()));
             let vi: Ident = kid(&mut keep, "__v", i);
@@ -3022,20 +3332,28 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                 }
             }
         });
-        i = i + 1i64;
+        i = i + 1;
     }
     // scalar parameters: fixed for the circuit's life, bound by value in `step`
     let mut pn: Vec<Ident> = Vec::new();
     let mut pt: Vec<Ident> = Vec::new();
-    i = 0i64;
-    while i < prm.n {
+    i = 0;
+    while i < prm.n as usize {
         if !source_param(prm, prm.names[i]) {
             pn.push(Ident::new(prm.names[i])); pt.push(Ident::new(prm.tys[i]));
             lit.push_str(prm.names[i]); lit.push_str(": "); lit.push_str(prm.names[i]); lit.push_str(", ");
         }
-        i = i + 1i64;
+        i = i + 1;
     }
-    if okty.len() > 0i64 { lit.push_str("__ok: ZSet::new(), "); }
+    if okty.len() > 0 { lit.push_str("__ok: ZSet::new(), "); }
+    // a constant source (`__unit`): `step` feeds its row once, at the first Ok tick
+    let mut usrc: String = String::new();
+    i = 0;
+    while i < srcs.len() { if !body && !srec[i] && unit_src(prm, srcs[i].as_str()) { usrc = srcs[i].clone(); } i = i + 1; }
+    if usrc.len() > 0 {
+        inm.push(Ident::new("__unit_on")); ity.push(parse_type("bool"));
+        lit.push_str("__unit_on: false, ");
+    }
     // THE SOUFFLÉ ORACLE PER TICK (D9; an oracle build of a one-source deem,
     // when dl_export built its row writers): the circuit draws a log id, and
     // each Ok tick appends its input rows (`+` / `-` at weight ±1, else one
@@ -3046,7 +3364,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
     // Each tick opens with `c`: a circuit integrates its input as a bag (D9),
     // where a rel-backed handle presence-gated it; the gate replays by it.
     let mut olog: ExprBlob = quote_block! { };
-    if !body && prm.oracle_inc_rows.len() > 0i64 && srcs.len() == 1i64 && native_src(prm, srcs[0].as_str()) < 0i64 {
+    if !body && prm.oracle_inc_rows.len() > 0 && srcs.len() == 1 && native_src(prm, srcs[0].as_str()) < 0i64 {
         let od: &str = prm.oracle_dir.as_str();
         inm.push(Ident::new("__oid")); ity.push(parse_type("i64"));
         lit.push_str("__oid: wql_oracle_newid(\""); lit.push_str(od); lit.push_str("\"), ");
@@ -3086,7 +3404,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
     let mut sty: Vec<ExprBlob> = Vec::new();
     let mut dlit: String = String::new();
     dlit.push_str(dn.as_str()); dlit.push_str(" { ");
-    i = 0i64;
+    i = 0;
     while i < srcs.len() {
         let row_f: ExprBlob = parse_type(srow[i].as_str());
         let tup_f2: ExprBlob = parse_type(stup[i].as_str());
@@ -3105,7 +3423,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
         let mut dt: String = String::new(); dt.push_str("Delta<"); dt.push_str(stup[i].as_str()); dt.push_str(">");
         sid.push(Ident::new(srcs[i].as_str())); sty.push(parse_type(dt.as_str()));
         dlit.push_str(srcs[i].as_str()); dlit.push_str(": ZSet::new(), ");
-        i = i + 1i64;
+        i = i + 1;
     }
     dlit.push_str("}");
 
@@ -3116,7 +3434,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
     let mut dor: String = dref(c, c.out);
     let mut dov: String = nm_n("__d", c.out);
     if c.kind[c.out] == CN_SCAN() { dov.push_str(".clone_zset()"); }
-    if okty.len() > 0i64 {
+    if okty.len() > 0 {
         let dk: Ident = kid(&mut keep, "__d", c.out);
         let dk2: Ident = kid(&mut keep, "__d", c.out);
         let eo: ExprBlob = parse_type(oel.as_str());
@@ -3150,7 +3468,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
     // a Fix's rounds commit as they step: `step` wraps the tick and on Err
     // steps every round taken back with the negated inputs (the integrals
     // return; the rounds added this tick are dropped)
-    let stn: Ident = Ident::new(if fxu.len() > 0i64 { "__step_in" } else { "step" });
+    let stn: Ident = Ident::new(if fxu.len() > 0 { "__step_in" } else if usrc.len() > 0 { "__step_u" } else { "step" });
     let q: QuoteItemBlob = quote_item! {
         use logos.mem.collections.zset;
         use logos.mem.collections.hashmap;
@@ -3180,12 +3498,13 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
         }
     };
     unsafe { logos_emit_item_blob_subst(&q); }
-    if fxu.len() > 0i64 {
+    if fxu.len() > 0 {
         let cw: Ident = Ident::new(cn.as_str());
         let dw: Ident = Ident::new(dn.as_str());
         let ew1: ExprBlob = parse_type(oel.as_str());
         let ew2: ExprBlob = parse_type(oel.as_str());
         let undo: ExprBlob = quote_block! { #( #fxu; )* };
+        let fwn: Ident = Ident::new(if usrc.len() > 0 { "__step_u" } else { "step" });
         let qw: QuoteItemBlob = quote_item! {
             use logos.mem.collections.zset;
             use logos.mem.collections.vec;
@@ -3193,7 +3512,7 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
             use logos.lang.result;
             impl #cw {
                 /// One tick: the output delta; on Err the state is the pre-step state.
-                pub fn step(&mut self, d: &#dw) -> Result<Delta<#(ew1)>, ElError> {
+                pub fn #fwn(&mut self, d: &#dw) -> Result<Delta<#(ew1)>, ElError> {
                     let __r: Result<Delta<#(ew2)>, ElError> = self.__step_in(d);
                     match &__r { Result::Err(_) => { #(undo) } Result::Ok(_) => {} }
                     return __r;
@@ -3201,6 +3520,42 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
             }
         };
         unsafe { logos_emit_item_blob_subst(&qw); }
+    }
+    if usrc.len() > 0 {
+        // the first Ok tick reads the constant source's row; an Err tick
+        // leaves it unread, as it leaves every other state
+        let cu: Ident = Ident::new(cn.as_str());
+        let du: Ident = Ident::new(dn.as_str());
+        let du2: Ident = Ident::new(dn.as_str());
+        let du3: Ident = Ident::new(dn.as_str());
+        let eu1: ExprBlob = parse_type(oel.as_str());
+        let eu2: ExprBlob = parse_type(oel.as_str());
+        let un: Ident = Ident::new(usrc.as_str());
+        let mut sx: Vec<Ident> = Vec::new();
+        let mut sy: Vec<Ident> = Vec::new();
+        i = 0;
+        while i < srcs.len() {
+            if !srec[i] && !str_eq(srcs[i].as_str(), usrc.as_str()) { sx.push(Ident::new(srcs[i].as_str())); sy.push(Ident::new(srcs[i].as_str())); }
+            i = i + 1;
+        }
+        let uw: QuoteItemBlob = quote_item! {
+            use logos.mem.collections.zset;
+            use logos.std.wql.el;
+            use logos.lang.result;
+            impl #cu {
+                /// One tick: the output delta; on Err the state is the pre-step state.
+                pub fn step(&mut self, d: &#du) -> Result<Delta<#(eu1)>, ElError> {
+                    if self.__unit_on { return self.__step_u(d); }
+                    let mut __d1: #du2 = #du3::new();
+                    #( __d1.#sx = d.#sy.clone_zset(); )*
+                    __d1.#un.insert(0i64, 1i64);
+                    let __r: Result<Delta<#(eu2)>, ElError> = self.__step_u(&__d1);
+                    match &__r { Result::Ok(_) => { self.__unit_on = true; } Result::Err(_) => {} }
+                    return __r;
+                }
+            }
+        };
+        unsafe { logos_emit_item_blob_subst(&uw); }
     }
     if !body && explain_named() && !emit_explain(c, bare, prm, h, &srcs, &stup, &siv, &sreb) { return false; }
     // `new` takes the scalar parameters
@@ -3230,10 +3585,10 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
         let mut pn2: Vec<Ident> = Vec::new();
         let mut pt2: Vec<Ident> = Vec::new();
         let mut pn3: Vec<Ident> = Vec::new();
-        i = 0i64;
-        while i < prm.n {
+        i = 0;
+        while i < prm.n as usize {
             if !source_param(prm, prm.names[i]) { pn2.push(Ident::new(prm.names[i])); pt2.push(Ident::new(prm.tys[i])); pn3.push(Ident::new(prm.names[i])); }
-            i = i + 1i64;
+            i = i + 1;
         }
         let ql: QuoteItemBlob = quote_item! {
             use logos.mem.collections.zset;
@@ -3242,12 +3597,12 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
         };
         unsafe { logos_emit_item_blob_subst(&ql); }
     }
-    if okty.len() > 0i64 {
+    if okty.len() > 0 {
         let mut lim: String = String::new();
         match &env.limit {
             CLimit::N(n) => { lim.push_i64(*n); lim.push_str("i64"); }
             CLimit::Param(pp) => { lim.push_str("self."); lim.push_str(*pp); }
-            CLimit::None => { lim.push_str(if c.env_first { "1i64" } else { "__re.len()" }); }
+            CLimit::None => { lim.push_str(if c.env_first { "1i64" } else { "__re.len() as i64" }); }
         }
         let cid4: Ident = Ident::new(cn.as_str());
         let kt1: ExprBlob = parse_type(okty.as_str());
@@ -3257,8 +3612,8 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
         let et3: ExprBlob = parse_type(oel.as_str());
         let et4: ExprBlob = parse_type(oel.as_str());
         let le: ExprBlob = parse_expr(lim.as_str());
-        let mv: ExprBlob = if odesc { key_lt_frag(okty.as_str(), quote_expr! { __rk[__b - 1i64] }, quote_expr! { __kv }) }
-                           else { key_lt_frag(okty.as_str(), quote_expr! { __kv }, quote_expr! { __rk[__b - 1i64] }) };
+        let mv: ExprBlob = if odesc { key_lt_frag(okty.as_str(), quote_expr! { __rk[__b - 1] }, quote_expr! { __kv }) }
+                           else { key_lt_frag(okty.as_str(), quote_expr! { __kv }, quote_expr! { __rk[__b - 1] }) };
         let qr: QuoteItemBlob = quote_item! {
             use logos.mem.collections.zset;
             use logos.mem.collections.vec;
@@ -3278,24 +3633,25 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
                             Option::None => { break; }
                         }
                     }
-                    let mut __a: i64 = 1i64;
+                    let mut __a: usize = 1;
                     while __a < __rk.len() {
                         let __kv: #(kt2) = __rk[__a].clone();
                         let __ev: #(et3) = __re[__a].clone();
-                        let mut __b: i64 = __a;
-                        while __b > 0i64 && (#(mv)) {
-                            __rk.set(__b, __rk[__b - 1i64].clone());
-                            __re.set(__b, __re[__b - 1i64].clone());
-                            __b = __b - 1i64;
+                        let mut __b: usize = __a;
+                        while __b > 0 && (#(mv)) {
+                            __rk.set(__b, __rk[__b - 1].clone());
+                            __re.set(__b, __re[__b - 1].clone());
+                            __b = __b - 1;
                         }
                         __rk.set(__b, __kv);
                         __re.set(__b, __ev);
-                        __a = __a + 1i64;
+                        __a = __a + 1;
                     }
                     let __lim: i64 = #(le);
                     let mut __r: Vec<#(et4)> = Vec::new();
-                    let mut __o: i64 = 0i64;
-                    while __o < __re.len() && __r.len() < __lim { __r.push(__re[__o].clone()); __o = __o + 1i64; }
+                    let mut __o: usize = 0;
+                    while __o < __re.len() && (__r.len() as i64) < __lim { __r.push(__re[__o].clone()); __o = __o + 1; }
+
                     return __r;
                 }
             }
@@ -3320,51 +3676,51 @@ fn emit_circuit_m<'a>(c: &'a Circuit, fn_name: &str, prm: &MacroParams<'a>, h: &
 fn explain_named() -> bool {
     let v: OView = oview_module_ast();
     if v.base_ptr() == 0 as *const u8 { return true; }
-    let doc: &str = unsafe { str_from_raw(v.base_ptr(), v.size as i64) };
+    let doc: &str = unsafe { str_from_raw(v.base_ptr(), v.size as usize) };
     return str_contains(doc, "explain_");
 }
 
 // why rule body `n` of a member has no explain walk ("" = it has one): each
 // atom a slice or a member of the SCC, a negation over a slice
-fn ex_chk(sb: &Circuit, n: i64) -> &'static str {
+fn ex_chk(sb: &Circuit, n: usize) -> &'static str {
     let k: i32 = sb.kind[n];
     if k == CN_SCAN() || k == CN_REC() { return ""; }
-    if k == CN_PROJECT() || k == CN_FILTER() { return ex_chk(sb, sb.in0[n]); }
+    if k == CN_PROJECT() || k == CN_FILTER() { return ex_chk(sb, sb.in0[n] as usize); }
     if k == CN_PROBE() || k == CN_ANTI() {
-        let r: i32 = sb.kind[sb.in1[n]];
+        let r: i32 = sb.kind[sb.in1[n] as usize];
         if r != CN_SCAN() && (k == CN_ANTI() || r != CN_REC()) { return "an atom outside the SCC that is not a slice"; }
-        return ex_chk(sb, sb.in0[n]);
+        return ex_chk(sb, sb.in0[n] as usize);
     }
     return "a traversal, outer join, group or inner rel in a member's rule";
 }
 
 // why the members of Fix `i` have no `explain_…` ("" = they have)
-fn explain_gap(c: &Circuit, i: i64) -> &'static str {
-    let mut m: i64 = 0i64;
+fn explain_gap(c: &Circuit, i: usize) -> &'static str {
+    let mut m: usize = 0;
     while m < c.fxs[i].len() {
         let sb: &Circuit = &c.subs[c.fxs[i][m]];
         if ty_has_str(sb.rty[sb.out].as_str()) { return "a str column"; }
-        let mut hd: Vec<i64> = Vec::new();
-        member_heads(sb, sb.in0[sb.out], &mut hd);
-        let mut k: i64 = 0i64;
-        while k < hd.len() { let g: &'static str = ex_chk(sb, hd[k]); if g.len() > 0i64 { return g; } k = k + 1i64; }
-        m = m + 1i64;
+        let mut hd: Vec<usize> = Vec::new();
+        member_heads(sb, sb.in0[sb.out] as usize, &mut hd);
+        let mut k: usize = 0;
+        while k < hd.len() { let g: &'static str = ex_chk(sb, hd[k]); if g.len() > 0 { return g; } k = k + 1; }
+        m = m + 1;
     }
     return "";
 }
 
 // a member's rule heads in rule order
-fn member_heads(c: &Circuit, n: i64, out: &mut Vec<i64>) {
-    if c.kind[n] == CN_UNION() { member_heads(c, c.in0[n], out); member_heads(c, c.in1[n], out); return; }
+fn member_heads(c: &Circuit, n: usize, out: &mut Vec<usize>) {
+    if c.kind[n] == CN_UNION() { member_heads(c, c.in0[n] as usize, out); member_heads(c, c.in1[n] as usize, out); return; }
     out.push(n);
 }
 
 // the support atoms of rule body `n`, in walk order (a negation's is none)
-fn ex_leaves(sb: &Circuit, n: i64, out: &mut Vec<i64>) {
+fn ex_leaves(sb: &Circuit, n: usize, out: &mut Vec<usize>) {
     let k: i32 = sb.kind[n];
     if k == CN_SCAN() || k == CN_REC() { out.push(n); return; }
-    ex_leaves(sb, sb.in0[n], out);
-    if k == CN_PROBE() { out.push(sb.in1[n]); }
+    ex_leaves(sb, sb.in0[n] as usize, out);
+    if k == CN_PROBE() { out.push(sb.in1[n] as usize); }
 }
 
 // the explain walk's view of the entry: per member its field, trace and name;
@@ -3384,40 +3740,40 @@ struct ExCx {
 fn why_lit(x: &ExCx, nm: &str, val: &str, rule: &str, kids: &str) -> String {
     let mut t: String = x.wid.clone();
     t.push_str(" { rel: \""); t.push_str(nm); t.push_str("\", rule: "); t.push_str(rule); t.push_str(", kids: "); t.push_str(kids);
-    let mut j: i64 = 0i64;
+    let mut j: usize = 0;
     while j < x.mn.len() + x.srcs.len() {
         let f: &str = if j < x.mn.len() { x.mn[j].as_str() } else { x.srcs[j - x.mn.len()].as_str() };
         t.push_str(", "); t.push_str(f); t.push_str(": ");
         if str_eq(f, nm) { t.push_str("Option::Some("); t.push_str(val); t.push_str(")"); } else { t.push_str("Option::None"); }
-        j = j + 1i64;
+        j = j + 1;
     }
     t.push_str(" }");
     return t;
 }
 
-fn ex_src(x: &ExCx, nm: &str) -> i64 {
-    let mut j: i64 = 0i64;
-    while j < x.srcs.len() { if str_eq(x.srcs[j].as_str(), nm) { return j; } j = j + 1i64; }
+fn ex_src(x: &ExCx, nm: &str) -> usize {
+    let mut j: usize = 0;
+    while j < x.srcs.len() { if str_eq(x.srcs[j].as_str(), nm) { return j; } j = j + 1; }
     logos.lang.panic::panic("ICE: deem circuit: an explain walk reads a source the circuit does not integrate");
-    return -1i64;
+    return 0;
 }
 
-fn ex_mem(x: &ExCx, nm: &str) -> i64 {
-    let mut j: i64 = 0i64;
-    while j < x.mn.len() { if str_eq(x.mn[j].as_str(), nm) { return j; } j = j + 1i64; }
+fn ex_mem(x: &ExCx, nm: &str) -> usize {
+    let mut j: usize = 0;
+    while j < x.mn.len() { if str_eq(x.mn[j].as_str(), nm) { return j; } j = j + 1; }
     logos.lang.panic::panic("ICE: deem circuit: an explain walk reads a member of no Fix");
-    return -1i64;
+    return 0;
 }
 
 // atom `n` walked around `inner`: a slice's present rows, or a member's rows
 // of the round before `__w`; `sup` keeps the row as a support `__s<n>`
-fn ex_atom(sb: &Circuit, n: i64, inner: ExprBlob, x: &ExCx, sup: bool, keep: &mut Vec<String>) -> ExprBlob {
+fn ex_atom(sb: &Circuit, n: usize, inner: ExprBlob, x: &ExCx, sup: bool, keep: &mut Vec<String>) -> ExprBlob {
     let it1: Ident = kid(keep, "__it", n); let it2: Ident = kid(keep, "__it", n);
     let sn: Ident = kid(keep, if sup { "__s" } else { "__u" }, n);
     keep.push(sb.var[n].clone());
-    let vid: Ident = Ident::new(keep[keep.len() - 1i64].as_str());
+    let vid: Ident = Ident::new(keep[keep.len() - 1].as_str());
     if sb.kind[n] == CN_SCAN() {
-        let j: i64 = ex_src(x, sb.src[n].as_str());
+        let j: usize = ex_src(x, sb.src[n].as_str());
         let ie: ExprBlob = parse_expr(x.siv[j].as_str());
         let st: ExprBlob = parse_type(x.stup[j].as_str());
         let rt: ExprBlob = parse_type(sb.rty[n].as_str());
@@ -3440,7 +3796,7 @@ fn ex_atom(sb: &Circuit, n: i64, inner: ExprBlob, x: &ExCx, sup: bool, keep: &mu
             }
         };
     }
-    let m: i64 = ex_mem(x, sb.src[n].as_str());
+    let m: usize = ex_mem(x, sb.src[n].as_str());
     let tre: ExprBlob = parse_expr(nm_pre("self.", nm_pre(x.fb[m].as_str(), nm_pre(".", x.tr[m].as_str()).as_str()).as_str()).as_str());
     let mae: ExprBlob = parse_expr(nm_pre("self.__ma_", nm_pre(x.mn[m].as_str(), "(__e.0, __w - 1i64)").as_str()).as_str());
     let rt: ExprBlob = parse_type(sb.rty[n].as_str());
@@ -3465,62 +3821,62 @@ fn ex_atom(sb: &Circuit, n: i64, inner: ExprBlob, x: &ExCx, sup: bool, keep: &mu
 }
 
 // rule body `n` walked around `inner` (ex_chk admitted it)
-fn ex_walk<'a>(sb: &'a Circuit, prm: &MacroParams<'a>, n: i64, inner: ExprBlob, x: &ExCx, ty: &ElTypes, var0: &str, h: &Writ, keep: &mut Vec<String>) -> ExprBlob {
+fn ex_walk<'a>(sb: &'a Circuit, prm: &MacroParams<'a>, n: usize, inner: ExprBlob, x: &ExCx, ty: &ElTypes, var0: &str, h: &Writ, keep: &mut Vec<String>) -> ExprBlob {
     let k: i32 = sb.kind[n];
     if k == CN_SCAN() || k == CN_REC() { return ex_atom(sb, n, inner, x, true, keep); }
     let mut pr: String = String::new();
     pred_push(&mut pr, sb.expr[n], ty, var0, h);
-    if pr.len() == 0i64 { pr.push_str("true"); }
+    if pr.len() == 0 { pr.push_str("true"); }
     let pe: ExprBlob = parse_expr(pr.as_str());
-    if k == CN_FILTER() { return ex_walk(sb, prm, sb.in0[n], quote_block! { if #(pe) { #(inner) } }, x, ty, var0, h, keep); }
+    if k == CN_FILTER() { return ex_walk(sb, prm, sb.in0[n] as usize, quote_block! { if #(pe) { #(inner) } }, x, ty, var0, h, keep); }
     if k == CN_PROBE() {
-        let side: ExprBlob = ex_atom(sb, sb.in1[n], quote_block! { if #(pe) { #(inner) } }, x, true, keep);
-        return ex_walk(sb, prm, sb.in0[n], side, x, ty, var0, h, keep);
+        let side: ExprBlob = ex_atom(sb, sb.in1[n] as usize, quote_block! { if #(pe) { #(inner) } }, x, true, keep);
+        return ex_walk(sb, prm, sb.in0[n] as usize, side, x, ty, var0, h, keep);
     }
     // a negation: no row of the slice meets the `on`
     let hit1: Ident = kid(keep, "__hit", n); let hit2: Ident = kid(keep, "__hit", n); let hit3: Ident = kid(keep, "__hit", n);
-    let probe: ExprBlob = ex_atom(sb, sb.in1[n], quote_block! { if #(pe) { #hit2 = true; } }, x, false, keep);
-    return ex_walk(sb, prm, sb.in0[n], quote_block! { { let mut #hit1: bool = false; #(probe) if !#hit3 { #(inner) } } }, x, ty, var0, h, keep);
+    let probe: ExprBlob = ex_atom(sb, sb.in1[n] as usize, quote_block! { if #(pe) { #hit2 = true; } }, x, false, keep);
+    return ex_walk(sb, prm, sb.in0[n] as usize, quote_block! { { let mut #hit1: bool = false; #(probe) if !#hit3 { #(inner) } } }, x, ty, var0, h, keep);
 }
 
 fn emit_explain<'a>(c: &'a Circuit, bare: &str, prm: &MacroParams<'a>, h: &Writ, srcs: &Vec<String>, stup: &Vec<String>, siv: &Vec<String>, sreb: &Vec<String>) -> bool {
     let mut cn: String = String::new(); prep_type_name_sfx(bare, "Circuit", &mut cn);
     let mut x: ExCx = ExCx { fb: Vec::new(), tr: Vec::new(), mn: Vec::new(), srcs: Vec::new(), siv: Vec::new(), stup: Vec::new(), sreb: Vec::new(), wid: String::new() };
     prep_type_name_sfx(bare, "Why", &mut x.wid);
-    let mut ms: Vec<i64> = Vec::new();   // per member: the sub-circuit
-    let mut i: i64 = 0i64;
+    let mut ms: Vec<usize> = Vec::new();   // per member: the sub-circuit
+    let mut i: usize = 0;
     while i < c.kind.len() {
-        if c.kind[i] == CN_FIX() && explain_gap(c, i).len() == 0i64 {
-            let mut m: i64 = 0i64;
+        if c.kind[i] == CN_FIX() && explain_gap(c, i).len() == 0 {
+            let mut m: usize = 0;
             while m < c.fxs[i].len() {
                 let sb: &Circuit = &c.subs[c.fxs[i][m]];
                 let mut dup: bool = false;
-                let mut q: i64 = 0i64;
-                while q < x.mn.len() { if str_eq(x.mn[q].as_str(), sb.src[sb.out].as_str()) { dup = true; } q = q + 1i64; }
+                let mut q: usize = 0;
+                while q < x.mn.len() { if str_eq(x.mn[q].as_str(), sb.src[sb.out].as_str()) { dup = true; } q = q + 1; }
                 if !dup {
                     x.fb.push(nm_pre(nm_n("__fb", i).as_str(), nm_n("_", m).as_str()));
                     x.tr.push(nm_n("__tr", sb.out));
                     x.mn.push(sb.src[sb.out].clone());
                     ms.push(c.fxs[i][m]);
                 }
-                m = m + 1i64;
+                m = m + 1;
             }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
-    if ms.len() == 0i64 { return true; }
+    if ms.len() == 0 { return true; }
     // a node's row: one optional field per member, then per slice
     let mut vn: Vec<Ident> = Vec::new();
     let mut vt: Vec<ExprBlob> = Vec::new();
-    let mut q: i64 = 0i64;
-    while q < ms.len() { let sb: &Circuit = &c.subs[ms[q]]; vn.push(Ident::new(x.mn[q].as_str())); vt.push(parse_type(nm_pre("Option<", nm_pre(sb.rty[sb.out].as_str(), ">").as_str()).as_str())); q = q + 1i64; }
-    q = 0i64;
+    let mut q: usize = 0;
+    while q < ms.len() { let sb: &Circuit = &c.subs[ms[q]]; vn.push(Ident::new(x.mn[q].as_str())); vt.push(parse_type(nm_pre("Option<", nm_pre(sb.rty[sb.out].as_str(), ">").as_str()).as_str())); q = q + 1; }
+    q = 0;
     while q < srcs.len() {
-        if siv[q].len() > 0i64 {
+        if siv[q].len() > 0 {
             x.srcs.push(srcs[q].clone()); x.siv.push(siv[q].clone()); x.stup.push(stup[q].clone()); x.sreb.push(sreb[q].clone());
             vn.push(Ident::new(srcs[q].as_str())); vt.push(parse_type(nm_pre("Option<", nm_pre(stup[q].as_str(), ">").as_str()).as_str()));
         }
-        q = q + 1i64;
+        q = q + 1;
     }
     let mut keep: Vec<String> = Vec::new();
     let wid: Ident = Ident::new(x.wid.as_str());
@@ -3533,11 +3889,11 @@ fn emit_explain<'a>(c: &'a Circuit, bare: &str, prm: &MacroParams<'a>, h: &Writ,
         pub struct #wid { pub rel: &'static str, pub rule: i64, pub kids: Vec<i64>, #( pub #vn: #vt, )* }
     };
     unsafe { logos_emit_item_blob_subst(&qt); }
-    q = 0i64;
+    q = 0;
     while q < ms.len() {
         let sb: &Circuit = &c.subs[ms[q]];
         let y: &str = x.mn[q].as_str();
-        let o: i64 = sb.out;
+        let o: usize = sb.out;
         let tre: String = nm_pre("self.", nm_pre(x.fb[q].as_str(), nm_pre(".", x.tr[q].as_str()).as_str()).as_str());
         let cid: Ident = Ident::new(cn.as_str());
         let pf1: Ident = kname(&mut keep, nm_pre("__pf_", y).as_str());
@@ -3550,7 +3906,7 @@ fn emit_explain<'a>(c: &'a Circuit, bare: &str, prm: &MacroParams<'a>, h: &Writ,
         let wr2: ExprBlob = parse_expr(nm_pre("self.__whyr_", nm_pre(y, "(__t, __out)").as_str()).as_str());
         let wt4: Ident = Ident::new(x.wid.as_str());
         let wy2: ExprBlob = parse_expr(nm_pre("self.__why_", nm_pre(y, "(&__r, &mut __out)").as_str()).as_str());
-        let exn: Ident = Ident::new({ keep.push(nm_pre("explain_", y)); keep[keep.len() - 1i64].as_str() });
+        let exn: Ident = Ident::new({ keep.push(nm_pre("explain_", y)); keep[keep.len() - 1].as_str() });
         let te1: ExprBlob = parse_expr(tre.as_str()); let te2: ExprBlob = parse_expr(tre.as_str());
         let rt1: ExprBlob = parse_type(sb.rty[o].as_str()); let rt2: ExprBlob = parse_type(sb.rty[o].as_str());
         let rt3: ExprBlob = parse_type(sb.rty[o].as_str()); let rt4: ExprBlob = parse_type(sb.rty[o].as_str());
@@ -3569,10 +3925,10 @@ fn emit_explain<'a>(c: &'a Circuit, bare: &str, prm: &MacroParams<'a>, h: &Writ,
             lat = quote_block! {
                 match #(lk).get(&#(ke)) {
                     Option::Some(__v) => {
-                        let mut __k: i64 = 0i64;
+                        let mut __k: usize = 0;
                         while __k < __v.len() {
                             if __v[__k] != *__t && #(be) && #(pf3) > 0i64 { return false; }
-                            __k = __k + 1i64;
+                            __k = __k + 1;
                         }
                     }
                     Option::None => {}
@@ -3580,30 +3936,30 @@ fn emit_explain<'a>(c: &'a Circuit, bare: &str, prm: &MacroParams<'a>, h: &Writ,
             };
         }
         // each rule: walk its body to a binding whose head is the row
-        let mut hd: Vec<i64> = Vec::new();
-        member_heads(sb, sb.in0[o], &mut hd);
+        let mut hd: Vec<usize> = Vec::new();
+        member_heads(sb, sb.in0[o] as usize, &mut hd);
         let mut tries: Vec<ExprBlob> = Vec::new();
-        let mut k: i64 = 0i64;
+        let mut k: usize = 0;
         while k < hd.len() {
-            let p: i64 = hd[k];
+            let p: usize = hd[k];
             let ty: ElTypes = node_tys(sb, prm, p);
             let mut var0: String = String::new();
-            let mut g: i64 = 0i64;
-            while g < sb.kind.len() && var0.len() == 0i64 { if sb.kind[g] == CN_SCAN() || sb.kind[g] == CN_REC() { var0.push_str(sb.var[g].as_str()); } g = g + 1i64; }
-            let mut lv: Vec<i64> = Vec::new();
-            ex_leaves(sb, sb.in0[p], &mut lv);
+            let mut g: usize = 0;
+            while g < sb.kind.len() && var0.len() == 0 { if sb.kind[g] == CN_SCAN() || sb.kind[g] == CN_REC() { var0.push_str(sb.var[g].as_str()); } g = g + 1; }
+            let mut lv: Vec<usize> = Vec::new();
+            ex_leaves(sb, sb.in0[p] as usize, &mut lv);
             let mut recs: Vec<ExprBlob> = Vec::new();
-            let mut j: i64 = 0i64;
+            let mut j: usize = 0;
             while j < lv.len() {
                 let mut t: String = String::new();
                 if sb.kind[lv[j]] == CN_SCAN() {
-                    t.push_str("{ __wk.push(__out.len()); __out.push(");
+                    t.push_str("{ __wk.push(__out.len() as i64); __out.push(");
                     t.push_str(why_lit(&x, sb.src[lv[j]].as_str(), nm_n("__s", lv[j]).as_str(), "-1i64", "Vec::new()").as_str()); t.push_str("); }");
                 } else {
-                    t.push_str("__wk.push(self.__why_"); t.push_str(sb.src[lv[j]].as_str()); t.push_str("(&__s"); t.push_i64(lv[j]); t.push_str(", __out))");
+                    t.push_str("__wk.push(self.__why_"); t.push_str(sb.src[lv[j]].as_str()); t.push_str("(&__s"); t.push_i64(lv[j] as i64); t.push_str(", __out))");
                 }
                 recs.push(parse_expr(t.as_str()));
-                j = j + 1i64;
+                j = j + 1;
             }
             let hx: ExprBlob = parse_expr(member_head_text(sb, p, &ty, var0.as_str(), h).as_str());
             let mut nd: String = String::from("__out.push("); nd.push_str(why_lit(&x, y, "__h", nm_pre(nm_n("", k).as_str(), "i64").as_str(), "__wk").as_str()); nd.push_str(")");
@@ -3615,11 +3971,11 @@ fn emit_explain<'a>(c: &'a Circuit, bare: &str, prm: &MacroParams<'a>, h: &Writ,
                     let mut __wk: Vec<i64> = Vec::new();
                     #( #recs; )*
                     #(nde);
-                    return Result::Ok(__out.len() - 1i64);
+                    return Result::Ok((__out.len() - 1) as i64);
                 }
             };
-            tries.push(ex_walk(sb, prm, sb.in0[p], found, &x, &ty, var0.as_str(), h, &mut keep));
-            k = k + 1i64;
+            tries.push(ex_walk(sb, prm, sb.in0[p] as usize, found, &x, &ty, var0.as_str(), h, &mut keep));
+            k = k + 1;
         }
         let qm: QuoteItemBlob = quote_item! {
             use logos.mem.collections.vec;
@@ -3677,7 +4033,7 @@ fn emit_explain<'a>(c: &'a Circuit, bare: &str, prm: &MacroParams<'a>, h: &Writ,
             }
         };
         unsafe { logos_emit_item_blob_subst(&qm); }
-        q = q + 1i64;
+        q = q + 1;
     }
     return true;
 }
@@ -3687,13 +4043,14 @@ fn emit_explain<'a>(c: &'a Circuit, bare: &str, prm: &MacroParams<'a>, h: &Writ,
 // or a tuple of such types, at an arity it implements.
 fn rk_ok(t: &str) -> bool {
     let cs: Vec<String> = ty_comps(t);
-    if cs.len() == 0i64 {
+    if cs.len() == 0 {
         return str_eq(t, "i64") || str_eq(t, "i32") || str_eq(t, "u64") || str_eq(t, "u32")
             || str_eq(t, "bool") || str_eq(t, "String");
     }
-    if cs.len() > 12i64 { return false; }
-    let mut i: i64 = 0i64;
-    while i < cs.len() { if !rk_ok(cs[i].as_str()) { return false; } i = i + 1i64; }
+    if cs.len() > 12 { return false; }
+    let mut i: usize = 0;
+    while i < cs.len() { if !rk_ok(cs[i].as_str()) { return false; } i = i + 1; }
+
     return true;
 }
 
@@ -3703,15 +4060,15 @@ fn rk_ok(t: &str) -> bool {
 // the output; a member's previous round is not a caller's source.
 fn emit_stored(cn: &str, dn: &str, oel: &str, srcs: &Vec<String>, stup: &Vec<String>, srec: &Vec<bool>) -> bool {
     if !rk_ok(oel) { return true; }
-    let mut i: i64 = 0i64;
-    while i < srcs.len() { if !srec[i] && !rk_ok(stup[i].as_str()) { return true; } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < srcs.len() { if !srec[i] && !rk_ok(stup[i].as_str()) { return true; } i = i + 1; }
     let mut put: Vec<ExprBlob> = Vec::new();
     let mut get: Vec<ExprBlob> = Vec::new();
     let mut tg: Vec<String> = Vec::new();
-    i = 0i64;
-    while i < srcs.len() { let mut t: String = String::new(); t.push_i64(i); t.push_str("u32"); tg.push(t); i = i + 1i64; }
-    let mut ot: String = String::new(); ot.push_i64(srcs.len()); ot.push_str("u32");
-    i = 0i64;
+    i = 0;
+    while i < srcs.len() { let mut t: String = String::new(); t.push_i64(i as i64); t.push_str("u32"); tg.push(t); i = i + 1; }
+    let mut ot: String = String::new(); ot.push_i64(srcs.len() as i64); ot.push_str("u32");
+    i = 0;
     while i < srcs.len() {
         if !srec[i] {
             let s1: Ident = Ident::new(srcs[i].as_str());
@@ -3735,7 +4092,7 @@ fn emit_stored(cn: &str, dn: &str, oel: &str, srcs: &Vec<String>, stup: &Vec<Str
                 if __tag == #(t2) { let __r: #(r1) = row_at::<#(r2)>(__k, &mut __at); __d.#s2.insert(__r, rows[__q].1); __own = true; }
             });
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     let cid: Ident = Ident::new(cn);
     let did1: Ident = Ident::new(dn);
@@ -3775,7 +4132,7 @@ fn emit_stored(cn: &str, dn: &str, oel: &str, srcs: &Vec<String>, stup: &Vec<Str
             fn replay(&mut self, rows: &Vec<(Vec<u8>, i64)>) -> Result<bool, ElError> {
                 let mut __d: #did4 = #did4::new();
                 let mut __o: ZSet<#(o4)> = ZSet::new();
-                let mut __q: i64 = 0i64;
+                let mut __q: usize = 0;
                 while __q < rows.len() {
                     let __k: &[u8] = rows[__q].0.as_slice();
                     let mut __at: i64 = 0i64;
@@ -3783,8 +4140,8 @@ fn emit_stored(cn: &str, dn: &str, oel: &str, srcs: &Vec<String>, stup: &Vec<Str
                     let mut __own: bool = false;
                     #( #get; )*
                     if __tag == #(ot2) { let __r: #(o5) = row_at::<#(o6)>(__k, &mut __at); __o.insert(__r, rows[__q].1); __own = true; }
-                    assert(__own && __at == __k.len(), "stored circuit: a stored row that is not one of this circuit's");
-                    __q = __q + 1i64;
+                    assert(__own && __at as usize == __k.len(), "stored circuit: a stored row that is not one of this circuit's");
+                    __q = __q + 1;
                 }
                 let __out: Delta<#(o7)> = self.step(&__d)?;
                 let __so: &ZSet<#(o8)> = &__o;

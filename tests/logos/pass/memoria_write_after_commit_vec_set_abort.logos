@@ -25,7 +25,7 @@ container Series {
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let s1: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     let mut v = create_ctr::<typeof(Series)>(&s1, 1u64);
     v.append(5u64);
     s1.commit();

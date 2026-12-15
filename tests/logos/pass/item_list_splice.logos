@@ -27,8 +27,8 @@ fn inject_pair_hook(target_offset: u32) -> () {
 #[inject_pair]
 struct Marker {}
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let f: InjectedFoo = InjectedFoo { x: 7 };
     let b: InjectedBar = InjectedBar { y: 11 };
     return f.x + b.y;
-}
+} }

@@ -30,7 +30,7 @@ fn derive_dbg_md_hook(target_offset: u32) -> () {
     em.emit_target_pkg(&view);
 
     em.buf.push_str("pub fn dbg_name_");
-    unsafe { em.buf.push_bytes(name.ptr, name.len as i64); }
+    unsafe { em.buf.push_bytes(name.ptr, name.len as usize); }
     em.buf.push_str("() -> i32 { return ");
     em.buf.push_u64(name.len);
     em.buf.push_str(" as i32; }");
@@ -53,7 +53,7 @@ fn derive_size_md_hook(target_offset: u32) -> () {
     em.emit_target_pkg(&view);
 
     em.buf.push_str("pub fn field_count_");
-    unsafe { em.buf.push_bytes(name.ptr, name.len as i64); }
+    unsafe { em.buf.push_bytes(name.ptr, name.len as usize); }
     em.buf.push_str("() -> i32 { return ");
     em.buf.push_u64(n);
     em.buf.push_str(" as i32; }");

@@ -234,7 +234,7 @@ want "$TMPD/desc_all_run.txt" '- 1u64'       1 "ADMIT desc decrements before it 
 # correctly and still pulls one leaf too many.
 want "$TMPD/top_three_run.txt" 'land_end()'            1 "HARVEST top-n lands at the end"
 want "$TMPD/top_three_run.txt" 'prev_batch()'          1 "HARVEST top-n pulls backward"
-want "$TMPD/top_three_run.txt" '__out.len() < (3i64)'  2 "HARVEST top-n breaks on the limit in BOTH loops"
+want "$TMPD/top_three_run.txt" '((__out.len() as i64)) < (3i64)'  2 "HARVEST top-n breaks on the limit in BOTH loops"
 wantre "$TMPD/top_three_run.txt" "$ADAPTER_LANDING" 0 "HARVEST top-n builds no sort landing"
 want   "$TMPD/top_three_run.txt" "$OUTQ"           1 "HARVEST top-n still lands its query output"
 want "$TMPD/top_three_run.txt" '__ix0'                 0 "HARVEST top-n builds no permutation"

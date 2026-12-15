@@ -14,7 +14,7 @@ use logos.lang.rc;
 use logos.mem.string;
 use logos.lang.str;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // 1. Null root: compactify of an empty container.
     let e: Rc<Writ> = writ_rc(4096);
     let eh: &Writ = e.deref();
@@ -38,7 +38,7 @@ unsafe fn main() -> i32 {
     let ph: &Writ = packed.deref();
     if !writ_equal(h.root(), ph.root()) { return 2; }
     let t2: String = stringify(ph.root());
-    if t2.len() != 21i64 { return 3; }   // {"k": "live", "n": 7}
+    if t2.len() != 21 { return 3; }   // {"k": "live", "n": 7}
 
     // 3. Static blob roundtrip through compactify.
     let s: WritStatic = @{"deep": [1, {"x": true}]};
@@ -50,4 +50,4 @@ unsafe fn main() -> i32 {
     if !writ_equal(sroot, p3h.root()) { return 4; }
 
     return 0;
-}
+} }

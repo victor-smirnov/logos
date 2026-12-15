@@ -6,6 +6,10 @@
 #   =NAME    = exactly this test
 #   label:L  = every test carrying the CMake label L
 #
+# SCOPE: @<name> <TAB> <group> <group> ... — a union of groups for `lt run
+#   --group @name`; not a group itself, so it never widens a task's L1. A `-G`
+#   item subtracts group G.
+#
 # A test may belong to several groups; `lt` levels are disjoint regardless
 # (L1 = the groups of the task's L0 tests, minus L0; L2 = the rest). A test in
 # no group only ever runs in L2. Keep groups NARROW: a broad group turns L1
@@ -51,6 +55,27 @@ writ	tests/(logos|spec)/(pass|fail)/[^/]*(writ|wmap|warray|wany|datatype)
 deem	tests/(logos|spec)/(pass|fail)/[^/]*(deem|wql|query|plan_)
 deem	^logos_09_(plan|incr|order|group|ctr|el_|layout|souffle)
 memoria	tests/(logos|spec)/(pass|fail)/[^/]*(memoria|btree|bt_|pdt|ssrle|btfl)
+writ	^writ_exerciser_
+deem	^peg_schema_mirror_(el|wql)$
+deem	^logos_09_(drain_|wql_)
+deem	=logos_00_deem_layer_lint
+canon	tests/(logos|spec)/(pass|fail)/(canon_|container_|ctr_|metaclass_|typeof_container_|tuple_keyed_container)
+canon	^logos_09_gendir_container
+store	tests/(logos|spec)/(pass|fail)/(memstore|gen_cow_memstore|memoria_store_|memoria_node_store|memoria_dirmap)
+store	^logos_09_store_
+store	=logos_00_blockstore_seam
+store	=logos_00_store_api_census
+
+# The gates that fold over the facts of the WHOLE corpus: run through lt they
+# pull every fixture's setup, so a scoped run leaves them out.
+corpus_facts	^logos_09_(direct_door_census|pull_shape|plan_ground_census|plan_ground_facts|plan_nodes|plan_size_asked|ctr_access_path|ty_default)$
+
+# Compiler-only gates (IR snapshots, compiler source lints): the main
+# worktree's, outside a Deem scope.
+compiler_gates	^logos_0(7_ir|8_lint)_
+
+# The deem worktree's row-end scope (user: no full corpus there).
+@deem	deem memoria writ canon store gates -corpus_facts -compiler_gates
 vec_collections	tests/(logos|spec)/(pass|fail)/[^/]*(vec|hashmap|hash_|slice|array)
 
 # ── compiler back end and tools ─────────────────────────────────────────────

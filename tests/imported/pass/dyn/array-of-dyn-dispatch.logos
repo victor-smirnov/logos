@@ -9,8 +9,8 @@ fn main() -> i32 {
     let y = Sq { s: 4i64 };
     let arr: [&dyn Sh; 2] = [&x as &dyn Sh, &y as &dyn Sh];
     let mut total: i64 = 0i64;
-    let mut i: i64 = 0i64;
-    while i < 2i64 { total = total + arr[i].a(); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < 2 { total = total + arr[i].a(); i = i + 1; }
     if total != 25i64 { return 1i32; }
     return 0i32;
 }

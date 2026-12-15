@@ -33,8 +33,8 @@ unsafe fn st_seq(a: *mut PkdAlloc, s: u32) -> PkdSsrle {
 /// discipline). The generalization of btss_fmt_slot / btfl leaf formatting.
 pub unsafe fn alg_fmt_node(a: *mut PkdAlloc, sch: &NodeSchema) {
     let mut s: u32 = 0u32;
-    while (s as i64) < sch.streams.length() {
-        let kind: u32 = sch.streams.borrow(s as i64).kind;
+    while (s as usize) < sch.streams.length() {
+        let kind: u32 = sch.streams.borrow(s as usize).kind;
         if kind == SK_SSRLE {
             let need: u32 = pkd_ssrle_empty_size();
             let p: *mut u8 = match (*a).allocate(s, need, SlotKind::Allocatable) {
@@ -45,7 +45,7 @@ pub unsafe fn alg_fmt_node(a: *mut PkdAlloc, sch: &NodeSchema) {
                 }
             };
             let bsz: u32 = (*a).element_size(s);
-            match pkd_ssrle_format(p, bsz, sch.streams.borrow(s as i64).alphabet) {
+            match pkd_ssrle_format(p, bsz, sch.streams.borrow(s as usize).alphabet) {
                 Result::Ok(_q) => {}
                 Result::Err(_e) => {
                     assert(false, "alg: structure-stream format failed");
@@ -55,7 +55,7 @@ pub unsafe fn alg_fmt_node(a: *mut PkdAlloc, sch: &NodeSchema) {
             (*inner).set_allocator(a as *const PkdAlloc);
         } else {
             let mut ord: u32 = PDT_ORD_UNORDERED;
-            if sch.streams.borrow(s as i64).ordered {
+            if sch.streams.borrow(s as usize).ordered {
                 ord = PDT_ORD_MAX;
             }
             let mut dsc: PdtDescr = pdt_descr_new(1u32, ord, false);
@@ -63,7 +63,7 @@ pub unsafe fn alg_fmt_node(a: *mut PkdAlloc, sch: &NodeSchema) {
                 dsc.dims.push(pdt_dim_vle(1u32));
             } else {
                 // FSE and CHILD are both fixed cells; P0 narrows to u64
-                assert(sch.streams.borrow(s as i64).width == 8u32,
+                assert(sch.streams.borrow(s as usize).width == 8u32,
                        "alg: FSE widths other than 8 await the width plane");
                 dsc.dims.push(pdt_dim_fse(8u32));
             }
@@ -92,43 +92,46 @@ pub unsafe fn alg_fmt_node(a: *mut PkdAlloc, sch: &NodeSchema) {
 
 // ── pricing (law 1: exact — the SAME prepares that commit) ──────────────────
 
+/// The structure stream's plan for an INS or DEL atom (UPD has none yet: the
+/// structure stream only gains or loses symbols).
+unsafe fn alg_plan_sseq(a: *mut PkdAlloc, op: &NodeOp, d: &LeafBatchDatum) -> SsrleUpdate {
+    let seq: PkdSsrle = st_seq(a, op.stream);
+    if op.op == OP_INS {
+        return seq.plan_insert(op.pos, &d.cols.borrow(op.datum as usize).runs);
+    }
+    assert(op.op == OP_DEL, "alg: UPD on an SSRLE stream is not implemented");
+    // a remove can GROW the stream (mid-run splits) — priced, not assumed
+    return seq.plan_remove(op.pos, op.pos + op.n);
+}
+
+/// One atom's price: the bytes it asks the node for, and the bytes its commit
+/// gives back (a node DEL under PDT_CAP_EXACT).
+pub struct AlgCost {
+    pub grow: u32,
+    pub free: u32,
+}
+
+fn alg_cost(grow: u32, free: u32) -> AlgCost {
+    return AlgCost { grow: grow, free: free };
+}
+
 /// Price one atom against the CURRENT node state; Err = the atom cannot be
-/// priced at all (malformed against the stream). Returns GROW bytes — the
-/// parent-chain demand beyond the stream's own block.
+/// priced at all (malformed against the stream). GROW is the parent-chain
+/// demand beyond the stream's own block.
 unsafe fn alg_price_op(a: *mut PkdAlloc, sch: &NodeSchema, op: &NodeOp,
-                       d: &LeafBatchDatum) -> Result<u32, PkdError> {
-    let kind: u32 = sch.streams.borrow(op.stream as i64).kind;
+                       d: &LeafBatchDatum) -> Result<AlgCost, PkdError> {
+    let kind: u32 = sch.streams.borrow(op.stream as usize).kind;
     if kind == SK_SSRLE {
-        let seq: PkdSsrle = st_seq(a, op.stream);
-        let cur: u32 = (*a).element_size(op.stream);
-        if op.op == OP_INS {
-            let us: SsrleUpdate = seq.plan_insert(op.pos, &d.cols.borrow(op.datum as i64).runs);
-            if us.block_size > cur {
-                return Result::Ok(us.block_size - cur);
-            }
-            return Result::Ok(0u32);
-        }
-        if op.op == OP_DEL {
-            // a remove can GROW the stream (mid-run splits) — priced, not assumed
-            let us: SsrleUpdate = seq.plan_remove(op.pos, op.pos + op.n);
-            if us.block_size > cur {
-                return Result::Ok(us.block_size - cur);
-            }
-            return Result::Ok(0u32);
-        }
-        // UPD(SSRLE) = run edit. No consuming surface yet: structure streams
-        // only ever GAIN/LOSE symbols (entry ins/del); lands with S3.
-        assert(false, "alg: UPD on an SSRLE stream is not implemented");
-        return Result::Err(PkdError::OutOfMem);
+        return Result::Ok(alg_cost(alg_sseq_grow(a, op.stream, &alg_plan_sseq(a, op, d)), 0u32));
     }
     // FSE / VLE / CHILD all ride PdtBuf
     let pb: PdtBuf = st_pdt(a, op.stream);
     if op.op == OP_INS {
         if kind == SK_VLE {
             match pb.prepare_insert_vals(op.pos, op.n, PDT_CAP_KEEP,
-                                         &d.cols.borrow(op.datum as i64).spans) {
+                                         &d.cols.borrow(op.datum as usize).spans) {
                 Result::Ok(u) => {
-                    return Result::Ok(u.grow_bytes());
+                    return Result::Ok(alg_cost(u.grow_bytes(), 0u32));
                 }
                 Result::Err(e) => {
                     return Result::Err(e);
@@ -137,7 +140,7 @@ unsafe fn alg_price_op(a: *mut PkdAlloc, sch: &NodeSchema, op: &NodeOp,
         }
         match pb.prepare_insert(op.pos, op.n, PDT_CAP_KEEP) {
             Result::Ok(u) => {
-                return Result::Ok(u.grow_bytes());
+                return Result::Ok(alg_cost(u.grow_bytes(), 0u32));
             }
             Result::Err(e) => {
                 return Result::Err(e);
@@ -145,9 +148,10 @@ unsafe fn alg_price_op(a: *mut PkdAlloc, sch: &NodeSchema, op: &NodeOp,
         }
     }
     if op.op == OP_DEL {
-        match pb.prepare_remove(op.pos, op.pos + op.n, PDT_CAP_KEEP) {
+        // a node DEL returns its bytes to the node (the btree-node reading)
+        match pb.prepare_remove(op.pos, op.pos + op.n, PDT_CAP_EXACT) {
             Result::Ok(u) => {
-                return Result::Ok(u.grow_bytes());
+                return Result::Ok(alg_cost(u.grow_bytes(), u.shrink_bytes()));
             }
             Result::Err(e) => {
                 return Result::Err(e);
@@ -160,9 +164,9 @@ unsafe fn alg_price_op(a: *mut PkdAlloc, sch: &NodeSchema, op: &NodeOp,
         // than the post-remove insert the commit performs, so the commit
         // cannot fail into a value-lost partial state (law 2's discipline).
         match pb.prepare_insert_vals(op.pos, op.n, PDT_CAP_KEEP,
-                                     &d.cols.borrow(op.datum as i64).spans) {
+                                     &d.cols.borrow(op.datum as usize).spans) {
             Result::Ok(u) => {
-                return Result::Ok(u.grow_bytes());
+                return Result::Ok(alg_cost(u.grow_bytes(), 0u32));
             }
             Result::Err(e) => {
                 return Result::Err(e);
@@ -170,30 +174,62 @@ unsafe fn alg_price_op(a: *mut PkdAlloc, sch: &NodeSchema, op: &NodeOp,
         }
     }
     // FSE/CHILD: a cell set — O(1), no geometry motion, price 0
-    return Result::Ok(0u32);
+    return Result::Ok(alg_cost(0u32, 0u32));
 }
 
-/// Price the whole batch (law 1). CONSERVATIVE composition: every atom is
-/// priced against the PRE-batch state and the grows are summed. This bounds
-/// the commit exactly when the batch has at most ONE growing atom per
-/// stream — which the derived ENTRY_* forms guarantee; richer batches are
-/// the builder's obligation until the kernel generator prices state chains.
+// The bytes a structure plan grows its stream's block by.
+unsafe fn alg_sseq_grow(a: *mut PkdAlloc, s: u32, us: &SsrleUpdate) -> u32 {
+    let cur: u32 = (*a).element_size(s);
+    if us.block_size > cur {
+        return us.block_size - cur;
+    }
+    return 0u32;
+}
+
+// The commit-order peak: atom by atom, what the node must hold free before
+// the atom commits, given what the atoms before it asked for and gave back.
+struct AlgPeak {
+    need: u64,
+    peak: u64,
+}
+
+fn alg_peak_new() -> AlgPeak {
+    return AlgPeak { need: 0u64, peak: 0u64 };
+}
+
+impl AlgPeak {
+    fn add(self: &mut AlgPeak, c: &AlgCost) {
+        let at: u64 = self.need + (c.grow as u64);
+        if at > self.peak {
+            self.peak = at;
+        }
+        self.need = if at > (c.free as u64) { at - (c.free as u64) } else { 0u64 };
+    }
+}
+
+/// Price the whole batch (law 1), in COMMIT ORDER: every atom is priced
+/// against the PRE-batch state of its own stream, and the node's free space
+/// is followed atom by atom — a DEL's released bytes serve the atoms after
+/// it (the structure stream's mid-run split after its data rows went out).
+/// Returns the peak demand. Exact when the batch has at most ONE atom per
+/// stream — which the derived forms guarantee; richer batches are the
+/// builder's obligation until the kernel generator prices state chains.
 pub unsafe fn alg_price(a: *mut PkdAlloc, sch: &NodeSchema, b: &NodeBatch,
                         d: &LeafBatchDatum) -> Result<u32, PkdError> {
-    let mut total: u32 = 0u32;
-    let mut i: i64 = 0i64;
+    let mut pk: AlgPeak = alg_peak_new();
+    let mut i: usize = 0;
     while i < b.ops.length() {
         match alg_price_op(a, sch, b.ops.borrow(i), d) {
-            Result::Ok(g) => {
-                total = total + g;
+            Result::Ok(c) => {
+                pk.add(&c);
             }
             Result::Err(e) => {
                 return Result::Err(e);
             }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
-    return Result::Ok(total);
+    return Result::Ok(pk.peak as u32);
 }
 
 // ── commit ──────────────────────────────────────────────────────────────────
@@ -203,30 +239,18 @@ pub unsafe fn alg_price(a: *mut PkdAlloc, sch: &NodeSchema, b: &NodeBatch,
 /// not a capacity condition — hence the asserts.
 unsafe fn alg_commit_op(a: *mut PkdAlloc, sch: &NodeSchema, op: &NodeOp,
                         d: &LeafBatchDatum) {
-    let kind: u32 = sch.streams.borrow(op.stream as i64).kind;
+    let kind: u32 = sch.streams.borrow(op.stream as usize).kind;
     if kind == SK_SSRLE {
-        if op.op == OP_INS {
-            let seq: PkdSsrle = st_seq(a, op.stream);
-            let us: SsrleUpdate = seq.plan_insert(op.pos, &d.cols.borrow(op.datum as i64).runs);
-            let mut seq2: PkdSsrle = st_seq(a, op.stream);
-            seq2.commit(&us);
-            return;
-        }
-        if op.op == OP_DEL {
-            let seq: PkdSsrle = st_seq(a, op.stream);
-            let us: SsrleUpdate = seq.plan_remove(op.pos, op.pos + op.n);
-            let mut seq2: PkdSsrle = st_seq(a, op.stream);
-            seq2.commit(&us);
-            return;
-        }
-        assert(false, "alg: UPD on an SSRLE stream is not implemented");
+        let us: SsrleUpdate = alg_plan_sseq(a, op, d);
+        let mut seq: PkdSsrle = st_seq(a, op.stream);
+        seq.commit(&us);
         return;
     }
     if op.op == OP_INS {
         if kind == SK_VLE {
             let pb: PdtBuf = st_pdt(a, op.stream);
             let us: PdtUpdate = match pb.prepare_insert_vals(op.pos, op.n, PDT_CAP_KEEP,
-                                                             &d.cols.borrow(op.datum as i64).spans) {
+                                                             &d.cols.borrow(op.datum as usize).spans) {
                 Result::Ok(u) => u,
                 Result::Err(_e) => {
                     assert(false, "alg: priced VLE insert failed at commit");
@@ -234,7 +258,7 @@ unsafe fn alg_commit_op(a: *mut PkdAlloc, sch: &NodeSchema, op: &NodeOp,
                 }
             };
             let mut pb2: PdtBuf = st_pdt(a, op.stream);
-            pb2.commit_insert_vals(&us, &d.cols.borrow(op.datum as i64).spans);
+            pb2.commit_insert_vals(&us, &d.cols.borrow(op.datum as usize).spans);
             return;
         }
         let pb: PdtBuf = st_pdt(a, op.stream);
@@ -246,12 +270,12 @@ unsafe fn alg_commit_op(a: *mut PkdAlloc, sch: &NodeSchema, op: &NodeOp,
             }
         };
         let mut pb2: PdtBuf = st_pdt(a, op.stream);
-        pb2.commit_insert(&us, &d.cols.borrow(op.datum as i64).cells);
+        pb2.commit_insert(&us, &d.cols.borrow(op.datum as usize).cells);
         return;
     }
     if op.op == OP_DEL {
         let pb: PdtBuf = st_pdt(a, op.stream);
-        let us: PdtUpdate = match pb.prepare_remove(op.pos, op.pos + op.n, PDT_CAP_KEEP) {
+        let us: PdtUpdate = match pb.prepare_remove(op.pos, op.pos + op.n, PDT_CAP_EXACT) {
             Result::Ok(u) => u,
             Result::Err(_e) => {
                 assert(false, "alg: priced remove failed at commit");
@@ -280,7 +304,7 @@ unsafe fn alg_commit_op(a: *mut PkdAlloc, sch: &NodeSchema, op: &NodeOp,
         }
         let pb3: PdtBuf = st_pdt(a, op.stream);
         let ui: PdtUpdate = match pb3.prepare_insert_vals(op.pos, op.n, PDT_CAP_KEEP,
-                                                          &d.cols.borrow(op.datum as i64).spans) {
+                                                          &d.cols.borrow(op.datum as usize).spans) {
             Result::Ok(u) => u,
             Result::Err(_e) => {
                 assert(false, "alg: pre-remove-priced VLE insert failed at commit");
@@ -288,14 +312,14 @@ unsafe fn alg_commit_op(a: *mut PkdAlloc, sch: &NodeSchema, op: &NodeOp,
             }
         };
         let mut pb4: PdtBuf = st_pdt(a, op.stream);
-        pb4.commit_insert_vals(&ui, &d.cols.borrow(op.datum as i64).spans);
+        pb4.commit_insert_vals(&ui, &d.cols.borrow(op.datum as usize).spans);
         return;
     }
     // FSE/CHILD: the O(1) cell set — row j ← cells[j]
     let mut pb5: PdtBuf = st_pdt(a, op.stream);
     let mut j: u64 = 0u64;
     while j < op.n {
-        pb5.set(0u32, op.pos + j, d.cols.borrow(op.datum as i64).cells.get(j as i64));
+        pb5.set(0u32, op.pos + j, d.cols.borrow(op.datum as usize).cells.get(j as usize));
         j = j + 1u64;
     }
 }
@@ -305,21 +329,63 @@ unsafe fn alg_commit_op(a: *mut PkdAlloc, sch: &NodeSchema, op: &NodeOp,
 /// order (law 3, the builder's order obligation), re-adopting every view at
 /// every step (law 4). Returns false on rejection — the caller's cue to
 /// split or to build subtrees.
+//
+// A structure atom's priced plan is the plan it commits when no earlier atom
+// of the batch touches its stream (data streams commit first, and they do not
+// move the structure stream's content): the plan is computed once, as the
+// hand-unrolled forms did. Otherwise the commit plans again.
 pub unsafe fn alg_apply(a: *mut PkdAlloc, sch: &NodeSchema, b: &NodeBatch,
                         d: &LeafBatchDatum) -> bool {
-    let price: u32 = match alg_price(a, sch, b, d) {
-        Result::Ok(p) => p,
-        Result::Err(_e) => {
-            return false;
+    let mut plans: Vec<SsrleUpdate> = vec_new::<SsrleUpdate>();
+    let mut plan_op: Vec<usize> = vec_new::<usize>();
+    let mut pk: AlgPeak = alg_peak_new();
+    let mut i: usize = 0;
+    while i < b.ops.length() {
+        let op: &NodeOp = b.ops.borrow(i);
+        if sch.streams.borrow(op.stream as usize).kind == SK_SSRLE && alg_first_on_stream(b, i) {
+            let us: SsrleUpdate = alg_plan_sseq(a, op, d);
+            pk.add(&alg_cost(alg_sseq_grow(a, op.stream, &us), 0u32));
+            plans.push(us);
+            plan_op.push(i);
+        } else {
+            match alg_price_op(a, sch, op, d) {
+                Result::Ok(c) => {
+                    pk.add(&c);
+                }
+                Result::Err(_e) => {
+                    return false;
+                }
+            }
         }
-    };
-    if price > (*a).free_space() {
+        i = i + 1;
+    }
+    if pk.peak > ((*a).free_space() as u64) {
         return false;
     }
-    let mut i: i64 = 0i64;
+    let mut k: usize = 0;
+    i = 0;
     while i < b.ops.length() {
-        alg_commit_op(a, sch, b.ops.borrow(i), d);
-        i = i + 1i64;
+        if k < plan_op.length() && plan_op.get(k) == i {
+            let mut seq: PkdSsrle = st_seq(a, b.ops.borrow(i).stream);
+            seq.commit(plans.borrow(k));
+            k = k + 1;
+        } else {
+            alg_commit_op(a, sch, b.ops.borrow(i), d);
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// Is atom `i` the first of the batch on its stream?
+fn alg_first_on_stream(b: &NodeBatch, i: usize) -> bool {
+    let s: u32 = b.ops.borrow(i).stream;
+    let mut j: usize = 0;
+    while j < i {
+        if b.ops.borrow(j).stream == s {
+            return false;
+        }
+        j = j + 1;
     }
     return true;
 }
@@ -333,16 +399,16 @@ pub unsafe fn alg_apply(a: *mut PkdAlloc, sch: &NodeSchema, b: &NodeBatch,
 // single-stream degenerate case: every stream carries exactly one row per
 // entry and the projection is the identity.
 
-/// The schema's structure stream, or -1 if the node is single-stream.
-fn alg_sseq_stream(sch: &NodeSchema) -> i64 {
-    let mut s: i64 = 0i64;
+/// The schema's structure stream, or None if the node is single-stream.
+fn alg_sseq_stream(sch: &NodeSchema) -> Option<usize> {
+    let mut s: usize = 0;
     while s < sch.streams.length() {
         if sch.streams.borrow(s).kind == SK_SSRLE {
-            return s;
+            return Option::Some(s);
         }
-        s = s + 1i64;
+        s = s + 1;
     }
-    return -1i64;
+    return Option::None;
 }
 
 /// Rows datum column `col` carries for a stream of kind `kind`.
@@ -359,7 +425,7 @@ fn alg_col_rows(kind: u32, col: &DatumCol) -> u64 {
 /// ops live in the stdlib, generation is the wiring).
 pub fn alg_runs_from_rows(bps: u32, rows: &Vec<u64>) -> Vec<SsrleRun> {
     let mut syms: Vec<u64> = vec_new::<u64>();
-    let mut k: i64 = 0i64;
+    let mut k: usize = 0;
     while k < rows.length() {
         let m: u64 = rows.get(k);
         let mut j: u64 = 0u64;
@@ -367,7 +433,7 @@ pub fn alg_runs_from_rows(bps: u32, rows: &Vec<u64>) -> Vec<SsrleRun> {
             syms.push(k as u64);
             j = j + 1u64;
         }
-        k = k + 1i64;
+        k = k + 1;
     }
     return ssrle_runs_from_symbols(bps, &syms);
 }
@@ -383,92 +449,131 @@ pub unsafe fn alg_entry_anchor(a: *mut PkdAlloc, ss: u32, i0: u64) -> u64 {
     return seq.size();
 }
 
-/// ENTRY_INS: insert one logical entry at entry position `i0`. `d` carries
-/// one column PER STREAM, positionally (op.datum = stream index); the
-/// structure column's runs are DERIVED here from the data columns' row
-/// counts and written into `d` — hence the &mut. Ops are ordered
-/// data-first, structure LAST (law 3).
-pub unsafe fn alg_entry_ins(a: *mut PkdAlloc, sch: &NodeSchema, i0: u64,
-                            d: &mut LeafBatchDatum) -> bool {
-    let ss: i64 = alg_sseq_stream(sch);
-    let mut b: NodeBatch = node_batch_new();
-    if ss < 0i64 {
-        // single-stream: one row per stream at i0
-        let mut s: i64 = 0i64;
-        while s < sch.streams.length() {
-            let kind: u32 = sch.streams.borrow(s).kind;
-            assert(alg_col_rows(kind, d.cols.borrow(s)) == 1u64,
-                   "alg: single-stream entry carries exactly one row per stream");
-            b.ops.push(op_ins(s as u32, i0, 1u64, s as u32));
-            s = s + 1i64;
+/// Price only: does batch `b` fit the node as it stands? The probe a
+/// bisection asks many times — nothing is committed either way.
+pub unsafe fn alg_fits(a: *mut PkdAlloc, sch: &NodeSchema, b: &NodeBatch,
+                       d: &LeafBatchDatum) -> bool {
+    match alg_price(a, sch, b, d) {
+        Result::Ok(p) => {
+            return p <= (*a).free_space();
         }
-        return alg_apply(a, sch, &b, &(*d));
+        Result::Err(_e) => {
+            return false;
+        }
     }
-    // multi-stream: project through the structure anchor, derive the runs
-    let anchor: u64 = alg_entry_anchor(a, ss as u32, i0);
+}
+
+/// RUN_INS: insert one run at structure position `p` of the structure stream
+/// `ss` — with `with_key`, the entry's stream-0 row at entry position `i0`
+/// first; without it, data rows only: the continuation of the run that ends
+/// at `p` (a run that spans nodes). Every other data stream s inserts its
+/// datum rows at the rank projection rank_eq(p, s). The structure column's
+/// runs are DERIVED from the data columns' row counts and written into `d` —
+/// hence the &mut. Ops data-first, structure LAST (law 3). `dry` prices and
+/// stops: true = the run fits, the node untouched either way.
+pub unsafe fn alg_run_ins(a: *mut PkdAlloc, sch: &NodeSchema, ss: u32, p: u64, i0: u64,
+                          with_key: bool, d: &mut LeafBatchDatum, dry: bool) -> bool {
+    let mut b: NodeBatch = node_batch_new();
     let mut syms: Vec<u64> = vec_new::<u64>();
-    let mut s2: i64 = 0i64;
-    while s2 < sch.streams.length() {
-        if s2 != ss {
-            let kind2: u32 = sch.streams.borrow(s2).kind;
-            let m: u64 = alg_col_rows(kind2, d.cols.borrow(s2));
-            if s2 == 0i64 {
-                assert(m == 1u64, "alg: entry stream 0 carries exactly one row");
-                b.ops.push(op_ins(0u32, i0, 1u64, 0u32));
+    let mut s: usize = 0;
+    while s < sch.streams.length() {
+        if s != (ss as usize) {
+            let m: u64 = alg_col_rows(sch.streams.borrow(s).kind, d.cols.borrow(s));
+            if s == 0 {
+                assert(m == (if with_key { 1u64 } else { 0u64 }),
+                       "alg: a run carries one stream-0 row with its key, none without");
+                if with_key {
+                    b.ops.push(op_ins(0u32, i0, 1u64, 0u32));
+                }
             } else if m > 0u64 {
-                let v: u64 = st_seq(a, ss as u32).rank_eq(anchor, s2 as u64);
-                b.ops.push(op_ins(s2 as u32, v, m, s2 as u32));
+                let v: u64 = st_seq(a, ss).rank_eq(p, s as u64);
+                b.ops.push(op_ins(s as u32, v, m, s as u32));
             }
             let mut j: u64 = 0u64;
             while j < m {
-                syms.push(s2 as u64);
+                syms.push(s as u64);
                 j = j + 1u64;
             }
         }
-        s2 = s2 + 1i64;
+        s = s + 1;
     }
     {
-        let sc: &mut DatumCol = d.cols.borrow_mut(ss);
-        sc.runs = ssrle_runs_from_symbols(st_seq(a, ss as u32).bps(), &syms);
+        let sc: &mut DatumCol = d.cols.borrow_mut(ss as usize);
+        sc.runs = ssrle_runs_from_symbols(st_seq(a, ss).bps(), &syms);
     }
-    b.ops.push(op_ins(ss as u32, anchor, syms.length() as u64, ss as u32));
+    b.ops.push(op_ins(ss, p, syms.length() as u64, ss));
+    if dry {
+        return alg_fits(a, sch, &b, &(*d));
+    }
     return alg_apply(a, sch, &b, &(*d));
 }
 
-/// ENTRY_DEL: remove the logical entry at entry position `i0` — every
-/// stream's projected row window, the structure segment LAST.
-pub unsafe fn alg_entry_del(a: *mut PkdAlloc, sch: &NodeSchema, i0: u64) -> bool {
-    let ss: i64 = alg_sseq_stream(sch);
+/// ENTRY_INS: insert one logical entry at entry position `i0`. `d` carries
+/// one column PER STREAM, positionally (op.datum = stream index). Multi-stream:
+/// the RUN_INS of the entry's whole run at its anchor.
+pub unsafe fn alg_entry_ins(a: *mut PkdAlloc, sch: &NodeSchema, i0: u64,
+                            d: &mut LeafBatchDatum) -> bool {
+    let ss: usize = match alg_sseq_stream(sch) {
+        Option::Some(x) => x,
+        Option::None => {
+            // single-stream: one row per stream at i0
+            let mut b: NodeBatch = node_batch_new();
+            let mut s: usize = 0;
+            while s < sch.streams.length() {
+                let kind: u32 = sch.streams.borrow(s).kind;
+                assert(alg_col_rows(kind, d.cols.borrow(s)) == 1u64,
+                       "alg: single-stream entry carries exactly one row per stream");
+                b.ops.push(op_ins(s as u32, i0, 1u64, s as u32));
+                s = s + 1;
+            }
+            return alg_apply(a, sch, &b, &(*d));
+        }
+    };
+    let anchor: u64 = alg_entry_anchor(a, ss as u32, i0);
+    return alg_run_ins(a, sch, ss as u32, anchor, i0, true, d, false);
+}
+
+/// RANGE_DEL: remove structure positions [p, end) of the structure stream
+/// `ss` — every data stream's projected row window [rank_eq(p, s),
+/// rank_eq(end, s)), the structure segment LAST. The range need not be
+/// entry-aligned: a run cut at either end leaves its other part in place.
+pub unsafe fn alg_range_del(a: *mut PkdAlloc, sch: &NodeSchema, ss: u32, p: u64, end: u64) -> bool {
     let mut b: NodeBatch = node_batch_new();
     let dd: LeafBatchDatum = leaf_batch_datum_new();
-    if ss < 0i64 {
-        let mut s: i64 = 0i64;
-        while s < sch.streams.length() {
-            b.ops.push(op_del(s as u32, i0, 1u64));
-            s = s + 1i64;
+    let mut s: usize = 0;
+    while s < sch.streams.length() {
+        if s != (ss as usize) {
+            let v0: u64 = st_seq(a, ss).rank_eq(p, s as u64);
+            let v1: u64 = st_seq(a, ss).rank_eq(end, s as u64);
+            if v1 > v0 {
+                b.ops.push(op_del(s as u32, v0, v1 - v0));
+            }
         }
-        return alg_apply(a, sch, &b, &dd);
+        s = s + 1;
     }
+    b.ops.push(op_del(ss, p, end - p));
+    return alg_apply(a, sch, &b, &dd);
+}
+
+/// ENTRY_DEL: remove the logical entry at entry position `i0`. Multi-stream:
+/// the RANGE_DEL of its whole run, [anchor(i0), anchor(i0 + 1)).
+pub unsafe fn alg_entry_del(a: *mut PkdAlloc, sch: &NodeSchema, i0: u64) -> bool {
+    let ss: usize = match alg_sseq_stream(sch) {
+        Option::Some(x) => x,
+        Option::None => {
+            let mut b: NodeBatch = node_batch_new();
+            let dd: LeafBatchDatum = leaf_batch_datum_new();
+            let mut s: usize = 0;
+            while s < sch.streams.length() {
+                b.ops.push(op_del(s as u32, i0, 1u64));
+                s = s + 1;
+            }
+            return alg_apply(a, sch, &b, &dd);
+        }
+    };
     let p0: u64 = alg_entry_anchor(a, ss as u32, i0);
     let p1: u64 = alg_entry_anchor(a, ss as u32, i0 + 1u64);
-    let mut s2: i64 = 0i64;
-    while s2 < sch.streams.length() {
-        if s2 != ss {
-            let seq: PkdSsrle = st_seq(a, ss as u32);
-            let v0: u64 = seq.rank_eq(p0, s2 as u64);
-            let v1: u64 = seq.rank_eq(p1, s2 as u64);
-            let mut m: u64 = v1 - v0;
-            if s2 == 0i64 {
-                m = 1u64;   // the entry's own stream-0 row
-            }
-            if m > 0u64 {
-                b.ops.push(op_del(s2 as u32, v0, m));
-            }
-        }
-        s2 = s2 + 1i64;
-    }
-    b.ops.push(op_del(ss as u32, p0, p1 - p0));
-    return alg_apply(a, sch, &b, &dd);
+    return alg_range_del(a, sch, ss as u32, p0, p1);
 }
 
 /// ENTRY_SET: replace the entry's data rows in place — the same-arity form
@@ -477,26 +582,28 @@ pub unsafe fn alg_entry_del(a: *mut PkdAlloc, sch: &NodeSchema, i0: u64) -> bool
 /// UPD's kind-optimal forms apply per stream.
 pub unsafe fn alg_entry_set(a: *mut PkdAlloc, sch: &NodeSchema, i0: u64,
                             d: &LeafBatchDatum) -> bool {
-    let ss: i64 = alg_sseq_stream(sch);
+    let sso: Option<usize> = alg_sseq_stream(sch);
     let mut b: NodeBatch = node_batch_new();
-    let mut s: i64 = 0i64;
+    let mut s: usize = 0;
     while s < sch.streams.length() {
-        if s != ss {
+        if sso != Option::Some(s) {
             let kind: u32 = sch.streams.borrow(s).kind;
             let col: &DatumCol = d.cols.borrow(s);
             let m: u64 = alg_col_rows(kind, col);
             if m > 0u64 {
                 let mut v: u64 = i0;
-                if ss >= 0i64 && s != 0i64 {
-                    let anchor: u64 = alg_entry_anchor(a, ss as u32, i0);
-                    v = st_seq(a, ss as u32).rank_eq(anchor, s as u64);
+                if let Option::Some(ss) = sso {
+                    if s != 0 {
+                        let anchor: u64 = alg_entry_anchor(a, ss as u32, i0);
+                        v = st_seq(a, ss as u32).rank_eq(anchor, s as u64);
+                    }
                 }
                 let mut o: NodeOp = op_upd(s as u32, v, s as u32);
                 o.n = m;
                 b.ops.push(o);
             }
         }
-        s = s + 1i64;
+        s = s + 1;
     }
     return alg_apply(a, sch, &b, d);
 }

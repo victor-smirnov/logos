@@ -1,0 +1,1 @@
+container item: `measure sum(key)` (SUM keys) applies to a `value unbounded` map only; SUM keys on the bounded families are a later ADR 0027 S14 row

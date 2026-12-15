@@ -1,0 +1,1 @@
+`main` function is not allowed to have a `where` clause (E0646)

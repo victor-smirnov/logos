@@ -10,7 +10,7 @@ use logos.mem.writ.parser;
 use logos.lang.rc;
 use logos.lang.str;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(16384);
     let h: &Writ = rc.deref();
 
@@ -49,4 +49,4 @@ unsafe fn main() -> i32 {
     if cm.get("x").as_i64() != 55i64 { return 15; }
 
     return 42;
-}
+} }

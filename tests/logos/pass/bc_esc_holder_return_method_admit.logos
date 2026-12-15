@@ -38,9 +38,9 @@ pub fn ok_scalar() -> i64 {
 
 fn main() -> i32 {
     let o: String = String::from("hello");
-    if ok(o.as_str()).len() != 5i64 { return 1i32; }
+    if ok(o.as_str()).len() != 5 { return 1i32; }
     let w: W = W { v: "abcde" };
-    if ok_ref(&w).len() != 5i64 { return 2i32; }
+    if ok_ref(&w).len() != 5 { return 2i32; }
     if ok_scalar() != 7i64 { return 3i32; }
     return 0i32;
 }

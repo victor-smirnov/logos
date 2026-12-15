@@ -56,3 +56,12 @@ impl Describe for Gadget { fn describe(&self) -> i32 { return self.g; } }
 pub struct TupSecret(i32);
 impl TupSecret { pub fn new(v: i32) -> TupSecret { return TupSecret(v); } }
 pub struct TupOpen<T>(pub T);
+
+// `#[non_exhaustive]` (Rust): another module may not build NeConfig with a literal (E0639) nor match NeKind
+// without a catch-all arm (E0004); this module may do both.
+#[non_exhaustive]
+pub struct NeConfig { pub x: i32 }
+pub fn ne_config() -> NeConfig { return NeConfig { x: 4 }; }
+#[non_exhaustive]
+pub enum NeKind { NA, NB }
+pub fn ne_kind_b() -> NeKind { let k = NeKind::NB; match k { NeKind::NA => {}, NeKind::NB => {} } return k; }

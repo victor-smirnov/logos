@@ -628,6 +628,10 @@ public:
     bool owning_dst() const noexcept {
         return dst_owning_kind() != OwningKind::Borrow;
     }
+    // A C-variadic fn-pointer type (`extern "C" fn(*const u8, ...)`): the
+    // FnPtr-unused enum_name slot holds C_VARIADIC_MARK, part of its identity.
+    static constexpr std::string_view C_VARIADIC_MARK = "...";
+    bool c_variadic() const noexcept;
     // A fat pointer that IS a borrow — `&[T]`, `&str`, `&dyn T` — and so a
     // lifetime (elision) position. An owning `Box<[T]>` / `Box<dyn T>` or a
     // raw fat pointer shares the representation but carries no lifetime.
@@ -867,6 +871,10 @@ struct TraitBound {
     // Associated-type equality clauses: `Trait<Item = i32>` → [{ "Item", i32 }].
     // Only populated when the bound includes `Name = Type` arguments.
     std::vector<std::pair<std::string, TypeRef>> assoc_eqs;
+    // Bounds on this trait's associated types, by name: `Trait<Item: Copy>`, or
+    // a `where T::Item: Copy` clause folded onto `T: Trait`. Rust's
+    // `<T as Trait>::Item: Copy`, assumed in the body and checked at a use.
+    std::vector<std::pair<std::string, std::vector<TraitBound>>> assoc_bounds;
     // Sprint 5.7: parenthesized Fn-family bound `Fn(args) -> ret`.
     // When set, `fn_params` holds the args and `fn_ret` the return
     // type. Distinct slots from type_args so a bound can carry both
@@ -912,6 +920,10 @@ struct TypeParam {
     // enforcement is partial — full enforcement lands when standalone
     // unsized types (`str`, `[T]`, `dyn Trait`) gain first-class status.
     bool                     implicit_sized = true;
+    // The source spelling when `name` is renamed apart: a trait default's own
+    // parameter synthesized into an impl that binds the same spelling
+    // (SemaChecker::dm_tparam_alias_). Empty otherwise.
+    std::string              spelling;
 };
 
 // Structural equality (pointer-to-pointer not checked — use value comparison).

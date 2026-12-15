@@ -26,33 +26,33 @@ use logos.mem.collections.vec;
 fn f1() -> i64 {
     let mut v: Vec<i64> = Vec::new();
     v.push(7i64);
-    let n: i64 = v.len();
-    v[n - 1i64] = 123i64;
-    return v[0i64];
+    let n: usize = v.len();
+    v[n - 1] = 123i64;
+    return v[0];
 }
 
 // (2) two-phase: a mut-self receiver whose ARGUMENT reads the same vector.
 fn f2() -> i64 {
     let mut v: Vec<i64> = Vec::new();
     v.push(1i64);
-    v.push(v.len());
-    return v[1i64];
+    v.push(v.len() as i64);
+    return v[1];
 }
 
 // (3) the same through a two-argument mut-self method.
 fn f3() -> i64 {
     let mut v: Vec<i64> = Vec::new();
     v.push(1i64);
-    v.set(v.len() - 1i64, 9i64);
-    return v[0i64];
+    v.set(v.len() - 1, 9i64);
+    return v[0];
 }
 
 // (4) both arguments of a free function read the same vector, shared + shared.
-fn sum2(a: i64, b: i64) -> i64 { return a + b; }
+fn sum2(a: usize, b: usize) -> usize { return a + b; }
 fn f4() -> i64 {
     let mut v: Vec<i64> = Vec::new();
     v.push(1i64);
-    return sum2(v.len(), v.len());
+    return sum2(v.len(), v.len()) as i64;
 }
 
 // (5) a SHARED index read whose index is a shared receiver call — one token
@@ -60,7 +60,7 @@ fn f4() -> i64 {
 fn f5() -> i64 {
     let mut v: Vec<i64> = Vec::new();
     v.push(4i64);
-    return v[v.len() - 1i64];
+    return v[v.len() - 1];
 }
 
 // (6) the receiver in the argument is a DIFFERENT vector.
@@ -68,8 +68,8 @@ fn f6() -> i64 {
     let mut v: Vec<i64> = Vec::new();
     let mut w: Vec<i64> = Vec::new();
     w.push(3i64);
-    v.push(w.len());
-    return v[0i64];
+    v.push(w.len() as i64);
+    return v[0];
 }
 
 // (7) the RHS of an index assignment: depth 0, and Rust evaluates it before the
@@ -77,8 +77,8 @@ fn f6() -> i64 {
 fn f7() -> i64 {
     let mut v: Vec<i64> = Vec::new();
     v.push(0i64);
-    v[0i64] = v.len();
-    return v[0i64];
+    v[0] = v.len() as i64;
+    return v[0];
 }
 
 // (8) a `&self` getter feeding a `&mut self` setter on the same struct.
@@ -97,17 +97,17 @@ fn f8() -> i64 {
 fn f9() -> i64 {
     let mut v: Vec<i64> = Vec::new();
     v.push(1i64);
-    let mut n: i64 = 0i64;
-    while n < sum2(v.len(), 0i64) { n = n + 1i64; }
-    v.push(n);
-    return v[1i64];
+    let mut n: usize = 0;
+    while n < sum2(v.len(), 0) { n = n + 1; }
+    v.push(n as i64);
+    return v[1];
 }
 
 // (10) a `&self` method returning a REFERENCE, called in argument position.
 fn f10() -> i64 {
     let mut v: Vec<i64> = Vec::new();
     v.push(5i64);
-    let r: &i64 = v.borrow(v.len() - 1i64);
+    let r: &i64 = v.borrow(v.len() - 1);
     return *r;
 }
 

@@ -223,10 +223,10 @@ fn test_collect() {
     let r1: Result<Vec<i32>, i32> = three.into_iter().collect::<Result<Vec<i32>, i32>>();
     match r1 {
         Result::Ok(out)  => {
-            assert_eq!(out.length(), 3i64);
-            assert_eq!(out.get(0i64), 10i32);
-            assert_eq!(out.get(1i64), 20i32);
-            assert_eq!(out.get(2i64), 30i32);
+            assert_eq!(out.length(), 3);
+            assert_eq!(out.get(0), 10i32);
+            assert_eq!(out.get(1), 20i32);
+            assert_eq!(out.get(2), 30i32);
         }
         Result::Err(_)   => { assert!(false); }
     }

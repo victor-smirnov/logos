@@ -8,9 +8,9 @@ impl Div for Frac {
         return Frac { num: self.num * rhs.den, den: self.den * rhs.num };
     }
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: Frac = Frac { num: 84, den: 1 };
     let b: Frac = Frac { num: 2,  den: 1 };
     let c: Frac = a / b;
     return c.num / c.den;  // (84*1)/(1*2)=42
-}
+} }

@@ -1,0 +1,4 @@
+removed: 580 of 600, directory level 1 -> 0; 21 left, the parent keeps 600
+blocks: every live block is reachable, every counter matches
+reopened: both snapshots keep their containers
+loaded: both snapshots keep their containers

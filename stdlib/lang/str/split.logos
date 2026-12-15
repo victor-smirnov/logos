@@ -30,23 +30,23 @@ impl<'a> Iterator for Splitter<'a> {
     type Item = &'a str;
     fn next(self: &mut Splitter<'a>) -> Option<&'a str> {
         if self.done { return Option::None; }
-        let n: i64 = self.rest.len();
-        let sn: i64 = self.sep.len();
-        if sn == 0 as i64 {
+        let n: usize = self.rest.len();
+        let sn: usize = self.sep.len();
+        if sn == 0 {
             // Empty separator: yield whole rest once.
             self.done = true;
             return Option::Some(self.rest);
         }
-        let idx: i64 = str_index_of(self.rest, self.sep);
-        if idx < 0 as i64 {
-            self.done = true;
-            return Option::Some(self.rest);
-        }
+        let idx: usize = match self.sep.find_in(self.rest, 0) {
+            Option::Some(i) => i,
+            Option::None => {
+                self.done = true;
+                return Option::Some(self.rest);
+            }
+        };
         unsafe {
             let head: &str = str_from_raw(self.rest.as_ptr(), idx);
-            let tail_ptr: *const u8 = (self.rest.as_ptr() as i64 + idx + sn) as *const u8;
-            let tail_len: i64 = n - idx - sn;
-            self.rest = str_from_raw(tail_ptr, tail_len);
+            self.rest = str_from_raw(self.rest.as_ptr().add(idx + sn), n - idx - sn);
             return Option::Some(head);
         }
     }
@@ -73,18 +73,17 @@ impl<'a> Iterator for ByteSplitter<'a> {
     type Item = &'a str;
     fn next(self: &mut ByteSplitter<'a>) -> Option<&'a str> {
         if self.done { return Option::None; }
-        let n: i64 = self.rest.len();
+        let n: usize = self.rest.len();
         let sp: *const u8 = self.rest.as_ptr();
-        let mut i: i64 = 0 as i64;
+        let mut i: usize = 0;
         unsafe {
             while i < n {
-                if (*((sp as i64 + i) as *const u8)) == self.sep {
+                if sp[i] == self.sep {
                     let head: &str = str_from_raw(sp, i);
-                    let tail_ptr: *const u8 = (sp as i64 + i + 1 as i64) as *const u8;
-                    self.rest = str_from_raw(tail_ptr, n - i - 1 as i64);
+                    self.rest = str_from_raw(sp.add(i + 1), n - i - 1);
                     return Option::Some(head);
                 }
-                i = i + 1 as i64;
+                i = i + 1;
             }
         }
         self.done = true;
@@ -113,13 +112,13 @@ pub fn split_byte<'a>(s: &'a str, sep: u8) -> ByteSplitter<'a> {
 pub struct SplitPat<'a, P> {
     haystack: &'a str,
     pat:      P,
-    pos:      i64,
+    pos:      usize,
     done:     bool,
 }
 
 /// Splits `s` on each match of pattern `p`, yielding sub-`str` views into `s`.
 pub fn str_split_pat<'a, P: Pattern>(s: &'a str, p: P) -> SplitPat<'a, P> {
-    return SplitPat::<P> { haystack: s, pat: p, pos: 0i64, done: false };
+    return SplitPat::<P> { haystack: s, pat: p, pos: 0, done: false };
 }
 
 impl<'a, P: Pattern + Copy> Iterator for SplitPat<'a, P> {
@@ -129,20 +128,20 @@ impl<'a, P: Pattern + Copy> Iterator for SplitPat<'a, P> {
         // Mirror Matches's "advancing pos over immutable haystack" shape
         // — mutating `rest` between calls hits a generic-struct-field
         // staleness in mono dispatch.
-        let idx: i64 = self.pat.find_in(self.haystack, self.pos);
-        let total: i64 = self.haystack.len();
+        let total: usize = self.haystack.len();
         unsafe {
-            let base: *const u8 = self.haystack.as_ptr();
-            if idx < 0i64 {
-                self.done = true;
-                let tail_ptr: *const u8 = (base as i64 + self.pos) as *const u8;
-                return Option::Some(str_from_raw(tail_ptr, total - self.pos));
+            let head_ptr: *const u8 = self.haystack.as_ptr().add(self.pos);
+            match self.pat.find_in(self.haystack, self.pos) {
+                Option::Some(idx) => {
+                    let head_len: usize = idx - self.pos;
+                    self.pos = idx + self.pat.match_len();
+                    return Option::Some(str_from_raw(head_ptr, head_len));
+                }
+                Option::None => {
+                    self.done = true;
+                    return Option::Some(str_from_raw(head_ptr, total - self.pos));
+                }
             }
-            let mlen: i64 = self.pat.match_len();
-            let head_ptr: *const u8 = (base as i64 + self.pos) as *const u8;
-            let head_len: i64 = idx - self.pos;
-            self.pos = idx + mlen;
-            return Option::Some(str_from_raw(head_ptr, head_len));
         }
     }
 }

@@ -35,7 +35,7 @@ impl CStr {
     pub fn as_ptr(&self) -> *const u8 { return self as *const CStr as *const u8; }
 
     /// The length in bytes, excluding the terminator (Rust `CStr::count_bytes`).
-    pub fn count_bytes(&self) -> i64 { return str_len(self.as_ptr()); }
+    pub fn count_bytes(&self) -> usize { return str_len(self.as_ptr()) as usize; }
 
     /// `true` if the string has no bytes before the terminator.
     pub fn is_empty(&self) -> bool { unsafe { return *self.as_ptr() == 0u8; } }
@@ -53,7 +53,7 @@ impl CStr {
     /// The bytes as a `&str` if they are valid UTF-8 (Rust `CStr::to_str`).
     pub fn to_str(&self) -> Result<&str, Utf8Error> {
         let p: *const u8 = self.as_ptr();
-        let n: i64 = self.count_bytes();
+        let n: usize = self.count_bytes();
         unsafe {
             match utf8_validate(p, n) {
                 Result::Ok(_) => { return Result::Ok(str_from_raw(p, n)); }

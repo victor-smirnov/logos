@@ -47,8 +47,8 @@ use logos.lang.writ.anyval;      // W_STRING
 #[lang = "String"]
 pub struct String {
     data:   *mut u8,   // heap buffer (or null when cap == 0)
-    nbytes: i64,       // number of content bytes (not counting null terminator)
-    cap:    i64,       // allocated bytes (always > nbytes when data != null)
+    nbytes: usize,     // number of content bytes (not counting null terminator)
+    cap:    usize,     // allocated bytes (always > nbytes when data != null)
 }
 
 // String OWNS its heap buffer exclusively (the raw `data` ptr never
@@ -78,7 +78,7 @@ impl String {
 
     /// Creates an empty `String` with capacity for `cap` content bytes.
     /// On allocation failure, returns the unallocated `String::new()` state.
-    pub static fn with_capacity(cap: i64) -> String {
+    pub static fn with_capacity(cap: usize) -> String {
         let buf: *mut u8 = alloc(cap + 1);
         // Bug 5 guard: alloc can return null on OOM; writing buf[0] = 0 without
         // checking crashes. Fall back to String::new() state on OOM.
@@ -97,7 +97,7 @@ impl String {
     }
 
     /// Creates a `String` by copying `n` bytes from `s`.
-    pub static fn from_bytes(s: *const u8, n: i64) -> String {
+    pub static fn from_bytes(s: *const u8, n: usize) -> String {
         let mut out: String = String::new();
         out.push_bytes(s, n);
         return out;
@@ -109,16 +109,13 @@ impl String {
     }
 
     /// Ensures capacity for `needed` additional content bytes plus the null terminator.
-    /// No-op (buffer and length preserved) on `needed < 0`, overflow, or allocation failure.
-    pub fn grow(&mut self, needed: i64) {
-        if needed < 0 as i64 { return; }
-        let required: i64 = self.nbytes + needed + 1;
-        if required < 0 as i64 { return; }  // overflow guard
+    /// No-op (buffer and length preserved) on allocation failure.
+    pub fn grow(&mut self, needed: usize) {
+        let required: usize = self.nbytes + needed + 1;
         if required <= self.cap + 1 {
             return;
         }
-        let new_cap: i64 = (self.cap + needed + 1) * 2;
-        if new_cap <= needed { return; }     // overflow guard
+        let new_cap: usize = (self.cap + needed + 1) * 2;
         if self.data == 0 as *mut u8 {
             // Bug 4 guard (alloc branch): alloc can return null on OOM.
             // Writing self.data[0] = 0 without the null check is a null-ptr dereference.
@@ -146,14 +143,13 @@ impl String {
         }
     }
 
-    /// Appends `n` bytes from `s`; no-op if `n <= 0`.
-    pub fn push_bytes(&mut self, s: *const u8, n: i64) {
+    /// Appends `n` bytes from `s`; no-op if `n == 0`.
+    pub fn push_bytes(&mut self, s: *const u8, n: usize) {
         // Bug 1 guard: n=0 on String::new() (data=null, cap=0) would skip grow
         // (required=1 == cap+1=1) and then write null[0]=0 — a null-ptr dereference.
-        // n<0 would also underflow nbytes and corrupt the buffer.
-        if n <= 0 { return; }
+        if n == 0 { return; }
         self.grow(n);
-        mem_copy(self.data, self.nbytes, s, n);
+        mem_copy(self.data, self.nbytes as i64, s, n as i64);
         self.nbytes = self.nbytes + n;
         unsafe { self.data[self.nbytes] = 0 as u8; }
     }
@@ -161,7 +157,7 @@ impl String {
     /// Appends a null-terminated C string.
     pub fn push_cstr(&mut self, s: *const u8) {
         let n: i64 = str_len(s);
-        self.push_bytes(s, n);
+        self.push_bytes(s, n as usize);
     }
 
     /// Appends a `str` slice.
@@ -182,12 +178,12 @@ impl String {
     }
 
     /// Returns the number of content bytes, excluding the null terminator.
-    pub fn len(&self) -> i64 {
+    pub fn len(&self) -> usize {
         return self.nbytes;
     }
 
     /// Returns the allocated capacity in bytes, excluding the null-terminator slot.
-    pub fn capacity(&self) -> i64 {
+    pub fn capacity(&self) -> usize {
         return self.cap;
     }
 
@@ -205,9 +201,8 @@ impl String {
     }
 
     /// Truncates the length to `new_len` bytes; no-op if `new_len >= len()`.
-    /// Negative values clamp to 0. The allocation is preserved.
-    pub fn truncate(&mut self, new_len: i64) {
-        if new_len < 0 as i64 { self.clear(); return; }
+    /// The allocation is preserved.
+    pub fn truncate(&mut self, new_len: usize) {
         if new_len >= self.nbytes { return; }
         self.nbytes = new_len;
         if self.data != 0 as *mut u8 {
@@ -217,17 +212,17 @@ impl String {
 
     /// Ensures `reserve` spare bytes and returns a pointer to the first spare byte.
     /// Write directly into the buffer, then call `advance_len`.
-    pub fn spare_ptr(&mut self, reserve: i64) -> *mut u8 {
+    pub fn spare_ptr(&mut self, reserve: usize) -> *mut u8 {
         self.grow(reserve);
         unsafe {
-            let p: i64 = self.data as i64 + self.nbytes;
+            let p: usize = self.data as usize + self.nbytes;
             return p as *mut u8;
         }
     }
 
     /// Advances the content length by `n` bytes and writes the null terminator.
     /// Call after writing into the buffer returned by `spare_ptr`.
-    pub fn advance_len(&mut self, n: i64) {
+    pub fn advance_len(&mut self, n: usize) {
         self.nbytes = self.nbytes + n;
         unsafe { self.data[self.nbytes] = 0 as u8; }
     }
@@ -236,14 +231,14 @@ impl String {
     pub fn push_i64(&mut self, v: i64) {
         let ptr: *mut u8 = self.spare_ptr(22);
         let n: i64 = write_i64(ptr, 0, v);
-        self.advance_len(n);
+        self.advance_len(n as usize);
     }
 
     /// Appends the decimal representation of an unsigned 64-bit integer.
     pub fn push_u64(&mut self, v: u64) {
         let ptr: *mut u8 = self.spare_ptr(22);
         let n: i64 = write_u64(ptr, 0, v);
-        self.advance_len(n);
+        self.advance_len(n as usize);
     }
 
     /// Returns `true` if the content bytes equal `other`'s.
@@ -255,11 +250,11 @@ impl String {
     pub fn eq_string(&self, other: &String) -> bool {
         if self.nbytes != other.nbytes { return false; }
         if self.nbytes == 0 { return true; }
-        let mut i: i64 = 0;
+        let mut i: usize = 0;
         while i < self.nbytes {
             unsafe {
-                let ap: *const u8 = (self.data as i64 + i) as *const u8;
-                let bp: *const u8 = (other.data as i64 + i) as *const u8;
+                let ap: *const u8 = (self.data as usize + i) as *const u8;
+                let bp: *const u8 = (other.data as usize + i) as *const u8;
                 if *ap != *bp { return false; }
             }
             i = i + 1;
@@ -269,14 +264,14 @@ impl String {
 
     /// Returns `true` if the content equals the `str` slice `s`.
     pub fn eq_str(&self, s: &str) -> bool {
-        let n: i64 = s.len();
+        let n: usize = s.len();
         if self.nbytes != n { return false; }
         let sp: *const u8 = s.as_ptr();
-        let mut i: i64 = 0;
+        let mut i: usize = 0;
         while i < n {
             unsafe {
-                let ap: *const u8 = (self.data as i64 + i) as *const u8;
-                let bp: *const u8 = (sp as i64 + i) as *const u8;
+                let ap: *const u8 = (self.data as usize + i) as *const u8;
+                let bp: *const u8 = (sp as usize + i) as *const u8;
                 if *ap != *bp { return false; }
             }
             i = i + 1;
@@ -286,13 +281,13 @@ impl String {
 
     /// Returns `true` if the content equals the null-terminated C string `s`.
     pub fn eq_cstr(&self, s: *const u8) -> bool {
-        let n: i64 = str_len(s);
+        let n: usize = str_len(s) as usize;
         if self.nbytes != n { return false; }
-        let mut i: i64 = 0;
+        let mut i: usize = 0;
         while i < n {
             unsafe {
-                let ap: *const u8 = (self.data as i64 + i) as *const u8;
-                let bp: *const u8 = (s as i64 + i) as *const u8;
+                let ap: *const u8 = (self.data as usize + i) as *const u8;
+                let bp: *const u8 = (s as usize + i) as *const u8;
                 if *ap != *bp { return false; }
             }
             i = i + 1;
@@ -379,8 +374,8 @@ impl String {
     pub fn push_char(&mut self, cp: u32) {
         self.grow(4);
         unsafe {
-            let p: *mut u8 = (self.data as i64 + self.nbytes) as *mut u8;
-            let n: i64 = std_utf8_encode(cp, p);
+            let p: *mut u8 = (self.data as usize + self.nbytes) as *mut u8;
+            let n: usize = std_utf8_encode(cp, p);
             self.nbytes = self.nbytes + n;
             self.data[self.nbytes] = 0 as u8;
         }
@@ -395,10 +390,10 @@ impl String {
     /// Removes and returns the last `char`, or `None` if empty (Rust `String::pop`).
     pub fn pop(&mut self) -> Option<char> {
         if self.nbytes == 0 { return Option::None; }
-        let mut i: i64 = self.nbytes - 1;
+        let mut i: usize = self.nbytes - 1;
         unsafe {
             while i > 0 && ((self.data[i] as i32) & 0xC0) == 0x80 { i = i - 1; }
-            let p: *const u8 = (self.data as i64 + i) as *const u8;
+            let p: *const u8 = (self.data as usize + i) as *const u8;
             let cp: u32 = decode(p);
             self.nbytes = i;
             self.data[i] = 0 as u8;
@@ -408,15 +403,15 @@ impl String {
 
     /// Removes and returns the `char` at byte offset `idx`, shifting the tail left.
     /// Panics if `idx` is not a char boundary or is at/after the end (Rust `String::remove`).
-    pub fn remove(&mut self, idx: i64) -> char {
-        if idx < 0 || idx >= self.nbytes || !self.as_str().is_char_boundary(idx) {
+    pub fn remove(&mut self, idx: usize) -> char {
+        if idx >= self.nbytes || !self.as_str().is_char_boundary(idx) {
             panic("String::remove: index is not a char boundary or is out of bounds");
         }
         unsafe {
-            let p: *mut u8 = (self.data as i64 + idx) as *mut u8;
-            let n: i64 = seq_len(p[0]);
+            let p: *mut u8 = (self.data as usize + idx) as *mut u8;
+            let n: usize = seq_len(p[0]);
             let cp: u32 = decode(p as *const u8);
-            let src: *const u8 = (self.data as i64 + idx + n) as *const u8;
+            let src: *const u8 = (self.data as usize + idx + n) as *const u8;
             mem_move(p, src, self.nbytes - idx - n);
             self.nbytes = self.nbytes - n;
             self.data[self.nbytes] = 0 as u8;
@@ -426,30 +421,30 @@ impl String {
 
     /// Inserts `ch` at byte offset `idx` (Rust `String::insert`).
     /// Panics if `idx` is past the end or not a char boundary.
-    pub fn insert(&mut self, idx: i64, ch: char) {
+    pub fn insert(&mut self, idx: usize, ch: char) {
         let mut buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
         let bp: *mut u8 = &mut buf[0];
-        let n: i64 = unsafe { std_utf8_encode(ch as u32, bp) };
+        let n: usize = unsafe { std_utf8_encode(ch as u32, bp) };
         self.insert_bytes(idx, bp as *const u8, n);
     }
 
     /// Inserts `s` at byte offset `idx` (Rust `String::insert_str`).
     /// Panics if `idx` is past the end or not a char boundary.
-    pub fn insert_str(&mut self, idx: i64, s: &str) {
+    pub fn insert_str(&mut self, idx: usize, s: &str) {
         self.insert_bytes(idx, (*s).as_ptr(), (*s).len());
     }
 
-    fn insert_bytes(&mut self, idx: i64, src: *const u8, n: i64) {
-        if idx < 0 || idx > self.nbytes || !self.as_str().is_char_boundary(idx) {
+    fn insert_bytes(&mut self, idx: usize, src: *const u8, n: usize) {
+        if idx > self.nbytes || !self.as_str().is_char_boundary(idx) {
             panic("String::insert: index is not a char boundary or is out of bounds");
         }
-        if n <= 0 { return; }
+        if n == 0 { return; }
         self.grow(n);
         unsafe {
-            let at: *mut u8 = (self.data as i64 + idx) as *mut u8;
-            let to: *mut u8 = (self.data as i64 + idx + n) as *mut u8;
+            let at: *mut u8 = (self.data as usize + idx) as *mut u8;
+            let to: *mut u8 = (self.data as usize + idx + n) as *mut u8;
             mem_move(to, at as *const u8, self.nbytes - idx);
-            mem_copy(self.data, idx, src, n);
+            mem_copy(self.data, idx as i64, src, n as i64);
             self.nbytes = self.nbytes + n;
             self.data[self.nbytes] = 0 as u8;
         }
@@ -457,13 +452,13 @@ impl String {
 }
 
 // Overlap-safe byte move (memmove): copies backwards when `dst` is above `src`.
-unsafe fn mem_move(dst: *mut u8, src: *const u8, n: i64) {
-    if n <= 0 { return; }
-    if (dst as i64) > (src as i64) {
-        let mut i: i64 = n - 1;
-        while i >= 0 { dst[i] = src[i]; i = i - 1; }
+unsafe fn mem_move(dst: *mut u8, src: *const u8, n: usize) {
+    if n == 0 { return; }
+    if (dst as usize) > (src as usize) {
+        let mut i: usize = n;
+        while i > 0 { i = i - 1; dst[i] = src[i]; }
     } else {
-        let mut i: i64 = 0;
+        let mut i: usize = 0;
         while i < n { dst[i] = src[i]; i = i + 1; }
     }
 }
@@ -492,40 +487,43 @@ impl str {
     /// An empty pattern matches before every char and at the end.
     pub fn replace<P: Pattern + Copy>(&self, from: P, to: &str) -> String {
         let s: &str = self;
-        let m: i64 = s.len();
+        let m: usize = s.len();
         let mut out: String = String::with_capacity(m);
-        let mlen: i64 = from.match_len();
-        let mut pos: i64 = 0;
+        let mlen: usize = from.match_len();
+        let mut pos: usize = 0;
         unsafe {
             let base: *const u8 = s.as_ptr();
             if mlen == 0 {
                 while pos < m {
                     out.push_str(*to);
-                    let n: i64 = seq_len(base[pos]);
-                    let step: i64 = if pos + n > m { m - pos } else { n };
-                    out.push_bytes((base as i64 + pos) as *const u8, step);
+                    let n: usize = seq_len(base[pos]);
+                    let step: usize = if pos + n > m { m - pos } else { n };
+                    out.push_bytes(base.add(pos), step);
                     pos = pos + step;
                 }
                 out.push_str(*to);
                 return out;
             }
             loop {
-                let idx: i64 = from.find_in(s, pos);
-                if idx < 0 { break; }
-                out.push_bytes((base as i64 + pos) as *const u8, idx - pos);
-                out.push_str(*to);
-                pos = idx + mlen;
+                match from.find_in(s, pos) {
+                    Option::Some(idx) => {
+                        out.push_bytes(base.add(pos), idx - pos);
+                        out.push_str(*to);
+                        pos = idx + mlen;
+                    }
+                    Option::None => { break; }
+                }
             }
-            out.push_bytes((base as i64 + pos) as *const u8, m - pos);
+            out.push_bytes(base.add(pos), m - pos);
         }
         return out;
     }
 
     /// `self` concatenated `n` times (Rust `str::repeat`).
-    pub fn repeat(&self, n: i64) -> String {
+    pub fn repeat(&self, n: usize) -> String {
         let s: &str = self;
         let mut out: String = String::with_capacity(s.len() * n);
-        let mut i: i64 = 0;
+        let mut i: usize = 0;
         while i < n { out.push_str(s); i = i + 1; }
         return out;
     }
@@ -534,7 +532,7 @@ impl str {
     pub fn to_ascii_uppercase(&self) -> String {
         let s: &str = self;
         let mut out: String = String::with_capacity(s.len());
-        let mut i: i64 = 0;
+        let mut i: usize = 0;
         unsafe {
             while i < s.len() {
                 let b: u8 = s.as_ptr()[i];
@@ -549,7 +547,7 @@ impl str {
     pub fn to_ascii_lowercase(&self) -> String {
         let s: &str = self;
         let mut out: String = String::with_capacity(s.len());
-        let mut i: i64 = 0;
+        let mut i: usize = 0;
         unsafe {
             while i < s.len() {
                 let b: u8 = s.as_ptr()[i];
@@ -571,7 +569,7 @@ impl str {
 
 // Encode one codepoint into buf, return bytes written.  Wrapper so string.logos
 // does not need to import std.utf8 (which would create a cycle via str_chars).
-unsafe fn std_utf8_encode(cp: u32, buf: *mut u8) -> i64 {
+unsafe fn std_utf8_encode(cp: u32, buf: *mut u8) -> usize {
     if cp < 0x80 as u32 {
         buf[0] = cp as u8;
         return 1;
@@ -642,7 +640,7 @@ impl Datum for String {
     // (override — the default's by-value POD read would misread the bytes as a
     // {ptr,len,cap} struct). The copy is independent of the view's source.
     fn from_datum(self: *const String, d: DView) -> String {
-        return unsafe { String::from_bytes(d.obj_ptr(), d.obj_len() as i64) };
+        return unsafe { String::from_bytes(d.obj_ptr(), d.obj_len() as usize) };
     }
 }
 

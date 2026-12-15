@@ -68,7 +68,7 @@ pub deem scan_arith(m: &<typeof(Dfb) as CtrFamily>::Handle) {
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     let mut c = create_ctr::<typeof(Dfb)>(&snap, 1u64);
     let mut i: u64 = 0u64;
     while i < N { c.insert(i * 3u64, i * 10u64); i = i + 1u64; }
@@ -102,12 +102,12 @@ fn main() -> i32 {
         let ob = ds.next_batch();
         if ob.is_none() { break; }
         let bb = ob.unwrap();
-        let mut j: i64 = 0i64;
+        let mut j: usize = 0;
         while j < bb.len() {
             ksum_d = ksum_d + bb[j].0;
             vsum_d = vsum_d + bb[j].1;
             rows_d = rows_d + 1u64;
-            j = j + 1i64;
+            j = j + 1;
         }
         pk = pk + 1u64;
     }

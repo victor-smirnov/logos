@@ -122,10 +122,10 @@ mapping CanonFacts(g: &Writ) {
            || c.ty == "bool"  || c.ty == "f32" || c.ty == "f64" || c.ty == "char"
         select (c.ctr, c.col);
     }
-    // Declared max-measures — the RHS of both can_seek and the completeness
-    // negation.
-    pub rel max_meas(ctr: str, col: str) {
-        from meas_fact m where m.mfn == MFN_MAX select (m.ctr, m.arg);
+    // Declared seek measures — `max`, or `sum` (SUM keys, ADR 0027 S14) — the
+    // RHS of both can_seek and the completeness negation.
+    pub rel seek_meas(ctr: str, col: str) {
+        from meas_fact m where m.mfn == MFN_MAX || m.mfn == MFN_SUM select (m.ctr, m.arg);
     }
 
     // Nodes (kind=node) with at least one VLE (by_view) column — a column not in
@@ -294,7 +294,7 @@ deem canon_can_rank(w: CanonFacts) {
     from meas_fact m where m.mfn == MFN_COUNT select m.ctr : str
 }
 deem canon_can_seek(w: CanonFacts) {
-    from ctr_kind x join max_meas m on m.ctr == x.ctr
+    from ctr_kind x join seek_meas m on m.ctr == x.ctr
     where x.kind == KIND_ORDERED_MAP
     select (x.ctr, m.col)
 }
@@ -305,11 +305,12 @@ deem canon_mode_view(w: CanonFacts) {
     from col_fact c anti join mode_value v on v.ctr == c.ctr && v.col == c.col
     select (c.ctr, c.col)
 }
-// Completeness: an ordered_map must declare `measure max(<first key col>)` —
-// the seek measure over the key column (idx 0 by the wave-0 convention).
+// Completeness: an ordered_map must declare `measure max(<first key col>)`
+// or `measure sum(..)` — the seek measure over the key column (idx 0 by the
+// wave-0 convention).
 deem canon_missing_max(w: CanonFacts) {
     from ctr_kind x join col_fact c on c.ctr == x.ctr
-         anti join max_meas m on m.ctr == x.ctr && m.col == c.col
+         anti join seek_meas m on m.ctr == x.ctr && m.col == c.col
     where x.kind == KIND_ORDERED_MAP && c.idx == 0
     select (x.ctr, c.col)
 }
@@ -480,58 +481,58 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
 
     let root: &mut WMap<WString, WAny> = doc.map(8i64);
 
-    let caps: &mut WArray<WAny> = doc.array(scan.len() + rank.len() + seek.len());
-    let mut i: i64 = 0i64;
-    while i < scan.len()  { cv_push_cap(&doc, caps, scan.get(i), CAP_SCAN, ""); i = i + 1i64; }
-    i = 0i64;
-    while i < rank.len()  { cv_push_cap(&doc, caps, rank.get(i), CAP_RANK, ""); i = i + 1i64; }
-    i = 0i64;
+    let caps: &mut WArray<WAny> = doc.array((scan.len() + rank.len() + seek.len()) as i64);
+    let mut i: usize = 0;
+    while i < scan.len()  { cv_push_cap(&doc, caps, scan.get(i), CAP_SCAN, ""); i = i + 1; }
+    i = 0;
+    while i < rank.len()  { cv_push_cap(&doc, caps, rank.get(i), CAP_RANK, ""); i = i + 1; }
+    i = 0;
     while i < seek.len() {
         let s: (&str, &str) = seek.get(i);
         cv_push_cap(&doc, caps, s.0, CAP_SEEK, s.1);
-        i = i + 1i64;
+        i = i + 1;
     }
     root.set(V_CAPS, &*caps);
 
-    let modes: &mut WArray<WAny> = doc.array(mval.len() + mview.len());
-    i = 0i64;
+    let modes: &mut WArray<WAny> = doc.array((mval.len() + mview.len()) as i64);
+    i = 0;
     while i < mval.len() {
         let r: (&str, &str) = mval.get(i);
         cv_push_mode(&doc, modes, r.0, r.1, MODE_BY_VALUE);
-        i = i + 1i64;
+        i = i + 1;
     }
-    i = 0i64;
+    i = 0;
     while i < mview.len() {
         let r: (&str, &str) = mview.get(i);
         cv_push_mode(&doc, modes, r.0, r.1, MODE_BY_VIEW);
-        i = i + 1i64;
+        i = i + 1;
     }
     root.set(V_COL_MODES, &*modes);
 
     // Split policy per node (kind=node): volume when any column is VLE, else
     // fast. Drives the generated leaf's split_into body (Canon decides, the
     // metaprog emitter reproduces LeafKV's volume search vs LeafU64's count/2).
-    let splits: &mut WArray<WAny> = doc.array(svol.len() + sfast.len());
-    i = 0i64;
-    while i < svol.len()  { cv_push_split(&doc, splits, svol.get(i),  SPLIT_VOLUME); i = i + 1i64; }
-    i = 0i64;
-    while i < sfast.len() { cv_push_split(&doc, splits, sfast.get(i), SPLIT_FAST);   i = i + 1i64; }
+    let splits: &mut WArray<WAny> = doc.array((svol.len() + sfast.len()) as i64);
+    i = 0;
+    while i < svol.len()  { cv_push_split(&doc, splits, svol.get(i),  SPLIT_VOLUME); i = i + 1; }
+    i = 0;
+    while i < sfast.len() { cv_push_split(&doc, splits, sfast.get(i), SPLIT_FAST);   i = i + 1; }
     root.set(V_SPLIT, &*splits);
 
     // container_shape: the whole-stack plan per ordered_map (leaf policy from
     // the VLE partition, then the fixed branch/tree/cow/subtree_size aspects).
     // Five rows per map; the handler realizes exactly this plan.
-    let shape: &mut WArray<WAny> = doc.array((mvol.len() + mfast.len()) * 5i64);
-    i = 0i64;
-    while i < mvol.len()  { cv_push_map_shape(&doc, shape, mvol.get(i),  SPLIT_VOLUME); i = i + 1i64; }
-    i = 0i64;
-    while i < mfast.len() { cv_push_map_shape(&doc, shape, mfast.get(i), SPLIT_FAST);   i = i + 1i64; }
+    let shape: &mut WArray<WAny> = doc.array(((mvol.len() + mfast.len()) * 5) as i64);
+    i = 0;
+    while i < mvol.len()  { cv_push_map_shape(&doc, shape, mvol.get(i),  SPLIT_VOLUME); i = i + 1; }
+    i = 0;
+    while i < mfast.len() { cv_push_map_shape(&doc, shape, mfast.get(i), SPLIT_FAST);   i = i + 1; }
     root.set(V_SHAPE, &*shape);
 
     // Per-column scan projections (kind=vector): the handler's ENTIRE column
     // vocabulary — relty + proj come from these rows, never re-derived.
-    let projs: &mut WArray<WAny> = doc.array(pdir.len() + pcol.len());
-    i = 0i64;
+    let projs: &mut WArray<WAny> = doc.array((pdir.len() + pcol.len()) as i64);
+    i = 0;
     while i < pdir.len() {
         let r: (&str, &str, &str) = pdir.get(i);
         let m: &mut WMap<WString, WAny> = doc.map(4i64);
@@ -540,9 +541,9 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
         m.set(K_RELTY, r.2);
         m.set(K_PROJ, PROJ_DIRECT);
         projs.push(WAny::from(&*m));
-        i = i + 1i64;
+        i = i + 1;
     }
-    i = 0i64;
+    i = 0;
     while i < pcol.len() {
         let r: (&str, &str) = pcol.get(i);
         let m: &mut WMap<WString, WAny> = doc.map(4i64);
@@ -551,7 +552,7 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
         m.set(K_RELTY, "i64");
         m.set(K_PROJ, PROJ_CANON_COL);
         projs.push(WAny::from(&*m));
-        i = i + 1i64;
+        i = i + 1;
     }
     root.set(V_COL_PROJS, &*projs);
 
@@ -562,32 +563,32 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
     // DESIGN DECISION (the cfg carries it), and the physical divergence
     // engages when multi-column entries arrive. More specialized rules
     // (density/width thresholds) layer on later.
-    let lays: &mut WArray<WAny> = doc.array(sdom.len() + 1i64);
-    i = 0i64;
+    let lays: &mut WArray<WAny> = doc.array((sdom.len() + 1) as i64);
+    i = 0;
     while i < sdom.len() {
         let r: (&str, &str) = sdom.get(i);
         let mut l: &str = LAYOUT_ROW;
-        let mut q: i64 = 0i64;
+        let mut q: usize = 0;
         while q < sscan.len() {
             let sc: (&str, &str) = sscan.get(q);
             if str_eq(sc.0, r.0) && str_eq(sc.1, r.1) {
                 l = LAYOUT_COL;
             }
-            q = q + 1i64;
+            q = q + 1;
         }
         let m: &mut WMap<WString, WAny> = doc.map(4i64);
         m.set(K_CTR, r.0);
         m.set(K_STREAM, r.1);
         m.set(K_LAYOUT, l);
         lays.push(WAny::from(&*m));
-        i = i + 1i64;
+        i = i + 1;
     }
     root.set(V_LAYOUTS, &*lays);
 
-    let errs: &mut WArray<WAny> = doc.array(missing.len() + unpr.len() + multi.len()
+    let errs: &mut WArray<WAny> = doc.array((missing.len() + unpr.len() + multi.len()
         + opunk.len() + opbad.len() + opmref.len() + opcref.len()
-        + mmstr.len() + mmseek.len());
-    i = 0i64;
+        + mmstr.len() + mmseek.len()) as i64);
+    i = 0;
     while i < missing.len() {
         let r: (&str, &str) = missing.get(i);
         let mut detail: String = String::new();
@@ -604,9 +605,9 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
         m.set(K_DETAIL, detail.as_str());
         m.set(K_REASON, reason.as_str());
         errs.push(WAny::from(&*m));
-        i = i + 1i64;
+        i = i + 1;
     }
-    i = 0i64;
+    i = 0;
     while i < unpr.len() {
         let r: (&str, &str, &str) = unpr.get(i);
         let mut detail: String = String::new();
@@ -625,9 +626,9 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
         m.set(K_DETAIL, detail.as_str());
         m.set(K_REASON, reason.as_str());
         errs.push(WAny::from(&*m));
-        i = i + 1i64;
+        i = i + 1;
     }
-    i = 0i64;
+    i = 0;
     while i < multi.len() {
         let m: &mut WMap<WString, WAny> = doc.map(4i64);
         m.set(K_CTR, multi.get(i));
@@ -635,10 +636,10 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
         m.set(K_DETAIL, "entry");
         m.set(K_REASON, "wave-0 `kind vector;` emission supports exactly one entry column");
         errs.push(WAny::from(&*m));
-        i = i + 1i64;
+        i = i + 1;
     }
     // ── BTFL 8b decl-time ops/multimap error rows ───────────────────────────
-    i = 0i64;
+    i = 0;
     while i < opunk.len() {
         let r: (&str, &str, &str) = opunk.get(i);
         let mut detail: String = String::new();
@@ -657,9 +658,9 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
         m.set(K_DETAIL, detail.as_str());
         m.set(K_REASON, reason.as_str());
         errs.push(WAny::from(&*m));
-        i = i + 1i64;
+        i = i + 1;
     }
-    i = 0i64;
+    i = 0;
     while i < opbad.len() {
         let r: (&str, &str, &str) = opbad.get(i);
         let mut detail: String = String::new();
@@ -678,14 +679,14 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
         m.set(K_DETAIL, detail.as_str());
         m.set(K_REASON, reason.as_str());
         errs.push(WAny::from(&*m));
-        i = i + 1i64;
+        i = i + 1;
     }
-    i = 0i64;
+    i = 0;
     while i < opmref.len() {
         let r: (&str, &str, &str, &str, &str) = opmref.get(i);
         let mut detail: String = String::new();
         detail.push_str(r.3);
-        if r.4.len() > 0i64 {
+        if r.4.len() > 0 {
             detail.push_str("(");
             detail.push_str(r.4);
             detail.push_str(")");
@@ -704,9 +705,9 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
         m.set(K_DETAIL, detail.as_str());
         m.set(K_REASON, reason.as_str());
         errs.push(WAny::from(&*m));
-        i = i + 1i64;
+        i = i + 1;
     }
-    i = 0i64;
+    i = 0;
     while i < opcref.len() {
         let r: (&str, &str, &str) = opcref.get(i);
         let mut reason: String = String::new();
@@ -721,9 +722,9 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
         m.set(K_DETAIL, r.2);
         m.set(K_REASON, reason.as_str());
         errs.push(WAny::from(&*m));
-        i = i + 1i64;
+        i = i + 1;
     }
-    i = 0i64;
+    i = 0;
     while i < mmstr.len() {
         let m: &mut WMap<WString, WAny> = doc.map(4i64);
         m.set(K_CTR, mmstr.get(i));
@@ -731,9 +732,9 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
         m.set(K_DETAIL, "streams");
         m.set(K_REASON, "kind=multimap needs at least two `stream` blocks (the structure stream is derived, never declared)");
         errs.push(WAny::from(&*m));
-        i = i + 1i64;
+        i = i + 1;
     }
-    i = 0i64;
+    i = 0;
     while i < mmseek.len() {
         let r: (&str, &str) = mmseek.get(i);
         let mut reason: String = String::new();
@@ -746,12 +747,12 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
         m.set(K_DETAIL, r.1);
         m.set(K_REASON, reason.as_str());
         errs.push(WAny::from(&*m));
-        i = i + 1i64;
+        i = i + 1;
     }
     root.set(V_ERRORS, &*errs);
-    root.set("ok", missing.len() == 0i64 && unpr.len() == 0i64 && multi.len() == 0i64
-        && opunk.len() == 0i64 && opbad.len() == 0i64 && opmref.len() == 0i64
-        && opcref.len() == 0i64 && mmstr.len() == 0i64 && mmseek.len() == 0i64);
+    root.set("ok", missing.len() == 0 && unpr.len() == 0 && multi.len() == 0
+        && opunk.len() == 0 && opbad.len() == 0 && opmref.len() == 0
+        && opcref.len() == 0 && mmstr.len() == 0 && mmseek.len() == 0);
 
     doc.set_root(WAny::from(&*root));
     return doc;

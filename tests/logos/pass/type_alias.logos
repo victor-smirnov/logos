@@ -1,6 +1,6 @@
 package type_alias;
 // F12: type aliases
-type Idx = i64;
+type Idx = usize;
 type Score = i32;
 
 fn compute(scores: &[i32], n: Idx) -> Score {
@@ -13,8 +13,8 @@ fn compute(scores: &[i32], n: Idx) -> Score {
     return total;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let data: [i32; 5] = [10, 8, 7, 9, 8];
     let result: Score = compute(&data, 5);
     return result;   // 10+8+7+9+8 = 42
-}
+} }

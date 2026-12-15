@@ -7,9 +7,9 @@
 package writ_float_parse;
 
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // f32 parsing is not supported in the current 4-byte AnyVal format.
     // Float literals parsed by the Writ parser return null_ptr().
     // This test intentionally does nothing until zone-pointer floats land.
     return 42;
-}
+} }

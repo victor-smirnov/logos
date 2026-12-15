@@ -79,22 +79,22 @@ pub deem oddq(es: &[E]) {
 }
 
 fn pair_uniq(p: &mut Vec<(i64, i64)>, a: i64, b: i64) -> bool {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < p.len() {
         let c: (i64, i64) = p.get(i);
         if c.0 == a && c.1 == b { return false; }
-        i = i + 1i64;
+        i = i + 1;
     }
     p.push((a, b));
     return true;
 }
 
 fn pair_has(p: &Vec<(i64, i64)>, a: i64, b: i64) -> bool {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < p.len() {
         let c: (i64, i64) = p.get(i);
         if c.0 == a && c.1 == b { return true; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return false;
 }
@@ -106,30 +106,30 @@ fn pair_has(p: &Vec<(i64, i64)>, a: i64, b: i64) -> bool {
 fn parity_odd(es: &[E]) -> Vec<(i64, i64)> {
     let mut o: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
     let mut v: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
-    let mut i: i64 = 0i64;
-    while i < es.len() { pair_uniq(&mut o, es[i].a, es[i].b); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < es.len() { pair_uniq(&mut o, es[i].a, es[i].b); i = i + 1; }
     let mut grew: bool = true;
     while grew {
         grew = false;
-        let mut k: i64 = 0i64;
+        let mut k: usize = 0;
         while k < o.len() {
             let pr: (i64, i64) = o.get(k);
-            let mut j: i64 = 0i64;
+            let mut j: usize = 0;
             while j < es.len() {
                 if pr.1 == es[j].a { if pair_uniq(&mut v, pr.0, es[j].b) { grew = true; } }
-                j = j + 1i64;
+                j = j + 1;
             }
-            k = k + 1i64;
+            k = k + 1;
         }
-        let mut k2: i64 = 0i64;
+        let mut k2: usize = 0;
         while k2 < v.len() {
             let pr2: (i64, i64) = v.get(k2);
-            let mut j2: i64 = 0i64;
+            let mut j2: usize = 0;
             while j2 < es.len() {
                 if pr2.1 == es[j2].a { if pair_uniq(&mut o, pr2.0, es[j2].b) { grew = true; } }
-                j2 = j2 + 1i64;
+                j2 = j2 + 1;
             }
-            k2 = k2 + 1i64;
+            k2 = k2 + 1;
         }
     }
     return o;
@@ -137,17 +137,17 @@ fn parity_odd(es: &[E]) -> Vec<(i64, i64)> {
 
 fn same_set(x: &Vec<(i64, i64)>, y: &Vec<(i64, i64)>) -> bool {
     if x.len() != y.len() { return false; }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < x.len() {
         let c: (i64, i64) = x.get(i);
         if !pair_has(y, c.0, c.1) { return false; }
-        i = i + 1i64;
+        i = i + 1;
     }
-    let mut j: i64 = 0i64;
+    let mut j: usize = 0;
     while j < y.len() {
         let c2: (i64, i64) = y.get(j);
         if !pair_has(x, c2.0, c2.1) { return false; }
-        j = j + 1i64;
+        j = j + 1;
     }
     return true;
 }
@@ -155,41 +155,41 @@ fn same_set(x: &Vec<(i64, i64)>, y: &Vec<(i64, i64)>) -> bool {
 fn groups_of(cl: &Vec<(i64, i64)>) -> Vec<(i64, i64)> {
     let mut ks: Vec<i64> = vec_new::<i64>();
     let mut cs: Vec<i64> = vec_new::<i64>();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < cl.len() {
         let p: (i64, i64) = cl.get(i);
-        let mut f: i64 = -1i64;
-        let mut j: i64 = 0i64;
-        while j < ks.len() { if ks.get(j) == p.0 { f = j; } j = j + 1i64; }
-        if f < 0i64 { ks.push(p.0); cs.push(1i64); }
-        else { cs.set(f, cs.get(f) + 1i64); }
-        i = i + 1i64;
+        let mut f: Option<usize> = None;
+        let mut j: usize = 0;
+        while j < ks.len() { if ks.get(j) == p.0 { f = Some(j); } j = j + 1; }
+        if f.is_none() { ks.push(p.0); cs.push(1i64); }
+        else { let f: usize = f.unwrap(); cs.set(f, cs.get(f) + 1i64); }
+        i = i + 1;
     }
     let mut o: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
-    let mut k: i64 = 0i64;
-    while k < ks.len() { o.push((ks.get(k), cs.get(k))); k = k + 1i64; }
+    let mut k: usize = 0;
+    while k < ks.len() { o.push((ks.get(k), cs.get(k))); k = k + 1; }
     return o;
 }
 
 fn ed(a: i64, b: i64) -> E { return E { a: a, b: b }; }
 
 fn edge_has(v: &[E], a: i64, b: i64) -> bool {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < v.len() {
         let e: E = v[i];
         if e.a == a && e.b == b { return true; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return false;
 }
 
 fn survivors(all: &[E], de: &[E]) -> Vec<E> {
     let mut out: Vec<E> = vec_new::<E>();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < all.len() {
         let e: E = all[i];
         if !edge_has(de, e.a, e.b) { out.push(e); }
-        i = i + 1i64;
+        i = i + 1;
     }
     return out;
 }
@@ -214,8 +214,8 @@ fn snap_set(z: &ZSet<(i64, i64)>, out: &mut Vec<(i64, i64)>) -> bool {
 // One tick: every edge of `de` at weight `w`. 0 = Ok, 1 = RetractAbsent, 2 = other Err.
 fn tick(c: &mut OddqCircuit, de: &[E], w: i64) -> i32 {
     let mut d: OddqDeltaIn = OddqDeltaIn::new();
-    let mut i: i64 = 0i64;
-    while i < de.len() { d.es.insert(oddq_row_es(&de[i]), w); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < de.len() { d.es.insert(oddq_row_es(&de[i]), w); i = i + 1; }
     match c.step(&d) {
         Result::Ok(_o) => { return 0i32; }
         Result::Err(e) => {
@@ -239,11 +239,11 @@ fn check(c: &OddqCircuit, cur: &[E]) -> i32 {
 
 fn ins(c: &mut OddqCircuit, cur: &mut Vec<E>, de: &[E]) -> i32 {
     if tick(c, de, 1i64) != 0i32 { return 9i32; }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < de.len() {
         let e: E = de[i];
         if !edge_has(cur.as_slice(), e.a, e.b) { cur.push(ed(e.a, e.b)); }
-        i = i + 1i64;
+        i = i + 1;
     }
     return check(c, cur.as_slice());
 }
@@ -253,8 +253,8 @@ fn ret(c: &mut OddqCircuit, cur: &mut Vec<E>, de: &[E]) -> i32 {
     if tick(c, de, 0i64 - 1i64) != 0i32 { return 8i32; }
     let nc: Vec<E> = survivors(cur.as_slice(), de);
     cur.clear();
-    let mut ci: i64 = 0i64;
-    while ci < nc.len() { let e: E = nc.get(ci); cur.push(ed(e.a, e.b)); ci = ci + 1i64; }
+    let mut ci: usize = 0;
+    while ci < nc.len() { let e: E = nc.get(ci); cur.push(ed(e.a, e.b)); ci = ci + 1; }
     return check(c, cur.as_slice());
 }
 

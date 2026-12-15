@@ -24,10 +24,10 @@ fn use_where_clause<T>(x: T) -> T where T: ?Sized {
     return x;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a = identity::<i32>(7);
     let b = use_with_extra_bound::<i32>(11);
     let c = use_with_relaxed_after::<i32>(13);
     let d = use_where_clause::<i32>(17);
     return a + b + c + d - 48;
-}
+} }

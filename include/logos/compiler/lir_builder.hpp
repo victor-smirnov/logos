@@ -30,6 +30,9 @@ struct CallObserver {
     void* ctx = nullptr;
     void (*on_call)(void* ctx, std::string_view callee, std::string_view method,
                     std::string_view owner, TypeRef callee_type, bool is_method) = nullptr;
+    // The slot of the binding `name` denotes in the scope being lowered
+    // (0xFFFFFFFF: none) — stamped on a string-rooted write (ROOT_SLOT).
+    uint32_t (*slot_of)(void* ctx, std::string_view name) = nullptr;
 };
 
 class LirBuilder {
@@ -68,6 +71,7 @@ public:
     lir_view::ExprRef field_read(lir_view::ExprRef receiver, std::string field, TypeRef ty);
     lir_view::ExprRef index_read(lir_view::ExprRef receiver, lir_view::ExprRef index, TypeRef ty);
     lir_view::ExprRef tuple_index(lir_view::ExprRef receiver, uint32_t index, TypeRef ty);
+    lir_view::ExprRef env_field(uint32_t index, TypeRef ty);   // ADR 0029 S3.2
     lir_view::ExprRef slice_index(lir_view::ExprRef slice, lir_view::ExprRef index, TypeRef ty);
     lir_view::ExprRef arr_lit  (std::vector<lir_view::ExprRef> elems, TypeRef ty);
     lir_view::ExprRef tuple_lit(std::vector<lir_view::ExprRef> elems, TypeRef ty);

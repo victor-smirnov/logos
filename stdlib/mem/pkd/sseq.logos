@@ -218,12 +218,12 @@ fn index_push_block(
     apb: u64,
 ) {
     sizes.push(*total);
-    let alphabet: i64 = acc.length();
-    let mut c: i64 = 0i64;
+    let alphabet: usize = acc.length();
+    let mut c: usize = 0;
     while c < alphabet {
         sums.push(acc.get(c));
         acc.set(c, 0u64);
-        c = c + 1i64;
+        c = c + 1;
     }
     *total = 0u64;
     *block_cnt = 0u64;
@@ -265,7 +265,7 @@ fn ssrle_index_build(
             let plen: u64 = run.pattern_length as u64;
             let mut s: u64 = 0u64;
             while s < plen {
-                let sym: i64 = run.pattern_symbol(bps, s) as i64;
+                let sym: usize = run.pattern_symbol(bps, s) as usize;
                 acc.set(sym, acc.get(sym) + run.run_length);
                 s = s + 1u64;
             }
@@ -380,7 +380,7 @@ impl PkdSsrle {
         assert(i < self.code_units(), "pkd_ssrle: unit index out of range");
         unsafe {
             let units: &[u16] = (*self.alc()).cells::<u16>(PkdSsrle::SLOT_SYMBOLS);
-            return units[i as i64];
+            return units[i as usize];
         }
     }
 
@@ -421,7 +421,7 @@ impl PkdSsrle {
         assert(b < self.index_blocks(), "pkd_ssrle: index block out of range");
         unsafe {
             let cells: &[u64] = (*self.alc()).cells::<u64>(PkdSsrle::SLOT_SIZE_INDEX);
-            return cells[b as i64];
+            return cells[b as usize];
         }
     }
 
@@ -431,7 +431,7 @@ impl PkdSsrle {
         assert(sym < self.alphabet_size() as u64, "pkd_ssrle: index symbol out of alphabet");
         unsafe {
             let cells: &[u64] = (*self.alc()).cells::<u64>(PkdSsrle::SLOT_SUM_INDEX);
-            return cells[(b * (self.alphabet_size() as u64) + sym) as i64];
+            return cells[(b * (self.alphabet_size() as u64) + sym) as usize];
         }
     }
 
@@ -515,7 +515,7 @@ impl PkdSsrle {
             assert((sizes.length() as u64) == pkd_ssrle_index_blocks(bps, code_units),
                    "pkd_ssrle: reindex walk diverged from index pricing");
         }
-        let blocks: i64 = sizes.length();
+        let blocks: usize = sizes.length();
         // Phase 2 — the fallible resizes. Explicit match, not `?`: an early
         // `?` return skips the drops of the live scratch/index vectors (the
         // drop-gap probe from the increment-3 report).
@@ -538,29 +538,29 @@ impl PkdSsrle {
             // tail (zero units decode as null runs = EOS; also keeps the slot
             // fully initialized).
             let cells: &mut [u16] = (*a).cells_mut::<u16>(PkdSsrle::SLOT_SYMBOLS);
-            let ncells: i64 = cells.len();
-            let mut c: i64 = 0i64;
+            let ncells: usize = cells.len();
+            let mut c: usize = 0;
             while c < ncells {
-                if c < code_units as i64 {
+                if c < code_units as usize {
                     cells[c] = scratch.get(c);
                 } else {
                     cells[c] = 0u16;
                 }
-                c = c + 1i64;
+                c = c + 1;
             }
-            if blocks > 0i64 {
+            if blocks > 0 {
                 let size_cells: &mut [u64] = (*a).cells_mut::<u64>(PkdSsrle::SLOT_SIZE_INDEX);
-                let mut b: i64 = 0i64;
+                let mut b: usize = 0;
                 while b < blocks {
                     size_cells[b] = sizes.get(b);
-                    b = b + 1i64;
+                    b = b + 1;
                 }
                 let sum_cells: &mut [u64] = (*a).cells_mut::<u64>(PkdSsrle::SLOT_SUM_INDEX);
-                let nsum: i64 = sums.length();
-                let mut k: i64 = 0i64;
+                let nsum: usize = sums.length();
+                let mut k: usize = 0;
                 while k < nsum {
                     sum_cells[k] = sums.get(k);
-                    k = k + 1i64;
+                    k = k + 1;
                 }
             }
             let m: *mut SsrleMeta = self.meta();
@@ -600,9 +600,9 @@ impl PkdSsrle {
     // pos < size — the block always exists.
     unsafe fn idx_locate_pos(self: &PkdSsrle, pos: u64, prefix_out: &mut u64) -> u64 {
         let sizes: &[u64] = (*self.alc()).cells::<u64>(PkdSsrle::SLOT_SIZE_INDEX);
-        let n: i64 = sizes.len();
+        let n: usize = sizes.len();
         let mut sum: u64 = 0u64;
-        let mut b: i64 = 0i64;
+        let mut b: usize = 0;
         let mut going: bool = true;
         while going && b < n {
             let v: u64 = sizes[b];
@@ -610,7 +610,7 @@ impl PkdSsrle {
                 going = false;
             } else {
                 sum = sum + v;
-                b = b + 1i64;
+                b = b + 1;
             }
         }
         assert(b < n, "pkd_ssrle: position beyond the size index");
@@ -627,7 +627,7 @@ impl PkdSsrle {
         let mut acc: u64 = 0u64;
         let mut b: u64 = 0u64;
         while b < upto {
-            acc = acc + sums[(b * alphabet + sym) as i64];
+            acc = acc + sums[(b * alphabet + sym) as usize];
             b = b + 1u64;
         }
         return acc;
@@ -735,7 +735,7 @@ impl PkdSsrle {
                     let mut b: u64 = 0u64;
                     let mut going: bool = true;
                     while going && b < blocks {
-                        let v: u64 = sums[(b * alphabet + sym) as i64];
+                        let v: u64 = sums[(b * alphabet + sym) as usize];
                         if rank < rank_sum + v {
                             going = false;
                         } else {
@@ -752,7 +752,7 @@ impl PkdSsrle {
                     let size_cells: &[u64] = (*self.alc()).cells::<u64>(PkdSsrle::SLOT_SIZE_INDEX);
                     let mut i: u64 = 0u64;
                     while i < b {
-                        size_sum = size_sum + size_cells[i as i64];
+                        size_sum = size_sum + size_cells[i as usize];
                         i = i + 1u64;
                     }
                     idx = b * ssrle_atoms_per_block(bps);
@@ -799,7 +799,7 @@ impl PkdSsrle {
         while b < b_hi {
             let mut c: u64 = c_lo;
             while c < c_hi {
-                acc = acc + sums[(b * alphabet + c) as i64];
+                acc = acc + sums[(b * alphabet + c) as usize];
                 c = c + 1u64;
             }
             b = b + 1u64;
@@ -908,7 +908,7 @@ impl PkdSsrle {
                     let blocks: u64 = self.index_blocks();
                     let mut s: u64 = 0u64;
                     while s < alphabet {
-                        out.set(s as i64, self.idx_cols_sum(0u64, blocks, s, s + 1u64));
+                        out.set(s as usize, self.idx_cols_sum(0u64, blocks, s, s + 1u64));
                         s = s + 1u64;
                     }
                     return out;
@@ -917,7 +917,7 @@ impl PkdSsrle {
                 idx = b * ssrle_atoms_per_block(bps);
                 let mut s: u64 = 0u64;
                 while s < alphabet {
-                    out.set(s as i64, self.idx_cols_sum(0u64, b, s, s + 1u64));
+                    out.set(s as usize, self.idx_cols_sum(0u64, b, s, s + 1u64));
                     s = s + 1u64;
                 }
             }
@@ -974,7 +974,7 @@ impl PkdSsrle {
                 let size_cells: &[u64] = (*self.alc()).cells::<u64>(PkdSsrle::SLOT_SIZE_INDEX);
                 let mut i: u64 = 0u64;
                 while i < b {
-                    size_sum = size_sum + size_cells[i as i64];
+                    size_sum = size_sum + size_cells[i as usize];
                     i = i + 1u64;
                 }
                 idx = b * ssrle_atoms_per_block(bps);
@@ -1208,7 +1208,7 @@ impl PkdSsrle {
     /// Insert a flat symbol vector at `pos` (greedy-RLE packed, then the
     /// run-insert path).
     pub fn insert_symbols(self: &mut PkdSsrle, pos: u64, syms: &Vec<u64>) -> Result<(), PkdError> {
-        if syms.length() == 0i64 {
+        if syms.length() == 0 {
             return Result::Ok(());
         }
         let runs: Vec<SsrleRun> = ssrle_runs_from_symbols(self.bps(), syms);

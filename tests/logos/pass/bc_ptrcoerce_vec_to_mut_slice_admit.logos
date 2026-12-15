@@ -9,8 +9,8 @@ fn main() -> i32 {
     let mut v: Vec<&'static i64> = Vec::new();
     v.push(&G);
     let s: &mut [&i64] = view(&mut v);
-    s[0u64] = &G;
-    let k: i64 = *v[0u64];
+    s[0] = &G;
+    let k: i64 = *v[0];
     show("k=%lld", k);
     return k as i32;
 }

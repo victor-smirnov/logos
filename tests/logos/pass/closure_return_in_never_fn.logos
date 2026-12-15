@@ -1,0 +1,7 @@
+package closure_return_in_never_fn;
+extern fn exit(code: i32) -> !;
+fn finish(k: i64) -> ! {
+    let f = |x: i64| -> i64 { return x + 40; };
+    unsafe { exit(f(k) as i32); }
+}
+fn main() -> i32 { finish(2); }

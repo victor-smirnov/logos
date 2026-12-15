@@ -30,8 +30,8 @@ pub struct Rung { pub xs: Vec<(i64, i64)> }
 
 pub fn rung_rows(r: &Rung) -> Vec<(i64, i64)> {
     let mut out: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
-    let mut i: i64 = 0i64;
-    while i < r.xs.len() { out.push(r.xs.get(i)); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < r.xs.len() { out.push(r.xs.get(i)); i = i + 1; }
     return out;
 }
 
@@ -39,11 +39,11 @@ pub fn rung_rows(r: &Rung) -> Vec<(i64, i64)> {
 /// Exact for the bound it names; a superset for anything else it covers.
 pub fn rung_from(r: &Rung, lo: i64) -> Vec<(i64, i64)> {
     let mut out: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < r.xs.len() {
         let p: (i64, i64) = r.xs.get(i);
         if p.0 >= lo { out.push(p); }
-        i = i + 1i64;
+        i = i + 1;
     }
     return out;
 }
@@ -67,13 +67,13 @@ fn main() -> i32 {
     // claimed an exactness the declaration never gave it.
     let a: Vec<(i64, i64)> = match at_two(&r)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if a.len() != 1i64 { return 2i32; }
-    if a.get(0i64).0 != 2i64 || a.get(0i64).1 != 20i64 { return 3i32; }
+    if a.len() != 1 { return 2i32; }
+    if a.get(0).0 != 2i64 || a.get(0).1 != 20i64 { return 3i32; }
 
     // The demand the operation was declared for: exact, filter retired.
     let f: Vec<(i64, i64)> = match from_two(&r)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 4i32; } };
-    if f.len() != 2i64 { return 5i32; }
-    if f.get(0i64).0 != 2i64 || f.get(1i64).0 != 3i64 { return 6i32; }
+    if f.len() != 2 { return 5i32; }
+    if f.get(0).0 != 2i64 || f.get(1).0 != 3i64 { return 6i32; }
     return 0i32;
 }

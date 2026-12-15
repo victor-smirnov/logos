@@ -13,8 +13,8 @@ impl Add for Vec2 {
 }
 // `v + v` moves `v` twice unless T is Copy (Rust E0382): the bound says so.
 fn double<T: Add<Output = T> + Copy>(v: T) -> T { return v + v; }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let v: Vec2 = Vec2 { x: 10, y: 11 };
     let d: Vec2 = double::<Vec2>(v);
     return d.x + d.y;
-}
+} }

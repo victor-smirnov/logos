@@ -8,7 +8,7 @@ enum Opt { None, Some(i64) }
 enum Shape { Circle(i64), Rect { w: i64, h: i64 } }
 
 // helper that re-matches a sub-slice bound by `xs @ ..`
-fn slice_len(xs: &[i64]) -> i64 { return xs.len(); }
+fn slice_len(xs: &[i64]) -> usize { return xs.len(); }
 
 fn main() -> i64 {
 
@@ -35,7 +35,7 @@ fn main() -> i64 {
             [head, mid @ .., tail] => {
                 if *head != 1i64 { return 3; }            // prefix offset 0
                 if *tail != 5i64 { return 4; }            // suffix at len-1
-                if slice_len(mid) != 3i64 { return 5; }   // rest sub-slice len = 5-2
+                if slice_len(mid) != 3 { return 5; }   // rest sub-slice len = 5-2
             }
             _ => { return 6; }   // lengths 0 and 1: rustc requires the arm (E0004)
         }

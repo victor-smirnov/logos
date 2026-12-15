@@ -7,7 +7,7 @@ use logos.std.compiler.metaprog;
 
 pub struct Pair<A, B> { pub a: A, pub b: B, }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Direct producer: type_of::<T>().
     let r1 = reify_type(type_of::<i32>());
     if r1.kind != (1 as u32) { return 91; }
@@ -30,4 +30,4 @@ unsafe fn main() -> i32 {
     if ri.uid == rb.uid { return 95; }
 
     return 0;
-}
+} }

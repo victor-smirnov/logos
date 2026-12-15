@@ -37,12 +37,12 @@ impl Write for CountSink {
 
 unsafe fn emit_digit(n: i64) {
     let d: [u8; 1] = [(48 as i64 + n) as u8];
-    write(1, &d[0 as i64] as *const u8, 1 as i64);
+    write(1, &d[0] as *const u8, 1 as i64);
 }
 
 fn main() -> i32 {
     unsafe {
-        let craw: *mut u8 = alloc(8 as i64);
+        let craw: *mut u8 = alloc(8);
         let c: *mut i64 = craw as *mut i64;
         c[0 as i64] = 0 as i64;
 

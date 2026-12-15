@@ -1,0 +1,6 @@
+// A struct literal as a match scrutinee, unparenthesised (rustc: struct literals are not allowed here).
+package struct_literal_match_scrutinee_fail;
+struct P { x: i64, y: i64 }
+fn main() -> i32 {
+    match P { x: 3, y: 4 } { P { x, y } => { return (x + y) as i32; } }
+}

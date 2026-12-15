@@ -63,9 +63,9 @@ fn main() -> i32 {
         T { s: "007", id: 6i64 },
     ];
     let a: Vec<i64> = nums(&ts[..]).unwrap();
-    if a.len() != 6i64 { return 1i32; }
-    if a.get(0i64) != 42i64 || a.get(1i64) != -7i64 || a.get(2i64) != 3i64 { return 2i32; }
-    if a.get(3i64) != 9223372036854775807i64 || a.get(4i64) != (-9223372036854775807i64 - 1i64) || a.get(5i64) != 7i64 { return 3i32; }
+    if a.len() != 6 { return 1i32; }
+    if a.get(0) != 42i64 || a.get(1) != -7i64 || a.get(2) != 3i64 { return 2i32; }
+    if a.get(3) != 9223372036854775807i64 || a.get(4) != (-9223372036854775807i64 - 1i64) || a.get(5) != 7i64 { return 3i32; }
     // (b)
     if fault_of("12abc") != 1i32 { return 4i32; }
     if fault_of("") != 1i32 { return 5i32; }
@@ -77,16 +77,16 @@ fn main() -> i32 {
     // (c) keys 42, -7, 3 meet k 3 → 30, 42 → 420
     let ks: [K; 3] = [K { k: 3i64, v: 30i64 }, K { k: 42i64, v: 420i64 }, K { k: 5i64, v: 50i64 }];
     let c: Vec<i64> = joined(&ts[0..3], &ks[..]).unwrap();
-    if c.len() != 2i64 || c.get(0i64) != 30i64 || c.get(1i64) != 420i64 { return 11i32; }
+    if c.len() != 2 || c.get(0) != 30i64 || c.get(1) != 420i64 { return 11i32; }
     // (d) the clean twins answer; the faulting ones return the fault
     let good: Vec<i64> = parse_dead(&ts[..], &ks[..]).unwrap();
-    if good.len() != 3i64 { return 12i32; }
+    if good.len() != 3 { return 12i32; }
     let bad: [T; 2] = [T { s: "1", id: 1i64 }, T { s: "x", id: 2i64 }];
     match parse_dead(&bad[..], &ks[..]) {
         Result::Ok(_v) => { return 13i32; }
         Result::Err(e) => { match e { ElError::Parse => { } _ => { return 14i32; } } }
     }
-    if shift_dead(&ks[..]).unwrap().len() != 3i64 { return 15i32; }
+    if shift_dead(&ks[..]).unwrap().len() != 3 { return 15i32; }
     let wide: [K; 2] = [K { k: 3i64, v: 30i64 }, K { k: 70i64, v: 700i64 }];
     match shift_dead(&wide[..]) {
         Result::Ok(_v) => { return 16i32; }

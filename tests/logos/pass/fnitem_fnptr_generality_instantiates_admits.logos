@@ -1,0 +1,30 @@
+// A fn ITEM's regions and a fn-pointer source's bound regions are instantiated
+// per use, the target's bound ones are placeholders: each coercion here is
+// legal in rustc 1.98.1 --edition 2024 (exit 21). Twins: hr-fn-aaa-as-aba,
+// regions-fn-subtyping-return-static-fail--fn-subtyping,
+// fnitem_to_fnptr_array_elem_admits, bc_fnptrbind_item_binder_hrtb_refuse (fail).
+package fnitem_fnptr_generality_instantiates_admits;
+struct S { n: i64 }
+static GS: S = S { n: 5i64 };
+fn foo<'a>(x: &'a S) -> &'static S { return &GS; }
+fn baz<'a>(x: &'a S) -> &'a S { return x; }
+fn first<'a, 'b>(a: &'a i64, b: &'b i64) -> &'a i64 { return a; }
+fn make_aba() -> for<'a, 'b> fn(&'a i64, &'b i64) -> &'a i64 { return first; }
+fn in_generic<'a>(s: &'a S) -> i64 {
+    let g: for<'x> fn(&'x S) -> &'x S = baz;
+    let h: fn(&'a S) -> &'a S = baz;
+    return g(s).n + h(s).n;
+}
+fn main() -> i32 {
+    let f: fn(&S) -> &S = foo;
+    let g: fn(&S) -> &S = baz;
+    let k: for<'x> fn(&'x S) -> &'static S = foo;
+    let w: fn(&S) -> &S = k;
+    let aaa: for<'a> fn(&'a i64, &'a i64) -> &'a i64 = make_aba();
+    let arr: [fn(&S) -> &S; 2] = [foo, baz];
+    let s: S = S { n: 1i64 };
+    let x: i64 = 2i64;
+    let y: i64 = 3i64;
+    let r: i64 = f(&s).n + g(&s).n + w(&s).n + *aaa(&x, &y) + arr[1](&s).n + in_generic(&s) + k(&s).n;
+    return r as i32;
+}

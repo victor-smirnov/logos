@@ -10,34 +10,34 @@ pub struct Record {
     pub count: u32,
 }
 
-unsafe fn main() -> i32 {
-    let n = field_count_of::<Record>();
+fn main() -> i32 { unsafe {
+    let n: usize = field_count_of::<Record>() as usize;
     let names = field_names_of::<Record>();
     let types = field_types_of::<Record>();
 
     // Find "count" by linear scan.
     let target: &str = "count";
     let mut found: i64 = -1 as i64;
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < n {
-        if name_eq(names[i], target) { found = i; }
-        i = i + (1 as i64);
+        if name_eq(names[i], target) { found = i as i64; }
+        i = i + 1;
     }
 
     if found != (2 as i64) { return 71; }
 
     // count is u32 → size 4
-    if types[found].size != (4 as i64) { return 72; }
+    if types[found as usize].size != (4 as i64) { return 72; }
 
     // Negative case.
     let bogus: &str = "missing";
     let mut hit = false;
-    let mut j: i64 = 0;
+    let mut j: usize = 0;
     while j < n {
         if name_eq(names[j], bogus) { hit = true; }
-        j = j + (1 as i64);
+        j = j + 1;
     }
     if hit { return 73; }
 
     return 0;
-}
+} }

@@ -16,12 +16,10 @@ package test;
 //   ── boundary ─────────    map.logos: Ctr + Multimap (the family trait);
 //                            §3 hierarchical seek — ctr.seek(n) = the n-th
 //                            KEY cursor, key_cur.seek(m) = the m-th VALUE
-//                            of THAT key (the RELATIVE address, resolved
-//                            inside the key's leaf — the cheap case the
-//                            C++ shuttles optimize for);
+//                            of THAT key (the RELATIVE address: the key's
+//                            run is a row range, the value one select);
 //                            §5 make_buffer/insert_batch — the two-stage
-//                            batch with ENTRY-aligned cuts (a key's value
-//                            run never leaves its leaf);
+//                            batch with ENTRY-aligned cuts;
 //                            §8 remove — a whole ENTRY leaves (key, run,
 //                            structure symbols) + weight-admitted merge
 //   metaclass factory        §1 create_ctr_rc — decl → multistream CFG doc
@@ -117,7 +115,7 @@ fn run_all() -> i32 {
     // Identical to the map's §1 — the store/snapshot machinery is
     // container-agnostic; only the family behind the handle differs.
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
 
     let mut m = create_ctr_rc::<typeof(Multimap::<u64, u64>)>(&snap, 1u64);
 
@@ -145,7 +143,7 @@ fn run_all() -> i32 {
     // find appends the key's WHOLE run
     let mut got: Vec<u64> = vec_new::<u64>();
     if !m.borrow_mut().find(6u64, &mut got) { return 5i32; }       // key 6 = entry 3: 3 values
-    if got.len() != 3i64 || got.get(0i64) != 300u64 { return 6i32; }
+    if got.len() != 3 || got.get(0) != 300u64 { return 6i32; }
     let mut none: Vec<u64> = vec_new::<u64>();
     if m.borrow_mut().find(7u64, &mut none) { return 7i32; }       // odd keys are absent
 
@@ -153,8 +151,8 @@ fn run_all() -> i32 {
     // ctr.seek(n) = cursor at the n-th KEY (symbol order); the branch descent
     // rides the per-symbol subtree-count columns (one SUM-index step per
     // level). key_cur.seek(m) = the m-th value of THAT key — the RELATIVE
-    // seek, a rank projection inside the key's leaf: small m never leaves
-    // the node the key lives in.
+    // seek: the key cursor holds its run's row range, the value is a select
+    // of its first row + m (a run can continue across leaves).
     {
         let mg = m.borrow();                          // the cursors borrow the handle
         let kc = mg.seek(3u64);
@@ -215,7 +213,7 @@ fn run_all() -> i32 {
     if m.borrow_mut().count(0u64) != n + 60u64 { return 22i32; }
     let mut b42: Vec<u64> = vec_new::<u64>();
     if !m.borrow_mut().find(900_084u64, &mut b42) { return 23i32; }   // Reading #42: 42%3 = 0 …
-    if b42.len() != 0i64 { return 24i32; }               // … an EMPTY run, found
+    if b42.len() != 0 { return 24i32; }               // … an EMPTY run, found
     // the sorted-run contract: an interleaving batch is rejected whole
     let mut bad = m.borrow_mut().make_buffer();
     {
@@ -240,12 +238,12 @@ fn run_all() -> i32 {
     snap.commit();
     // the committed snapshot never changes (ADR 0039 law 1): the removal below
     // runs in a FORK of it, which opens the same tree
-    let snap2: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let snap2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     let mut m2 = open_ctr::<typeof(Multimap::<u64, u64>)>(&snap2, 1u64);
     if m2.count(0u64) != n + 61u64 { return 30i32; }
     let mut g2: Vec<u64> = vec_new::<u64>();
     if !m2.find(900_000u64, &mut g2) { return 31i32; }
-    if g2.len() != 2i64 || g2.get(1i64) != 8u64 { return 32i32; }
+    if g2.len() != 2 || g2.get(1) != 8u64 { return 32i32; }
 
     // ── §8 REMOVAL: an ENTRY leaves whole — the key, its value run, AND its
     // structure symbols (the nesting mark). Same neighbor-merge discipline

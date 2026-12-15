@@ -5,7 +5,7 @@ package writ_lit_parse;
 
 use logos.lang.writ.wstatic;
 
-pub unsafe fn main() -> i32 {
+pub fn main() -> i32 { unsafe {
     // map literal
     let _m = @{"name": "Alice", "age": 42};
     // array literal
@@ -18,4 +18,4 @@ pub unsafe fn main() -> i32 {
     // nested
     let _nested = @{"items": [1, 2], "flag": true};
     return 0;
-}
+} }

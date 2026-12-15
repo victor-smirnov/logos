@@ -37,7 +37,7 @@ fn gen() -> QuoteItemBlob {
             let _w: Writ = writ_new(1024i64);
             let mut v: Vec<i64> = vec_new::<i64>();
             v.push(41i64);
-            return v.get(0i64) + 1i64;
+            return v.get(0) + 1i64;
         }
     };
 }

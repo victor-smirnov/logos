@@ -268,18 +268,24 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # 10280 entries, 2570 distinct LLVM types, on the empty program). It now walks
 # each type once. Empty program 2570/5290/2570, stdlib 4244/9441/4238: the same
 # populations, counted once.
-MIN_BASELINE_TYPES=2570
+# ⚠ RE-MEASURED: Iterator::filter / take_while / skip_while / inspect became
+# generic over FnMut(&Item). Their default-method instances over a fn pointer were minted
+# for every Iterator impl and left with it: empty program 2685/5516/2685 -> 1341/2446/1341,
+# stdlib 5174/11653/5168 -> 3170/6969/3164. ATTRIBUTED by the same commit's abi/ diff:
+# 2728 removed records, every one a filter/take_while/skip_while/inspect instance or one of
+# those four adapter types; no other record left.
+MIN_BASELINE_TYPES=1341
 # ⚠ RE-MEASURED 2026-09-26, the audit std merge: empty-program reference 4668 struct types, 9604 fields.
 # ATTRIBUTED BY CONTROL, per branch in its own worktree + build: audit/std-strings 3900/10418,
 # audit/std-coll 3678/9812, audit/std-iter 4400/9048 — the iterator branch alone crosses the floor.
 # It turns the `enumerate` / `zip` items into TUPLES (EnumPair gone) and instantiates the new
 # Iterator default methods over tuple items: more types, fewer STRUCT fields (a tuple's
 # elements are not struct fields). Types rose 3676 -> 4668 over the same span.
-MIN_BASELINE_FIELDS=5290
+MIN_BASELINE_FIELDS=2446
 # `defs` is the A-vs-C arm's own population — the types on which `layout_of` was
 # actually asked. It was parsed and never asserted, so the gate was green with
 # it at 0: the whole A arm could go silent behind B's number.
-MIN_BASELINE_DEFS=2570
+MIN_BASELINE_DEFS=1341
 # ⚠ AND THE ARM THOSE THREE WERE MEASURED ON IMPORTS NOTHING (see §1). The
 # STDLIB baseline — every `package` declared under `stdlib/`, DERIVED from the
 # tree at run time — is the population that actually has types in it. MEASURED
@@ -315,9 +321,10 @@ MIN_BASELINE_DEFS=2570
 # the post-cut tree, not a fraction of them; a floor set to a fraction is the
 # hole documented for MIN_LATTICE_DELTA below.
 # (re-derived 2026-10-07, see MIN_BASELINE_TYPES)
-MIN_STDLIB_TYPES=4244
-MIN_STDLIB_FIELDS=9441
-MIN_STDLIB_DEFS=4238
+# (re-measured, see MIN_BASELINE_TYPES)
+MIN_STDLIB_TYPES=3170
+MIN_STDLIB_FIELDS=6969
+MIN_STDLIB_DEFS=3164
 # The DERIVATION's own floor: how many `package` declarations the stdlib tree
 # yields. MEASURED 2026-08-01: 188. An empty or truncated list gives back the
 # empty program, whose clean report reads identically.
@@ -327,12 +334,15 @@ MIN_STDLIB_PKGS=188
 # it as the floor is exactly the "half the measured value" hole — two of the six
 # composition shapes could be removed and this stayed green at 560 >= 202.
 # (re-derived 2026-10-07, see MIN_BASELINE_TYPES: 660 was the doubled count)
-MIN_LATTICE_DELTA=342
+# (re-measured, see MIN_BASELINE_TYPES: 344 -> 320 with the generator still at 252
+# shapes — the lattice program no longer mints the fn-pointer adapter instances either)
+MIN_LATTICE_DELTA=320
 MIN_GENERATED_TYPES=252
 # PER-ENGINE, on the lattice. There is deliberately NO total: a total lets one
 # engine hide behind another's number.
 MIN_SEMA_CHECKED=343
-MIN_MONO_CHECKED=2235
+# (re-measured, see MIN_BASELINE_TYPES: 2235 -> 1759, the instances mono no longer mints)
+MIN_MONO_CHECKED=1759
 # The RUN oracle's own population, read back from the generator.
 MIN_ORACLE_PREFIXES=59
 MIN_ORACLE_OFFSETS=54
@@ -352,10 +362,14 @@ MIN_ORACLE_DSTREF=12
 # enums of sema's share a key with the other two. That is why the lattice now
 # carries `E2` and `ORef` — an authored tagged enum and an authored niche enum
 # with no type parameters. Their cells are 1 each and a 1 is a floor.
-MIN_LO_PRODUCT=2162 ; MIN_LO_UNION=3 ; MIN_LO_TRANSPARENT=2
-MIN_LO_CLIKE=31     ; MIN_LO_TAGGED=55 ; MIN_LO_NICHE=5
-MIN_MO_PRODUCT=2163 ; MIN_MO_UNION=3 ; MIN_MO_TRANSPARENT=2
-MIN_MO_CLIKE=27     ; MIN_MO_TAGGED=36 ; MIN_MO_NICHE=4
+# (re-measured, see MIN_BASELINE_TYPES: product 3024 -> 1656 in both engines; the other cells unchanged)
+# (E0392: the lattice's generic backed enums `GB_w<T>` carry their
+# parameter in a `Z(PhantomData<T>)` variant, so they are TAGGED now, not c-like:
+# c-like 31 -> 20 (layout_of), 27 -> 17 (mono_abi_layout); tagged rose.)
+MIN_LO_PRODUCT=1656 ; MIN_LO_UNION=3 ; MIN_LO_TRANSPARENT=2
+MIN_LO_CLIKE=20     ; MIN_LO_TAGGED=55 ; MIN_LO_NICHE=5
+MIN_MO_PRODUCT=1656 ; MIN_MO_UNION=3 ; MIN_MO_TRANSPARENT=2
+MIN_MO_CLIKE=17     ; MIN_MO_TAGGED=36 ; MIN_MO_NICHE=4
 MIN_SE_PRODUCT=321  ; MIN_SE_UNION=3 ; MIN_SE_TRANSPARENT=2
 MIN_SE_CLIKE=15     ; MIN_SE_TAGGED=1  ; MIN_SE_NICHE=1
 MIN_ENUM_TYPES=91

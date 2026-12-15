@@ -25,7 +25,7 @@ fn main() -> i32 {
     match bar {
         Option::Some(baz) => {
             let _t: Option<String> = bar.take();   // THE DEFECT: admitted, upstream E0499
-            let _n: i64 = baz.len();
+            let _n: usize = baz.len();
         }
         Option::None => { }
     }

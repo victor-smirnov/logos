@@ -1,0 +1,8 @@
+// A default method body is checked with the impl header's elided region named: K is
+// `&'_ i64` for this impl, and a reference with a region of the caller's cannot be
+// returned as it (rustc refuses the body: a `&i64` is not the parameter K).
+package default_method_header_elided_region_fail;
+trait Br<K> { fn leak(&self, x: &i64) -> K { return x; } }
+struct S { v: i64 }
+impl Br<&i64> for S {}
+fn main() -> i32 { return 0; }

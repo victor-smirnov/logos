@@ -86,7 +86,7 @@ fn field_reinit(c: bool) {
     if c { consume(h.p); } else { consume(h.p); h.p = mk(15); }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     ps("fif+   "); field_if(true);        ps("\n");
     ps("fif-   "); field_if(false);       ps("\n");
     ps("fie+   "); field_if_else(true);   ps("\n");
@@ -109,4 +109,4 @@ unsafe fn main() -> i32 {
     ps("rei+   "); field_reinit(true);    ps("\n");
     ps("rei-   "); field_reinit(false);   ps("\n");
     return 0;
-}
+} }

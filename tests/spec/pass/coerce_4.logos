@@ -18,7 +18,7 @@ impl Animal for Lab { fn legs(&self) -> i64 { return 4i64; } }
 impl Dog for Lab { fn bark(&self) -> i64 { return self.n; } }
 
 // argument-coercion targets
-fn slen(s: &[i64]) -> i64 { return s.len(); }
+fn slen(s: &[i64]) -> usize { return s.len(); }
 fn sread0(s: &[i64]) -> i64 { return s[0]; }
 fn fill0(s: &mut [i64], v: i64) { s[0] = v; }
 fn want_arr3(a: &[i64; 3]) -> i64 { return a[0] + a[1] + a[2]; }
@@ -51,15 +51,15 @@ fn main() -> i64 {
     // not &[T;N].
     {
         let arr: [i64; 3] = [10i64, 20i64, 30i64];
-        if slen(&arr) != 3i64 { return 2; }            // array var -> &[T]
-        if slen(&[1i64, 2i64, 3i64, 4i64]) != 4i64 { return 2; }  // array literal -> &[T]
+        if slen(&arr) != 3 { return 2; }            // array var -> &[T]
+        if slen(&[1i64, 2i64, 3i64, 4i64]) != 4 { return 2; }  // array literal -> &[T]
     }
 
     // @rule coerce.deref.box-slice-borrow
     // `&b` where b: Box<[T]> yields a borrowed &[T] view over the same {data,len}.
     {
         let b: Box<[i64]> = box_new::<[i64; 3]>([5i64, 6i64, 7i64]) as Box<[i64]>;
-        if slen(&b) != 3i64 { return 3; }
+        if slen(&b) != 3 { return 3; }
         if sread0(&b) != 5i64 { return 3; }
     }
 
@@ -160,7 +160,7 @@ fn main() -> i64 {
     // &[T;N] unsizes to &[T] {data, len=N}; element type must match.
     {
         let arr14: [i64; 4] = [2i64, 4i64, 6i64, 8i64];
-        if slen(&arr14) != 4i64 { return 14; }
+        if slen(&arr14) != 4 { return 14; }
         if sread0(&arr14) != 2i64 { return 14; }
     }
 

@@ -22,7 +22,7 @@ fn main() -> i32 {
     let mut words: Vec<String> = Vec::<String>::new();
     words.push(String::from("bb")); words.push(String::from("a")); words.push(String::from("ccc"));
     match words.into_iter().min_by_key(|s| s.len()) {
-        Option::Some(s) => { if s.len() != 1i64 { return 7; } }
+        Option::Some(s) => { if s.len() != 1 { return 7; } }
         Option::None => { return 8; }
     }
     let e: Vec<i32> = Vec::<i32>::new();

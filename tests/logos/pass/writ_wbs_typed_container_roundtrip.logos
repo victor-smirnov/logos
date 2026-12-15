@@ -38,7 +38,7 @@ unsafe fn expect_null(h: &Writ, bad: &Vec<u8>) -> bool {
     return wbs_read(h, bs.as_ptr(), bad.len() as i64).is_null();
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(1048576i64);
     let h: &Writ = rc.deref();
 
@@ -81,4 +81,4 @@ unsafe fn main() -> i32 {
     if !expect_null(h, &b) { return 17; }
 
     return 0;
-}
+} }

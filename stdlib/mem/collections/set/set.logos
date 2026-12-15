@@ -5,6 +5,7 @@
 
 package logos.mem.collections.set;
 
+use logos.lang.marker;
 use logos.mem.collections.hashmap;
 use logos.lang.hash;
 use logos.lang.cmp;
@@ -25,13 +26,13 @@ pub fn hashset_new<K: Hash + Eq>() -> HashSet<K> {
 }
 
 /// Creates an empty `HashSet` with `cap_hint` rounded up to a power of two (minimum 8).
-pub fn hashset_with_capacity<K: Hash + Eq>(cap_hint: i64) -> HashSet<K> {
+pub fn hashset_with_capacity<K: Hash + Eq>(cap_hint: usize) -> HashSet<K> {
     return HashSet { inner: hashmap_with_capacity::<K, u8>(cap_hint) };
 }
 
 impl<K: Hash + Eq> HashSet<K> {
     /// Returns the number of elements in the set.
-    pub fn len(&self) -> i64 { return self.inner.len(); }
+    pub fn len(&self) -> usize { return self.inner.len(); }
 
     /// Returns `true` if the set contains no elements.
     pub fn is_empty(&self) -> bool { return self.inner.is_empty(); }
@@ -60,7 +61,7 @@ impl<K: Hash + Eq> HashSet<K> {
 
     /// Returns an iterator over the set's elements, yielding `&K`.
     pub fn iter<'a>(&self) -> HashSetIter<'a, K> { unsafe {
-        return HashSetIter { inner: self.inner.keys() };
+        return HashSetIter { inner: self.inner.keys(), _t: PhantomData {} };
     } }
 }
 
@@ -69,6 +70,8 @@ impl<K: Hash + Eq> HashSet<K> {
 /// Iterator over a `HashSet`'s elements, yielding `&K`.
 pub struct HashSetIter<'a, K> {
     inner: HashMapKeys<'a, K, u8>,
+    /// Mentions the parameters no other field reaches (E0392; their variance).
+    _t: PhantomData<&'a ()>,
 }
 
 // Yields `&K` (Rust-conformant: `HashSet::iter()` borrows) — follows the

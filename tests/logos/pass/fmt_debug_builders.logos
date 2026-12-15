@@ -117,12 +117,12 @@ fn main() -> i32 {
     let mut buf_vec: String = String::new();
     let mut f_vec: Formatter = Formatter::new(&mut buf_vec);
     let mut dvec: DebugList = f_vec.debug_list();
-    let n: i64 = v.length();
-    let mut i: i64 = 0i64;
+    let n: usize = v.length();
+    let mut i: usize = 0;
     while i < n {
         let x: i32 = v.get(i);
         let _ = dvec.entry::<i32>(&x);
-        i = i + 1i64;
+        i = i + 1;
     }
     let _ = dvec.finish();
     if buf_vec.as_str() != "[10, 20, 30]" { return fail(9); }

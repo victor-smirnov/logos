@@ -168,7 +168,7 @@ if grep -q 'both sizes are LENGTHS OF RELATIONS' "$TMPD/err"; then
 fi
 # WHICH RELATION SUPPLIED THE NUMBER, where the read sits relative to the join, and
 # WHAT EACH SIDE IS — the annotation comes from the same classifier the decision used.
-if ! grep -Eq '^\[plan\] x -> sizes deferred to run on r .*\(__rel_hot_sl\)\.len\(\) \[a relation the prelude materialized[^]]*\] vs \(rs\)\.len\(\) \[an input the caller passed in[^]]*\]' "$TMPD/err"; then
+if ! grep -Eq '^\[plan\] x -> sizes deferred to run on r .*\(\(__rel_hot_sl\)\.len\(\) as i64\) \[a relation the prelude materialized[^]]*\] vs \(\(rs\)\.len\(\) as i64\) \[an input the caller passed in[^]]*\]' "$TMPD/err"; then
     echo "FAIL: the deferred trace does not name the two relations it will compare, each with what it is"
     grep '^\[plan\].*deferred' "$TMPD/err" || true
     fail=1
@@ -345,7 +345,7 @@ EXPECTS
 fi
 
 # ── the number is the MATERIALIZED length, not the input parameter's ───────
-if ! grep -Fq 'let __defer_n0: i64 = (__rel_hot_sl).len();' "${DUMPS[@]}"; then
+if ! grep -Fq 'let __defer_n0: i64 = (((__rel_hot_sl).len() as i64));' "${DUMPS[@]}"; then
     echo "FAIL: the deferred base size is not the rel's own length"
     grep -n '__defer_n0' "${DUMPS[@]}" || true
     fail=1
@@ -356,7 +356,7 @@ fi
 # The deferred read comes AFTER the rel's materialization and BEFORE the index.
 n_seq=0
 for f in "${DUMPS[@]}"; do
-    grep -Fq 'let __defer_n0: i64 = (__rel_hot_sl).len();' "$f" || continue
+    grep -Fq 'let __defer_n0: i64 = (((__rel_hot_sl).len() as i64));' "$f" || continue
     n_seq=$((n_seq + 1))
     l_mat=$(grep -n '__rel_hot_sl: &\[' "$f" | head -1 | cut -d: -f1)
     l_def=$(grep -n 'let __defer_n0:' "$f" | head -1 | cut -d: -f1)

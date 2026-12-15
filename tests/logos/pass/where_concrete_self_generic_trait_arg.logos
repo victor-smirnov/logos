@@ -1,0 +1,12 @@
+// `where X: From<T>` on a concrete X: `X::from(t)` and `<X as From<T>>::from(t)` are
+// the bound's method, picked once T is known (not X's first concrete impl), also
+// from a generic caller that states the same clause. Output is rustc's for the twin.
+package where_concrete_self_generic_trait_arg;
+use logos.std.fmt;
+struct X { v: i32 }
+impl From<i32> for X { fn from(_a: i32) -> X { return X { v: 10 }; } }
+impl From<i16> for X { fn from(_a: i16) -> X { return X { v: 20 }; } }
+fn mk<T>(t: T) -> X where X: From<T> { return X::from(t); }
+fn mk_q<T>(t: T) -> X where X: From<T> { return <X as From<T>>::from(t); }
+fn twice<T: Copy>(t: T) -> i32 where X: From<T> { return mk(t).v + mk_q(t).v; }
+fn main() -> i32 { println!("{} {} {} {}", mk(1i32).v, mk(1i16).v, mk_q(2i16).v, twice(3i32)); return 0; }

@@ -144,17 +144,17 @@ fn main() -> i32 {
     // Unsigned: 5 < 2^63 < 2^64-1, so groups 100, 101, 102. Signed: 101, 102, 100.
     let m: Vec<i64> = match ordw_max(&a[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 10i32; } };
-    if m.len() != 3i64      { return 11i32; }
-    if m.get(0i64) != 100i64 { return 12i32; }
-    if m.get(1i64) != 101i64 { return 12i32; }
-    if m.get(2i64) != 102i64 { return 12i32; }
+    if m.len() != 3      { return 11i32; }
+    if m.get(0) != 100i64 { return 12i32; }
+    if m.get(1) != 101i64 { return 12i32; }
+    if m.get(2) != 102i64 { return 12i32; }
     // the other fold arm — `min` over one-row groups is the same identity
     let n: Vec<i64> = match ordw_min(&a[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 13i32; } };
-    if n.len() != 3i64       { return 14i32; }
-    if n.get(0i64) != 100i64 { return 15i32; }
-    if n.get(1i64) != 101i64 { return 15i32; }
-    if n.get(2i64) != 102i64 { return 15i32; }
+    if n.len() != 3       { return 14i32; }
+    if n.get(0) != 100i64 { return 15i32; }
+    if n.get(1) != 101i64 { return 15i32; }
+    if n.get(2) != 102i64 { return 15i32; }
 
     // ══ 20s. THE OUT-NAME AT `having` — the second consumer ══════════════════
     // Unsigned: 2^63 > 5 and 2^64-1 > 5, so groups 101 and 102 survive, in that
@@ -163,18 +163,18 @@ fn main() -> i32 {
     // below is the whole distance between the two readings.
     let h: Vec<i64> = match ordw_having(&a[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 20i32; } };
-    if h.len() != 2i64       { return 21i32; }
-    if h.get(0i64) != 101i64 { return 22i32; }
-    if h.get(1i64) != 102i64 { return 22i32; }
+    if h.len() != 2       { return 21i32; }
+    if h.get(0) != 101i64 { return 22i32; }
+    if h.get(1) != 102i64 { return 22i32; }
 
     // ══ 30s. THE SEEDS — a fold over ONE row answers that row ════════════════
     // Group order is not specified by the query, so each row is matched on its
     // own key rather than on position.
     let s: Vec<(i64, u64, u64)> = match ordw_seeds(&a[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 30i32; } };
-    if s.len() != 3i64 { return 31i32; }
-    let mut i: i64 = 0i64;
-    while i < 3i64 {
+    if s.len() != 3 { return 31i32; }
+    let mut i: usize = 0;
+    while i < 3 {
         let k: i64 = s.get(i).0;
         let mut want: u64 = 0u64;
         if k == 100i64      { want = 5u64; }
@@ -183,17 +183,17 @@ fn main() -> i32 {
         else                { return 32i32; }
         if s.get(i).1 != want { return 33i32; }   // min of a one-row group
         if s.get(i).2 != want { return 34i32; }   // max of a one-row group
-        i = i + 1i64;
+        i = i + 1;
     }
 
     // ══ 40s. THE COMPARE — one group of three straddling 2^63 ════════════════
     // Unsigned: lo = 5, hi = 2^64-1. Signed: lo = 2^63, hi = 5.
     let c: Vec<(i64, u64, u64)> = match ordw_seeds(&b[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 40i32; } };
-    if c.len() != 1i64                              { return 41i32; }
-    if c.get(0i64).0 != 7i64                        { return 42i32; }
-    if c.get(0i64).1 != 5u64                        { return 43i32; }
-    if c.get(0i64).2 != 18446744073709551615u64     { return 44i32; }
+    if c.len() != 1                              { return 41i32; }
+    if c.get(0).0 != 7i64                        { return 42i32; }
+    if c.get(0).1 != 5u64                        { return 43i32; }
+    if c.get(0).2 != 18446744073709551615u64     { return 44i32; }
 
     // ══ 50s. THE UNMIXED TERNARY AS A SORT KEY ═══════════════════════════════
     // `s.g > 0` on every row, so both branches are the same u64 column and the
@@ -202,10 +202,10 @@ fn main() -> i32 {
     // static tier in generated code; see this file's header.)
     let t: Vec<i64> = match ordw_tern(&b[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 50i32; } };
-    if t.len() != 3i64     { return 51i32; }
-    if t.get(0i64) != 0i64 { return 52i32; }
-    if t.get(1i64) != 1i64 { return 52i32; }
-    if t.get(2i64) != 2i64 { return 52i32; }
+    if t.len() != 3     { return 51i32; }
+    if t.get(0) != 0i64 { return 52i32; }
+    if t.get(1) != 1i64 { return 52i32; }
+    if t.get(2) != 2i64 { return 52i32; }
 
     // ══ 60s. THE CONTROLS — the i64 column, same schema, same queries ════════
     // v is 30 / 20 / 10, so `order by hi` ascending gives groups 102, 101, 100 —
@@ -213,16 +213,16 @@ fn main() -> i32 {
     // integer CLASS rather than per type these would become 100, 101, 102.
     let sm: Vec<i64> = match sign_max(&a[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 60i32; } };
-    if sm.len() != 3i64       { return 61i32; }
-    if sm.get(0i64) != 102i64 { return 62i32; }
-    if sm.get(1i64) != 101i64 { return 62i32; }
-    if sm.get(2i64) != 100i64 { return 62i32; }
+    if sm.len() != 3       { return 61i32; }
+    if sm.get(0) != 102i64 { return 62i32; }
+    if sm.get(1) != 101i64 { return 62i32; }
+    if sm.get(2) != 100i64 { return 62i32; }
     // and the compare over the one group of three: lo = 10, hi = 30.
     let sc: Vec<(i64, i64, i64)> = match sign_seeds(&b[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 63i32; } };
-    if sc.len() != 1i64        { return 64i32; }
-    if sc.get(0i64).1 != 10i64 { return 65i32; }
-    if sc.get(0i64).2 != 30i64 { return 66i32; }
+    if sc.len() != 1        { return 64i32; }
+    if sc.get(0).1 != 10i64 { return 65i32; }
+    if sc.get(0).2 != 30i64 { return 66i32; }
 
     return 0i32;
 }

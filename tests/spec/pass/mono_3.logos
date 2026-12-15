@@ -30,8 +30,8 @@ fn var_ref_carry<T: Copy>(x: T, y: T) -> T {
 
 // ── sizeof(T)/alignof(T) substituted with instance type-args ─────────────────
 struct Pair<T> { a: T, b: T }
-fn size_of_t<T>() -> i64 { return sizeof::<T>(); }
-fn align_of_t<T>() -> i64 { return align_of::<T>(); }
+fn size_of_t<T>() -> usize { return sizeof::<T>(); }
+fn align_of_t<T>() -> usize { return align_of::<T>(); }
 
 // ── reference to a generic fn with type-args (GenericRef → mangled VarRef) ────
 fn id_fn<T: Copy>(x: T) -> T { return x; }
@@ -107,11 +107,11 @@ fn apply<F: Fn(i64) -> i64>(f: F, x: i64) -> i64 { return f(x); }
 struct GS<T> { a: T, b: i64 }
 fn fcount<T>() -> i64 { return field_count_of::<T>(); }
 fn fsize_sum<T>() -> i64 {
-    let n: i64 = field_count_of::<T>();
+    let n: usize = field_count_of::<T>() as usize;
     let ts = field_types_of::<T>();
     let mut total: i64 = 0i64;
-    let mut i: i64 = 0i64;
-    while i < n { total = total + ts[i].size; i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < n { total = total + ts[i].size; i = i + 1; }
     return total;
 }
 
@@ -131,11 +131,11 @@ fn main() -> i64 {
 
     // @rule mono.subst.size-align-of
     // sizeof/alignof substitute T with the instance's type-arg before querying.
-    if size_of_t::<i64>() != 8i64 { return 4; }
-    if size_of_t::<i32>() != 4i64 { return 5; }
-    if size_of_t::<Pair<i32>>() != 8i64 { return 6; }   // two i32 fields
-    if align_of_t::<i64>() != 8i64 { return 7; }
-    if align_of_t::<i32>() != 4i64 { return 8; }
+    if size_of_t::<i64>() != 8 { return 4; }
+    if size_of_t::<i32>() != 4 { return 5; }
+    if size_of_t::<Pair<i32>>() != 8 { return 6; }   // two i32 fields
+    if align_of_t::<i64>() != 8 { return 7; }
+    if align_of_t::<i32>() != 4 { return 8; }
 
     // @rule mono.generic-ref.mangle-enqueue
     // a generic-fn reference with type-args is mangled+enqueued and rewritten to

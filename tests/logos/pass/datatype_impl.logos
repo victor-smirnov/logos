@@ -16,8 +16,8 @@ impl Point {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut p: Point = Point { x: 10, y: 20 };
     p.scale(2);
     return p.sum();  // 20 + 40 = 60
-}
+} }

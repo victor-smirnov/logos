@@ -1,0 +1,12 @@
+package phantom_data_mut_ptr_invariant_fail;
+// `PhantomData<*mut T>` makes the holder invariant in T, as a `*mut T` field
+// would: `Inv<&'static i64>` is not an `Inv<&'a i64>`. rustc 1.98.1: "lifetime
+// may not live long enough". PhantomData used to contribute no variance at all.
+use logos.lang.marker;
+struct Inv<T> { n: i64, _m: PhantomData<*mut T> }
+fn shrink<'a>(x: Inv<&'static i64>) -> Inv<&'a i64> { return x; }
+fn main() -> i32 {
+    let i: Inv<&'static i64> = Inv { n: 3i64, _m: PhantomData {} };
+    let j: Inv<&i64> = shrink(i);
+    return (j.n - 3i64) as i32;
+}

@@ -7,7 +7,7 @@ package test;
 struct WithSlice<'a> { tag: i32, name: &'a [u8], n: i64 }
 fn main() -> i32 {
     // tag@0 (4), pad, name@8 (16 inline {ptr,len}), n@24 (i64) → size 32, align 8.
-    if sizeof::<WithSlice>() != 32i64 { return 1i32; }
+    if sizeof::<WithSlice>() != 32 { return 1i32; }
     let a: WithSlice = WithSlice { tag: 3, name: "hi".as_bytes(), n: 7i64 };
     // `let b = a` triggers the struct value-copy memcpy: size must be 32 (the
     // padded layout, slice inline). A stale memcpy would corrupt `n` or the
@@ -15,6 +15,6 @@ fn main() -> i32 {
     let b: WithSlice = a;
     if b.tag != 3 { return 2i32; }
     if b.n != 7i64 { return 3i32; }
-    if b.name.len() != 2i64 { return 4i32; }   // inline slice .len preserved
+    if b.name.len() != 2 { return 4i32; }   // inline slice .len preserved
     return 42i32;
 }

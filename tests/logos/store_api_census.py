@@ -43,7 +43,7 @@ SYMBOLS = [
     ('memory_snapshot_of',     MB, 'the in-memory model\'s tools and engine tests only', None, 1),
     ('store_new',              MB, 'VersionStore construction (model)', None, 1),
     ('store_fork',             MB, 'VersionStore::fork -> Workspace', None, 1),
-    ('store_fork_arc',         MB, 'VersionStore::fork -> Workspace', None, 1),
+    ('store_fork_rc',          MB, 'VersionStore::fork -> Workspace', None, 1),
     ('store_fork_branch',      MB, 'VersionStore::fork(branch head) -> Workspace', None, 1),
     ('store_fork_from',        MB, 'VersionStore::fork(&Snapshot) -> Workspace', None, 1),
     ('store_find',             MB, 'VersionStore: open a committed Snapshot', None, 1),

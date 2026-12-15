@@ -50,7 +50,7 @@ pub struct Token { pub kind: i32, pub start: i64, pub len: i64, pub line: i64 }
 fn is_soft_ident(k: i32) -> bool { return k == TrTK_IDENT || k == TrTK_KW_IF || k == TrTK_KW_ELIF || k == TrTK_KW_ELSE || k == TrTK_KW_ENDIF || k == TrTK_KW_FOR || k == TrTK_KW_IN || k == TrTK_KW_ENDFOR || k == TrTK_KW_SET; }
 impl Token {
     pub fn text<'a>(self: &Token, src: &'a str) -> &'a str {
-        return unsafe { str_from_raw((src.as_ptr() as i64 + self.start) as *const u8, self.len) };
+        return unsafe { str_from_raw((src.as_ptr() as i64 + self.start) as *const u8, self.len as usize) };
     }
 }
 
@@ -64,8 +64,8 @@ pub struct Lexer<'s> { pub src: &'s str, pub pos: i64, pub line: i64, pub la: To
 pub fn lexer_new(src: &str) -> Lexer {
     let mut tb: Vec<TrTokCell> = vec_new::<TrTokCell>();
     let sent: TrTokCell = TrTokCell { tk: 0i32, tstart: 0i64, tlen: 0i64, tline: 0i64, endpos: 0i64 - 1i64, endline: 0i64, intag_after: false };
-    let mut i: i64 = 0i64;
-    while i <= src.len() { tb.push(sent); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i <= src.len() { tb.push(sent); i = i + 1; }
     return Lexer { far: Token { kind: TrTK_EOF, start: 0i64, len: 0i64, line: 0i64 }, src: src, pos: 0i64, line: 1i64,
         la: Token { kind: TrTK_EOF, start: 0i64, len: 0i64, line: 0i64 }, have_la: false, in_tag: false,
         memo: hashmap_new::<i64, TrMemoCell>(), tbuf: tb, base: 0i64 };
@@ -79,7 +79,7 @@ fn lx_is_hex(c: u8) -> bool { return lx_is_digit(c) || (c >= 65u8 && c <= 70u8) 
 impl Lexer<'_> {
     fn cur(self: &Self, off: i64) -> u8 {
         let p: i64 = self.pos + off;
-        if p < 0i64 || p >= self.src.len() { return 0u8; }
+        if p < 0i64 || p >= (self.src.len() as i64) { return 0u8; }
         return unsafe { self.src.as_ptr()[p] };
     }
     // Consume and return the next token, tracking the FURTHEST
@@ -122,13 +122,13 @@ impl Lexer<'_> {
     // Consume a trailing numeric type suffix (i/u/s/f/d + digits), conservatively.
     fn scan_num_suffix(self: &mut Self) {
         // Other suffixes: i/u/s/f/d/l + digits (i8…i128, u8…u128, f32/f64, ull/ul/ll/u, _u8…_s64).
-        while self.pos < self.src.len() {
+        while self.pos < (self.src.len() as i64) {
             let sc: u8 = self.cur(0i64);
             if sc == 105u8 || sc == 117u8 || sc == 115u8 || sc == 102u8 || sc == 100u8 || sc == 108u8 || lx_is_digit(sc) { self.pos = self.pos + 1i64; } else { break; }
         }
     }
     fn lex_one(self: &mut Self) -> Token {
-        let k: i64 = self.pos;
+        let k: usize = self.pos as usize;
         let c: TrTokCell = self.tbuf.get(k);
         if c.endpos >= 0i64 {
             self.pos = c.endpos; self.line = c.endline; self.in_tag = c.intag_after;
@@ -141,11 +141,11 @@ impl Lexer<'_> {
     fn lex_one_raw(self: &mut Self) -> Token {
         if self.in_tag {
             // TAG mode: skip tag-interior whitespace, then match tokens.
-            while self.pos < self.src.len() {
+            while self.pos < (self.src.len() as i64) {
                 let wc: u8 = self.cur(0i64);
                 if wc == 32u8 || wc == 9u8 || wc == 13u8 || wc == 10u8 { if wc == 10u8 { self.line = self.line + 1i64; } self.pos = self.pos + 1i64; } else { break; }
             }
-            if self.pos >= self.src.len() { return Token { kind: TrTK_EOF, start: self.pos, len: 0i64, line: self.line }; }
+            if self.pos >= (self.src.len() as i64) { return Token { kind: TrTK_EOF, start: self.pos, len: 0i64, line: self.line }; }
             let start: i64 = self.pos;
             let sl: i64 = self.line;
         if self.cur(0i64) == 101u8 && self.cur(1i64) == 110u8 && self.cur(2i64) == 100u8 && self.cur(3i64) == 102u8 && self.cur(4i64) == 111u8 && self.cur(5i64) == 114u8 && !lx_is_alnum(self.cur(6i64)) {
@@ -166,13 +166,13 @@ impl Lexer<'_> {
         }
             if self.cur(0i64) == 45u8 && self.cur(1i64) == 37u8 && self.cur(2i64) == 125u8 {
                 self.pos = self.pos + 3i64;
-                while self.pos < self.src.len() { let tc: u8 = self.cur(0i64); if tc == 32u8 || tc == 9u8 || tc == 13u8 || tc == 10u8 { if tc == 10u8 { self.line = self.line + 1i64; } self.pos = self.pos + 1i64; } else { break; } }
+                while self.pos < (self.src.len() as i64) { let tc: u8 = self.cur(0i64); if tc == 32u8 || tc == 9u8 || tc == 13u8 || tc == 10u8 { if tc == 10u8 { self.line = self.line + 1i64; } self.pos = self.pos + 1i64; } else { break; } }
                 self.in_tag = false;
                 return Token { kind: TrTK_RSTMT_TRIM, start: start, len: 3i64, line: sl };
             }
             if self.cur(0i64) == 45u8 && self.cur(1i64) == 125u8 && self.cur(2i64) == 125u8 {
                 self.pos = self.pos + 3i64;
-                while self.pos < self.src.len() { let tc: u8 = self.cur(0i64); if tc == 32u8 || tc == 9u8 || tc == 13u8 || tc == 10u8 { if tc == 10u8 { self.line = self.line + 1i64; } self.pos = self.pos + 1i64; } else { break; } }
+                while self.pos < (self.src.len() as i64) { let tc: u8 = self.cur(0i64); if tc == 32u8 || tc == 9u8 || tc == 13u8 || tc == 10u8 { if tc == 10u8 { self.line = self.line + 1i64; } self.pos = self.pos + 1i64; } else { break; } }
                 self.in_tag = false;
                 return Token { kind: TrTK_RMUST_TRIM, start: start, len: 3i64, line: sl };
             }
@@ -208,14 +208,14 @@ impl Lexer<'_> {
         }
             if lx_is_alpha(self.cur(0i64)) {
                 self.pos = self.pos + 1i64;
-                while self.pos < self.src.len() && lx_is_alnum(self.cur(0i64)) { self.pos = self.pos + 1i64; }
+                while self.pos < (self.src.len() as i64) && lx_is_alnum(self.cur(0i64)) { self.pos = self.pos + 1i64; }
                 return Token { kind: TrTK_IDENT, start: start, len: self.pos - start, line: sl };
             }
             self.pos = self.pos + 1i64;
             return Token { kind: TrTK_INVALID, start: start, len: 1i64, line: sl };
         }
         // TEXT mode: a tag OPEN delimiter, or a raw-text run to the next tag.
-        if self.pos >= self.src.len() { return Token { kind: TrTK_EOF, start: self.pos, len: 0i64, line: self.line }; }
+        if self.pos >= (self.src.len() as i64) { return Token { kind: TrTK_EOF, start: self.pos, len: 0i64, line: self.line }; }
         let start: i64 = self.pos;
         let sl: i64 = self.line;
         let c: u8 = self.cur(0i64);
@@ -252,7 +252,7 @@ impl Lexer<'_> {
         } else {
             self.pos = self.pos + 1i64;
         }
-        while self.pos < self.src.len() {
+        while self.pos < (self.src.len() as i64) {
             if self.cur(0i64) == 92u8 {
                 let e2: u8 = self.cur(1i64);
                 if e2 == 123u8 || e2 == 125u8 || e2 == 96u8 || e2 == 92u8 { self.pos = self.pos + 2i64; continue; }
@@ -262,7 +262,7 @@ impl Lexer<'_> {
             self.pos = self.pos + 1i64;
         }
         let mut tlen: i64 = self.pos - start;
-        if self.pos + 2i64 < self.src.len() && self.cur(2i64) == 45u8 {
+        if self.pos + 2i64 < (self.src.len() as i64) && self.cur(2i64) == 45u8 {
             while tlen > 0i64 { let tw: u8 = str_byte_at(self.src, start + tlen - 1i64); if tw == 32u8 || tw == 9u8 || tw == 13u8 || tw == 10u8 { tlen = tlen - 1i64; } else { break; } }
         }
         return Token { kind: TrTK_TEXT, start: start, len: tlen, line: sl };
@@ -288,7 +288,7 @@ fn wstr_as_str<'a>(p: *const u8) -> &'a str {
 // action uses to fill a numeric literal field (mirrors el.logos parse_int).
 fn wstr_decode_i64(p: *const u8) -> i64 {
     let s: &str = wstr_as_str(p);
-    let n: i64 = s.len();
+    let n: i64 = s.len() as i64;
     let mut v: i64 = 0i64;
     let mut i: i64 = 0i64;
     let mut ovf: bool = false;
@@ -319,7 +319,7 @@ fn wstr_decode_i64(p: *const u8) -> i64 {
 // give the correctly-rounded double for short decimal literals.
 fn wstr_decode_f64(p: *const u8) -> f64 {
     let s: &str = wstr_as_str(p);
-    let n: i64 = s.len();
+    let n: i64 = s.len() as i64;
     let mut mant: i64 = 0i64;
     let mut frac: i64 = 0i64;
     let mut in_frac: bool = false;
@@ -346,9 +346,9 @@ fn wstr_decode_f64(p: *const u8) -> f64 {
 // content. (No escape processing — MVP EL, as in the hand parser.)
 fn wstr_unquote(doc: &Writ, p: *const u8) -> *const u8 {
     let s: &str = wstr_as_str(p);
-    let n: i64 = s.len();
+    let n: i64 = s.len() as i64;
     if n < 2i64 { return wstr_p(doc, s); }
-    let inner: &str = unsafe { str_from_raw((s.as_ptr() as i64 + 1i64) as *const u8, n - 2i64) };
+    let inner: &str = unsafe { str_from_raw((s.as_ptr() as i64 + 1i64) as *const u8, (n - 2i64) as usize) };
     return wstr_p(doc, inner);
 }
 
@@ -797,11 +797,11 @@ fn alt_expr_0(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     let fstart: i64 = lex.peek().start + lex.base;
     // ── embedded cross-grammar parse (T2): scan raw sub-range + sub-parse ──
     let est_cap1: i64 = lex.save_pos();
-    let ecl_cap1: i64 = embed_find_close(lex.src, est_cap1, lex.src.len());
+    let ecl_cap1: i64 = embed_find_close(lex.src, est_cap1, lex.src.len() as i64);
     if ecl_cap1 < 0i64 { lex.reset(sp, sln); return TrNULLP; }
     let mut eend_cap1: i64 = ecl_cap1;
     if eend_cap1 > est_cap1 && str_byte_at(lex.src, eend_cap1 - 1i64) == 45u8 { eend_cap1 = eend_cap1 - 1i64; }
-    let esub_cap1: &str = unsafe { str_from_raw((lex.src.as_ptr() as i64 + est_cap1) as *const u8, eend_cap1 - est_cap1) };
+    let esub_cap1: &str = unsafe { str_from_raw((lex.src.as_ptr() as i64 + est_cap1) as *const u8, (eend_cap1 - est_cap1) as usize) };
     let eroot_cap1: WAny = logos.std.wql.el_parser::parse_expr_at(esub_cap1, doc, lex.base + est_cap1);
     lex.reset(eend_cap1, lex.save_line());
     let cap1: *const u8 = if eroot_cap1.is_null() { TrNULLP } else { eroot_cap1.raw() as *const u8 };

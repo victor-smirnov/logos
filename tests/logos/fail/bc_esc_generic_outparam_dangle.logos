@@ -45,6 +45,6 @@ pub fn bad<T: Tr>(t: &T) -> &str {
 fn main() -> i32 {
     let k: K = K { z: 1i64 };
     let r: &str = bad::<K>(&k);
-    if r.len() == 5i64 { return 0i32; }
+    if r.len() == 5 { return 0i32; }
     return 1i32;
 }

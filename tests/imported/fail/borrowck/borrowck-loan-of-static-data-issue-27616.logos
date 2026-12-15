@@ -4,7 +4,7 @@
 // upstream: borrowck/borrowck-loan-of-static-data-issue-27616.rs  E0506
 package borrowck_loan_of_static_data_issue_27616;
 use logos.mem.string;
-fn evil(s: &mut String) -> i64 {
+fn evil(s: &mut String) -> usize {
     let alias: &mut String = s;
     let inner: &String = alias;
     *s = String::from("");

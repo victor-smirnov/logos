@@ -23,17 +23,17 @@ fn main() -> i32 {
     println!("-- forward");
     let mut s: Vec<Inner> = vec_new::<Inner>();
     s.push(mk(1i64)); s.push(mk(2i64)); s.push(mk(3i64));
-    let f: FilterIter<VecIntoIter<Inner>, Inner> =
-        iter_filter::<VecIntoIter<Inner>, Inner>(s.into_iter(), keep);
+    let f: FilterIter<VecIntoIter<Inner>, Inner, _> =
+        iter_filter::<VecIntoIter<Inner>, Inner, _>(s.into_iter(), keep);
     println!("count={}", f.count());
     println!("-- backward");
     let mut s2: Vec<Inner> = vec_new::<Inner>();
     s2.push(mk(11i64)); s2.push(mk(2i64)); s2.push(mk(13i64));
-    let mut f2: FilterIter<VecIntoIter<Inner>, Inner> =
-        iter_filter::<VecIntoIter<Inner>, Inner>(s2.into_iter(), keep);
+    let mut f2: FilterIter<VecIntoIter<Inner>, Inner, _> =
+        iter_filter::<VecIntoIter<Inner>, Inner, _>(s2.into_iter(), keep);
     match f2.next_back() { Option::Some(x) => { println!("back={}", x.n); } Option::None => { println!("none"); } }
     println!("-- drop adapter");
-    let c2: i64 = f2.count();
+    let c2: usize = f2.count();
     println!("rest={}", c2);
     println!("-- end");
     return 0i32;

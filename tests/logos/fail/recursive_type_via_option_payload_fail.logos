@@ -1,0 +1,6 @@
+// A struct holding itself through a generic payload (`Option<Bad>`) has infinite
+// size (rustc E0072). The check walked Option's TypeVar, missed it, and the
+// backend's drop analysis recursed until logosc segfaulted.
+package recursive_type_via_option_payload_fail;
+struct Bad { next: Option<Bad> }
+fn main() { }

@@ -27,8 +27,8 @@ fn sum_range(n: i32) -> i32 {
     return result;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p: Point = Point { x: 3, y: 4 };
     let s: i32 = p.sum();
     return s;
-}
+} }

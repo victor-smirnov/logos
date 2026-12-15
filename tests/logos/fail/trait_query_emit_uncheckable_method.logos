@@ -98,7 +98,7 @@ fn tqeu_hook(target_offset: u32) -> () {
 #[tqeu]
 pub struct Anchor { pub z: i32, }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p: Plain = Plain { a: 7i32 };
     return h_go(&p) - 7i32;
-}
+} }

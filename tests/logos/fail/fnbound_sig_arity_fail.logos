@@ -9,9 +9,9 @@ use logos.mem.collections.vec;
 
 fn two(x: i64, y: i64) -> bool { return x == y; }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut s: Vec<i64> = vec_new::<i64>();
     let mut it: VecIntoIter<i64> = s.into_iter();
     let m: Option<i64> = it.find::<fn(i64, i64) -> bool>(two);
     return 0i32;
-}
+} }

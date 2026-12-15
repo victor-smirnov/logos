@@ -22,7 +22,7 @@ pub deem q2(es: &[Emp], ds: &[Dept]) {
     rel m2(e: Option<i64>, d: Option<i64>) { from low x full join ds y on y.id == x.dept select (x.id, y.id); }
     from m2 r select (unwrap_or(r.e, -1), unwrap_or(r.d, -1)) order by unwrap_or(r.e, 100) * 1000 + unwrap_or(r.d, 0)
 }
-fn show(v: &Vec<(i64, i64)>) { let mut i: i64 = 0i64; while i < v.len() { print!("{}:{} ", v.get(i).0, v.get(i).1); i = i + 1i64; } println!(""); }
+fn show(v: &Vec<(i64, i64)>) { let mut i: usize = 0; while i < v.len() { print!("{}:{} ", v.get(i).0, v.get(i).1); i = i + 1; } println!(""); }
 fn main() -> i32 {
     let es: [Emp; 3] = [ Emp { id: 1, dept: 10 }, Emp { id: 2, dept: 99 }, Emp { id: 3, dept: 10 } ];
     let ds: [Dept; 3] = [ Dept { id: 10, floor: 4 }, Dept { id: 20, floor: 7 }, Dept { id: 30, floor: 1 } ];

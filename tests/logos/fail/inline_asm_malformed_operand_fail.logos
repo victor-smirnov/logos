@@ -1,0 +1,6 @@
+package inline_asm_malformed_operand_fail;
+// A malformed operand (rustc 1.98.1: "expected one of `#`, `clobber_abi`, … or `sym`, found `frob`").
+fn main() {
+    let mut x: i64 = 1;
+    unsafe { asm!("add {0}, {0}", inout(reg) x, frob x); }
+}

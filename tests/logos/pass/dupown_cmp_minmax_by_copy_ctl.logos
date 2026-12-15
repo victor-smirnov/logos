@@ -18,7 +18,7 @@ fn by_i_i32(a: &i64, b: &i64) -> i32 {
     if *a > *b { return 1i32; }
     return 0i32;
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     println!("min={}", cmp_min_by::<i64>(1i64, 2i64, by_i));
     println!("max={}", cmp_max_by::<i64>(3i64, 4i64, by_i));
     let mut s: Vec<i64> = vec_new::<i64>(); s.push(6i64); s.push(5i64); s.push(7i64);
@@ -26,4 +26,4 @@ unsafe fn main() -> i32 {
     let mut t: Vec<i64> = vec_new::<i64>(); t.push(8i64); t.push(10i64); t.push(9i64);
     match iter_max_by::<VecIntoIter<i64>, i64>(t.into_iter(), by_i_i32) { Option::Some(x) => { println!("imax={}", x); } Option::None => { println!("imax=none"); } }
     return 0i32;
-}
+} }

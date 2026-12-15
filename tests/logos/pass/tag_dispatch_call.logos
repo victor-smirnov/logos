@@ -49,7 +49,7 @@ unsafe fn dispatch_checksum(tagged_obj: &tagged<DataTypeTagSystem> Checksum) -> 
     return tagged_obj.checksum();
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Allocate buffer: tag (up to 8 bytes) + object (up to 16 bytes), repeated.
     let buf: *mut u8 = malloc(128);
     let mut zi: i64 = 0;
@@ -88,4 +88,4 @@ unsafe fn main() -> i32 {
 
     free(buf);
     return 0;
-}
+} }

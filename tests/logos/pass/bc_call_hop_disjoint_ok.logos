@@ -16,8 +16,8 @@ fn main() -> i32 {
     let r: &i64 = &b.f;
     let x: i64 = b.g;
     let mut v: [i64; 2] = [1i64, 2i64];
-    let a0: &i64 = &v[0u64];
-    let a1: &i64 = &v[1u64];
+    let a0: &i64 = &v[0];
+    let a1: &i64 = &v[1];
     let c: C = C { t: T { tf: 5i64 }, cf: 1i64 };
     let first: &i64 = &c.tf;
     let z: i64 = c.cf;

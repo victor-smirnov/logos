@@ -1,0 +1,9 @@
+// A `let` annotated `'static` takes only 'static data: storing a parameter's borrow
+// is refused (rustc "lifetime may not live long enough"). It was admitted: BIR
+// bounded only a struct field's declared type, never an annotated local's.
+package static_annotated_tup_store_fail;
+use logos.mem.string;
+pub struct W { pub a: &'static str }
+pub fn sas(s: &String) -> &str { return s.as_str(); }
+pub fn f(s: &String) -> usize { let mut t: (i64, &'static str) = (1, ""); t.1 = sas(s); return t.1.len(); }
+fn main() -> i32 { let s = String::from("ab"); return f(&s) as i32; }

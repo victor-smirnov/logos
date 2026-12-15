@@ -20,8 +20,8 @@ fn main() -> i32 {
                                 String::from("cc"), String::from("dd")];
     let mut w: W<'_> = W { ssz: ["", "", "", ""] };
     sides(&mut w, &szs);
-    let n: i64 = w.ssz[0].len();
+    let n: usize = w.ssz[0].len();
     szs[0].clear();
-    if n == 2i64 { return 0i32; }
+    if n == 2 { return 0i32; }
     return 1i32;
 }

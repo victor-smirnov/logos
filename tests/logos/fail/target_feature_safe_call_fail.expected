@@ -1,0 +1,1 @@
+call to function `simd_thing` with `#[target_feature]` is unsafe and requires unsafe block (E0133)

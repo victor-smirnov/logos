@@ -23,12 +23,12 @@ fn main() -> i32 {
     let a: [R; 2] = [ R { key: 1u64, val: 10u64 }, R { key: 5u64, val: 50u64 } ];
     let c: [R; 3] = [ R { key: 2u64, val: 20u64 }, R { key: 6u64, val: 21u64 }, R { key: 9u64, val: 20u64 } ];
     let va: Vec<u64> = qa(&a[..], &c[..]).unwrap();
-    if va.len() != 1i64 || va.get(0i64) != 20u64 { return 1i32; }
+    if va.len() != 1 || va.get(0) != 20u64 { return 1i32; }
     let vb: Vec<u64> = qb(&a[..], &c[..]).unwrap();
-    if vb.len() != 1i64 || vb.get(0i64) != 10u64 { return 2i32; }
+    if vb.len() != 1 || vb.get(0) != 10u64 { return 2i32; }
     let sa: [S; 2] = [ S { k: 1i32, v: 3i32 }, S { k: 2i32, v: 4i32 } ];
     let sc: [S; 2] = [ S { k: 2i32, v: 7i32 }, S { k: 1i32, v: 8i32 } ];
     let vc: Vec<i32> = qc(&sa[..], &sc[..]).unwrap();
-    if vc.len() != 1i64 || vc.get(0i64) != 4i32 { return 3i32; }
+    if vc.len() != 1 || vc.get(0) != 4i32 { return 3i32; }
     return 0i32;
 }

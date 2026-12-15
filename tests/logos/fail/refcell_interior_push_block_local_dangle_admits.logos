@@ -5,7 +5,7 @@ struct H<'a, 'b> { c: &'a RefCell<Vec<&'b i64>> }
 impl<'a, 'b> H<'a, 'b> {
     fn set(self: &mut H<'a, 'b>, c: &'a RefCell<Vec<&'b i64>>) { self.c = c; }
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let g: RefCell<Vec<&i64>> = RefCell::<Vec<&i64>>::new(Vec::<&i64>::new());
     let cell: RefCell<Vec<&i64>> = RefCell::<Vec<&i64>>::new(Vec::<&i64>::new());
     let mut h: H = H { c: &g };
@@ -17,4 +17,4 @@ unsafe fn main() -> i32 {
     }
     let n: i64 = cell.borrow().len() as i64;
     return n as i32;
-}
+} }

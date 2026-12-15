@@ -15,7 +15,7 @@
 //                   yield the same rows.
 //
 // ⚠ THE REFUSAL MUST BE THE BOUND, NOT A TYPO. The struct below is a REAL
-// stream: it implements `BatchStream<RowsBatch<i64>>` and is pulled once in
+// stream: it implements `BatchStream` (`Batch<'a> = &'a [i64]`) and is pulled once in
 // `main` before the second read is attempted, so the program is rejected for
 // asking a non-replayable stream to replay — not for being unable to name the
 // type or the method.
@@ -43,8 +43,9 @@ use logos.mem.collections.vec;
 /// to re-land from. This is what a walk is.
 pub struct WalkIter { at: i64, buf: Vec<i64> }
 
-impl BatchStream<RowsBatch<i64>> for WalkIter {
-    fn next(&mut self) -> Option<RowsBatch<i64>> {
+impl BatchStream for WalkIter {
+    type Batch<'a> = &'a [i64] where Self: 'a;
+    fn next(&mut self) -> Option<&'_ [i64]> {
         if self.at > 0i64 { return Option::None; }
         self.at = self.at + 1i64;
         return Option::Some(self.buf.as_slice());

@@ -39,7 +39,7 @@ fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
 
     section("commit C0: two containers");
-    let s0: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let s0: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
         let mut scores = create_ctr::<typeof(Scores)>(&s0, 1u64);
         let mut i: u64 = 0u64;
@@ -70,7 +70,7 @@ fn main() -> i32 {
     }
 
     section("mutating fork from C0");
-    let s1: Arc<dyn Snapshot> = match store_fork_from(&mut store, c0) { Option::Some(s) => { s } Option::None => { return 2; } };
+    let s1: Rc<dyn Snapshot> = match store_fork_from(&mut store, c0) { Option::Some(s) => { s } Option::None => { return 2; } };
     {
         let mut scores = open_ctr::<typeof(Scores)>(&s1, 1u64);
         let mut i: u64 = 30u64;
@@ -99,11 +99,11 @@ fn main() -> i32 {
     section("DAG topology");
     let rs: Vec<u64> = store_roots(&store);
     unsafe { printf("  roots.len = %ld" as *const u8, rs.len()); }
-    if rs.len() > 0i64 { unsafe { printf(" (first = %lu)" as *const u8, rs.get(0i64)); } }
+    if rs.len() > 0 { unsafe { printf(" (first = %lu)" as *const u8, rs.get(0)); } }
     unsafe { printf("\n" as *const u8); }
     let pc1: Vec<u64> = store_parents(&store, c1);
     unsafe { printf("  parents_of(C1).len = %ld" as *const u8, pc1.len()); }
-    if pc1.len() > 0i64 { unsafe { printf(" (first = %lu)" as *const u8, pc1.get(0i64)); } }
+    if pc1.len() > 0 { unsafe { printf(" (first = %lu)" as *const u8, pc1.get(0)); } }
     unsafe { printf("\n" as *const u8); }
     let cc0: Vec<u64> = store_children_of(&store, c0);
     unsafe { printf("  children_of(C0).len = %ld\n" as *const u8, cc0.len()); }

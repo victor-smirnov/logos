@@ -1,0 +1,7 @@
+package attr_link_unsupported_fail;
+// `#[link(name = "m")]` adds a native library at link time in Rust; logosc emits
+// an object and the caller links, so the attribute is refused rather than
+// silently dropped.
+#[link(name = "m")]
+extern fn cos(x: f64) -> f64;
+fn main() -> i32 { return 0i32; }

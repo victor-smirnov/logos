@@ -27,11 +27,11 @@ pub fn read_request_message(s: &TcpStream, buf: &mut Vec<u8>) -> Result<i64, Htt
     let mut hdr_end: i64 = 0 - 1;
     let mut want:    i64 = 0 - 1;                              // -1 = unknown yet
     loop {
-        let n: i64 = s.async_recv(&mut chunk[0 as i64], 2048 as i64);
+        let n: i64 = s.async_recv(&mut chunk[0], 2048 as i64);
         if n < 0 { return Result::Err(HttpError::Io); }
         if n == 0 { break; }
         let mut k: i64 = 0;
-        while k < n { vec_push_u8(buf, chunk[k]); k = k + 1; }
+        while k < n { vec_push_u8(buf, chunk[k as usize]); k = k + 1; }
 
         if hdr_end < 0 {
             let total: i64 = vec_len_u8(buf);
@@ -139,13 +139,13 @@ pub fn serve_connection<S: Service>(stream: TcpStream, svc: &mut S) -> i64 {
         match (&req.headers).get("expect") {
             Option::Some(v) => {
                 let vp: *const u8 = (&v).as_ptr();
-                let vn: i64       = (&v).len();
+                let vn: i64       = (&v).len() as i64;
                 if ascii_ieq(vp, vn, "100-continue".as_ptr(), 12 as i64) {
                     let reply: &str = "HTTP/1.1 100 Continue\r\n\r\n";
                     let sink: &mut AsyncTcpStream =
                         buf_reader_inner_mut::<AsyncTcpStream>(&mut br);
                     let _: i64 = write_all::<AsyncTcpStream>(
-                        sink, reply.as_ptr(), reply.len());
+                        sink, reply.as_ptr(), reply.len() as i64);
                 }
             }
             Option::None => { }
@@ -160,7 +160,7 @@ pub fn serve_connection<S: Service>(stream: TcpStream, svc: &mut S) -> i64 {
             while taken < bl && keep {
                 let mut want: i64 = 2048 as i64;
                 if bl - taken < want { want = bl - taken; }
-                let dst: *mut u8 = &mut tmp[0 as i64] as *mut u8;
+                let dst: *mut u8 = &mut tmp[0] as *mut u8;
                 let n: i64 = br.read(dst, want);
                 if n <= 0 as i64 { keep = false; }
                 else {

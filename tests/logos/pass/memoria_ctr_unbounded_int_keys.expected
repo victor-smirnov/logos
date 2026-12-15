@@ -1,0 +1,4 @@
+exit: 0
+stdout:
+i64: keys 60 between 5 negative 30 level 1
+small: i8 6 u32 2 bool 2

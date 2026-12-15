@@ -8,7 +8,7 @@ use logos.std.compiler.metaprog;
 pub struct Point { pub x: i32, pub y: i32, }
 pub struct Vec3  { pub x: f64, pub y: f64, pub z: f64, }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // <i32, i64, u8, bool, f32, Point, Vec3>
     //   integers:  i32, i64, u8           = 3
     //   floats:    f32                    = 1
@@ -35,4 +35,4 @@ unsafe fn main() -> i32 {
     if  any::<i32, bool, u8>(is_struct) { return 77; }
 
     return 0;
-}
+} }

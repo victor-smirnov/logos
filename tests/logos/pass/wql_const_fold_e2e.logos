@@ -34,10 +34,10 @@ fn main() -> i32 {
     let rows: Vec<i64> = all_plus6(&people[..]).unwrap();
 
     // The folded `where true` keeps ALL four rows; each age + 6.
-    if rows.len() != 4i64 { return 1i32; }
-    if rows.get(0i64) != 21i64 { return 2i32; }   // 15 + 6
-    if rows.get(1i64) != 24i64 { return 3i32; }   // 18 + 6
-    if rows.get(2i64) != 46i64 { return 4i32; }   // 40 + 6
-    if rows.get(3i64) != 15i64 { return 5i32; }   //  9 + 6
+    if rows.len() != 4 { return 1i32; }
+    if rows.get(0) != 21i64 { return 2i32; }   // 15 + 6
+    if rows.get(1) != 24i64 { return 3i32; }   // 18 + 6
+    if rows.get(2) != 46i64 { return 4i32; }   // 40 + 6
+    if rows.get(3) != 15i64 { return 5i32; }   //  9 + 6
     return 0i32;
 }

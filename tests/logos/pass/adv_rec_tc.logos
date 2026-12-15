@@ -62,25 +62,25 @@ impl Rng {
 }
 
 fn contains(v: &Vec<i64>, x: i64) -> bool {
-    let mut i: i64 = 0i64;
-    while i < v.len() { if v.get(i) == x { return true; } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < v.len() { if v.get(i) == x { return true; } i = i + 1; }
     return false;
 }
 fn isort(v: &mut Vec<i64>) {
-    let n: i64 = v.len();
-    let mut i: i64 = 0i64;
+    let n: usize = v.len();
+    let mut i: usize = 0;
     while i < n {
-        let mut m: i64 = i; let mut j: i64 = i + 1i64;
-        while j < n { if v.get(j) < v.get(m) { m = j; } j = j + 1i64; }
+        let mut m: usize = i; let mut j: usize = i + 1;
+        while j < n { if v.get(j) < v.get(m) { m = j; } j = j + 1; }
         if m != i { let t: i64 = v.get(i); v.set(i, v.get(m)); v.set(m, t); }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 fn veq(a: &mut Vec<i64>, b: &mut Vec<i64>) -> bool {
     if a.len() != b.len() { return false; }
     isort(a); isort(b);
-    let mut i: i64 = 0i64;
-    while i < a.len() { if a.get(i) != b.get(i) { return false; } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < a.len() { if a.get(i) != b.get(i) { return false; } i = i + 1; }
     return true;
 }
 
@@ -89,9 +89,9 @@ fn naive_tc(sv: &Vec<i64>, dv: &Vec<i64>, N: i64) -> Vec<i64> {
     let mut reach: Vec<bool> = vec_new::<bool>();
     let mut z: i64 = 0i64;
     while z < N * N { reach.push(false); z = z + 1i64; }
-    let ne: i64 = sv.len();
-    let mut e: i64 = 0i64;
-    while e < ne { reach.set(sv.get(e) * N + dv.get(e), true); e = e + 1i64; }
+    let ne: usize = sv.len();
+    let mut e: usize = 0;
+    while e < ne { reach.set((sv.get(e) * N + dv.get(e)) as usize, true); e = e + 1; }
     // Floyd-Warshall transitive closure
     let mut k: i64 = 0i64;
     while k < N {
@@ -99,7 +99,7 @@ fn naive_tc(sv: &Vec<i64>, dv: &Vec<i64>, N: i64) -> Vec<i64> {
         while a < N {
             let mut b: i64 = 0i64;
             while b < N {
-                if reach.get(a * N + k) && reach.get(k * N + b) { reach.set(a * N + b, true); }
+                if reach.get((a * N + k) as usize) && reach.get((k * N + b) as usize) { reach.set((a * N + b) as usize, true); }
                 b = b + 1i64;
             }
             a = a + 1i64;
@@ -111,7 +111,7 @@ fn naive_tc(sv: &Vec<i64>, dv: &Vec<i64>, N: i64) -> Vec<i64> {
     while a2 < N {
         let mut b2: i64 = 0i64;
         while b2 < N {
-            if reach.get(a2 * N + b2) { out.push(a2 * 100i64 + b2); }
+            if reach.get((a2 * N + b2) as usize) { out.push(a2 * 100i64 + b2); }
             b2 = b2 + 1i64;
         }
         a2 = a2 + 1i64;
@@ -125,9 +125,9 @@ fn naive_odd(sv: &Vec<i64>, dv: &Vec<i64>, N: i64) -> Vec<i64> {
     let mut evn: Vec<bool> = vec_new::<bool>();
     let mut z: i64 = 0i64;
     while z < N * N { odd.push(false); evn.push(false); z = z + 1i64; }
-    let ne: i64 = sv.len();
-    let mut e: i64 = 0i64;
-    while e < ne { odd.set(sv.get(e) * N + dv.get(e), true); e = e + 1i64; }
+    let ne: usize = sv.len();
+    let mut e: usize = 0;
+    while e < ne { odd.set((sv.get(e) * N + dv.get(e)) as usize, true); e = e + 1; }
     let mut changed: bool = true;
     while changed {
         changed = false;
@@ -136,14 +136,14 @@ fn naive_odd(sv: &Vec<i64>, dv: &Vec<i64>, N: i64) -> Vec<i64> {
         while a < N {
             let mut b: i64 = 0i64;
             while b < N {
-                if odd.get(a * N + b) {
-                    let mut ei: i64 = 0i64;
+                if odd.get((a * N + b) as usize) {
+                    let mut ei: usize = 0;
                     while ei < ne {
                         if sv.get(ei) == b {
-                            let idx: i64 = a * N + dv.get(ei);
+                            let idx: usize = (a * N + dv.get(ei)) as usize;
                             if !evn.get(idx) { evn.set(idx, true); changed = true; }
                         }
-                        ei = ei + 1i64;
+                        ei = ei + 1;
                     }
                 }
                 b = b + 1i64;
@@ -155,14 +155,14 @@ fn naive_odd(sv: &Vec<i64>, dv: &Vec<i64>, N: i64) -> Vec<i64> {
         while a2 < N {
             let mut b2: i64 = 0i64;
             while b2 < N {
-                if evn.get(a2 * N + b2) {
-                    let mut ei2: i64 = 0i64;
+                if evn.get((a2 * N + b2) as usize) {
+                    let mut ei2: usize = 0;
                     while ei2 < ne {
                         if sv.get(ei2) == b2 {
-                            let idx2: i64 = a2 * N + dv.get(ei2);
+                            let idx2: usize = (a2 * N + dv.get(ei2)) as usize;
                             if !odd.get(idx2) { odd.set(idx2, true); changed = true; }
                         }
-                        ei2 = ei2 + 1i64;
+                        ei2 = ei2 + 1;
                     }
                 }
                 b2 = b2 + 1i64;
@@ -174,7 +174,7 @@ fn naive_odd(sv: &Vec<i64>, dv: &Vec<i64>, N: i64) -> Vec<i64> {
     let mut i: i64 = 0i64;
     while i < N {
         let mut j: i64 = 0i64;
-        while j < N { if odd.get(i * N + j) { out.push(i * 100i64 + j); } j = j + 1i64; }
+        while j < N { if odd.get((i * N + j) as usize) { out.push(i * 100i64 + j); } j = j + 1i64; }
         i = i + 1i64;
     }
     return out;

@@ -41,7 +41,7 @@ impl T for Foo {
 /* not a doc-block — single star */
 /**/  /* empty quad-slash is also a regular comment, NOT a DOC_BLOCK */
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let f = Foo { x: 41 };
     return (frob(f.x) - 42) as i32;
-}
+} }

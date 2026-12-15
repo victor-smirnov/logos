@@ -7,7 +7,7 @@
 # data-access paths BC alone carries memory safety.» Operationally, on the
 # artifact: NO reference-count operation and NO atomic read-modify-write is
 # reachable from an emitted query's per-row code. Setup may hold an `Arc` — the
-# handle IS `{snap: Arc<dyn Snapshot>, ctr_id}` (req. 2 / §7b) — the criterion is
+# handle IS `{snap: Rc<dyn Snapshot>, ctr_id}` (req. 2 / §7b) — the criterion is
 # about where the counting HAPPENS, not about whether a count exists.
 #
 # ── WHY THIS SCRIPT EXISTS: THE S5 AUDIT'S FINDING, VERBATIM ────────────────
@@ -48,7 +48,7 @@
 #                 against the emitter.
 #
 # ⚠ THE CLOSURE CANNOT FOLLOW A `dyn` CALL, and the hot path deliberately makes
-#   them (`Arc<dyn Snapshot>` is the store boundary). A closure-only reading
+#   them (`Rc<dyn Snapshot>` is the store boundary). A closure-only reading
 #   would therefore have a hole exactly where the criterion is most interesting.
 #   It is closed by a SECOND, dispatch-proof reading of the same object: an RC
 #   or atomic site outside the SETUP classifier (`main`, `*__create__*`,

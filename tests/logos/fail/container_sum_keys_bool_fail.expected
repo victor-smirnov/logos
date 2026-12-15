@@ -1,0 +1,1 @@
+container item: `measure sum(key)` takes an integer key (`u64` … `u8`, `i64` … `i8`) under the `OrdU64` codec: a SUM key's codec must keep the differences of keys (ADR 0027 S14)

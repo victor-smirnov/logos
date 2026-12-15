@@ -30,8 +30,8 @@ fn main() -> i32 {
     let r: Result<Vec<i32>, i32> = Result::<Vec<i32>, i32>::make(42i32);
     match r {
         Result::Ok(v)  => {
-            if v.length() != 1i64 { return 1; }
-            if v.get(0i64) != 42i32 { return 2; }
+            if v.length() != 1 { return 1; }
+            if v.get(0) != 42i32 { return 2; }
             return 0;
         }
         Result::Err(_) => { return 3; }

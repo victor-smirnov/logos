@@ -15,7 +15,7 @@ impl Sum for StdVec<i64> {
 }
 fn first(v: &StdVec<Vec>) -> i64 { return v[0].x; }
 fn pick(o: Option) -> i64 { match o { Option::A => { return 1; } Option::B(k) => { return k; } } }
-fn span(r: R<i64>) -> i64 { let R { current, end } = r; return end - current; }
+fn span(r: R<i64>) -> i64 { let R { start, end } = r; return end - start; }
 fn main() -> i32 {
     let mut v: StdVec<Vec> = StdVec::new();
     v.push(Vec { x: 40 });
@@ -23,7 +23,7 @@ fn main() -> i32 {
     w.push(1); w.push(2);
     let o: Opt<i64> = Opt::Some(5);
     let k = match o { Opt::Some(n) => n, Opt::None => 0 };
-    let r = R { current: 2i64, end: 9i64 };
+    let r = R { start: 2i64, end: 9i64 };
     let mine = RangeOf { a: 100 };
     if first(&v) != 40 { return 1; }
     if w.sum() != 3 { return 2; }

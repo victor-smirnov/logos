@@ -94,16 +94,16 @@ fn main() -> i32 {
 
     // i64 column, ordered ascending: A's rows that join, by `n`.
     let ra: Vec<i64> = q_ai(&aa[..], &bb[..]).unwrap();
-    if ra.len() != 2i64    { return 1i32; }
-    if ra.get(0i64) != 3i64 { return 2i32; }
-    if ra.get(1i64) != 7i64 { return 3i32; }
+    if ra.len() != 2    { return 1i32; }
+    if ra.get(0) != 3i64 { return 2i32; }
+    if ra.get(1) != 7i64 { return 3i32; }
 
     // u64 column, ordered ascending: B's rows that join, by `n`. A `Vec<i64>`
     // here would not compile, so the ANNOTATION is half the assertion.
     let rb: Vec<u64> = q_bu(&aa[..], &bb[..]).unwrap();
-    if rb.len() != 2i64      { return 4i32; }
-    if rb.get(0i64) != 20u64 { return 5i32; }
-    if rb.get(1i64) != 40u64 { return 6i32; }
+    if rb.len() != 2      { return 4i32; }
+    if rb.get(0) != 20u64 { return 5i32; }
+    if rb.get(1) != 40u64 { return 6i32; }
 
     // The two keys rank the same two rows OPPOSITELY, so the answers differ and
     // neither query can stand in for the other: `P.k` puts w = 2 first, `Q.k`
@@ -115,15 +115,15 @@ fn main() -> i32 {
     // withdraws is the licence to carry more than one nest, not the sort. So
     // the rows come back ranked by the f64 key: 1.5 (w = 2) before 2.5 (w = 1).
     let rf: Vec<i64> = q_f(&pp[..], &qq[..]).unwrap();
-    if rf.len() != 2i64     { return 7i32; }
-    if rf.get(0i64) != 2i64 { return 8i32; }
-    if rf.get(1i64) != 1i64 { return 9i32; }
+    if rf.len() != 2     { return 7i32; }
+    if rf.get(0) != 2i64 { return 8i32; }
+    if rf.get(1) != 1i64 { return 9i32; }
 
     // Searched axis, i64 key: ranked by `r.k` — 4 (w = 1) before 8 (w = 2).
     let rg: Vec<i64> = q_g(&pp[..], &qq[..]).unwrap();
-    if rg.len() != 2i64      { return 10i32; }
-    if rg.get(0i64) != 1i64  { return 11i32; }
-    if rg.get(1i64) != 2i64  { return 12i32; }
+    if rg.len() != 2      { return 10i32; }
+    if rg.get(0) != 1i64  { return 11i32; }
+    if rg.get(1) != 2i64  { return 12i32; }
 
     // The nested path keeps `Inner.c`'s u64 against `Other.c`'s i64. The
     // `Vec<u64>` annotation is again half the assertion.
@@ -131,7 +131,7 @@ fn main() -> i32 {
                            Outer { b: Inner { c: 22u64 }, k: 3i64 } ];
     let tt: [Other; 1] = [ Other { c: 0i64, k: 1i64 } ];
     let rn: Vec<u64> = q_n(&oo[..], &tt[..]).unwrap();
-    if rn.len() != 1i64      { return 13i32; }
-    if rn.get(0i64) != 11u64 { return 14i32; }
+    if rn.len() != 1      { return 13i32; }
+    if rn.get(0) != 11u64 { return 14i32; }
     return 0i32;
 }

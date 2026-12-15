@@ -1,0 +1,27 @@
+package enum_repr_data_explicit_discriminant;
+use logos.std.fmt;
+#[repr(u64)]
+enum H { A(u8) = 1 << 40, B = 1 << 41 }
+fn main_h() {
+    let hs = [H::A(3), H::B];
+    let mut acc = 0u64;
+    for h in hs.iter() { match h { H::A(a) => acc += *a as u64, H::B => acc += 100 } }
+    let t = unsafe { *(&hs[1] as *const H as *const u64) };
+    println!("{} {}", acc, t);
+}
+#[repr(i16)]
+enum S { P(i8) = -3, Q { a: u32, b: u8 } = 300, R }
+#[repr(u8)]
+enum T { A(u8) = 7, B = 2 + 3, C(u16) }
+fn s(x: &S) -> i64 { match x { S::P(p) => *p as i64, S::Q { a, b } => *a as i64 * 10 + *b as i64, S::R => 1 } }
+fn tag<E>(x: &E) -> i64 { unsafe { *(x as *const E as *const i16) as i64 } }
+fn tag8<E>(x: &E) -> i64 { unsafe { *(x as *const E as *const u8) as i64 } }
+fn main() {
+    main_h();
+    let ss = [S::P(-5), S::Q { a: 70000, b: 9 }, S::R];
+    let ts = [T::A(1), T::B, T::C(9)];
+    let mut acc = 0i64;
+    for e in ts.iter() { match e { T::A(a) => acc += *a as i64, T::B => acc += 10, T::C(c) => acc += *c as i64 * 100 } }
+    println!("s {} {} {}", s(&ss[0]), s(&ss[1]), s(&ss[2]));
+    println!("tags {} {} {} / {} {} {} acc {}", tag(&ss[0]), tag(&ss[1]), tag(&ss[2]), tag8(&ts[0]), tag8(&ts[1]), tag8(&ts[2]), acc);
+}

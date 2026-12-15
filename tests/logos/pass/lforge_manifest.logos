@@ -81,7 +81,7 @@ pub unsafe fn parse_manifest(h: &Writ, text: &str) -> Result<Manifest, ManifestE
     });
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(32768);
     let h: &Writ = rc.deref();
 
@@ -127,4 +127,4 @@ unsafe fn main() -> i32 {
     }
 
     return 0;
-}
+} }

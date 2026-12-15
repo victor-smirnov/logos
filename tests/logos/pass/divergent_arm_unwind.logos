@@ -114,7 +114,7 @@ fn ifexpr_return_moves(c: bool) -> i64 {
     return k.n;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     ps("ifret+  "); pr("r=%ld ", ifexpr_return(true));    ps("\n");
     ps("ifret-  "); pr("r=%ld ", ifexpr_return(false));   ps("\n");
     ps("blkret+ "); pr("r=%ld ", blockexpr_return(true));  ps("\n");
@@ -132,4 +132,4 @@ unsafe fn main() -> i32 {
     ps("ifrmv+  "); pr("r=%ld ", ifexpr_return_moves(true));  ps("\n");
     ps("ifrmv-  "); pr("r=%ld ", ifexpr_return_moves(false)); ps("\n");
     return 0;
-}
+} }

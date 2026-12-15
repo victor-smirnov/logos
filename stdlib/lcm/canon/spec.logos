@@ -34,11 +34,11 @@ use logos.lcm.canon.vocab;         // the shared fact vocabulary (no bare string
 
 pub unsafe fn cf_sub(s: &str, a: i64, b: i64) -> &str {
     let l: i64 = if b > a { b - a } else { 0i64 };
-    return str_from_raw((s.as_ptr() as i64 + a) as *const u8, l);
+    return str_from_raw((s.as_ptr() as i64 + a) as *const u8, l as usize);
 }
 
 pub fn cf_find(s: &str, from: i64, c: u8) -> i64 {
-    let n: i64 = s.len();
+    let n: i64 = s.len() as i64;
     let mut i: i64 = from;
     while i < n {
         if str_byte_at(s, i) == c {
@@ -83,20 +83,22 @@ pub struct ContainerSpec<'d> {
     pub pkg:         &'d str,   // declaring package (ADR 0021 CFG-doc emission), "" if absent
     pub streams:     &'d str,   // BTFL 8b: "keys,values" in declaration order; "" = BTSS sugar (one anonymous stream)
     pub ops:         &'d str,   // BTFL 8b: "keys.seek(max(key)),keys.insert,values.scan(val),…"; unqualified for BTSS sugar; "" = none
+    pub value:       &'d str,   // ADR 0027 S5: "unbounded" (`value unbounded;`); "" = the value fits a block
+    pub codec:       &'d str,   // ADR 0027 S5(e2d): the key codec (`codec OrdRow;`); "" = the key type's default
 }
 
 pub fn container_spec_new<'d>() -> ContainerSpec<'d> {
     return ContainerSpec {
         is_pub: false, generics: "", gnames: "", backing: "",
         backing_pkg: "", kind: "", entry: "", measures: "", pkg: "",
-        streams: "", ops: "",
+        streams: "", ops: "", value: "", codec: "",
     };
 }
 
 /// Parses the compiler's spec line. Returns false on any shape violation
 /// (unknown key, missing segment, empty kind/entry) — the caller diagnoses.
-pub fn parse_container_spec(spec: &str, out: &mut ContainerSpec) -> bool {
-    let n: i64 = spec.len();
+pub fn parse_container_spec<'d>(spec: &'d str, out: &mut ContainerSpec<'d>) -> bool {
+    let n: i64 = spec.len() as i64;
     let mut pos: i64 = 0i64;
     let mut seen: i64 = 0i64;
     while pos < n {
@@ -143,6 +145,12 @@ pub fn parse_container_spec(spec: &str, out: &mut ContainerSpec) -> bool {
         else if str_eq(key, "ops") {
             out.ops = val;
         }
+        else if str_eq(key, "value") {
+            out.value = val;
+        }
+        else if str_eq(key, "codec") {
+            out.codec = val;
+        }
         else {
             return false;
         }
@@ -152,8 +160,9 @@ pub fn parse_container_spec(spec: &str, out: &mut ContainerSpec) -> bool {
     // 8 = legacy/hand-built spec (canon_container_facts); 9 = compiler seam
     // with the ADR-0021 `pkg=` segment; +streams/+ops = the BTFL 8b
     // multistream segments (emitted only when present, so BTSS-sugar spec
-    // lines stay byte-identical). kind+entry are the load-bearing fields.
-    return seen >= 8i64 && seen <= 11i64 && out.kind.len() > 0i64 && out.entry.len() > 0i64;
+    // lines stay byte-identical); +value (ADR 0027 S5) likewise.
+    // kind+entry are the load-bearing fields.
+    return seen >= 8i64 && seen <= 12i64 && out.kind.len() > 0 && out.entry.len() > 0;
 }
 
 // Index of the '.' splitting a stream-qualified name in s[from, to), or -1
@@ -184,9 +193,9 @@ pub fn cf_dot(s: &str, from: i64, to: i64) -> i64 {
 /// deem-over-&Writ graph source: top-level WMap, arrays of FLAT maps, scalar
 /// leaves only. A malformed spec yields a doc with a NULL root — the caller
 /// diagnoses.
-pub fn container_facts(name: &str, spec: &str) -> Writ {
+pub fn container_facts<'d>(name: &str, spec: &'d str) -> Writ {
     let doc: Writ = writ_new(65536i64);
-    let mut cs: ContainerSpec = container_spec_new();
+    let mut cs: ContainerSpec<'d> = container_spec_new();
     if !parse_container_spec(spec, &mut cs) {
         return doc;
     }
@@ -207,7 +216,7 @@ pub fn container_facts(name: &str, spec: &str) -> Writ {
 
     let cols: &mut WArray<WAny> = doc.array(4i64);
     {
-        let ce: i64 = cs.entry.len();
+        let ce: i64 = cs.entry.len() as i64;
         let mut a: i64 = 0i64;
         let mut idx: i64 = 0i64;
         while a < ce {
@@ -246,7 +255,7 @@ pub fn container_facts(name: &str, spec: &str) -> Writ {
 
     let meas: &mut WArray<WAny> = doc.array(4i64);
     {
-        let cm: i64 = cs.measures.len();
+        let cm: i64 = cs.measures.len() as i64;
         let mut a: i64 = 0i64;
         while a < cm {
             let b: i64 = cf_next_comma(cs.measures, a, cm);
@@ -280,7 +289,7 @@ pub fn container_facts(name: &str, spec: &str) -> Writ {
     // ── BTFL 8b: stream + ops fact rows ─────────────────────────────────────
     let strs: &mut WArray<WAny> = doc.array(4i64);
     {
-        let cn: i64 = cs.streams.len();
+        let cn: i64 = cs.streams.len() as i64;
         let mut a: i64 = 0i64;
         let mut idx: i64 = 0i64;
         while a < cn {
@@ -300,7 +309,7 @@ pub fn container_facts(name: &str, spec: &str) -> Writ {
     {
         // `keys.seek(max(key))` / `keys.insert` / `scan(val)` (unqualified =
         // the "" stream) → { ctr, stream, verb, ahead, ainner }.
-        let cn: i64 = cs.ops.len();
+        let cn: i64 = cs.ops.len() as i64;
         let mut a: i64 = 0i64;
         while a < cn {
             let b: i64 = cf_next_comma(cs.ops, a, cn);

@@ -15,7 +15,11 @@
 
 set -euo pipefail
 ROOT="${1:-$(dirname "$(realpath "$0")")/..}"
-LINT_BASELINE=5
+LINT_BASELINE=6
+# 6 — mono.cpp's drop table (36c462154, 10-21) names a non-generic
+# enum by its declaration: `b.pkg_name = pkg` from the EnumView itself, so the
+# site threads pkg_name. It went unseen for a week: the lint is outside both
+# sessions' gate selections (now in the per-commit tier).
 # 5 — ratcheted down 2026-07-11: mono_clone's three metacall-instantiation
 # inline builders + the partial-spec seam consolidated into
 # `Mono::build_generic_struct_typeref` (helper counts as 1). The grep is

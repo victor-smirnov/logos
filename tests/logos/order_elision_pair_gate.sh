@@ -35,7 +35,7 @@
 #                          `Buffer<(u64, u64)>` landing, `__ix0`, `__ks` and the
 #                          insertion sort. Trace: `sort on order by`.
 #   HARVEST `head_three` — `order by e.key limit 3`. Elided AND bounded: the
-#                          streamed arm's `__out.len() < (3i64)` break with no
+#                          streamed arm's `((__out.len() as i64)) < (3i64)` break with no
 #                          landing in front of it. This is the traversal axis's
 #                          offset/limit claim in the only form the surface can
 #                          spell today (there is no `offset` keyword in
@@ -194,7 +194,7 @@ want "$TMPD/by_val_run.txt" '__rel_m_sl'     4 "REFUSE by_val subscripts the sor
 # Two breaks, not one: the outer loop stops pulling LEAVES and the inner loop
 # stops walking rows inside the leaf it already has. A single break would still
 # answer correctly and would still pull one leaf too many.
-want "$TMPD/head_three_run.txt" '__out.len() < (3i64)' 2 "HARVEST bounded walk breaks on the limit"
+want "$TMPD/head_three_run.txt" '((__out.len() as i64)) < (3i64)' 2 "HARVEST bounded walk breaks on the limit"
 wantre "$TMPD/head_three_run.txt" "$ADAPTER_LANDING" 0 "HARVEST bounded walk builds no sort landing"
 want   "$TMPD/head_three_run.txt" "$OUTQ"           1 "HARVEST bounded walk still lands its query output"
 want "$TMPD/head_three_run.txt" '__ix0'                0 "HARVEST bounded walk builds no permutation"

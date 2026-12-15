@@ -4,8 +4,8 @@ struct W { p: i64 }
 unsafe fn read(p: &W) -> i64 {
     return p.p;
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let v: i64 = 7i64;
     let r: &i64 = &v;
     return read(r) as i32;
-}
+} }

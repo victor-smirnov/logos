@@ -99,21 +99,21 @@ fn runs_until_units_alpha(bps: u32, st: &mut u64, min_units: u64, rl_cap: u64, s
 
 fn naive_rank(stream: &Vec<u64>, pos: u64, sym: u64, op: u32) -> u64 {
     let mut cnt: u64 = 0u64;
-    let mut i: i64 = 0i64;
-    while i < pos as i64 {
+    let mut i: usize = 0;
+    while i < pos as usize {
         if ssrle_op_matches(op, stream.get(i), sym) {
             cnt = cnt + 1u64;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return cnt;
 }
 
 // Position of the (rank+1)-th match, or stream length when there are fewer.
 fn naive_select_fw(stream: &Vec<u64>, rank: u64, sym: u64, op: u32) -> u64 {
-    let n: i64 = stream.length();
+    let n: usize = stream.length();
     let mut cnt: u64 = 0u64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < n {
         if ssrle_op_matches(op, stream.get(i), sym) {
             if cnt == rank {
@@ -121,7 +121,7 @@ fn naive_select_fw(stream: &Vec<u64>, rank: u64, sym: u64, op: u32) -> u64 {
             }
             cnt = cnt + 1u64;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return n as u64;
 }
@@ -134,23 +134,23 @@ fn naive_ranks(stream: &Vec<u64>, pos: u64, alphabet: u64) -> Vec<u64> {
         out.push(0u64);
         a = a + 1u64;
     }
-    let mut i: i64 = 0i64;
-    while i < pos as i64 {
-        let s: i64 = stream.get(i) as i64;
+    let mut i: usize = 0;
+    while i < pos as usize {
+        let s: usize = stream.get(i) as usize;
         out.set(s, out.get(s) + 1u64);
-        i = i + 1i64;
+        i = i + 1;
     }
     return out;
 }
 
 fn naive_count_fw(stream: &Vec<u64>, idx: u64, sym: u64) -> u64 {
-    let n: i64 = stream.length();
-    let mut j: i64 = idx as i64;
+    let n: usize = stream.length();
+    let mut j: usize = idx as usize;
     while j < n {
         if stream.get(j) != sym {
             return (j as u64) - idx;
         }
-        j = j + 1i64;
+        j = j + 1;
     }
     return (n as u64) - idx;
 }
@@ -158,7 +158,7 @@ fn naive_count_fw(stream: &Vec<u64>, idx: u64, sym: u64) -> u64 {
 fn naive_count_bw(stream: &Vec<u64>, idx: u64, sym: u64) -> u64 {
     let mut j: i64 = idx as i64;
     while j >= 0i64 {
-        if stream.get(j) != sym {
+        if stream.get(j as usize) != sym {
             return idx - (j as u64);
         }
         j = j - 1i64;
@@ -167,12 +167,12 @@ fn naive_count_bw(stream: &Vec<u64>, idx: u64, sym: u64) -> u64 {
 }
 
 fn reverse_stream(stream: &Vec<u64>) -> Vec<u64> {
-    let n: i64 = stream.length();
+    let n: usize = stream.length();
     let mut out: Vec<u64> = vec_new::<u64>();
-    let mut i: i64 = n - 1i64;
-    while i >= 0i64 {
+    let mut i: usize = n;
+    while i > 0 {
+        i = i - 1;
         out.push(stream.get(i));
-        i = i - 1i64;
     }
     return out;
 }
@@ -259,7 +259,7 @@ fn check_rank_select(
     let size: u64 = stream.length() as u64;
     let total: u64 = naive_rank(stream, size, sym, op);
     // 10.. rank_op three-way at every probe position
-    let mut pi: i64 = 0i64;
+    let mut pi: usize = 0;
     while pi < positions.length() {
         let p: u64 = positions.get(pi);
         let rp: u64 = seq.rank_op(p, sym, op);
@@ -272,7 +272,7 @@ fn check_rank_select(
         if op == SSRLE_OP_EQ && rp != seq.rank_eq(p, sym) {
             return 12i32;
         }
-        pi = pi + 1i64;
+        pi = pi + 1;
     }
     // range + all forms
     if seq.rank_op_all(sym, op) != total {
@@ -298,7 +298,7 @@ fn check_rank_select(
         rks.push(rnd(st) % (total + 2u64));
         e = e + 1i64;
     }
-    let mut ri: i64 = 0i64;
+    let mut ri: usize = 0;
     while ri < rks.length() {
         let r: u64 = rks.get(ri);
         let got: SsrleSelect = seq.select_fw_op(r, sym, op);
@@ -324,12 +324,12 @@ fn check_rank_select(
                 return 34i32;
             }
         }
-        ri = ri + 1i64;
+        ri = ri + 1;
     }
     // 50.. select_bw_op: reversed-stream symmetry + not-found law. Holds for
     // EVERY op only with the op's own total (the C++ gt/ge rank_neq bug pin).
     let rev: Vec<u64> = reverse_stream(stream);
-    ri = 0i64;
+    ri = 0;
     while ri < rks.length() {
         let r: u64 = rks.get(ri);
         let bwr: SsrleSelect = seq.select_bw_op(r, sym, op);
@@ -343,10 +343,10 @@ fn check_rank_select(
                 return 51i32;
             }
         }
-        ri = ri + 1i64;
+        ri = ri + 1;
     }
     // 40../60.. the from-idx variants at sampled anchor positions
-    let mut ai: i64 = 0i64;
+    let mut ai: usize = 0;
     while ai < positions.length() {
         let anchor: u64 = positions.get(ai);
         let base: u64 = naive_rank(stream, anchor, sym, op);
@@ -379,7 +379,7 @@ fn check_rank_select(
             }
             fr = fr + 1u64;
         }
-        ai = ai + 1i64;
+        ai = ai + 1;
     }
     return 0i32;
 }
@@ -402,7 +402,7 @@ fn check_eq_nlt(seq: &PkdSsrle, stream: &Vec<u64>, sym: u64, st: &mut u64, extra
         rks.push(rnd(st) % (tot_eq + 2u64));
         e = e + 1i64;
     }
-    let mut ri: i64 = 0i64;
+    let mut ri: usize = 0;
     while ri < rks.length() {
         let r: u64 = rks.get(ri);
         let res: SsrleSelect = seq.select_fw_eq_nlt(r, sym);
@@ -439,7 +439,7 @@ fn check_eq_nlt(seq: &PkdSsrle, stream: &Vec<u64>, sym: u64, st: &mut u64, extra
         if fres.idx != fwant {
             return 72i32;
         }
-        ri = ri + 1i64;
+        ri = ri + 1;
     }
     return 0i32;
 }
@@ -460,7 +460,7 @@ fn check_counts(seq: &PkdSsrle, stream: &Vec<u64>, positions: &Vec<u64>, sym: u6
             p = p + 1u64;
         }
     } else {
-        let mut pi: i64 = 0i64;
+        let mut pi: usize = 0;
         while pi < positions.length() {
             let p: u64 = positions.get(pi);
             if p < size {
@@ -471,7 +471,7 @@ fn check_counts(seq: &PkdSsrle, stream: &Vec<u64>, positions: &Vec<u64>, sym: u6
                     return 83i32;
                 }
             }
-            pi = pi + 1i64;
+            pi = pi + 1;
         }
     }
     // the empty tail: count_fw at idx == size is 0
@@ -501,43 +501,43 @@ fn check_corpus_body(
     let positions: Vec<u64> = probe_positions(seq, st, extra);
     let syms: Vec<u64> = test_symbols(alphabet, sym_bound, st);
     let ops: Vec<u32> = ops_list();
-    let mut oi: i64 = 0i64;
+    let mut oi: usize = 0;
     while oi < ops.length() {
         let op: u32 = ops.get(oi);
-        let mut si: i64 = 0i64;
+        let mut si: usize = 0;
         while si < syms.length() {
             let rc: i32 = check_rank_select(seq, runs, &stream, &positions, syms.get(si), op, st, extra);
             if rc != 0i32 {
                 return rc;
             }
-            si = si + 1i64;
+            si = si + 1;
         }
-        oi = oi + 1i64;
+        oi = oi + 1;
     }
     // 20.. ranks(pos) vs the one-pass naive counts + the vector form
-    let mut pi: i64 = 0i64;
+    let mut pi: usize = 0;
     while pi < positions.length() {
         let p: u64 = positions.get(pi);
         let rv: Vec<u64> = seq.ranks(p);
-        if rv.length() != alphabet as i64 {
+        if rv.length() != alphabet as usize {
             return 20i32;
         }
         let nv: Vec<u64> = naive_ranks(&stream, p, alphabet);
         let vv: Vec<u64> = ssrle_ranks(bps, runs, p, alphabet);
-        let mut s: i64 = 0i64;
-        while s < alphabet as i64 {
+        let mut s: usize = 0;
+        while s < alphabet as usize {
             if rv.get(s) != nv.get(s) {
                 return 21i32;
             }
             if rv.get(s) != vv.get(s) {
                 return 22i32;
             }
-            s = s + 1i64;
+            s = s + 1;
         }
-        pi = pi + 1i64;
+        pi = pi + 1;
     }
     // 70.. eq_nlt + 80.. counts per symbol
-    let mut sj: i64 = 0i64;
+    let mut sj: usize = 0;
     while sj < syms.length() {
         let sym: u64 = syms.get(sj);
         let rcn: i32 = check_eq_nlt(seq, &stream, sym, st, extra);
@@ -548,7 +548,7 @@ fn check_corpus_body(
         if rcc != 0i32 {
             return rcc;
         }
-        sj = sj + 1i64;
+        sj = sj + 1;
     }
     return 0i32;
 }
@@ -566,7 +566,7 @@ fn check_corpus(
     let nunits: u64 = ssrle_compute_size(bps, runs, 0u64);
     let block_size: u32 = pkd_ssrle_block_size(alphabet as u32, nunits);
     unsafe {
-        let mem: *mut u8 = alloc(block_size as i64);
+        let mem: *mut u8 = alloc(block_size as usize);
         let seq: PkdSsrle = match pkd_ssrle_create(mem, block_size, alphabet as u32, runs) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
@@ -603,12 +603,12 @@ fn alpha_list() -> Vec<u64> {
 fn run_all() -> i32 {
     let mut st: u64 = 0x0b5e55ed0b5e55edu64;
     let alphas: Vec<u64> = alpha_list();
-    let mut ai: i64 = 0i64;
+    let mut ai: usize = 0;
     while ai < alphas.length() {
         let alphabet: u64 = alphas.get(ai);
         let bps: u32 = ssrle_bps_for_alphabet(alphabet as u32);
         let apb: u64 = ssrle_atoms_per_block(bps);
-        let tag: i32 = ((ai + 1i64) * 1000i64) as i32;
+        let tag: i32 = ((ai + 1) * 1000) as i32;
         // sub-threshold (scan regime), full alphabet, exhaustive counts
         let small: Vec<SsrleRun> = rand_runs_alpha(bps, &mut st, 8i64, 6u64, alphabet);
         let rc1: i32 = check_corpus(alphabet, &small, alphabet, &mut st, 6i64, true, false);
@@ -631,7 +631,7 @@ fn run_all() -> i32 {
         if rc3 != 0i32 {
             return rc3 + tag + 200i32;
         }
-        ai = ai + 1i64;
+        ai = ai + 1;
     }
     return 0i32;
 }

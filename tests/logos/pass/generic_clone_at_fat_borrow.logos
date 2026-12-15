@@ -23,5 +23,5 @@ fn main() -> i32 {
         let keep: &str = "ab";
         s2 = first(keep, t.as_str());
     }
-    return (s.len() + sl[2] + s2.len()) as i32;
+    return (s.len() as i64 + sl[2] + s2.len() as i64) as i32;
 }

@@ -1,0 +1,5 @@
+exit: 0
+stdout:
+scan: values 40 bytes 610780 level 2
+ranges: between 10 from 7 upto 3 pairs 11
+docs: values 6 level 1

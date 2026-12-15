@@ -48,14 +48,14 @@ fn same<K: Eq + Hash + Clone>(a: &ZSet<K>, b: &ZSet<K>) -> bool {
 
 fn zi(v: &Vec<i64>) -> ZSet<i64> {
     let mut z: ZSet<i64> = ZSet::new();
-    let mut i: i64 = 0i64;
-    while i < v.len() { z.insert(v[i], 1i64); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v[i], 1i64); i = i + 1; }
     return z;
 }
 fn zt(v: &Vec<(&str, i64, i64)>) -> ZSet<(String, i64, i64)> {
     let mut z: ZSet<(String, i64, i64)> = ZSet::new();
-    let mut i: i64 = 0i64;
-    while i < v.len() { let e: (&str, i64, i64) = v[i]; z.insert((e.0.to_string(), e.1, e.2), 1i64); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < v.len() { let e: (&str, i64, i64) = v[i]; z.insert((e.0.to_string(), e.1, e.2), 1i64); i = i + 1; }
     return z;
 }
 
@@ -93,20 +93,20 @@ fn main() -> i32 {
             if pick < 2u64 {
                 let mut r: R = R { k: (rng.next() % 3u64) as i64, v: (rng.next() % 6u64) as i64 };
                 let mut w: i64 = 1i64;
-                if del && rs.len() > 0i64 { r = rs.remove((rng.next() % (rs.len() as u64)) as i64); w = -1i64; }
+                if del && rs.len() > 0 { r = rs.remove((rng.next() % (rs.len() as u64)) as usize); w = -1i64; }
                 e1.rs.insert(m1_row_rs(&r), w); e2.rs.insert(m2_row_rs(&r), w); e4.rs.insert(m4_row_rs(&r), w);
                 e5.rs.insert(m5_row_rs(&r), w); e6.rs.insert(m6_row_rs(&r), w);
                 if w > 0i64 { rs.push(r); }
             } else if pick == 2u64 {
                 let mut t: T = T { g: (rng.next() % 3u64) as i64, w: (rng.next() % 2u64) as i64 };
                 let mut w: i64 = 1i64;
-                if del && ts.len() > 0i64 { t = ts.remove((rng.next() % (ts.len() as u64)) as i64); w = -1i64; }
+                if del && ts.len() > 0 { t = ts.remove((rng.next() % (ts.len() as u64)) as usize); w = -1i64; }
                 e4.ts.insert(m4_row_ts(&t), w);
                 if w > 0i64 { ts.push(t); }
             } else {
                 let mut s: S = S { nm: name(rng.next() % 4u64), g: (rng.next() % 5u64) as i64 };
                 let mut w: i64 = 1i64;
-                if del && ss.len() > 0i64 { s = ss.remove((rng.next() % (ss.len() as u64)) as i64); w = -1i64; }
+                if del && ss.len() > 0 { s = ss.remove((rng.next() % (ss.len() as u64)) as usize); w = -1i64; }
                 e3.ss.insert(m3_row_ss(&s), w);
                 if w > 0i64 { ss.push(s); }
             }
@@ -146,15 +146,15 @@ fn main() -> i32 {
     g1.rs.insert(m1_row_rs(&R { k: 1, v: 3 }), 2i64);
     g1.rs.insert(m1_row_rs(&R { k: 1, v: 5 }), 1i64);
     match o.step(&g1) { Result::Ok(_o) => {} Result::Err(_) => { return 30i32; } }
-    if o.snapshot().len() != 1i64 || o.snapshot().weight(&103i64) != 1i64 { return 31i32; }
+    if o.snapshot().len() != 1 || o.snapshot().weight(&103i64) != 1i64 { return 31i32; }
     let mut g2: M1DeltaIn = M1DeltaIn::new();
     g2.rs.insert(m1_row_rs(&R { k: 1, v: 3 }), -1i64);
-    match o.step(&g2) { Result::Ok(d) => { if d.len() != 0i64 { return 32i32; } } Result::Err(_) => { return 32i32; } }
+    match o.step(&g2) { Result::Ok(d) => { if d.len() != 0 { return 32i32; } } Result::Err(_) => { return 32i32; } }
     if o.snapshot().weight(&103i64) != 1i64 { return 33i32; }
     let mut g3: M1DeltaIn = M1DeltaIn::new();
     g3.rs.insert(m1_row_rs(&R { k: 1, v: 3 }), -1i64);
     match o.step(&g3) {
-        Result::Ok(d) => { if d.len() != 2i64 || d.weight(&103i64) != -1i64 || d.weight(&105i64) != 1i64 { return 34i32; } }
+        Result::Ok(d) => { if d.len() != 2 || d.weight(&103i64) != -1i64 || d.weight(&105i64) != 1i64 { return 34i32; } }
         Result::Err(_) => { return 34i32; }
     }
     // a retraction and an insert of a better value in one tick: the new best wins
@@ -163,13 +163,13 @@ fn main() -> i32 {
     g4.rs.insert(m1_row_rs(&R { k: 1, v: 4 }), 1i64);
     g4.rs.insert(m1_row_rs(&R { k: 1, v: 2 }), 1i64);
     match o.step(&g4) { Result::Ok(_o) => {} Result::Err(_) => { return 35i32; } }
-    if o.snapshot().len() != 1i64 || o.snapshot().weight(&102i64) != 1i64 { return 36i32; }
+    if o.snapshot().len() != 1 || o.snapshot().weight(&102i64) != 1i64 { return 36i32; }
     // the last row of the group goes: so does the group
     let mut g5: M1DeltaIn = M1DeltaIn::new();
     g5.rs.insert(m1_row_rs(&R { k: 1, v: 4 }), -1i64);
     g5.rs.insert(m1_row_rs(&R { k: 1, v: 2 }), -1i64);
     match o.step(&g5) { Result::Ok(_o) => {} Result::Err(_) => { return 37i32; } }
-    if o.snapshot().len() != 0i64 { return 38i32; }
+    if o.snapshot().len() != 0 { return 38i32; }
     // a str key: "an" and "ann" are two groups; min / max over each
     let mut p: M3Circuit = M3Circuit::new();
     let mut h1: M3DeltaIn = M3DeltaIn::new();
@@ -177,11 +177,11 @@ fn main() -> i32 {
     h1.ss.insert(m3_row_ss(&S { nm: "an", g: 1 }), 1i64);
     h1.ss.insert(m3_row_ss(&S { nm: "ann", g: 2 }), 1i64);
     match p.step(&h1) { Result::Ok(_o) => {} Result::Err(_) => { return 40i32; } }
-    if p.snapshot().len() != 2i64 || p.snapshot().weight(&(String::from("an"), 1i64, 4i64)) != 1i64 { return 41i32; }
+    if p.snapshot().len() != 2 || p.snapshot().weight(&(String::from("an"), 1i64, 4i64)) != 1i64 { return 41i32; }
     let mut h2: M3DeltaIn = M3DeltaIn::new();
     h2.ss.insert(m3_row_ss(&S { nm: "an", g: 1 }), -1i64);
     h2.ss.insert(m3_row_ss(&S { nm: "ann", g: 2 }), -1i64);
     match p.step(&h2) { Result::Ok(_o) => {} Result::Err(_) => { return 42i32; } }
-    if p.snapshot().len() != 1i64 || p.snapshot().weight(&(String::from("an"), 4i64, 4i64)) != 1i64 { return 43i32; }
+    if p.snapshot().len() != 1 || p.snapshot().weight(&(String::from("an"), 4i64, 4i64)) != 1i64 { return 43i32; }
     return 0i32;
 }

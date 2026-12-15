@@ -1,0 +1,4 @@
+// No implicit integer widening at a `return` (outside DIVERGENCES A18's sites): rustc E0308.
+package int_widen_at_return_refused_fail;
+fn g(x: u8) -> u32 { return x; }
+fn main() -> i32 { return g(4u8) as i32; }

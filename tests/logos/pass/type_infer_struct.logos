@@ -7,8 +7,8 @@ fn identity<T>(x: T) -> T { return x; }
 
 fn sum_point(p: Point) -> i32 { return p.x + p.y; }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // T inferred as Point from struct literal
     let p: Point = identity(Point { x: 19, y: 23 });
     return sum_point(p);
-}
+} }

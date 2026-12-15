@@ -3,6 +3,7 @@
 // (ADR 0030 S3). `Some(&(k, v))` and `let Some(Pair { a, b }) = p else` were refused, and a struct
 // pattern nested in a struct-shaped variant under `Option<&E>` lost its binding (undefined variable).
 package variant_payload_structural_subpatterns;
+use logos.std.compiler.metaprog;   // registers #[derive_copy] / #[derive_clone]
 #[derive_clone]
 #[derive_copy]
 struct Pos { x: i32, y: i32 }

@@ -5,8 +5,8 @@ package bc_0914a_ptrcoerce_hb_j04_refuse;
 fn main() -> i32 {
     let mut v: Vec<i64> = Vec::new();
     v.push(1i64); v.push(2i64);
-    let e: &i64 = &v[0u64];
-    v[1u64] = 4i64;
+    let e: &i64 = &v[0];
+    v[1] = 4i64;
     let _k: i64 = *e;
     return 0i32;
 }

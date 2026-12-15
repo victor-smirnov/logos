@@ -8,7 +8,7 @@ use logos.std.compiler.metaprog;
 pub struct Pair<A, B> { pub a: A, pub b: B, }
 pub struct Trio<A, B, C> { pub a: A, pub b: B, pub c: C, }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let g = generic_of::<Pair>();
     // kind == Kind::Generic == 37
     if g.kind != (37 as u32) { return 1; }
@@ -34,4 +34,4 @@ unsafe fn main() -> i32 {
     if t3.uid != direct3.uid { return 8; }
 
     return 0;
-}
+} }

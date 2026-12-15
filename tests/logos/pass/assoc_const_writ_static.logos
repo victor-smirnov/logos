@@ -19,7 +19,7 @@ impl Schema for Bar {
     const SHAPE: WritStatic = @"different";
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: WritStatic = Foo::SHAPE;
     let b: WritStatic = Foo::SHAPE;
     let c: WritStatic = Bar::SHAPE;
@@ -30,4 +30,4 @@ unsafe fn main() -> i32 {
     if a.size() == 0u64 { return 14; }
     if c.size() == 0u64 { return 15; }
     return 0;
-}
+} }

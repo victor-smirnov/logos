@@ -1,0 +1,12 @@
+// `#![no_std]`: `Vec` is std's, not in the core prelude (rustc E0412/E0433).
+#![no_std]
+package no_std_vec_unresolved_fail;
+
+fn f() -> i32 {
+    let v: Vec<i32> = Vec::new();
+    v.len() as i32
+}
+
+fn main() -> i32 {
+    f()
+}

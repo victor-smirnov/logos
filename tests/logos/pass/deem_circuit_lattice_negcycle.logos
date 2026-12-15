@@ -38,7 +38,7 @@ fn main() -> i32 {
     match c.step(&s0) { Result::Ok(_o) => {} Result::Err(_) => { return 1i32; } }
     // 0→1 at 2, 1→2 at 3: d(2) = 5; a cycle 2→1 at -1 is not negative (3 - 1)
     if ed(&mut c, 0i64, 1i64, 2i64) + ed(&mut c, 1i64, 2i64, 3i64) + ed(&mut c, 2i64, 1i64, -1i64) != 0i64 { return 2i32; }
-    if c.snapshot().weight(&2005i64) != 1i64 || c.snapshot().weight(&1002i64) != 1i64 || c.snapshot().len() != 3i64 { return 3i32; }
+    if c.snapshot().weight(&2005i64) != 1i64 || c.snapshot().weight(&1002i64) != 1i64 || c.snapshot().len() != 3 { return 3i32; }
     // 2→1 at -4 closes 1→2→1 at -1: no least fixpoint
     let _ = ed(&mut c, 2i64, 1i64, -4i64);
     return 4i32;

@@ -46,11 +46,11 @@ fn test_eq_by_different_length() {
     let ys: [i32; 4] = [1i32, 4i32, 9i32, 16i32];
     unsafe {
         // xs.take(3).eq_by(ys, f) — different lengths.
-        let xs_short = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 3i64, 0i32);
+        let xs_short = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 3, 0i32);
         assert_eq!(iter_eq_by::<TakeIter<CopiedIter<SliceIter<i32>, i32>, i32>, CopiedIter<SliceIter<i32>, i32>, i32, i32>(
             xs_short, iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&ys)), square_eq), false);
         // xs.eq_by(ys.take(3), f) — different lengths.
-        let ys_short = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&ys)), 3i64, 0i32);
+        let ys_short = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&ys)), 3, 0i32);
         assert_eq!(iter_eq_by::<CopiedIter<SliceIter<i32>, i32>, TakeIter<CopiedIter<SliceIter<i32>, i32>, i32>, i32, i32>(
             iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), ys_short, square_eq), false);
     }
@@ -62,8 +62,8 @@ fn test_eq_by_both_short() {
     let ys: [i32; 4] = [1i32, 4i32, 9i32, 16i32];
     unsafe {
         // Both take(3) — equal lengths, square_eq holds for first 3.
-        let xs3 = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 3i64, 0i32);
-        let ys3 = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&ys)), 3i64, 0i32);
+        let xs3 = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 3, 0i32);
+        let ys3 = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&ys)), 3, 0i32);
         assert_eq!(iter_eq_by::<TakeIter<CopiedIter<SliceIter<i32>, i32>, i32>, TakeIter<CopiedIter<SliceIter<i32>, i32>, i32>, i32, i32>(
             xs3, ys3, square_eq), true);
     }

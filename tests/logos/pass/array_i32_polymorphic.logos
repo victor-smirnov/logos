@@ -5,7 +5,7 @@ use logos.lang.writ.container;
 use logos.lang.writ.array;
 use logos.lang.rc;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(8192);
     let h: &Writ = rc.deref();
 
@@ -27,4 +27,4 @@ unsafe fn main() -> i32 {
     ai.push(100);
     if ai.len() != 3i64 || al.len() != 1i64 || ab.len() != 2i64 { return 6; }
     return 0;
-}
+} }

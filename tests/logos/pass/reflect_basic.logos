@@ -6,8 +6,8 @@ use logos.lang.writ.anyval;       // WAny
 
 #[annotation]
 #[datatype] struct Deprecated {
-    msg: str,
-    since: str,
+    msg: &'static str,
+    since: &'static str,
 }
 
 #[Deprecated(msg="old", since="0.1")]
@@ -16,7 +16,7 @@ use logos.lang.writ.anyval;       // WAny
     y: i32,
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // reflect::<T>() returns WritStatic
     let info: WritStatic = reflect::<MyPoint>();
     let v: WView2 = wview2_from_ptr(info.ptr);
@@ -47,4 +47,4 @@ unsafe fn main() -> i32 {
     if ann_len != 1 { return 8; }
 
     return 42;
-}
+} }

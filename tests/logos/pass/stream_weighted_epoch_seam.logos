@@ -62,13 +62,13 @@ fn apply_epoch(acc: &mut Acc, e: &mut Epoch<i64>) -> i64 {
     let mut rows: i64 = 0i64;
     {
         let b: &[i64] = ob.unwrap();
-        let n: i64 = b.len();
-        let mut i: i64 = 0i64;
+        let n: usize = b.len();
+        let mut i: usize = 0;
         while i < n {
             acc.n = acc.n + w;
             acc.sum = acc.sum + w * b[i];
             rows = rows + 1i64;
-            i = i + 1i64;
+            i = i + 1;
         }
     }
     return rows;
@@ -85,14 +85,14 @@ fn apply_delta(acc: &mut Acc, d: &mut Buffer<Weighted<i64>>) -> i64 {
     let mut rows: i64 = 0i64;
     {
         let b: &[Weighted<i64>] = ob.unwrap();
-        let n: i64 = b.len();
-        let mut i: i64 = 0i64;
+        let n: usize = b.len();
+        let mut i: usize = 0;
         while i < n {
             let r: &Weighted<i64> = &(b[i]);
             acc.n = acc.n + r.w;
             acc.sum = acc.sum + r.w * r.row;
             rows = rows + 1i64;
-            i = i + 1i64;
+            i = i + 1;
         }
     }
     return rows;

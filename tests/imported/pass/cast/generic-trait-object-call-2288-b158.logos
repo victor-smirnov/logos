@@ -18,7 +18,7 @@ package generic_trait_object_call_2288_b158;
 
 trait Clam<A> { fn chowder(self: &Self, y: A) -> i64; }
 
-struct Foo<A> { x: i64 }
+struct Foo<A> { x: i64, _t: PhantomData<A> }
 
 impl<A> Clam<A> for Foo<A> {
     fn chowder(self: &Self, y: A) -> i64 { return self.x; }
@@ -29,11 +29,11 @@ fn f<A>(x: &dyn Clam<A>, a: A) -> i64 {
 }
 
 fn main() -> i32 {
-    let c: Foo<i64> = Foo { x: 42i64 };
+    let c: Foo<i64> = Foo { x: 42i64, _t: PhantomData {} };
     let d: &dyn Clam<i64> = &c;
     if f(d, 7i64) != 42i64 { return 1i32; }
 
-    let e: Foo<bool> = Foo { x: 99i64 };
+    let e: Foo<bool> = Foo { x: 99i64, _t: PhantomData {} };
     let g: &dyn Clam<bool> = &e;
     if f(g, true) != 99i64 { return 2i32; }
     return 0i32;

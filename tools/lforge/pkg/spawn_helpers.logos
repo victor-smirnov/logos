@@ -17,14 +17,14 @@ use lforge.proc;
 // interleaving is per-line-atomic on libc-line-buffered streams; good
 // enough for build progress.
 pub fn spawn_inherit(argv: &Vec<String>) -> Child {
-    let n: i64 = argv.length();
-    let argv_buf: *mut *const u8 = alloc((n + 1 as i64) * 8 as i64) as *mut *const u8;
-    let mut i: i64 = 0 as i64;
+    let n: usize = argv.length();
+    let argv_buf: *mut *const u8 = alloc((n + 1) * 8) as *mut *const u8;
+    let mut i: usize = 0;
     unsafe {
         while i < n {
             let s: &String = argv.borrow(i);
             argv_buf[i] = s.as_ptr();
-            i = i + 1 as i64;
+            i = i + 1;
         }
         argv_buf[n] = 0 as *const u8;
     }

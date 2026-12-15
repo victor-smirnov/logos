@@ -24,7 +24,7 @@ fn arr() -> [P; 3] {
     return [P { n: 1i64 }, P { n: 2i64 }, P { n: 3i64 }];
 }
 
-fn use_s(v: &[P]) -> i64 {
+fn use_s(v: &[P]) -> usize {
     return v.len();
 }
 
@@ -35,6 +35,6 @@ fn main() -> i32 {
         [x, _, _] => { }
         _ => { }   // any other length: rustc requires the arm (E0004)
     }
-    if use_s(s) != 3i64 { return 1i32; }
+    if use_s(s) != 3 { return 1i32; }
     return 0i32;
 }

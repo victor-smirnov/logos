@@ -1,5 +1,5 @@
 // The two-tier snapshot interface (Memoria public/internal split): a holder of
-// the PUBLIC tier `Arc<dyn Snapshot>` — what store_fork_arc hands out — can call
+// the PUBLIC tier `Rc<dyn Snapshot>` — what store_fork_rc hands out — can call
 // the public surface (id plane + lifecycle) but NOT the privileged capability
 // (node_alloc / root_of / set_root), which is inherent on the concrete
 // MemorySnapshot and absent from the dyn vtable. This pins that node_alloc does
@@ -13,7 +13,7 @@ use logos.mem.sync;
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     // PUBLIC tier resolves fine (id plane):
     let _id: u64 = snap.snapshot_id();
     // PRIVILEGED tier must NOT resolve through the dyn public tier:

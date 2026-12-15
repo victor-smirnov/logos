@@ -8,11 +8,11 @@ fn main() -> i32 {
     let mut i: i64 = 0i64;
     let f: &i64 = &w;
     while i < 2i64 {
-        let e: &i64 = &v[1u64];
-        v[0u64] = *e + i;
+        let e: &i64 = &v[1];
+        v[0] = *e + i;
         i = i + 1i64;
     }
-    let k: i64 = *f + v[0u64];
+    let k: i64 = *f + v[0];
     show("k=%lld", k);
     return k as i32;
 }

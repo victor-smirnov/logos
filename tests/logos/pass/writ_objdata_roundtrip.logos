@@ -27,7 +27,7 @@ use logos.lang.str;
 use logos.lang.result;
 use logos.lang.mem;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let src: Rc<Writ> = writ_rc(8192);
     let h: &Writ = src.deref();
 
@@ -39,7 +39,7 @@ unsafe fn main() -> i32 {
         Result::Err(_) => { return 1; }
     };
     if d1.tag() != (WA_I56 as u64) { return 2; }
-    if d1.len() != 8i64 { return 3; }
+    if d1.len() != 8 { return 3; }
     if !d1.is_scalar() { return 4; }
     if d1.as_i64() != neg { return 5; }
     let w1: Rc<Writ> = writ_rc(4096);
@@ -57,7 +57,7 @@ unsafe fn main() -> i32 {
         Result::Err(_) => { return 9; }
     };
     if d2.tag() != (WA_BOOL as u64) { return 10; }
-    if d2.len() != 8i64 { return 11; }
+    if d2.len() != 8 { return 11; }
     if !d2.as_bool() { return 12; }
     let w2: Rc<Writ> = writ_rc(4096);
     let m2: WAny = match d2.materialize(w2.deref()) {
@@ -77,7 +77,7 @@ unsafe fn main() -> i32 {
     };
     if d3.tag() != W_U64 { return 17; }
     if d3.is_scalar() { return 18; }          // boxed, not an inline Pod
-    if d3.len() != 8i64 { return 19; }
+    if d3.len() != 8 { return 19; }
     if d3.as_u64() != umax { return 20; }
     let w3: Rc<Writ> = writ_rc(4096);
     let m3: WAny = match d3.materialize(w3.deref()) {
@@ -96,7 +96,7 @@ unsafe fn main() -> i32 {
         Result::Err(_) => { return 25; }
     };
     if d4.tag() != W_F64 { return 26; }
-    if d4.len() != 8i64 { return 27; }
+    if d4.len() != 8 { return 27; }
     if d4.as_f64() != f { return 28; }
     let w4: Rc<Writ> = writ_rc(4096);
     let m4: WAny = match d4.materialize(w4.deref()) {
@@ -121,7 +121,7 @@ unsafe fn main() -> i32 {
         Result::Err(_) => { return 80; }
     };
     if d4b.tag() != W_F32 { return 81; }
-    if d4b.len() != 8i64 { return 82; }
+    if d4b.len() != 8 { return 82; }
     if ((*(d4b.as_ptr() as *const u64)) >> 32u64) != 0u64 { return 83; }
     if d4b.as_f64() != 1.5f64 { return 84; }
 
@@ -142,7 +142,7 @@ unsafe fn main() -> i32 {
     if b0 == 130u8 { return 36; }             // the tag leaked INTO the run
     if b0 != 10u8 { return 37; }              // byte 0 is the vlen payload length
     if !str_eq(d5.as_string().as_str(), "hello-writ") { return 38; }
-    if d5.as_string().len() != 10i64 { return 39; }
+    if d5.as_string().len() != 10 { return 39; }
     let w5: Rc<Writ> = writ_rc(4096);
     let m5: WAny = match d5.materialize(w5.deref()) {
         Result::Ok(x)  => { x }
@@ -167,9 +167,9 @@ unsafe fn main() -> i32 {
         Result::Err(_) => { return 44; }
     };
     if d6.tag() != W_ARRAY { return 45; }
-    if d6.len() <= 0i64 { return 46; }
+    if d6.len() <= 0 { return 46; }
     if d6.len() % 8i64 != 0i64 { return 47; }
-    if d6.as_array().len() != 3i64 { return 48; }   // readable in place, tagless
+    if d6.as_array().len() != 3 { return 48; }   // readable in place, tagless
     let w6: Rc<Writ> = writ_rc(8192);
     let m6: WAny = match d6.materialize(w6.deref()) {
         Result::Ok(x)  => { x }
@@ -191,7 +191,7 @@ unsafe fn main() -> i32 {
         Result::Err(_) => { return 85; }
     };
     if d6b.len() != d6.len() { return 86; }
-    if compare_bytes(d6.as_ptr(), d6b.as_ptr(), d6.len()) != 0i32 { return 87; }
+    if compare_bytes(d6.as_ptr(), d6b.as_ptr(), d6.len() as usize) != 0i32 { return 87; }
 
     // ── 7. Map root ───────────────────────────────────────────────────────────
     let mp: &mut WMap<WString, WAny> = h.map(8);
@@ -204,7 +204,7 @@ unsafe fn main() -> i32 {
     };
     if d7.tag() != W_MAP { return 54; }
     if d7.len() % 8i64 != 0i64 { return 55; }
-    if d7.as_map().len() != 2i64 { return 56; }
+    if d7.as_map().len() != 2 { return 56; }
     let w7: Rc<Writ> = writ_rc(8192);
     let m7: WAny = match d7.materialize(w7.deref()) {
         Result::Ok(x)  => { x }
@@ -234,7 +234,7 @@ unsafe fn main() -> i32 {
         zone_mut_ref::<WMap<WString, WAny>>(m8.resolve() as *mut WMap<WString, WAny>,
                                             w8.deref().allocator.get() as *mut u8);
     edited.set("c", 3i64);
-    if edited.len() != 3i64 { return 62; }
+    if edited.len() != 3 { return 62; }
     let d9: WritObjectData = match wod_serialize(m8) {
         Result::Ok(x)  => { x }
         Result::Err(_) => { return 63; }
@@ -246,7 +246,7 @@ unsafe fn main() -> i32 {
         Result::Err(_) => { return 65; }
     };
     let fm: &WMap<WString, WAny> = m9.as_map();
-    if fm.len() != 3i64 { return 66; }
+    if fm.len() != 3 { return 66; }
     if fm.get("c").as_i64() != 3i64 { return 67; }        // the NEW key arrived
     if fm.get("a").as_i64() != 1i64 { return 68; }        // an OLD key survived
     if !str_eq(fm.get("b").as_wstr(), "x") { return 69; } // and so did its string
@@ -257,7 +257,7 @@ unsafe fn main() -> i32 {
         Result::Ok(x)  => { x }
         Result::Err(_) => { return 71; }
     };
-    if d10.len() != 0i64 { return 72; }
+    if d10.len() != 0 { return 72; }
     if d10.tag() != 0u64 { return 73; }
     if !d10.is_null() { return 74; }
     let w10: Rc<Writ> = writ_rc(4096);
@@ -278,4 +278,4 @@ unsafe fn main() -> i32 {
     if !hp.is_null() { return 88; }
 
     return 0;
-}
+} }

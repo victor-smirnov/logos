@@ -1,0 +1,1 @@
+refutable pattern in local binding (E0005): `ZERO` is interpreted as a constant pattern

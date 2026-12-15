@@ -7,7 +7,7 @@ use logos.std.compiler.metaprog;
 pub struct Aligned8 { pub a: i64, pub b: i32, }
 pub struct Aligned1 { pub x: u8, pub y: u8, pub z: u8, }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let ti32 = type_of::<i32>();
     if ti32.align != (4 as i64) { return 1; }
 
@@ -22,10 +22,10 @@ unsafe fn main() -> i32 {
 
     // Cross-check: t.align matches the keyword align_of::<T>().
     let t8 = type_of::<Aligned8>();
-    if t8.align != align_of::<Aligned8>() { return 5; }
+    if t8.align != align_of::<Aligned8>() as i64 { return 5; }
 
     let t1 = type_of::<Aligned1>();
-    if t1.align != align_of::<Aligned1>() { return 6; }
+    if t1.align != align_of::<Aligned1>() as i64 { return 6; }
 
     return 0;
-}
+} }

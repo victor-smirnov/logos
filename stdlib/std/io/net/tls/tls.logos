@@ -25,7 +25,7 @@ pub fn tls_slots() -> i64 { return TLS_SLOTS; }
 unsafe fn ensure_init() -> *mut i64 {
     let existing: *mut i64 = logos_user_tls_get();
     if existing != 0 as *mut i64 { return existing; }
-    let buf: *mut u8 = alloc(TLS_SLOTS * 8 as i64);
+    let buf: *mut u8 = alloc(TLS_SLOTS as usize * 8);
     let mut k: i64 = 0 as i64;
     while k < TLS_SLOTS {
         let slot: *mut i64 = (buf as i64 + k * 8 as i64) as *mut i64;

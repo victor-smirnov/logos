@@ -42,8 +42,8 @@ pub fn ok_local<'a>(s: &'a str) -> &'a str {
 
 fn main() -> i32 {
     let o: String = String::from("hello");
-    if ok_chain(o.as_str()).len() != 5i64 { return 1i32; }
-    if ok_static().len() != 5i64 { return 2i32; }
-    if ok_local(o.as_str()).len() != 5i64 { return 3i32; }
+    if ok_chain(o.as_str()).len() != 5 { return 1i32; }
+    if ok_static().len() != 5 { return 2i32; }
+    if ok_local(o.as_str()).len() != 5 { return 3i32; }
     return 0i32;
 }

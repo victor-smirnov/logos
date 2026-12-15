@@ -115,10 +115,10 @@ fn main() -> i64 {
     {
         let arr: [i64; 256] = [0i64; 256];
         let idx: u8 = 200u8;
-        if arr[idx] != 0i64 { return 13; }   // would be OOB/negative if sign-extended
+        if arr[idx as usize] != 0i64 { return 13; }   // would be OOB/negative if sign-extended
         // also confirm we actually read element 200 by writing it.
         let mut warr: [i64; 256] = [0i64; 256];
-        warr[idx] = 7i64;
+        warr[idx as usize] = 7i64;
         if warr[200u32 as usize] != 7i64 { return 14; }
     }
 
@@ -140,7 +140,7 @@ fn main() -> i64 {
         // overwriting o.s drops the old String before storing the new one;
         // observable: no leak / new value usable. We assert the new length.
         o.s = String::from("CCCCCCCCCCCCCCCC");
-        if o.s.len() != 16i64 { return 16; }
+        if o.s.len() != 16 { return 16; }
     }
 
     // @rule expr.deref-write.aggregate-by-value-copy

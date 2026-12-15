@@ -1,0 +1,5 @@
+exit: 0
+stdout:
+u64: keys 72 level 1 first 123456789 last 123533296
+u32: keys 2 last 4294967290
+i32: keys 3 first -2147483648 last 2147483647

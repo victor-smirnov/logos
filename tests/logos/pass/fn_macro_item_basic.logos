@@ -30,8 +30,8 @@ pub fn emit_pair(args: Vec<ExprBlob>) -> ItemList {
 
 emit_pair!{}
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: Foo = Foo { x: 17i32 };
     let b: Bar = Bar { y: 25i32 };
     return a.x + b.y;
-}
+} }

@@ -8,7 +8,7 @@ fn take(s: String) -> i64 { return s.len() as i64; }
 fn main() -> i32 {
     let mut s: String = String::from("first");
     s = String::from("second");          // old "first" dropped here, not leaked
-    if s.len() != 6i64 { return 1i32; }
+    if s.len() != 6 { return 1i32; }
     let mut total: i64 = 0i64;
     let mut i: i32 = 0i32;
     while i < 3i32 {

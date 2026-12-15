@@ -10,19 +10,19 @@ struct Stack<T> {
 
 impl<T: Copy> Stack<T> {
     unsafe fn push(&mut self, val: T) {
-        self.data[self.top as u64] = val;
+        self.data[self.top as usize] = val;
         self.top = self.top + 1;
     }
     unsafe fn pop(&mut self) -> T {
         self.top = self.top - 1;
-        return self.data[self.top as u64];
+        return self.data[self.top as usize];
     }
     unsafe fn size(&mut self) -> i32 {
         return self.top;
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut s: Stack<i32> = Stack { data: [0; 8], top: 0 };
     s.push(10);
     s.push(20);
@@ -32,4 +32,4 @@ unsafe fn main() -> i32 {
     printi("%d\n", s.pop());   // 20
     printi("%d\n", s.size());  // 1
     return 0;
-}
+} }

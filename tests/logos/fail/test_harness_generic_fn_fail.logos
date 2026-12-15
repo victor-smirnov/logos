@@ -1,0 +1,4 @@
+// Under --test, a #[test] fn with a type parameter is refused (rustc wording).
+package test_harness_generic_fn_fail;
+#[test]
+fn t_gen<T>() { }

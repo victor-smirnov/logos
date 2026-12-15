@@ -1,0 +1,1 @@
+cannot apply `+` to `u8` and `u32` (E0277)

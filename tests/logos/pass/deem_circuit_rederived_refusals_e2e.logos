@@ -1,0 +1,170 @@
+// THREE REFUSALS OF THE COMPILED TIER, RE-DERIVED AS ANSWERS (ADR 0033 I5).
+//
+// The handle tier had a `fail/` door for each shape below: the handle and its
+// insert epoch existed, `<q>_retract` did not.
+//   rmax  ← fail/wql_incr_rel_no_retract_minmax   a `max` over a recursive rel
+//           (DRed kept no value map: the missing-state ground)
+//   ravg  ← fail/wql_incr_rel_no_retract_float    an `avg` over a recursive rel
+//           (an f64 accumulator: User's then-open D4)
+//   omax  ← fail/wql_incr_mutrec_no_retract_minmax a `max` over a mutually
+//           recursive SCC
+// The circuit answers all three: a recursive rel is a Fix in nested time (I4),
+// min/max keep a value map per group (I3), an integer avg is an exact (i128
+// sum, count) pair (D5), and a retraction is a negative weight in `step` (D2).
+// The fourth door, fail/wql_incr_mutrec_outside_rel, needs no new query: its
+// program is `deem_circuit_rec_e2e` r10, run under random retraction there.
+//
+// ── THE ANSWERS, BY HAND (rmax, ravg) ─────────────────────────────────────
+// edges: tick 1 {1→2, 2→3}; tick 2 {3→1, 2→4}; tick 3 retracts 2→4; tick 4
+// retracts the rest.
+//   after tick 1: path = {(1,2),(1,3),(2,3)}
+//       rmax: 1→3, 2→3          ravg: 1→2.5, 2→3.0
+//   after tick 2: the 3-cycle closes and 2→4 hangs off it, so each of 1, 2, 3
+//       reaches {1, 2, 3, 4}; 4 reaches nothing
+//       rmax: 1→4, 2→4, 3→4     ravg: 1→2.5, 2→2.5, 3→2.5
+//   after tick 3: each of 1, 2, 3 reaches {1, 2, 3}
+//       rmax: 1→3, 2→3, 3→3     ravg: 1→2.0, 2→2.0, 3→2.0
+//   — tick 3 retracts the value that IS every group's max (4), so max reads
+//     the next value alive; it also removes derived paths with a cycle's
+//     support around them, which is what DRed had to over-delete for.
+//   after tick 4: nothing.
+// omax has no hand value: the batch fn (an independent engine, D9) is its
+// oracle at every tick, as it is for rmax and ravg too.
+//
+// EXIT CODES: 10-19 rmax, 20-29 ravg, 30-39 omax; tick t adds t.
+//
+// exit 0 = all three circuits retract, and agree with the batch and the hand
+//          values at every tick.
+package test;
+
+use logos.std.wql.wql;
+use logos.std.wql.el;
+use logos.std.fmt;
+use logos.lang.result;
+use logos.lang.num.float;
+use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+
+struct E { pub a: i64, pub b: i64 }
+
+pub deem rmax(es: &[E]) {
+    rel path(a: i64, b: i64) {
+        from es e select (e.a, e.b);
+        from path p join es e on p.b == e.a select (p.a, e.b);
+    }
+    from path p group by p.a aggregate m = max(p.b) select (key, m)
+}
+pub deem ravg(es: &[E]) {
+    rel path(a: i64, b: i64) {
+        from es e select (e.a, e.b);
+        from path p join es e on p.b == e.a select (p.a, e.b);
+    }
+    from path p group by p.a aggregate m = avg(p.b) select (key, m)
+}
+pub deem omax(es: &[E]) {
+    rel odd(a: i64, b: i64) {
+        from es e select (e.a, e.b);
+        from even v join es e on v.b == e.a select (v.a, e.b);
+    }
+    rel even(a: i64, b: i64) {
+        from odd o join es e on o.b == e.a select (o.a, e.b);
+    }
+    from odd p group by p.a aggregate m = max(p.b) select (key, m)
+}
+
+fn zs<X: Hash + Eq + Clone>(v: &Vec<X>) -> ZSet<X> {
+    let mut z: ZSet<X> = ZSet::new();
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v.borrow(i).clone(), 1i64); i = i + 1; }
+    return z;
+}
+fn fz(v: &Vec<(i64, f64)>) -> Vec<(i64, F64Data)> {
+    let mut o: Vec<(i64, F64Data)> = vec_new::<(i64, F64Data)>();
+    let mut i: usize = 0;
+    while i < v.len() { o.push((v.get(i).0, F64Data(v.get(i).1))); i = i + 1; }
+    return o;
+}
+
+// The edges alive after each tick, and each tick's delta.
+fn alive(t: i64) -> Vec<E> {
+    let mut v: Vec<E> = vec_new::<E>();
+    if t == 4i64 { return v; }
+    v.push(E { a: 1i64, b: 2i64 });
+    v.push(E { a: 2i64, b: 3i64 });
+    if t >= 2i64 { v.push(E { a: 3i64, b: 1i64 }); }
+    if t == 2i64 { v.push(E { a: 2i64, b: 4i64 }); }
+    return v;
+}
+// (edge, weight) of tick t
+fn delta(t: i64) -> Vec<(E, i64)> {
+    let mut v: Vec<(E, i64)> = vec_new::<(E, i64)>();
+    if t == 1i64 { v.push((E { a: 1i64, b: 2i64 }, 1i64)); v.push((E { a: 2i64, b: 3i64 }, 1i64)); }
+    if t == 2i64 { v.push((E { a: 3i64, b: 1i64 }, 1i64)); v.push((E { a: 2i64, b: 4i64 }, 1i64)); }
+    if t == 3i64 { v.push((E { a: 2i64, b: 4i64 }, -1i64)); }
+    if t == 4i64 {
+        v.push((E { a: 1i64, b: 2i64 }, -1i64));
+        v.push((E { a: 2i64, b: 3i64 }, -1i64));
+        v.push((E { a: 3i64, b: 1i64 }, -1i64));
+    }
+    return v;
+}
+
+// The hand values: (group, max, avg) per tick.
+fn hand(t: i64) -> Vec<(i64, i64, f64)> {
+    let mut v: Vec<(i64, i64, f64)> = vec_new::<(i64, i64, f64)>();
+    if t == 1i64 { v.push((1i64, 3i64, 2.5f64)); v.push((2i64, 3i64, 3.0f64)); }
+    if t == 2i64 { v.push((1i64, 4i64, 2.5f64)); v.push((2i64, 4i64, 2.5f64)); v.push((3i64, 4i64, 2.5f64)); }
+    if t == 3i64 { v.push((1i64, 3i64, 2.0f64)); v.push((2i64, 3i64, 2.0f64)); v.push((3i64, 3i64, 2.0f64)); }
+    return v;
+}
+
+fn main() -> i32 {
+    let mut cm: RmaxCircuit = RmaxCircuit::new();
+    let mut ca: RavgCircuit = RavgCircuit::new();
+    let mut co: OmaxCircuit = OmaxCircuit::new();
+    let mut t: i64 = 1i64;
+    while t <= 4i64 {
+        let tc: i32 = t as i32;
+        let d: Vec<(E, i64)> = delta(t);
+        let mut dm: RmaxDeltaIn = RmaxDeltaIn::new();
+        let mut da: RavgDeltaIn = RavgDeltaIn::new();
+        let mut dl: OmaxDeltaIn = OmaxDeltaIn::new();
+        let mut i: usize = 0;
+        while i < d.len() {
+            let e: &(E, i64) = d.borrow(i);
+            dm.es.insert(rmax_row_es(&e.0), e.1);
+            da.es.insert(ravg_row_es(&e.0), e.1);
+            dl.es.insert(omax_row_es(&e.0), e.1);
+            i = i + 1;
+        }
+        match cm.step(&dm) { Result::Ok(_o) => {} Result::Err(_e) => { println!("rmax: tick {} refused", t); return 10i32 + tc; } }
+        match ca.step(&da) { Result::Ok(_o) => {} Result::Err(_e) => { println!("ravg: tick {} refused", t); return 20i32 + tc; } }
+        match co.step(&dl) { Result::Ok(_o) => {} Result::Err(_e) => { println!("omax: tick {} refused", t); return 30i32 + tc; } }
+
+        let es: Vec<E> = alive(t);
+        let bm: Vec<(i64, i64)> = match rmax(es.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 15i32; } };
+        let ba: Vec<(i64, f64)> = match ravg(es.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 25i32; } };
+        let bo: Vec<(i64, i64)> = match omax(es.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 35i32; } };
+        if !cm.snapshot().eq_zset(&zs(&bm)) { println!("rmax: tick {}: the circuit is not the batch", t); return 15i32 + tc; }
+        if !ca.snapshot().eq_zset(&zs(&fz(&ba))) { println!("ravg: tick {}: the circuit is not the batch", t); return 25i32 + tc; }
+        if !co.snapshot().eq_zset(&zs(&bo)) { println!("omax: tick {}: the circuit is not the batch", t); return 35i32 + tc; }
+
+        // …and the hand values, against the circuit
+        let h: Vec<(i64, i64, f64)> = hand(t);
+        if cm.snapshot().len() != h.len() || ca.snapshot().len() != h.len() {
+            println!("tick {}: {} / {} groups, by hand {}", t, cm.snapshot().len(), ca.snapshot().len(), h.len());
+            return 10i32;
+        }
+        i = 0;
+        while i < h.len() {
+            let r: (i64, i64, f64) = h.get(i);
+            if cm.snapshot().weight(&(r.0, r.1)) != 1i64 { println!("rmax: tick {}: group {} is not {}", t, r.0, r.1); return 10i32; }
+            if ca.snapshot().weight(&(r.0, F64Data(r.2))) != 1i64 { println!("ravg: tick {}: group {} is not {}", t, r.0, r.2); return 20i32; }
+            i = i + 1;
+        }
+        if t == 4i64 && !co.snapshot().is_empty() { println!("omax: the last tick did not empty the snapshot"); return 30i32; }
+        t = t + 1i64;
+    }
+    println!("rederived ok");
+    return 0i32;
+}

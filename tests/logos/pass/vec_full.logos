@@ -13,15 +13,15 @@ fn main() -> i32 {
         v.push(10);
         v.push(20);
         v.push(30);
-        if v.length() != 3 as i64 { return 1; }
+        if v.length() != 3 { return 1; }
         if v.get(0) != 10 { return 2; }
         if v.get(1) != 20 { return 3; }
         if v.get(2) != 30 { return 4; }
 
         // ── set ─────────────────────────────────────────────────────────────
-        v.set(1 as i64, 99);
+        v.set(1, 99);
         if v.get(1) != 99 { return 5; }
-        v.set(1 as i64, 20);   // restore
+        v.set(1, 20);   // restore
 
         // ── is_empty ────────────────────────────────────────────────────────
         if v.is_empty() { return 6; }
@@ -31,7 +31,7 @@ fn main() -> i32 {
             Option::Some(x) => { if x != 30 { return 7; } }
             Option::None    => { return 8; }
         }
-        if v.length() != 2 as i64 { return 9; }
+        if v.length() != 2 { return 9; }
         match v.pop() { Option::Some(x) => { if x != 20 { return 10; } } Option::None => { return 11; } }
         match v.pop() { Option::Some(x) => { if x != 10 { return 12; } } Option::None => { return 13; } }
         if !v.is_empty() { return 14; }
@@ -46,9 +46,9 @@ fn main() -> i32 {
         v.push(3);
         v.push(4);
         v.push(5);
-        let mid: i32 = v.remove(2 as i64);   // remove 3
+        let mid: i32 = v.remove(2);   // remove 3
         if mid != 3 { return 16; }
-        if v.length() != 4 as i64 { return 17; }
+        if v.length() != 4 { return 17; }
         if v.get(0) != 1 { return 18; }
         if v.get(1) != 2 { return 19; }
         if v.get(2) != 4 { return 20; }

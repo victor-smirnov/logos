@@ -55,8 +55,8 @@ fn derive_show_struct_hook(target_offset: u32) -> () {
             }
             let tp: SView = view.ast_type_param_name(item, k);
             unsafe {
-                tys.push_bytes(tp.ptr, tp.len as i64);
-                bounds.push_bytes(tp.ptr, tp.len as i64);
+                tys.push_bytes(tp.ptr, tp.len as usize);
+                bounds.push_bytes(tp.ptr, tp.len as usize);
             }
             bounds.push_str(": Debug");
             k = k + 1;
@@ -198,7 +198,7 @@ unsafe fn show<T: Debug>(label: &str, v: &T) {
     println_string(&s);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let w: Widget = Widget { x: 1, y: 2 };
     let pi: Pair<i32> = Pair { a: 7, b: 11 };
     let pb: Pair<bool> = Pair { a: true, b: false };
@@ -221,4 +221,4 @@ unsafe fn main() -> i32 {
     println_string(&a);
 
     return 0;
-}
+} }

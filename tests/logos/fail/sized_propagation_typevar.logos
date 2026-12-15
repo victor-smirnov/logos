@@ -11,4 +11,4 @@ fn outer<T: ?Sized>(x: &T) -> i32 {
     return needs_sized::<T>(*x);
 }
 
-unsafe fn main() -> i32 { return 0; }
+fn main() -> i32 { unsafe { return 0; } }

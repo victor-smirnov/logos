@@ -9,7 +9,7 @@ use logos.lang.rc;
 use logos.mem.string;
 use logos.lang.str;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let keys: [i32; 2] = [1, 2];
     let vals: [WAny; 2] = [WAny::from(10 as i56), WAny::from(20 as i56)];
     let ks: &[i32] = &keys;
@@ -23,4 +23,4 @@ unsafe fn main() -> i32 {
     let s: String = stringify(root);
     if !s.eq_str("<I32, AnyVal> {1: 10, 2: 20}") { return 3; }
     return 0;
-}
+} }

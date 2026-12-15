@@ -8,6 +8,6 @@ package suggest_local_var_for_vector;
 fn main() -> i32 {
     let mut v: Vec<u32> = Vec::new();
     v.push(0u32);
-    v[v.len() - 1i64] = 123u32;
+    v[v.len() - 1] = 123u32;
     return 0i32;
 }

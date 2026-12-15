@@ -14,7 +14,7 @@ use logos.lang.writ.wmap;
 use logos.lang.rc;
 use logos.lang.str;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let src: Rc<Writ> = writ_rc(8192);
     let h: &Writ = src.deref();
     let mp: &mut WMap<WString, WAny> = h.map(8);
@@ -24,4 +24,4 @@ unsafe fn main() -> i32 {
     let edited: &mut WMap<WString, WAny> = &mut *(v.resolve() as *mut WMap<WString, WAny>);
     edited.set("c", 3i64);
     return 0;
-}
+} }

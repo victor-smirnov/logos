@@ -57,11 +57,11 @@ fn test_range_back() {
 #[test]
 fn test_range_len() {
     let mut r = range_i32(3i32, 10i32);
-    assert_eq!(r.len(), 7i64);
+    assert_eq!(r.len(), 7);
     r.next();
-    assert_eq!(r.len(), 6i64);
+    assert_eq!(r.len(), 6);
     r.next_back();
-    assert_eq!(r.len(), 5i64);
+    assert_eq!(r.len(), 5);
 }
 
 #[test]
@@ -86,13 +86,13 @@ fn test_range_rev_via_dei() {
 fn test_range_count() {
     // .count() trait-default works via len() effectively.
     let r = range_i32(10i32, 20i32);
-    assert_eq!(r.count(), 10i64);
+    assert_eq!(r.count(), 10);
 }
 
 #[test]
 fn test_range_is_empty() {
     let r_empty = range_i32(5i32, 5i32);
-    assert_eq!(r_empty.len(), 0i64);
+    assert_eq!(r_empty.len(), 0);
     let r_full  = range_i32(0i32, 3i32);
-    assert_eq!(r_full.len(), 3i64);
+    assert_eq!(r_full.len(), 3);
 }

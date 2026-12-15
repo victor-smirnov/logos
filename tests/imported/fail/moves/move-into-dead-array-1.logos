@@ -5,5 +5,5 @@ package move_into_dead_array_1;
 // moves/move-into-dead-array-1.rs — E0381 assign into uninitialised array
 struct D { x: u8 }
 fn d() -> D { return D { x: 0u8 }; }
-fn foo(i: u64) { let mut a: [D; 4]; a[i] = d(); }
-fn main() -> i32 { foo(1u64); return 0i32; }
+fn foo(i: usize) { let mut a: [D; 4]; a[i] = d(); }
+fn main() -> i32 { foo(1); return 0i32; }

@@ -1,0 +1,28 @@
+// Rust's associated-type bound `T: Tr<A: B>` is `where T::A: B`: the body
+// assumes it, and a use checks it, on a concrete argument through the impl and on
+// a caller's parameter through the caller's own bounds (`U: Tr<A: B>`, a `where
+// U::A: B`, or `U: Tr<A = X>`). Fn and impl headers, several bounds, stdlib's
+// Iterator. Output is rustc's for the twin.
+package assoc_type_bound_sugar;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+trait Tr { type A; fn get(&self) -> Self::A; }
+struct S { v: i64 }
+impl Tr for S { type A = i64; fn get(&self) -> i64 { return self.v; } }
+fn twice<T: Tr<A: Copy>>(t: &T) -> (T::A, T::A) { let a = t.get(); return (a, a); }
+fn same<T: Tr<A: Copy + PartialEq>>(t: &T, u: &T) -> bool { return t.get() == u.get(); }
+fn twice_w<T: Tr>(t: &T) -> (T::A, T::A) where T::A: Copy { let a = t.get(); return (a, a); }
+fn ok1<U: Tr<A: Copy + PartialEq>>(u: &U) -> i64 { let p = twice(u); if p.0 == p.1 { return 1; } return 0; }
+fn ok2<U: Tr<A = i64>>(u: &U) -> i64 { return twice(u).0 + 1; }
+fn first_two<I: Iterator<Item: Copy>>(mut it: I) -> i64 { let mut n: i64 = 0; while let Some(_x) = it.next() { n = n + 1; if n == 2 { break; } } return n; }
+struct W<T> { t: T }
+trait Show { fn show(&self) -> i64; }
+impl<T: Tr<A: Copy>> Show for W<T> { fn show(&self) -> i64 { let p = twice(&self.t); let _q = p.0; return 7; } }
+fn main() -> i32 {
+    let s = S { v: 4 };
+    let p = twice(&s);
+    let q = twice_w(&s);
+    let mut v: Vec<i64> = Vec::new(); v.push(1); v.push(2); v.push(3);
+    println!("{} {} {} {} {} {} {} {}", p.0, p.1, q.0, same(&s, &S { v: 4 }), ok1(&s), ok2(&s), first_two(v.into_iter()), W { t: S { v: 1 } }.show());
+    return 0;
+}

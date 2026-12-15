@@ -7,7 +7,12 @@
 #include "logos_parser.hpp"
 #include "sema_fmt.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <format>
+#include <map>
+#include <numeric>
+#include <optional>
 
 namespace logos::compiler::hir {
 
@@ -92,6 +97,7 @@ bool Lowering::is_surface(TinyMapView n) noexcept {
     if (c == la::DESTRUCTURE_ASSIGN.code) return true;
     if (c == la::FIELD_SHORTHAND.code) return true;
     if (c == la::LABELED_BLOCK.code) return true;
+    if (c == la::RAW_BORROW.code) return true;
     if (c == la::FOR.code || c == la::FOR_EACH.code) return true;
     if (c == la::TRY_EXPR.code) return true;
     if (c == la::LIST_COMP.code || c == la::MAP_COMP.code || c == la::WRIT_LIST_COMP.code ||
@@ -171,6 +177,86 @@ AnyVal Lowering::lower_map(AnyVal v, Ctx ctx) {
     const int32_t c = code_of(n);
     if (opaque(c)) return v;
     if (c == la::FN_MACRO_CALL.code) return expand_macro(v);
+    // A range pattern bound that names a const (`LO ..= HI`, rustc) becomes
+    // its integer, so every pattern reader sees the literal form.
+    if (c == la::PAT_RANGE.code && const_int_) {
+        auto named = [&](uint8_t k) {
+            std::string_view t = text_of(n, k);
+            return !t.empty() && (std::isalpha(static_cast<unsigned char>(t[0])) || t[0] == '_');
+        };
+        if (named(la::LHS.code) || named(la::RHS.code)) {
+            std::vector<std::pair<uint8_t, AnyVal>> kv;
+            const uint64_t bits = n.bitmap();
+            for (uint8_t k = 0; k < writ::TinyObjectMap::MAX_KEYS; ++k)
+                if ((bits & (1ull << k)) && k != la::CODE.code && k != la::LHS.code && k != la::RHS.code &&
+                    k != la::LO_NEG.code && k != la::HI_NEG.code)
+                    kv.push_back({k, n.get(k)});
+            bool ok = true;
+            auto bound = [&](uint8_t key, uint8_t neg_key) {
+                if (!n.has_key(key)) return;
+                if (!named(key)) {
+                    kv.push_back({key, n.get(key)});
+                    if (n.has_key(neg_key)) kv.push_back({neg_key, n.get(neg_key)});
+                    return;
+                }
+                std::string_view nm = text_of(n, key);
+                auto val = const_int_(nm);
+                if (!val) {
+                    diags_.push_back({line_of(n), std::format("range pattern bound `{}` is not an integer constant", nm)});
+                    ok = false;
+                    return;
+                }
+                const bool neg = *val < 0;
+                const uint64_t mag = neg ? (uint64_t)0 - (uint64_t)*val : (uint64_t)*val;
+                kv.push_back({key, str(std::to_string(mag))});
+                if (neg) kv.push_back({neg_key, AnyVal::from_value(true)});
+            };
+            bound(la::LHS.code, la::LO_NEG.code);
+            bound(la::RHS.code, la::HI_NEG.code);
+            if (ok) {
+                auto* m = doc_.make_tiny_map(kv.size() + 1).get();
+                auto& ar = doc_.arena();
+                m->put(la::CODE.code, AnyVal::from_value<int32_t>(la::PAT_RANGE.code), ar).get();
+                for (auto& [k, val] : kv) m->put(k, val, ar).get();
+                m->set_schema_type_code(n.schema_type_code());
+                AnyVal out = v;
+                out.set_ref(m);
+                return out;
+            }
+        }
+    }
+    // A string continuation (`\` + newline + the next line's leading
+    // whitespace) is no character of the string (rustc); the literal is
+    // carried in source form, so it is cut here, before any decoder.
+    if (c == la::LIT_STR.code) {
+        std::string_view t = text_of(n, la::VALUE.code);
+        if (!t.empty() && t.front() == '"' && t.find("\\\n") != std::string_view::npos) {
+            std::string out;
+            for (size_t i = 0; i < t.size(); ++i) {
+                if (t[i] == '\\' && i + 1 < t.size() && t[i + 1] == '\n') {
+                    i += 2;
+                    while (i < t.size() && (t[i] == ' ' || t[i] == '\t' || t[i] == '\n' || t[i] == '\r')) ++i;
+                    --i;
+                    continue;
+                }
+                if (t[i] == '\\' && i + 1 < t.size()) { out += t[i]; out += t[++i]; continue; }
+                out += t[i];
+            }
+            return node(la::LIT_STR.code, n, origin_of(n), {{la::VALUE.code, str(out)}});
+        }
+    }
+    // `S { A }` with `A` a const is `S { A: A }`, a constant sub-pattern
+    // (rustc); only a field shorthand that names no const binds. With
+    // `ref`/`mut` it stays, for sema's E0530.
+    if (c == la::PAT_FIELD.code && !n.has_key(la::VALUE) && !n.has_key(la::IS_REF) &&
+        !n.has_key(la::IS_MUT) && val_res_) {
+        std::string_view name = text_of(n, la::NAME.code);
+        if (!name.empty() && val_res_(name).starts_with("const:"))
+            return node(la::PAT_FIELD.code, n, Origin::FieldShorthand,
+                        {{la::NAME.code, n.get(la::NAME.code)},
+                         {la::VALUE.code, node(la::PAT_WILD.code, n, Origin::FieldShorthand,
+                                               {{la::NAME.code, n.get(la::NAME.code)}})}});
+    }
     // The context of each child: a block's items are statements, as are a
     // statement `if`'s else branch and a statement `match`'s arm bodies (and
     // the loop a label wraps); everything else is an expression.
@@ -317,6 +403,16 @@ AnyVal Lowering::desugar(AnyVal v, Ctx ctx) {
     const int32_t c = code_of(n);
     // An assignment in EXPRESSION position is the statement inside a block (a
     // block without a tail: `()`); in statement position it is itself.
+    // `_ = e` evaluates e and discards it: `let _ = e;` (RFC 2909).
+    const bool to_wild = (c == la::ASSIGN.code && text_of(n, la::NAME.code) == "_") ||
+                         (c == la::PLACE_ASSIGN.code &&
+                          code_of(map_of(n.get(la::RECEIVER.code))) == la::VAR_REF.code &&
+                          text_of(map_of(n.get(la::RECEIVER.code)), la::NAME.code) == "_");
+    if (to_wild) {
+        AnyVal let = node(la::LET.code, n, Origin::Destructure,
+                          {{la::NAME.code, str("_")}, {la::VALUE.code, n.get(la::VALUE.code)}});
+        return ctx == Ctx::Stmt ? let : block({let}, n, Origin::ExprAssign);
+    }
     if (is_assign_code(c)) return ctx == Ctx::Stmt ? v : block({v}, n, Origin::ExprAssign);
     // An `else if …` / a non-block else of an EXPRESSION yields its value from
     // a block tail; a missing else of an expression is recorded in ORIGIN so
@@ -335,6 +431,15 @@ AnyVal Lowering::desugar(AnyVal v, Ctx ctx) {
             : (n.has_key(la::ELSE) ? n.get(la::ELSE.code) : block({}, n, Origin::IfLet));
         return match_of(n.get(la::VALUE.code), n.get(la::PAT.code), n.get(la::GUARD.code),
                         n.get(la::THEN.code), else_body, n, o);
+    }
+    if (c == la::IF_LET_CHAIN.code && !n.has_key(la::THEN)) {   // an `if let` match guard
+        const Origin o = Origin::GuardLet;
+        auto tail = [&](bool b) {
+            return node(la::TAIL_EXPR.code, n, o,
+                        {{la::VALUE.code, node(la::LIT_BOOL.code, n, o, {{la::VALUE.code, AnyVal::from_value(b)}})}});
+        };
+        return let_chain(n, block({node(la::GUARD_LET_COMMIT.code, n, o, {}), tail(true)}, n, o),
+                         block({node(la::GUARD_LET_FAIL.code, n, o, {}), tail(false)}, n, o), o);
     }
     if (c == la::IF_LET_CHAIN.code) {
         Origin o = Origin::LetChain;
@@ -369,7 +474,17 @@ AnyVal Lowering::desugar(AnyVal v, Ctx ctx) {
                                 {{la::LABEL.code, label}, {la::VALUE.code, blk}}));
         } else {
             body.push_back(node(la::BLOCK_STMT.code, n, Origin::LabeledBlock, {{la::BODY.code, blk}}));
-            body.push_back(node(la::BREAK.code, n, Origin::LabeledBlock, {{la::LABEL.code, label}}));
+            // A block ending in `break` / `return` / `continue` never falls
+            // through: no unit break after it (it would mix with a valued
+            // `break 'a v` as the block's last statement).
+            TinyMapView bm = map_of(blk);
+            int32_t last = 0;
+            if (bm.has_key(la::ITEMS)) {
+                writ::ArrayView bi(bm.get(la::ITEMS.code), nullptr);
+                if (bi.size() > 0) last = code_of(map_of(bi.get(bi.size() - 1)));
+            }
+            if (last != la::BREAK.code && last != la::RETURN.code && last != la::CONTINUE.code)
+                body.push_back(node(la::BREAK.code, n, Origin::LabeledBlock, {{la::LABEL.code, label}}));
         }
         // The statement form names a LOOP node, the expression form its block
         // (the grammar's two shapes).
@@ -394,6 +509,23 @@ AnyVal Lowering::desugar(AnyVal v, Ctx ctx) {
                     {{la::VALUE.code, m.get(la::VALUE.code)}, {la::ITEMS.code, array({arm2})}});
     }
     if (c == la::DESTRUCTURE_ASSIGN.code) return destructure(n);
+    if (c == la::RAW_BORROW.code) {              // &raw const p / &raw mut p
+        const bool mut_ = n.has_key(la::MUTPTR) && n.get(la::MUTPTR.code).is_value() &&
+                          n.get(la::MUTPTR.code).as_value<uint8_t>() != 0;
+        if (text_of(n, la::REL_KW.code) != "raw") {
+            diags_.push_back({line_of(n), std::format("expected `raw` in `&raw {} place`, found `{}`",
+                                                      mut_ ? "mut" : "const", text_of(n, la::REL_KW.code))});
+            return n.get(la::VALUE.code);
+        }
+        const Origin o = origin_of(n);
+        AnyVal place = n.get(la::VALUE.code);
+        AnyVal borrow = mut_ ? node(la::ADDR_OF_MUT.code, n, o, {{la::VALUE.code, place}})
+                             : node(la::UNARY.code, n, o, {{la::OP.code, str("&")}, {la::VALUE.code, place}});
+        AnyVal ptr_ty = node(la::PTR_TYPE.code, n, o,
+                             {{la::POINTEE.code, node(la::TYPE_REF.code, n, o, {{la::NAME.code, str("_")}})},
+                              {la::MUTPTR.code, AnyVal::from_value(mut_)}});
+        return node(la::CAST.code, n, o, {{la::VALUE.code, borrow}, {la::TYPE.code, ptr_ty}});
+    }
     if (c == la::FIELD_SHORTHAND.code)
         return node(la::FIELD_INIT.code, n, Origin::FieldShorthand,
                     {{la::NAME.code, n.get(la::NAME.code)},
@@ -799,6 +931,44 @@ AnyVal Lowering::destructure(TinyMapView n) {
         }
         pat = node(la::PAT_STRUCT.code, n, Origin::Destructure,
                    {{la::NAME.code, n.get(la::NAME.code)}, {la::ITEMS.code, list_map(fields)}});
+    } else if (op == 3 && list_items(n.get(la::NAMES.code)).size() == 1 &&
+               code_of(map_of(list_items(n.get(la::NAMES.code))[0])) != la::PAT_TUPLE.code) {
+        // `(a[1]) = e` IS `a[1] = e`: one parenthesized place, never a 1-tuple.
+        return node(la::PLACE_ASSIGN.code, n, Origin::Destructure,
+                    {{la::RECEIVER.code, list_items(n.get(la::NAMES.code))[0]}, {la::VALUE.code, n.get(la::VALUE.code)}});
+    } else if (op == 3 || op == 4 || op == 5) {             // (arr[0], s.f) = e / [..] = e / P(..) = e
+        std::function<AnyVal(AnyVal)> place_pat = [&](AnyVal b) -> AnyVal {
+            TinyMapView bn = map_of(b);
+            const int32_t bc = code_of(bn);
+            if (bc == la::PAT_TUPLE.code) {
+                std::vector<AnyVal> subs;
+                for (AnyVal s : list_items(bn.get(la::NAMES.code))) {
+                    AnyVal sub = place_pat(s);
+                    if (code_of(map_of(sub)) == la::PAT_TUPLE.code)
+                        sub = node(la::PAT_OR.code, bn, Origin::Destructure, {{la::ITEMS.code, array({sub})}});
+                    subs.push_back(sub);
+                }
+                return node(la::PAT_TUPLE.code, bn, Origin::Destructure, {{la::ITEMS.code, array(subs)}});
+            }
+            if (bc == la::PAT_REST.code) return b;
+            if (bc == la::VAR_REF.code && name_of(bn) == "_")
+                return node(la::PAT_WILD.code, bn, Origin::Destructure, {{la::NAME.code, str("_")}});
+            std::string t = "__da" + std::to_string(fresh_++);
+            if (bc == la::VAR_REF.code) assigns.push_back({bn.get(la::NAME.code), t});
+            else assigns.push_back({b, t});
+            return node(la::PAT_WILD.code, bn, Origin::Destructure, {{la::NAME.code, str(t)}});
+        };
+        std::vector<AnyVal> subs;
+        for (AnyVal b : list_items(n.get(la::NAMES.code))) {
+            AnyVal sub = place_pat(b);
+            if (code_of(map_of(sub)) == la::PAT_TUPLE.code)
+                sub = node(la::PAT_OR.code, n, Origin::Destructure, {{la::ITEMS.code, array({sub})}});
+            subs.push_back(sub);
+        }
+        pat = op == 4 ? node(la::PAT_SLICE.code, n, Origin::Destructure, {{la::ITEMS.code, list_map(subs)}})
+            : op == 5 ? node(la::PAT_VARIANT_DATA.code, n, Origin::Destructure,
+                             {{la::NAME.code, n.get(la::NAME.code)}, {la::ARGS.code, list_map(subs)}})
+                      : node(la::PAT_TUPLE.code, n, Origin::Destructure, {{la::ITEMS.code, array(subs)}});
     } else {                                                // (…) = e / […] = e
         std::vector<AnyVal> items = list_items(n.get(la::NAMES.code));
         // `((a, b)) = e` is `(a, b) = e`: one nested place-tuple is parentheses
@@ -831,11 +1001,14 @@ AnyVal Lowering::destructure(TinyMapView n) {
     std::vector<AnyVal> stmts;
     stmts.push_back(node(la::LET_PAT.code, n, Origin::Destructure,
                          {{la::PAT.code, pat}, {la::VALUE.code, n.get(la::VALUE.code)}}));
-    for (auto& [place, t] : assigns)
-        stmts.push_back(node(la::ASSIGN.code, n, Origin::Destructure,
-                             {{la::NAME.code, place},
-                              {la::VALUE.code, node(la::VAR_REF.code, n, Origin::Destructure,
-                                                    {{la::NAME.code, str(t)}})}}));
+    // A NAME is assigned by name; a place expression (OP 3/4) through
+    // PLACE_ASSIGN, left to right, after the value (rustc's order).
+    for (auto& [place, t] : assigns) {
+        AnyVal tv = node(la::VAR_REF.code, n, Origin::Destructure, {{la::NAME.code, str(t)}});
+        stmts.push_back(is_map(place)
+            ? node(la::PLACE_ASSIGN.code, n, Origin::Destructure, {{la::RECEIVER.code, place}, {la::VALUE.code, tv}})
+            : node(la::ASSIGN.code, n, Origin::Destructure, {{la::NAME.code, place}, {la::VALUE.code, tv}}));
+    }
     return node(la::BLOCK_STMT.code, n, Origin::Destructure, {{la::BODY.code, block(stmts, n, Origin::Destructure)}});
 }
 
@@ -901,8 +1074,9 @@ AnyVal Lowering::expand_macro(AnyVal v) {
     const std::string callee(text_of(n, la::CALLEE.code));
     const bool write_family = callee == "write" || callee == "writeln";
     const bool marker = callee == "unreachable" || callee == "todo" || callee == "unimplemented";
+    if (callee == "asm") return asm_expansion(n);
     if (!is_format_family(callee) && !write_family && !marker &&
-        callee != "matches" && callee != "dbg")
+        callee != "matches" && callee != "dbg" && callee != "assert")
         return v;
 
     if (callee == "matches") {
@@ -947,6 +1121,36 @@ AnyVal Lowering::expand_macro(AnyVal v) {
         }
         AnyVal blk = format_expansion(n, "panic", fmt, args, 0, false);
         return blk.is_null() ? recoded(n, la::FN_MACRO_CALL.code, Origin::Macro) : blk;
+    }
+
+    if (callee == "assert") {
+        // `assert!(c)` is `if !(c) { panic!("assertion failed: c") }`, and
+        // `assert!(c, "fmt", args…)` panics with the formatted message (rustc).
+        if (!ok || args.empty()) return refuse(n, "assert!: expected `assert!(cond [, \"fmt\", args…])`");
+        std::string body;
+        if (args.size() == 1) {
+            std::string_view raw = text_of(n, la::RAW_TEXT.code);
+            const size_t b = raw.find_first_not_of(" \t\r\n"), e = raw.find_last_not_of(" \t\r\n,");
+            raw = b == std::string_view::npos ? std::string_view{} : raw.substr(b, e - b + 1);
+            body = "assertion failed: " + fmt_lit_escape(raw);
+            args.push_back(AnyVal{});   // the format string's slot
+        } else {
+            TinyMapView f = map_of(args[1]);
+            if (code_of(f) != la::LIT_STR.code || !f.has_key(la::VALUE))
+                return refuse(n, "assert!: the message must be a format string literal");
+            body = unquote(text_of(f, la::VALUE.code));
+        }
+        AnyVal fail = format_expansion(n, "panic", body, args, 1, false);
+        if (fail.is_null()) return recoded(n, la::FN_MACRO_CALL.code, Origin::Macro);
+        AnyVal neg = node(la::UNARY.code, n, Origin::Macro, {{la::OP.code, str("!")}, {la::VALUE.code, args[0]}});
+        AnyVal iff = node(la::IF.code, n, Origin::Macro,
+                          {{la::COND.code, neg},
+                           {la::THEN.code, block({node(la::EXPR_STMT.code, n, Origin::Macro,
+                                                       {{la::VALUE.code, fail}})}, n, Origin::Macro)}});
+        TinyMapView b = map_of(block({node(la::TAIL_EXPR.code, n, Origin::Macro, {{la::VALUE.code, iff}})},
+                                     n, Origin::Macro));
+        return node(la::BLOCK.code, n, Origin::Macro,
+                    {{la::ITEMS.code, b.get(la::ITEMS.code)}, {la::CALLEE.code, str(callee)}});
     }
 
     if (callee == "dbg") {
@@ -1007,6 +1211,489 @@ AnyVal Lowering::expand_macro(AnyVal v) {
                 {{la::ITEMS.code, b.get(la::ITEMS.code)}, {la::CALLEE.code, str(callee)}});
 }
 
+// ── asm! ────────────────────────────────────────────────────────────────────
+
+namespace {
+bool asm_ident_char(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+// One past the string or char literal starting at s[i], or i when none does.
+size_t asm_skip_literal(std::string_view s, size_t i) {
+    const bool word_before = i > 0 && asm_ident_char(s[i - 1]);
+    if (s[i] == 'r' && !word_before && i + 1 < s.size() && (s[i + 1] == '"' || s[i + 1] == '#')) {
+        size_t j = i + 1, hashes = 0;
+        while (j < s.size() && s[j] == '#') { ++hashes; ++j; }
+        if (j >= s.size() || s[j] != '"') return i;
+        for (++j; j < s.size(); ++j) {
+            if (s[j] != '"') continue;
+            size_t k = 0;
+            while (k < hashes && j + 1 + k < s.size() && s[j + 1 + k] == '#') ++k;
+            if (k == hashes) return j + 1 + hashes;
+        }
+        return s.size();
+    }
+    if (s[i] == '"') {
+        for (size_t j = i + 1; j < s.size(); ++j) {
+            if (s[j] == '\\') { ++j; continue; }
+            if (s[j] == '"') return j + 1;
+        }
+        return s.size();
+    }
+    if (s[i] == '\'') {   // a char literal; a lifetime has no closing quote
+        if (i + 2 < s.size() && s[i + 1] == '\\') {
+            for (size_t j = i + 2; j < s.size(); ++j) if (s[j] == '\'') return j + 1;
+        } else if (i + 2 < s.size() && s[i + 2] == '\'') {
+            return i + 3;
+        }
+    }
+    return i;
+}
+// Where `tok` starts in s outside brackets and literals.
+std::vector<size_t> asm_top_level(std::string_view s, std::string_view tok) {
+    std::vector<size_t> out;
+    int depth = 0;
+    for (size_t i = 0; i < s.size(); ) {
+        if (size_t e = asm_skip_literal(s, i); e != i) { i = e; continue; }
+        const char c = s[i];
+        if (c == '(' || c == '[' || c == '{') ++depth;
+        else if (c == ')' || c == ']' || c == '}') --depth;
+        else if (depth == 0 && s.substr(i, tok.size()) == tok) { out.push_back(i); i += tok.size(); continue; }
+        ++i;
+    }
+    return out;
+}
+std::pair<size_t, size_t> asm_trim(std::string_view s, size_t b, size_t e) {
+    while (b < e && std::isspace(static_cast<unsigned char>(s[b]))) ++b;
+    while (e > b && std::isspace(static_cast<unsigned char>(s[e - 1]))) --e;
+    return {b, e};
+}
+bool asm_is_str_lit(std::string_view t) {
+    return !t.empty() && (t.front() == '"' || (t.size() > 1 && t[0] == 'r' && (t[1] == '"' || t[1] == '#')));
+}
+// A string literal's value; false when `lit` is not one whole literal.
+bool asm_decode_lit(std::string_view lit, std::string& out) {
+    out.clear();
+    if (lit.empty() || asm_skip_literal(lit, 0) != lit.size()) return false;
+    if (lit[0] == 'r') {
+        size_t h = 1;   // r, the hashes: `h` is the opening quote's index
+        while (lit[h] == '#') ++h;
+        out = lit.substr(h + 1, lit.size() - 2 * h - 1);
+        return true;
+    }
+    auto hexv = [](char c) {
+        return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10
+             : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+    };
+    auto utf8 = [&](uint32_t cp) {
+        if (cp < 0x80) { out.push_back(char(cp)); return; }
+        if (cp < 0x800) { out.push_back(char(0xC0 | (cp >> 6))); }
+        else {
+            if (cp < 0x10000) out.push_back(char(0xE0 | (cp >> 12)));
+            else { out.push_back(char(0xF0 | (cp >> 18))); out.push_back(char(0x80 | ((cp >> 12) & 0x3F))); }
+            out.push_back(char(0x80 | ((cp >> 6) & 0x3F)));
+        }
+        out.push_back(char(0x80 | (cp & 0x3F)));
+    };
+    std::string_view b = lit.substr(1, lit.size() - 2);
+    for (size_t i = 0; i < b.size(); ++i) {
+        if (b[i] != '\\' || i + 1 >= b.size()) { out.push_back(b[i]); continue; }
+        const char e = b[++i];
+        switch (e) {
+            case 'n': out.push_back('\n'); break;
+            case 't': out.push_back('\t'); break;
+            case 'r': out.push_back('\r'); break;
+            case '0': out.push_back('\0'); break;
+            case '\\': case '"': case '\'': out.push_back(e); break;
+            case '\n':
+                while (i + 1 < b.size() && std::isspace(static_cast<unsigned char>(b[i + 1]))) ++i;
+                break;
+            case 'x':
+                if (i + 2 >= b.size() || hexv(b[i + 1]) < 0 || hexv(b[i + 2]) < 0) return false;
+                out.push_back(static_cast<char>(hexv(b[i + 1]) * 16 + hexv(b[i + 2])));
+                i += 2;
+                break;
+            case 'u': {
+                if (i + 1 >= b.size() || b[i + 1] != '{') return false;
+                uint32_t cp = 0;
+                size_t j = i + 2;
+                for (; j < b.size() && b[j] != '}'; ++j)
+                    if (b[j] != '_') { if (hexv(b[j]) < 0) return false; cp = cp * 16 + uint32_t(hexv(b[j])); }
+                if (j >= b.size()) return false;
+                i = j;
+                utf8(cp);
+                break;
+            }
+            default: return false;
+        }
+    }
+    return true;
+}
+// `t` as string literal source text.
+std::string asm_str_lit(std::string_view t) {
+    std::string out = "\"";
+    for (char ch : t) {
+        if (ch == '"' || ch == '\\') { out.push_back('\\'); out.push_back(ch); }
+        else if (ch == '\n') out += "\\n";
+        else if (ch == '\t') out += "\\t";
+        else if (static_cast<unsigned char>(ch) < 0x20) out += std::format("\\x{:02x}", static_cast<unsigned char>(ch));
+        else out.push_back(ch);
+    }
+    return out + "\"";
+}
+// An explicit x86_64 register's LLVM name (and whether it is a byte
+// register); "" with `err` set where rustc refuses the name.
+std::string asm_explicit_reg(std::string_view r, bool& byte, std::string& err) {
+    byte = false;
+    static constexpr std::pair<std::string_view, std::string_view> kWord[] = {
+        {"ax", "ax"}, {"eax", "ax"}, {"rax", "ax"}, {"cx", "cx"}, {"ecx", "cx"}, {"rcx", "cx"},
+        {"dx", "dx"}, {"edx", "dx"}, {"rdx", "dx"}, {"si", "si"}, {"esi", "si"}, {"rsi", "si"},
+        {"di", "di"}, {"edi", "di"}, {"rdi", "di"}};
+    for (auto& [nm, c] : kWord) if (nm == r) return std::string(c);
+    static constexpr std::string_view kByte[] = {"al", "cl", "dl", "sil", "dil"};
+    for (auto nm : kByte) if (nm == r) { byte = true; return std::string(nm); }
+    if (r.size() >= 2 && r[0] == 'r' && std::isdigit(static_cast<unsigned char>(r[1]))) {
+        size_t j = 1;
+        int num = 0;
+        while (j < r.size() && std::isdigit(static_cast<unsigned char>(r[j]))) num = num * 10 + (r[j++] - '0');
+        std::string_view sfx = r.substr(j);
+        if (num >= 8 && num <= 15 && (sfx.empty() || sfx == "d" || sfx == "w")) return std::format("r{}", num);
+        if (num >= 8 && num <= 15 && sfx == "b") { byte = true; return std::format("r{}b", num); }
+    }
+    auto in = [&](std::initializer_list<std::string_view> l) {
+        return std::find(l.begin(), l.end(), r) != l.end();
+    };
+    if (in({"bx", "ebx", "rbx", "bl"}))
+        err = std::format("invalid register `{}`: rbx is used internally by LLVM and cannot be used as an operand for inline asm", r);
+    else if (in({"ah", "bh", "ch", "dh"}))
+        err = std::format("invalid register `{}`: high byte registers cannot be used as an operand on x86_64", r);
+    else if (in({"bp", "bpl", "ebp", "rbp"}))
+        err = std::format("invalid register `{}`: the frame pointer cannot be used as an operand for inline asm", r);
+    else if (in({"sp", "spl", "esp", "rsp"}))
+        err = std::format("invalid register `{}`: the stack pointer cannot be used as an operand for inline asm", r);
+    else if (in({"ip", "eip", "rip"}))
+        err = std::format("invalid register `{}`: the instruction pointer cannot be used as an operand for inline asm", r);
+    else if (r.starts_with("xmm") || r.starts_with("ymm") || r.starts_with("zmm") || r.starts_with("st(") ||
+             r.starts_with("mm") || r.starts_with("k") || r.starts_with("tmm"))
+        err = std::format("register `{}`: only general-purpose registers are supported", r);
+    else
+        err = std::format("invalid register `{}`: unknown register", r);
+    return {};
+}
+} // namespace
+
+AnyVal Lowering::parse_raw_expr(TinyMapView call, std::string_view text, size_t at, bool lowered) {
+    std::string_view raw = text_of(call, la::RAW_TEXT.code);
+    auto owned = std::make_shared<std::string>(text);
+    logos::compiler::LogosParser parser(*owned);
+    AnyVal lv = call.get(la::RAW_LINE.code);
+    uint32_t line = !lv.is_null() && lv.is_value() ? lv.as_value<uint32_t>() : line_of(call);
+    if (line != 0) {
+        for (size_t i = 0; i < at && i < raw.size(); ++i) if (raw[i] == '\n') ++line;
+        parser.set_first_line(line);
+    }
+    AnyVal ov = call.get(la::RAW_OFF.code);
+    if (!ov.is_null() && ov.is_value()) parser.set_first_offset(ov.as_value<uint32_t>() + uint32_t(at));
+    auto doc = parser.parse_expr();
+    if (doc.is_null() || !parser.at_eof()) return {};
+    TinyMapView root = doc.root_object().as_tiny_map();
+    if (root.is_null()) return {};
+    AnyVal rv; rv.set_ref(root.ptr());
+    arg_texts_.push_back(std::move(owned));
+    arg_docs_.push_back(std::move(doc));
+    if (!lowered) return rv;
+    collect_binders(rv);
+    return lower(rv, Ctx::Expr);
+}
+
+// rustc's asm! on x86_64 (rustc_builtin_macros asm.rs, rustc_codegen_llvm
+// asm.rs): placeholders renumbered as LLVM numbers operands (outputs, then
+// inputs), rustc's constraint string, and the options as a bit set in the
+// shape string "<flags>:<one char per output>" ('p' a place, 'd'/'b' a
+// discarded word/byte register, 't' a discard typed as its tied input).
+AnyVal Lowering::asm_expansion(TinyMapView n) {
+    const std::string_view raw = text_of(n, la::RAW_TEXT.code);
+    auto fail = [&](std::string m) { return refuse(n, "asm!: " + std::move(m)); };
+    enum : uint32_t { Pure = 1, NoMem = 2, ReadOnly = 4, PreservesFlags = 8, NoReturn = 16,
+                      NoStack = 32, AttSyntax = 64, Raw = 128 };
+    struct Op {
+        enum Kind { In, Out, InOut, Const } kind = In;
+        bool late = false, explicit_reg = false, byte = false, discard = false, split = false;
+        std::string cls, name, const_text;
+        size_t in_b = 0, in_e = 0, out_b = 0, out_e = 0;
+    };
+    std::vector<std::string> tpl_pieces;
+    std::vector<Op> ops;
+    std::map<std::string, size_t, std::less<>> named;
+    bool seen_named_or_explicit = false;
+    uint32_t flags = 0;
+
+    std::vector<size_t> commas = asm_top_level(raw, ",");
+    std::vector<std::pair<size_t, size_t>> pieces;
+    for (size_t i = 0, b = 0; i <= commas.size(); ++i) {
+        const size_t e = i < commas.size() ? commas[i] : raw.size();
+        pieces.push_back(asm_trim(raw, b, e));
+        b = e + 1;
+    }
+    if (pieces.size() > 1 && pieces.back().first == pieces.back().second) pieces.pop_back();   // trailing comma
+    if (pieces.empty() || pieces[0].first == pieces[0].second)
+        return fail("requires at least a template string argument");
+    for (size_t pi = 0; pi < pieces.size(); ++pi) {
+        auto [b, e] = pieces[pi];
+        std::string_view t = raw.substr(b, e - b);
+        if (t.empty()) return fail("expected operand, clobber_abi, options, or additional template string");
+        if (asm_is_str_lit(t)) {
+            std::string v;
+            if (!ops.empty() || !asm_decode_lit(t, v))
+                return fail("expected operand, clobber_abi, options, or additional template string");
+            tpl_pieces.push_back(std::move(v));
+            continue;
+        }
+        if (pi == 0) return fail("asm template must be a string literal");
+        size_t w = 0;
+        while (w < t.size() && asm_ident_char(t[w])) ++w;
+        std::string_view word = t.substr(0, w);
+        auto [ab, ae] = asm_trim(t, w, t.size());
+        std::string_view after = t.substr(ab, ae - ab);
+        if ((word == "options" || word == "clobber_abi") && !after.empty() && after.front() == '(' && after.back() == ')') {
+            if (word == "clobber_abi") return fail("`clobber_abi` is not supported");
+            std::string_view list = after.substr(1, after.size() - 2);
+            std::vector<size_t> cuts = asm_top_level(list, ",");
+            cuts.push_back(list.size());
+            size_t s0 = 0;
+            for (size_t c : cuts) {
+                auto [ob, oe] = asm_trim(list, s0, c);
+                s0 = c + 1;
+                std::string_view opt = list.substr(ob, oe - ob);
+                if (opt.empty()) continue;
+                const uint32_t bit = opt == "pure" ? Pure : opt == "nomem" ? NoMem : opt == "readonly" ? ReadOnly
+                                   : opt == "preserves_flags" ? PreservesFlags : opt == "noreturn" ? NoReturn
+                                   : opt == "nostack" ? NoStack : opt == "att_syntax" ? AttSyntax
+                                   : opt == "raw" ? Raw : 0;
+                if (bit == 0) {
+                    if (opt == "may_unwind") return fail("option `may_unwind` is not supported");
+                    return fail(std::format("expected one of `)`, `att_syntax`, `nomem`, `noreturn`, `nostack`, "
+                                            "`preserves_flags`, `pure`, `raw`, or `readonly`, found `{}`", opt));
+                }
+                flags |= bit;
+            }
+            continue;
+        }
+        Op op;
+        // `name = <operand>`
+        if (!word.empty() && !after.empty() && after[0] == '=' &&
+            (after.size() < 2 || (after[1] != '=' && after[1] != '>'))) {
+            op.name = std::string(word);
+            auto [nb, ne] = asm_trim(t, ab + 1, t.size());
+            b += nb;
+            t = t.substr(nb, ne - nb);
+            w = 0;
+            while (w < t.size() && asm_ident_char(t[w])) ++w;
+            word = t.substr(0, w);
+            std::tie(ab, ae) = asm_trim(t, w, t.size());
+            after = t.substr(ab, ae - ab);
+        }
+        const bool space_after = w < t.size() && std::isspace(static_cast<unsigned char>(t[w]));
+        if (word == "const" && space_after) {
+            op.kind = Op::Const;
+            op.in_b = b + ab; op.in_e = b + ae;
+        } else if (word == "sym" && space_after) {
+            return fail("`sym` operands are not supported");
+        } else if ((word == "in" || word == "out" || word == "lateout" || word == "inout" || word == "inlateout") &&
+                   !after.empty() && after.front() == '(') {
+            op.kind = word == "in" ? Op::In : (word == "out" || word == "lateout") ? Op::Out : Op::InOut;
+            op.late = word == "lateout" || word == "inlateout";
+            size_t close = std::string_view::npos;   // the register spec runs to the matching `)`
+            int depth = 0;
+            for (size_t i = ab; i < t.size(); ) {
+                if (size_t le = asm_skip_literal(t, i); le != i) { i = le; continue; }
+                if (t[i] == '(') ++depth;
+                else if (t[i] == ')' && --depth == 0) { close = i; break; }
+                ++i;
+            }
+            if (close == std::string_view::npos) return fail("expected `)` after the register");
+            auto [rb, re] = asm_trim(t, ab + 1, close);
+            std::string_view reg = t.substr(rb, re - rb);
+            if (asm_is_str_lit(reg)) {
+                std::string rn, err;
+                if (!asm_decode_lit(reg, rn)) return fail(std::format("invalid register `{}`", reg));
+                std::string llvm = asm_explicit_reg(rn, op.byte, err);
+                if (llvm.empty()) return fail(err);
+                op.cls = "{" + llvm + "}";
+                op.explicit_reg = true;
+            } else if (reg == "reg") op.cls = "r";
+            else if (reg == "reg_abcd") op.cls = "Q";
+            else if (reg == "reg_byte") { op.cls = "q"; op.byte = true; }
+            else if (reg == "xmm_reg" || reg == "ymm_reg" || reg == "zmm_reg" || reg == "kreg" || reg == "kreg0" ||
+                     reg == "x87_reg" || reg == "mmx_reg" || reg == "tmm_reg")
+                return fail(std::format("register class `{}` is not supported: only `reg`, `reg_abcd` and `reg_byte` are", reg));
+            else return fail(std::format("invalid register class `{}`: unknown register class", reg));
+            auto [xb, xe] = asm_trim(t, close + 1, t.size());
+            if (xb == xe) return fail("expected expression, found end of macro arguments");
+            std::string_view x = t.substr(xb, xe - xb);
+            std::vector<size_t> arrows = op.kind == Op::InOut ? asm_top_level(x, "=>") : std::vector<size_t>{};
+            if (!arrows.empty()) {
+                op.split = true;
+                auto [ib, ie] = asm_trim(x, 0, arrows[0]);
+                auto [ob, oe] = asm_trim(x, arrows[0] + 2, x.size());
+                if (ib == ie || ob == oe) return fail("expected expression, found end of macro arguments");
+                op.in_b = b + xb + ib; op.in_e = b + xb + ie;
+                op.out_b = b + xb + ob; op.out_e = b + xb + oe;
+            } else {
+                op.in_b = op.out_b = b + xb;
+                op.in_e = op.out_e = b + xe;
+            }
+            if ((op.kind == Op::In || (op.kind == Op::InOut && !op.split)) && x == "_")
+                return fail("_ cannot be used for input operands");
+            op.discard = op.kind != Op::In && raw.substr(op.out_b, op.out_e - op.out_b) == "_";
+        } else if (word == "label") {
+            return fail("`label` operands are not supported");
+        } else {
+            return fail(std::format("expected one of `#`, `clobber_abi`, `const`, `in`, `inlateout`, `inout`, "
+                                    "`label`, `lateout`, `options`, `out`, or `sym`, found `{}`",
+                                    word.empty() ? t.substr(0, 1) : word));
+        }
+        if (op.explicit_reg && !op.name.empty()) return fail("explicit register arguments cannot have names");
+        if (!op.name.empty()) {
+            if (named.count(op.name)) return fail(std::format("duplicate argument named `{}`", op.name));
+            named.emplace(op.name, ops.size());
+        }
+        if (op.name.empty() && !op.explicit_reg && seen_named_or_explicit)
+            return fail("positional arguments cannot follow named arguments or explicit register arguments");
+        seen_named_or_explicit = seen_named_or_explicit || !op.name.empty() || op.explicit_reg;
+        ops.push_back(std::move(op));
+    }
+    if ((flags & NoMem) && (flags & ReadOnly)) return fail("the `nomem` and `readonly` options are mutually exclusive");
+    if ((flags & Pure) && (flags & NoReturn)) return fail("the `pure` and `noreturn` options are mutually exclusive");
+    if ((flags & Pure) && !(flags & (NoMem | ReadOnly)))
+        return fail("the `pure` option must be combined with either `nomem` or `readonly`");
+    const bool any_output = std::any_of(ops.begin(), ops.end(),
+                                        [](const Op& op) { return op.kind == Op::Out || op.kind == Op::InOut; });
+    if ((flags & Pure) && !any_output) return fail("asm with the `pure` option must have at least one output");
+    if ((flags & NoReturn) && any_output) return fail("asm outputs are not allowed with the `noreturn` option");
+
+    for (auto& op : ops) {   // a const operand is its value, as text
+        if (op.kind != Op::Const) continue;
+        AnyVal e = parse_raw_expr(n, raw.substr(op.in_b, op.in_e - op.in_b), op.in_b, false);
+        if (e.is_null()) return fail("the `const` operand does not parse as an expression");
+        std::optional<int64_t> v = const_expr_ ? const_expr_(map_of(e)) : std::nullopt;
+        if (!v) return fail("the `const` operand must be a constant integer expression");
+        op.const_text = std::to_string(*v);
+    }
+
+    // LLVM operand numbers: outputs first, then inputs (source order each).
+    std::vector<std::string> cons;
+    std::vector<int> llvm_ix(ops.size(), -1);
+    std::string shape;
+    for (size_t i = 0; i < ops.size(); ++i) {
+        const Op& op = ops[i];
+        if (op.kind != Op::Out && op.kind != Op::InOut) continue;
+        llvm_ix[i] = int(cons.size());
+        cons.push_back((op.late ? "=" : "=&") + op.cls);
+        shape.push_back(!op.discard ? 'p' : op.kind == Op::InOut ? 't' : op.byte ? 'b' : 'd');
+    }
+    for (size_t i = 0; i < ops.size(); ++i) {
+        const Op& op = ops[i];
+        if (op.kind == Op::In) { llvm_ix[i] = int(cons.size()); cons.push_back(op.cls); }
+        else if (op.kind == Op::InOut) cons.push_back(op.late && op.explicit_reg ? op.cls : std::to_string(llvm_ix[i]));
+    }
+    if (!(flags & PreservesFlags)) { cons.push_back("~{dirflag}"); cons.push_back("~{fpsr}"); cons.push_back("~{flags}"); }
+    if (!(flags & NoMem)) cons.push_back("~{memory}");
+
+    // The template: pieces joined by newlines; `{…}` placeholders → `${N[:m]}`.
+    std::string src;
+    for (size_t i = 0; i < tpl_pieces.size(); ++i) { if (i) src.push_back('\n'); src += tpl_pieces[i]; }
+    std::string tpl;
+    std::vector<bool> used(ops.size(), false);
+    size_t next_pos = 0;
+    for (size_t i = 0; i < src.size(); ++i) {
+        const char c = src[i];
+        if (c == '$') { tpl += "$$"; continue; }
+        if (flags & Raw) { tpl.push_back(c); continue; }
+        if (c == '}') {
+            if (i + 1 < src.size() && src[i + 1] == '}') { tpl.push_back('}'); ++i; continue; }
+            return fail("invalid asm template string: unmatched `}` found");
+        }
+        if (c != '{') { tpl.push_back(c); continue; }
+        if (i + 1 < src.size() && src[i + 1] == '{') { tpl.push_back('{'); ++i; continue; }
+        const size_t close = src.find('}', i);
+        if (close == std::string::npos) return fail("invalid asm template string: expected `}`, found end of string");
+        std::string_view spec = std::string_view(src).substr(i + 1, close - i - 1);
+        i = close;
+        std::string_view arg = spec, mod;
+        if (auto colon = spec.find(':'); colon != std::string_view::npos) {
+            arg = spec.substr(0, colon);
+            mod = spec.substr(colon + 1);
+        }
+        size_t idx;
+        if (arg.empty()) idx = next_pos++;
+        else if (std::all_of(arg.begin(), arg.end(), [](char d) { return d >= '0' && d <= '9'; }))
+            idx = std::stoul(std::string(arg));
+        else if (auto it = named.find(arg); it != named.end()) idx = it->second;
+        else return fail(std::format("there is no argument named `{}`", arg));
+        if (idx >= ops.size()) return fail(std::format("invalid reference to argument at index {}", idx));
+        const Op& op = ops[idx];
+        if (op.explicit_reg)
+            return fail(std::format("invalid reference to argument at index {}: explicit register arguments "
+                                    "cannot be used in the asm template", idx));
+        used[idx] = true;
+        if (op.kind == Op::Const) {
+            if (!mod.empty()) return fail("asm template modifiers are not allowed for `const` arguments");
+            tpl += op.const_text;
+            continue;
+        }
+        char m = 0;
+        if (op.byte) {
+            if (!mod.empty()) return fail(std::format("invalid asm template modifier `{}` for this register class", mod));
+        } else if (mod.empty() || mod == "r") m = 'q';
+        else if (mod == "l") m = 'b';
+        else if (mod == "h") m = 'h';
+        else if (mod == "x") m = 'w';
+        else if (mod == "e") m = 'k';
+        else return fail(std::format("invalid asm template modifier `{}` for this register class", mod));
+        tpl += m ? std::format("${{{}:{}}}", llvm_ix[idx], m) : std::format("${{{}}}", llvm_ix[idx]);
+    }
+    for (size_t i = 0; i < ops.size(); ++i)
+        if (!used[i] && !ops[i].explicit_reg)
+            return fail(ops[i].name.empty() ? "argument never used" : "named argument never used");
+
+    // `{ let r = __logos_asm(tpl, cons, shape, inputs…, places…); place0 = r.0; … }`:
+    // the inputs (an inout's place read as a value) are read before the outputs
+    // are ASSIGNED, so an output may be uninitialized (rustc); the places in the
+    // call only type its result (sema drops them).
+    const Origin o = Origin::Macro;
+    auto lit = [&](std::string_view v) { return node(la::LIT_STR.code, n, o, {{la::VALUE.code, str(asm_str_lit(v))}}); };
+    std::string cons_s;
+    for (auto& c : cons) cons_s += (cons_s.empty() ? "" : ",") + c;
+    std::vector<AnyVal> args{lit(tpl), lit(cons_s), lit(std::format("{}:{}", flags, shape))};
+    for (const Op& op : ops) {
+        if (op.kind != Op::In && op.kind != Op::InOut) continue;
+        std::string_view x = raw.substr(op.in_b, op.in_e - op.in_b);
+        AnyVal e = parse_raw_expr(n, x, op.in_b, true);
+        if (e.is_null()) return fail(std::format("operand `{}` does not parse as an expression", x));
+        args.push_back(e);
+    }
+    const std::string r = std::format("__asm_r{}", fresh_++);
+    const size_t n_place = size_t(std::count(shape.begin(), shape.end(), 'p'));
+    std::vector<AnyVal> assigns;
+    for (const Op& op : ops) {
+        if ((op.kind != Op::Out && op.kind != Op::InOut) || op.discard) continue;
+        std::string_view x = raw.substr(op.out_b, op.out_e - op.out_b);
+        AnyVal e = parse_raw_expr(n, x, op.out_b, true);
+        AnyVal a = e.is_null() ? AnyVal{}
+                 : parse_raw_expr(n, std::format("{} = {}{}", x, r,
+                                                 n_place == 1 ? std::string() : std::format(".{}", assigns.size())),
+                                  op.out_b, true);
+        if (a.is_null()) return fail(std::format("output operand `{}` is not an assignable place", x));
+        args.push_back(e);
+        assigns.push_back(node(la::EXPR_STMT.code, n, o, {{la::VALUE.code, a}}));
+    }
+    AnyVal call = node(la::CALL.code, n, o, {{la::CALLEE.code, str("__logos_asm")}, {la::ARGS.code, array(args)}});
+    if (assigns.empty()) return block({node(la::TAIL_EXPR.code, n, o, {{la::VALUE.code, call}})}, n, o);
+    std::vector<AnyVal> stmts{node(la::LET.code, n, o, {{la::NAME.code, str(r)}, {la::VALUE.code, call}})};
+    stmts.insert(stmts.end(), assigns.begin(), assigns.end());
+    return block(stmts, n, o);
+}
+
 // rustc's format_args!: the arguments are evaluated ONCE, left to right, each
 // borrowed (`&(arg)`), before any formatting; `{0}{0}` formats one value
 // twice; a write!/writeln! sink is evaluated first. `body` is the literal's
@@ -1023,9 +1710,34 @@ AnyVal Lowering::format_expansion(TinyMapView at, std::string_view callee, std::
         refused = true;
     });
     if (!fr.ok) return AnyVal{};
+    // The value arguments: positional ones, then `name = e` ones (a
+    // FIELD_INIT), each also reachable by its position (format_args!).
+    // A `{name}` with no `name = e` captures the variable `name` (Rust 2021).
+    std::vector<AnyVal> vals;
+    std::map<std::string, size_t, std::less<>> named_ix;
+    int32_t positional_args = 0;
+    for (size_t vi = fmt_pos + 1; vi < args.size(); ++vi) {
+        TinyMapView av = map_of(args[vi]);
+        if (code_of(av) == la::FIELD_INIT.code && av.has_key(la::NAME)) {
+            named_ix.emplace(std::string(text_of(av, la::NAME.code)), vals.size());
+            vals.push_back(av.get(la::VALUE.code));
+        } else {
+            if (!named_ix.empty()) {
+                diags_.push_back({ln, std::format("{}!: positional arguments cannot follow named arguments", callee)});
+                return AnyVal{};
+            }
+            vals.push_back(args[vi]);
+            ++positional_args;
+        }
+    }
+    for (auto& sg : fr.segments)
+        if (!sg.is_literal && !sg.named.empty() && !named_ix.count(sg.named)) {
+            named_ix.emplace(sg.named, vals.size());
+            vals.push_back(node(la::VAR_REF.code, at, Origin::Macro, {{la::NAME.code, str(sg.named)}}));
+        }
     int32_t placeholders = 0;
-    for (auto& sg : fr.segments) if (!sg.is_literal) ++placeholders;
-    const int32_t provided = static_cast<int32_t>(args.size()) - static_cast<int32_t>(fmt_pos) - 1;
+    for (auto& sg : fr.segments) if (!sg.is_literal && sg.named.empty()) ++placeholders;
+    const int32_t provided = fr.max_explicit_plus_one == 0 ? positional_args : static_cast<int32_t>(vals.size());
     const int32_t needed = std::max(fr.positional_count, fr.max_explicit_plus_one);
     if (fr.max_explicit_plus_one == 0 ? placeholders != provided : provided < needed) {
         diags_.push_back({ln, fr.max_explicit_plus_one == 0
@@ -1080,11 +1792,11 @@ AnyVal Lowering::format_expansion(TinyMapView at, std::string_view callee, std::
     // its own `;`, before the formatting.
     std::vector<std::string> names;
     std::vector<AnyVal> borrows, binds;
-    for (size_t vi = fmt_pos + 1; vi < args.size(); ++vi) {
-        std::string an = std::format("{}a{}", pfx, vi - fmt_pos - 1);
-        TinyMapView av = map_of(args[vi]);
+    for (size_t vi = 0; vi < vals.size(); ++vi) {
+        std::string an = std::format("{}a{}", pfx, vi);
+        TinyMapView av = map_of(vals[vi]);
         borrows.push_back(node(la::UNARY.code, line_of(av) ? av : at, o,
-                               {{la::OP.code, str("&")}, {la::VALUE.code, args[vi]}}));
+                               {{la::OP.code, str("&")}, {la::VALUE.code, vals[vi]}}));
         binds.push_back(node(la::PAT_WILD.code, at, o, {{la::NAME.code, str(an)}}));
         names.push_back(std::move(an));
     }
@@ -1103,7 +1815,8 @@ AnyVal Lowering::format_expansion(TinyMapView at, std::string_view callee, std::
             stmts.push_back(let("_", AnyVal{}, mcall(var(f_n), "write_str", {lit_str(sg.lit_text)}), false));
             continue;
         }
-        const int32_t idx = sg.arg_idx >= 0 ? sg.arg_idx : auto_idx++;
+        const int32_t idx = !sg.named.empty() ? static_cast<int32_t>(named_ix.find(sg.named)->second)
+                          : sg.arg_idx >= 0 ? sg.arg_idx : auto_idx++;
         if (idx < 0 || size_t(idx) >= names.size()) continue;
         // align: 0 = unknown → right, 1 = left, 2 = right, 3 = center.
         const int32_t align = sg.spec.align == FormatAlign::Left   ? 1

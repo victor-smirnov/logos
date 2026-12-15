@@ -12,9 +12,9 @@ impl Store {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut s: Store = Store { x: 100 };
     let sp: *mut Store = &mut s as *mut Store;
     let r: i64 = sp.pick::<i64, i64>(5i64);
     return r as i32;
-}
+} }

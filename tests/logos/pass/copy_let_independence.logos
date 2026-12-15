@@ -21,7 +21,7 @@ impl Copy for S {}
 struct B { bytes: [u8; 4], }
 impl Copy for B {}
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let orig: S = S { x: 10u64, y: 20u64 };
     let mut copy: S = orig;
     copy.x = 99u64;
@@ -36,4 +36,4 @@ unsafe fn main() -> i32 {
 
     pr("ok\n");
     return 0;
-}
+} }

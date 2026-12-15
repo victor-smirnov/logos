@@ -193,7 +193,7 @@ fn main() -> i64 {
     // the data half is indexable.
     {
         let bs: Box<[i64]> = box_new::<[i64; 3]>([40i64, 41i64, 42i64]) as Box<[i64]>;
-        if bs.len() != 3i64 { return 40; }                      // len half = N
+        if bs.len() != 3 { return 40; }                      // len half = N
         if bs[2] != 42i64 { return 41; }                        // data half indexable
     }
 
@@ -201,7 +201,7 @@ fn main() -> i64 {
     // `str` is the fat-pointer Slice<u8>: it carries a length (the &[u8] shape).
     {
         let s: &str = "abcd";
-        if s.len() != 4i64 { return 20; }
+        if s.len() != 4 { return 20; }
     }
 
     // @rule type.name.lookup-namespaces

@@ -1,0 +1,24 @@
+// A `Vec<Box<dyn Tr>>`: `v[i].m()` for an `&mut self` method indexes through
+// IndexMut (the trait's method, found a deref step further), and `f<K>(v:
+// &Vec<Box<dyn R<K>>>)` infers K from the trait object's argument. rustc 1.98.1
+// prints the same.
+package dyn_box_vec_index_and_infer;
+use logos.std.fmt;
+use logos.mem.boxed;
+use logos.mem.collections.vec;
+trait T { fn bump(&mut self) -> i64; fn get(&self) -> i64; }
+trait R<K> { fn rget(&self) -> i64; }
+struct C { n: i64 }
+impl T for C { fn bump(&mut self) -> i64 { self.n = self.n + 1; return self.n; } fn get(&self) -> i64 { return self.n; } }
+impl R<i64> for C { fn rget(&self) -> i64 { return self.n * 100; } }
+fn f<K>(v: &Vec<Box<dyn R<K>>>) -> i64 { return v.len() as i64 + v[0].rget(); }
+fn main() -> i32 {
+    let mut v: Vec<Box<dyn T>> = Vec::new();
+    v.push(box_new(C { n: 1 }));
+    v[0].bump();
+    v[0].bump();
+    let mut r: Vec<Box<dyn R<i64>>> = Vec::new();
+    r.push(box_new(C { n: 2 }));
+    println!("{} {}", v[0].get(), f(&r));
+    return 0;
+}

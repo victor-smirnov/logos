@@ -29,6 +29,6 @@ pub fn bad(t: &dyn Tr) -> &str {
 
 fn main() -> i32 {
     let k: K = K { z: 1i64 };
-    if bad(&k).len() == 5i64 { return 0i32; }
+    if bad(&k).len() == 5 { return 0i32; }
     return 1i32;
 }

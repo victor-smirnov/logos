@@ -37,12 +37,12 @@ fn test_push() {
     unsafe {
         let mut v: Vec<i32> = vec_new::<i32>();
         v.push(1i32);
-        assert!(v.length() == 1i64);
-        assert!(v.get(0i64) == 1i32);
+        assert!(v.length() == 1);
+        assert!(v.get(0) == 1i32);
         v.push(2i32);
         v.push(3i32);
-        assert!(v.length() == 3i64);
-        assert!(v.get(0i64) == 1i32 && v.get(1i64) == 2i32 && v.get(2i64) == 3i32);
+        assert!(v.length() == 3);
+        assert!(v.get(0) == 1i32 && v.get(1) == 2i32 && v.get(2) == 3i32);
     }
 }
 
@@ -52,7 +52,7 @@ fn test_index() {
     unsafe {
         let mut v: Vec<i32> = vec_new::<i32>();
         v.push(1i32); v.push(2i32); v.push(3i32);
-        assert!(v.get(1i64) == 2i32);
+        assert!(v.get(1) == 2i32);
     }
 }
 
@@ -77,11 +77,11 @@ fn test_remove() {
     unsafe {
         let mut v: Vec<i32> = vec_new::<i32>();
         v.push(1i32); v.push(2i32); v.push(3i32); v.push(4i32); v.push(5i32);
-        let mid: i32 = v.remove(2i64);   // removes 3
+        let mid: i32 = v.remove(2);   // removes 3
         assert!(mid == 3i32);
-        assert!(v.length() == 4i64);
-        assert!(v.get(0i64) == 1i32 && v.get(1i64) == 2i32 &&
-                v.get(2i64) == 4i32 && v.get(3i64) == 5i32);
+        assert!(v.length() == 4);
+        assert!(v.get(0) == 1i32 && v.get(1) == 2i32 &&
+                v.get(2) == 4i32 && v.get(3) == 5i32);
     }
 }
 
@@ -91,9 +91,9 @@ fn test_set() {
     unsafe {
         let mut v: Vec<i32> = vec_new::<i32>();
         v.push(7i32); v.push(8i32);
-        v.set(1i64, 99i32);
-        assert!(v.get(1i64) == 99i32);
-        assert!(v.get(0i64) == 7i32);
+        v.set(1, 99i32);
+        assert!(v.get(1) == 99i32);
+        assert!(v.get(0) == 7i32);
     }
 }
 

@@ -264,28 +264,28 @@ impl Formatter {
     /// Zero padding inserts `0`s between sign/prefix and content (`{:#05x}` → `0x0ff`).
     pub fn pad(&mut self, content: &str, prefix: &str) -> Result<(), Error> {
         unsafe {
-            let n_full: i64 = content.len();
-            let n_eff: i64 =
-                if self.precision >= 0i64 && n_full > self.precision { self.precision }
+            let n_full: usize = content.len();
+            let n_eff: usize =
+                if self.precision >= 0i64 && n_full > self.precision as usize { self.precision as usize }
                 else { n_full };
 
             let mut emit_sign: bool = false;
-            if self.sign_plus && n_eff > 0i64 {
-                let c0: u8 = content[0i64];
+            if self.sign_plus && n_eff > 0 {
+                let c0: u8 = content[0];
                 if c0 != 45u8 && c0 != 43u8 {  // not '-' or '+'
                     emit_sign = true;
                 }
             }
-            let body: i64 =
-                (if emit_sign { 1i64 } else { 0i64 }) + prefix.len() + n_eff;
-            let mut left_pad:  i64 = 0i64;
-            let mut right_pad: i64 = 0i64;
-            if self.width > body {
-                let pad_n: i64 = self.width - body;
+            let body: usize =
+                (if emit_sign { 1 } else { 0 }) + prefix.len() + n_eff;
+            let mut left_pad:  usize = 0;
+            let mut right_pad: usize = 0;
+            if self.width >= 0i64 && self.width as usize > body {
+                let pad_n: usize = self.width as usize - body;
                 if self.align_code == 1u8 {
                     right_pad = pad_n;
                 } else if self.align_code == 3u8 {
-                    left_pad  = pad_n / 2i64;
+                    left_pad  = pad_n / 2;
                     right_pad = pad_n - left_pad;
                 } else {
                     left_pad = pad_n;
@@ -293,24 +293,24 @@ impl Formatter {
             }
 
             let is_zero_pad: bool = (self.fill == 48u8) && (self.align_code != 1u8);
-            let mut i: i64 = 0i64;
+            let mut i: usize = 0;
             if !is_zero_pad {
-                while i < left_pad { let _ = (*self.w).write_char(self.fill); i = i + 1i64; }
+                while i < left_pad { let _ = (*self.w).write_char(self.fill); i = i + 1; }
             }
             if emit_sign { let _ = (*self.w).write_char(43u8); }
             let _ = (*self.w).write_str(prefix);
             if is_zero_pad {
-                i = 0i64;
-                while i < left_pad { let _ = (*self.w).write_char(48u8); i = i + 1i64; }
+                i = 0;
+                while i < left_pad { let _ = (*self.w).write_char(48u8); i = i + 1; }
             }
-            i = 0i64;
-            while i < n_eff { let _ = (*self.w).write_char(content[i]); i = i + 1i64; }
+            i = 0;
+            while i < n_eff { let _ = (*self.w).write_char(content[i]); i = i + 1; }
             if !is_zero_pad {
-                i = 0i64;
-                while i < right_pad { let _ = (*self.w).write_char(self.fill); i = i + 1i64; }
+                i = 0;
+                while i < right_pad { let _ = (*self.w).write_char(self.fill); i = i + 1; }
             } else {
-                i = 0i64;
-                while i < right_pad { let _ = (*self.w).write_char(48u8); i = i + 1i64; }
+                i = 0;
+                while i < right_pad { let _ = (*self.w).write_char(48u8); i = i + 1; }
             }
         }
         return ok();
@@ -348,7 +348,7 @@ impl Formatter {
             scratch.push_u8(48u8);
         } else {
             let mut tmp: [u8; 64] = [0u8; 64];
-            let mut pos: i64 = 0i64;
+            let mut pos: usize = 0;
             let mut m: u64 = n;
             while m > 0u64 {
                 let d: u64 = m % radix;
@@ -361,11 +361,11 @@ impl Formatter {
                         (d as u8) - 10u8 + 97u8
                     };
                 tmp[pos] = c;
-                pos = pos + 1i64;
+                pos = pos + 1;
                 m = m / radix;
             }
-            let mut i: i64 = pos - 1i64;
-            while i >= 0i64 { scratch.push_u8(tmp[i]); i = i - 1i64; }
+            let mut i: usize = pos;
+            while i > 0 { i = i - 1; scratch.push_u8(tmp[i]); }
         }
         // Pick the alt-form prefix when `#` (alternate) is set.
         let prefix: &str =
@@ -576,12 +576,12 @@ impl Debug   for usize { fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
 // ── 128-bit integers ────────────────────────────────────────────────
 fn fmt_u128_dec(n: u128) -> String {
     let mut tmp: [u8; 40] = [0u8; 40];
-    let mut pos: i64 = 0i64;
+    let mut pos: usize = 0;
     let mut m: u128 = n;
-    if m == 0u128 { tmp[0] = 48u8; pos = 1i64; }
-    while m > 0u128 { tmp[pos] = 48u8 + (m % 10u128) as u8; m = m / 10u128; pos = pos + 1i64; }
+    if m == 0u128 { tmp[0] = 48u8; pos = 1; }
+    while m > 0u128 { tmp[pos] = 48u8 + (m % 10u128) as u8; m = m / 10u128; pos = pos + 1; }
     let mut s: String = String::new();
-    while pos > 0i64 { pos = pos - 1i64; s.push_u8(tmp[pos]); }
+    while pos > 0 { pos = pos - 1; s.push_u8(tmp[pos]); }
     return s;
 }
 fn fmt_i128_dec(n: i128) -> String {
@@ -647,8 +647,8 @@ impl Display for str {
 fn debug_write_escaped(s: &str, f: &mut Formatter) -> Result<(), Error> {
     let _ = f.write_char(34u8);                    // opening "
     let p: *const u8 = s.as_ptr();
-    let n: i64 = s.len();
-    let mut i: i64 = 0i64;
+    let n: usize = s.len();
+    let mut i: usize = 0;
     while i < n {
         let c: u8 = unsafe { *(p.add(i)) };
         if c == 34u8        { let _ = f.write_char(92u8); let _ = f.write_char(34u8); }   // \"
@@ -665,7 +665,7 @@ fn debug_write_escaped(s: &str, f: &mut Formatter) -> Result<(), Error> {
             let _ = f.write_char(125u8);                                                  // }
         }
         else                { let _ = f.write_char(c); }
-        i = i + 1i64;
+        i = i + 1;
     }
     return f.write_char(34u8);                      // closing "
 }
@@ -676,7 +676,7 @@ impl Debug for CStr {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
         let b: &[u8] = self.to_bytes();
         let _ = f.write_char(34u8);
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i < b.len() {
             let c: u8 = b[i];
             if c == 9u8 { let _ = f.write_char(92u8); let _ = f.write_char(116u8); }
@@ -691,7 +691,7 @@ impl Debug for CStr {
                 let _ = f.write_char(if hi < 10u8 { 48u8 + hi } else { 87u8 + hi });
                 let _ = f.write_char(if lo < 10u8 { 48u8 + lo } else { 87u8 + lo });
             }
-            i = i + 1i64;
+            i = i + 1;
         }
         return f.write_char(34u8);
     }
@@ -714,7 +714,7 @@ impl Display for *const u8 {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
         let p: *const u8 = *self;
         let n: i64 = str_len(p);
-        let s: &str = unsafe { str_from_raw(p, n) };
+        let s: &str = unsafe { str_from_raw(p, n as usize) };
         return f.pad(s, "");
     }
 }
@@ -730,10 +730,10 @@ fn fmt_f64_rust(x: f64, debug: bool, f: &mut Formatter) -> Result<(), Error> {
     let prec: i64 = f.precision;
     let mut scratch: String = String::new();
     let cap: i32 = (if prec >= 0i64 { prec } else { 0i64 }) as i32 + 400i32;
-    let ptr: *mut u8 = scratch.spare_ptr(cap as i64);
+    let ptr: *mut u8 = scratch.spare_ptr(cap as usize);
     let n: i32 = if prec >= 0i64 { unsafe { logos_fmt_f64_fixed(ptr, cap, x, prec as i32) } }
                  else { unsafe { logos_fmt_f64_rust(ptr, cap, x, if debug { 1i32 } else { 0i32 }) } };
-    scratch.advance_len(n as i64);
+    scratch.advance_len(n as usize);
     f.precision = -1i64;
     let plus: bool = f.sign_plus;
     if x != x { f.sign_plus = false; }   // NaN carries no sign, `{:+}` included
@@ -746,10 +746,10 @@ fn fmt_f32_rust(x: f32, debug: bool, f: &mut Formatter) -> Result<(), Error> {
     let prec: i64 = f.precision;
     let mut scratch: String = String::new();
     let cap: i32 = (if prec >= 0i64 { prec } else { 0i64 }) as i32 + 400i32;
-    let ptr: *mut u8 = scratch.spare_ptr(cap as i64);
+    let ptr: *mut u8 = scratch.spare_ptr(cap as usize);
     let n: i32 = if prec >= 0i64 { unsafe { logos_fmt_f64_fixed(ptr, cap, x as f64, prec as i32) } }
                  else { unsafe { logos_fmt_f32_rust(ptr, cap, x, if debug { 1i32 } else { 0i32 }) } };
-    scratch.advance_len(n as i64);
+    scratch.advance_len(n as usize);
     f.precision = -1i64;
     let plus: bool = f.sign_plus;
     if x != x { f.sign_plus = false; }   // NaN carries no sign, `{:+}` included
@@ -826,16 +826,16 @@ impl<T: Debug, E: Debug> Debug for Result<T, E> {
 }
 
 // A reference formats as its referent (Rust: `impl<T: ?Sized + Debug> Debug for &T`).
-impl<T: Debug> Debug for &T {
+impl<T: Debug + ?Sized> Debug for &T {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return (**self).fmt(f); }
 }
-impl<T: Debug> Debug for &mut T {
+impl<T: Debug + ?Sized> Debug for &mut T {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return (**self).fmt(f); }
 }
-impl<T: Display> Display for &T {
+impl<T: Display + ?Sized> Display for &T {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return (**self).fmt(f); }
 }
-impl<T: Display> Display for &mut T {
+impl<T: Display + ?Sized> Display for &mut T {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return (**self).fmt(f); }
 }
 
@@ -852,23 +852,23 @@ impl<T: Debug, const N: usize> Debug for [T; N] {
 impl<T: Debug> Debug for [T] {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
         let mut l: DebugList = f.debug_list();
-        let mut i: i64 = 0;
+        let mut i: usize = 0;
         while i < self.len() { let _ = l.entry(&self[i]); i = i + 1; }
         return l.finish();
     }
 }
 
 // Smart pointers format as their pointee (Rust: `impl<T: ?Sized + Display> Display for Box<T>` / `Rc<T>`).
-impl<T: Debug> Debug for Box<T> {
+impl<T: Debug + ?Sized> Debug for Box<T> {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return (**self).fmt(f); }
 }
-impl<T: Display> Display for Box<T> {
+impl<T: Display + ?Sized> Display for Box<T> {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return (**self).fmt(f); }
 }
-impl<T: Debug> Debug for Rc<T> {
+impl<T: Debug + ?Sized> Debug for Rc<T> {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return (**self).fmt(f); }
 }
-impl<T: Display> Display for Rc<T> {
+impl<T: Display + ?Sized> Display for Rc<T> {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return (**self).fmt(f); }
 }
 
@@ -888,9 +888,9 @@ impl<T: Display> Display for RefMut<T> {
 impl<T: Debug> Debug for Vec<T> {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
         let mut l: DebugList = f.debug_list();
-        let n: i64 = self.length();
-        let mut i: i64 = 0i64;
-        while i < n { let v: &T = self.borrow(i); let _ = l.entry(v); i = i + 1i64; }
+        let n: usize = self.length();
+        let mut i: usize = 0;
+        while i < n { let v: &T = self.borrow(i); let _ = l.entry(v); i = i + 1; }
         return l.finish();
     }
 }
@@ -1002,9 +1002,9 @@ impl LowerExp for f64 {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
         let mut scratch: String = String::new();
         let cap: i32 = 32i32;
-        let ptr: *mut u8 = scratch.spare_ptr(cap as i64);
+        let ptr: *mut u8 = scratch.spare_ptr(cap as usize);
         let n: i32 = unsafe { logos_fmt_f64_e(ptr, cap, *self) };
-        scratch.advance_len(n as i64);
+        scratch.advance_len(n as usize);
         return f.pad(scratch.as_str(), "");
     }
 }
@@ -1012,9 +1012,9 @@ impl UpperExp for f64 {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
         let mut scratch: String = String::new();
         let cap: i32 = 32i32;
-        let ptr: *mut u8 = scratch.spare_ptr(cap as i64);
+        let ptr: *mut u8 = scratch.spare_ptr(cap as usize);
         let n: i32 = unsafe { logos_fmt_f64_E(ptr, cap, *self) };
-        scratch.advance_len(n as i64);
+        scratch.advance_len(n as usize);
         return f.pad(scratch.as_str(), "");
     }
 }
@@ -1022,9 +1022,9 @@ impl LowerExp for f32 {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
         let mut scratch: String = String::new();
         let cap: i32 = 32i32;
-        let ptr: *mut u8 = scratch.spare_ptr(cap as i64);
+        let ptr: *mut u8 = scratch.spare_ptr(cap as usize);
         let n: i32 = unsafe { logos_fmt_f32_e(ptr, cap, *self) };
-        scratch.advance_len(n as i64);
+        scratch.advance_len(n as usize);
         return f.pad(scratch.as_str(), "");
     }
 }
@@ -1032,9 +1032,9 @@ impl UpperExp for f32 {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
         let mut scratch: String = String::new();
         let cap: i32 = 32i32;
-        let ptr: *mut u8 = scratch.spare_ptr(cap as i64);
+        let ptr: *mut u8 = scratch.spare_ptr(cap as usize);
         let n: i32 = unsafe { logos_fmt_f32_E(ptr, cap, *self) };
-        scratch.advance_len(n as i64);
+        scratch.advance_len(n as usize);
         return f.pad(scratch.as_str(), "");
     }
 }
@@ -1221,7 +1221,7 @@ pub struct DebugTuple {
     /// Running result returned by `finish`.
     pub result:   Result<(), Error>,
     /// Count of fields written so far.
-    pub fields:   i64,
+    pub fields:   usize,
 }
 
 /// Builder for list-shape `Debug` output (`[a, b]`); from `Formatter::debug_list`.
@@ -1279,7 +1279,7 @@ impl Formatter {
             return DebugTuple {
                 f:      self as *mut Formatter,
                 result: r,
-                fields: 0i64,
+                fields: 0,
             };
         }
     }
@@ -1401,7 +1401,7 @@ impl DebugTuple {
     pub fn field<T: Debug>(&mut self, value: &T) -> &mut DebugTuple {
         unsafe {
             let pretty: bool = (*self.f).alternate;
-            if self.fields == 0i64 {
+            if self.fields == 0 {
                 if pretty {
                     let _ = (*self.f).write_str("(");
                     (*self.f).indent_inc();
@@ -1418,14 +1418,14 @@ impl DebugTuple {
                 }
             }
             let _ = value.fmt(&mut *self.f);
-            self.fields = self.fields + 1i64;
+            self.fields = self.fields + 1;
         }
         return self;
     }
 
     /// Closes with `)` (only if fields were written) and returns the running result.
     pub fn finish(&mut self) -> Result<(), Error> {
-        if self.fields > 0i64 {
+        if self.fields > 0 {
             unsafe {
                 if (*self.f).alternate {
                     (*self.f).indent_dec();

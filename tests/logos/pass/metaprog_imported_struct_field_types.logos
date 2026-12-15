@@ -16,7 +16,7 @@ fn probe() -> i64 {
     return code;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let n: i64 = metacall probe();
     return n as i32;
-}
+} }

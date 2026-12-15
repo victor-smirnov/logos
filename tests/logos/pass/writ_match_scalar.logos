@@ -25,7 +25,7 @@ unsafe fn classify(d: &Rc<Writ>) -> i32 {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: Rc<Writ> = mk(WAny::null());
     let b: Rc<Writ> = mk(WAny::from(true));
     let c: Rc<Writ> = mk(WAny::from(false));
@@ -36,4 +36,4 @@ unsafe fn main() -> i32 {
     // 1+2+3+4+5+0 = 15
     return classify(&a) + classify(&b) + classify(&c)
          + classify(&d) + classify(&e) + classify(&f);
-}
+} }

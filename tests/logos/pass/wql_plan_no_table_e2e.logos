@@ -136,12 +136,12 @@ fn main() -> i32 {
     // prepare-then-run and the direct fn agree, and both return what the query says.
     let a: Vec<i64> = evens_run(&p, &ls[..]).unwrap();
     let b: Vec<i64> = evens(&ls[..]).unwrap();
-    if a.len() != 2i64 { return 40i32; }
-    if a.get(0i64) != 1i64 { return 41i32; }
-    if a.get(1i64) != 3i64 { return 42i32; }
+    if a.len() != 2 { return 40i32; }
+    if a.get(0) != 1i64 { return 41i32; }
+    if a.get(1) != 3i64 { return 42i32; }
     if b.len() != a.len() { return 43i32; }
-    if b.get(0i64) != a.get(0i64) { return 44i32; }
-    if b.get(1i64) != a.get(1i64) { return 45i32; }
+    if b.get(0) != a.get(0) { return 44i32; }
+    if b.get(1) != a.get(1) { return 45i32; }
 
     return 0i32;
 }

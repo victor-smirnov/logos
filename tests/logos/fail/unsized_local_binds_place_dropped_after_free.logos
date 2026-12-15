@@ -20,7 +20,7 @@ impl<T: ?Sized> MyRc<T> {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let cb: *mut u8 = malloc(8); let c: *mut i64 = cb as *mut i64; c[0] = 0i64;
     let raw: *mut u8 = malloc(64);
     let ic: *mut Inner<A> = raw as *mut Inner<A>;
@@ -29,4 +29,4 @@ unsafe fn main() -> i32 {
     r.drop_me();
     free(cb);
     return 0i32;
-}
+} }

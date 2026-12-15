@@ -10,7 +10,7 @@ impl Pair {
     fn sum(self: Pair) -> i64 { return self.x + self.y; }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p: Pair = Pair { x: 30i64, y: 12i64 };
     return p.sum() as i32;
-}
+} }

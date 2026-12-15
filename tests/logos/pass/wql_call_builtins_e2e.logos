@@ -36,8 +36,8 @@ fn main() -> i32 {
     ];
     let r: Vec<&str> = pick(&people[..]).unwrap();
 
-    if r.len() != 2i64 { return 1i32; }
-    if !str_eq(r.get(0i64), "eng") { return 2i32; }
-    if !str_eq(r.get(1i64), "sec") { return 3i32; }
+    if r.len() != 2 { return 1i32; }
+    if !str_eq(r.get(0), "eng") { return 2i32; }
+    if !str_eq(r.get(1), "sec") { return 3i32; }
     return 0i32;
 }

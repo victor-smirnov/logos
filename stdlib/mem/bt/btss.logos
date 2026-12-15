@@ -163,14 +163,14 @@ pub unsafe fn btss_row_bytes<'a>(a: *mut PkdAlloc, slot: u32, i: u32) -> &'a [u8
     let b: PdtBuf = pdtbuf_adopt((*a).get::<u8>(slot));
     let off: u64 = b.row_offset(0u32, 0u32, i as u64);
     let len: u64 = b.row_len(0u32, 0u32, i as u64);
-    return slice_from_raw::<u8>(b.payload(0u32, 0u32).byte_add(off as i64), len as i64);
+    return slice_from_raw::<u8>(b.payload(0u32, 0u32).byte_add(off as usize), len as usize);
 }
 
 /// The order of byte-string keys: lexicographic, a proper prefix first
 /// (memcmp over the common length, then the shorter is less). <0, 0, >0.
 pub fn bytes_cmp(x: &[u8], y: &[u8]) -> i32 {
-    let n: i64 = if x.len() < y.len() { x.len() } else { y.len() };
-    if n > 0i64 {
+    let n: usize = if x.len() < y.len() { x.len() } else { y.len() };
+    if n > 0 {
         let c: i32 = unsafe { compare_bytes(x.as_ptr(), y.as_ptr(), n) };
         if c != 0i32 { return c; }
     }

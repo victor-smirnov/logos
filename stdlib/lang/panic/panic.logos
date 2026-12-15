@@ -33,10 +33,10 @@ pub fn panic(msg: &str) -> ! {
     unsafe {
         let prefix: &str = "panic: ";
         write(2, prefix.as_ptr(), 7);
-        write(2, msg.as_ptr(), msg.len());
+        write(2, msg.as_ptr(), msg.len() as i64);
         let nl: &str = "\n";
         write(2, nl.as_ptr(), 1);
-        logos_panic_maybe_longjmp(msg.as_ptr(), msg.len());
+        logos_panic_maybe_longjmp(msg.as_ptr(), msg.len() as i64);
         abort();
     }
 }
@@ -109,7 +109,7 @@ pub fn catch_unwind(f: fn()) -> Result<(), &'static str> {
             return Result::<(), &'static str>::Ok(());
         }
         let p: *const u8 = logos_panic_last_msg();
-        let n: i64       = logos_panic_last_msg_len();
+        let n: usize     = logos_panic_last_msg_len() as usize;
         return Result::<(), &'static str>::Err(str_from_raw(p, n));
     }
 }

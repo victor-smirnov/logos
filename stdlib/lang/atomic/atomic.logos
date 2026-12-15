@@ -22,6 +22,7 @@
 
 package logos.lang.atomic;
 
+use logos.lang.marker;
 use logos.lang.option;
 use logos.lang.cell;
 
@@ -548,16 +549,16 @@ impl AtomicBool {
 // ── AtomicPtr<T> — pointer stored as i64 bits ─────────────────────────────────
 
 /// Wraps a raw `*mut T` pointer for lock-free atomic access; stored as `i64` bits.
-pub struct AtomicPtr<T> { val: UnsafeCell<i64> }
+pub struct AtomicPtr<T> { val: UnsafeCell<i64>, _t: PhantomData<*mut T> }
 
 /// Creates an `AtomicPtr<T>` initialized to `p`.
 pub fn atomic_ptr_new<T>(p: *mut T) -> AtomicPtr<T> {
-    return AtomicPtr { val: UnsafeCell::new(p as i64) };
+    return AtomicPtr { val: UnsafeCell::new(p as i64), _t: PhantomData {} };
 }
 
 /// Creates an `AtomicPtr<T>` initialized to the null pointer.
 pub fn atomic_ptr_null<T>() -> AtomicPtr<T> {
-    return AtomicPtr { val: UnsafeCell::new(0 as i64) };
+    return AtomicPtr { val: UnsafeCell::new(0 as i64), _t: PhantomData {} };
 }
 
 impl<T> AtomicPtr<T> {

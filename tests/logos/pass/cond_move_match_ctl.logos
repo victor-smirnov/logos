@@ -34,10 +34,10 @@ fn ctlRvalueArms(s: Sel) {
     let k: Pay = match s { Sel::L => mk(1), Sel::R => mk(2) };
     pr("k=%ld ", k.n);
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     ps("A-L "); ctlEveryArm(Sel::L); ps("\n");
     ps("A-R "); ctlEveryArm(Sel::R); ps("\n");
     ps("V-L "); ctlRvalueArms(Sel::L); ps("\n");
     ps("V-R "); ctlRvalueArms(Sel::R); ps("\n");
     return 0;
-}
+} }

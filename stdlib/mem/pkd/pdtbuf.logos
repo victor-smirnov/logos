@@ -462,13 +462,13 @@ impl PdtDescr {
 
     /// C++ DimensionsBlocksTotal (common_tools.hpp:87-99): Σ of dimension widths.
     pub fn dim_blocks_total(self: &PdtDescr) -> u32 {
-        let n: i64 = self.dims.length();
+        let n: usize = self.dims.length();
         let mut total: u32 = 0u32;
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i < n {
             let d: &PdtDim = self.dims.borrow(i);
             total = total + pdt_dim_width(d);
-            i = i + 1i64;
+            i = i + 1;
         }
         return total;
     }
@@ -484,11 +484,11 @@ impl PdtDescr {
     /// into each PDTDimension instantiation).
     pub fn dim_block_offset(self: &PdtDescr, dim: u32) -> u32 {
         let mut off: u32 = 0u32;
-        let mut i: i64 = 0i64;
-        while i < (dim as i64) {
+        let mut i: usize = 0;
+        while i < (dim as usize) {
             let d: &PdtDim = self.dims.borrow(i);
             off = off + pdt_dim_width(d);
-            i = i + 1i64;
+            i = i + 1;
         }
         return off;
     }
@@ -503,15 +503,15 @@ impl PdtDescr {
 
     /// VLE dimensions this descriptor carries.
     pub fn vle_dim_count(self: &PdtDescr) -> u32 {
-        let n: i64 = self.dims.length();
+        let n: usize = self.dims.length();
         let mut k: u32 = 0u32;
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i < n {
             let d: &PdtDim = self.dims.borrow(i);
             if d.kind == PDT_DIM_VLE {
                 k = k + 1u32;
             }
-            i = i + 1i64;
+            i = i + 1;
         }
         return k;
     }
@@ -522,7 +522,7 @@ impl PdtDescr {
         let mut k: u32 = 0u32;
         let mut i: u32 = 0u32;
         while i < dim {
-            let d: &PdtDim = self.dims.borrow(i as i64);
+            let d: &PdtDim = self.dims.borrow(i as usize);
             if d.kind == PDT_DIM_VLE {
                 k = k + 1u32;
             }
@@ -534,14 +534,14 @@ impl PdtDescr {
     /// Entries a payload-geometry vector carries: one byte count per
     /// (column, VLE dimension) pair. Zero for an all-FSE descriptor, which is
     /// why every P0..P3 caller keeps working through an empty vector.
-    pub fn payload_len(self: &PdtDescr) -> i64 {
-        return (self.columns as i64) * (self.vle_dim_count() as i64);
+    pub fn payload_len(self: &PdtDescr) -> usize {
+        return (self.columns as usize) * (self.vle_dim_count() as usize);
     }
 
     /// COLUMN-MAJOR, the order the allocator slots themselves run in.
-    pub fn payload_slot(self: &PdtDescr, column: u32, dim: u32) -> i64 {
-        return (column as i64) * (self.vle_dim_count() as i64)
-             + (self.vle_ordinal(dim) as i64);
+    pub fn payload_slot(self: &PdtDescr, column: u32, dim: u32) -> usize {
+        return (column as usize) * (self.vle_dim_count() as usize)
+             + (self.vle_ordinal(dim) as usize);
     }
 }
 
@@ -549,11 +549,11 @@ impl PdtDescr {
 /// and the only one an all-FSE descriptor has (length 0).
 pub fn pdt_payload_zero(descr: &PdtDescr) -> Vec<u64> {
     let mut v: Vec<u64> = vec_new::<u64>();
-    let n: i64 = descr.payload_len();
-    let mut i: i64 = 0i64;
+    let n: usize = descr.payload_len();
+    let mut i: usize = 0;
     while i < n {
         v.push(0u64);
-        i = i + 1i64;
+        i = i + 1;
     }
     return v;
 }
@@ -584,7 +584,7 @@ pub fn pdt_descr_check(descr: &PdtDescr) -> i32 {
         return 3i32;
     }
     if descr.ordering != PDT_ORD_UNORDERED {
-        let d0: &PdtDim = descr.dims.borrow(0i64);
+        let d0: &PdtDim = descr.dims.borrow(0);
         if d0.kind != PDT_DIM_FSE {
             return 4i32;
         }
@@ -702,11 +702,11 @@ pub fn pdtbuf_compute_block_size(descr: &PdtDescr, capacity: u64, payload: &Vec<
     pdt_assert_descr(descr);
     assert(payload.length() == descr.payload_len(),
            "pdtbuf_compute_block_size: payload geometry length != columns * VLE dimensions");
-    let n: i64 = descr.dims.length();
+    let n: usize = descr.dims.length();
     let mut data: u32 = 0u32;
     let mut c: u32 = 0u32;
     while c < descr.columns {
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i < n {
             let d: &PdtDim = descr.dims.borrow(i);
             let w: u32 = pdt_dim_width(d);
@@ -719,7 +719,7 @@ pub fn pdtbuf_compute_block_size(descr: &PdtDescr, capacity: u64, payload: &Vec<
                 data = data + pdt_dim_block_size(d, sub, capacity, p);
                 sub = sub + 1u32;
             }
-            i = i + 1i64;
+            i = i + 1;
         }
         c = c + 1u32;
     }
@@ -919,19 +919,19 @@ pub fn pdt_vals_new() -> PdtVals {
 /// it does not run a second code path.
 pub fn pdt_vals_fse(cells: &Vec<u64>) -> PdtVals {
     let mut v: PdtVals = pdt_vals_new();
-    let n: i64 = cells.length();
-    let mut i: i64 = 0i64;
+    let n: usize = cells.length();
+    let mut i: usize = 0;
     while i < n {
         v.cells.push(cells.get(i));
-        i = i + 1i64;
+        i = i + 1;
     }
     return v;
 }
 
 /// Position of the (row, column, ordinal) span in `lens`.
-pub fn pdt_vals_span_slot(cols: u32, vle_dims: u32, row: u64, column: u32, ord: u32) -> i64 {
-    return (((row as i64) * (cols as i64)) + (column as i64)) * (vle_dims as i64)
-         + (ord as i64);
+pub fn pdt_vals_span_slot(cols: u32, vle_dims: u32, row: u64, column: u32, ord: u32) -> usize {
+    return (((row as usize) * (cols as usize)) + (column as usize)) * (vle_dims as usize)
+         + (ord as usize);
 }
 
 impl PdtVals {
@@ -939,21 +939,21 @@ impl PdtVals {
     /// ordinal) order; `pdt_vals_span_slot` names the slot each push lands in.
     pub fn push_span(self: &mut PdtVals, s: &[u8]) {
         self.lens.push(s.len() as u64);
-        let n: i64 = s.len();
-        let mut i: i64 = 0i64;
+        let n: usize = s.len();
+        let mut i: usize = 0;
         while i < n {
             self.bytes.push(s[i]);
-            i = i + 1i64;
+            i = i + 1;
         }
     }
 
     /// Byte offset of span `k` inside `bytes` — the prefix of the lengths.
-    pub fn span_offset(self: &PdtVals, k: i64) -> i64 {
-        let mut off: i64 = 0i64;
-        let mut i: i64 = 0i64;
+    pub fn span_offset(self: &PdtVals, k: usize) -> usize {
+        let mut off: usize = 0;
+        let mut i: usize = 0;
         while i < k {
-            off = off + (self.lens.get(i) as i64);
-            i = i + 1i64;
+            off = off + (self.lens.get(i) as usize);
+            i = i + 1;
         }
         return off;
     }
@@ -1007,10 +1007,10 @@ pub unsafe fn pdtbuf_format(mem: *mut u8, block_size: u32, descr: &PdtDescr)
         pad: 0u32,
     };
     let table: *mut PdtDim = pdt_dims_table(a);
-    let mut i: i64 = 0i64;
-    while i < (dim_count as i64) {
-        *table.add(i as u32) = *descr.dims.borrow(i);
-        i = i + 1i64;
+    let mut i: usize = 0;
+    while i < (dim_count as usize) {
+        *table.add(i) = *descr.dims.borrow(i);
+        i = i + 1;
     }
     (*a).set_block_type(PDT_SLOT_INDEX, SlotKind::Raw);
     let mut s: u32 = PDT_LAST_HEADER_BLOCK;
@@ -1031,7 +1031,7 @@ pub unsafe fn pdtbuf_format(mem: *mut u8, block_size: u32, descr: &PdtDescr)
     while c < descr.columns {
         let mut i: u32 = 0u32;
         while i < dim_count {
-            let d: &PdtDim = descr.dims.borrow(i as i64);
+            let d: &PdtDim = descr.dims.borrow(i as usize);
             if d.kind == PDT_DIM_VLE {
                 let blk: u32 = b.block_of(c, i, 1u32);
                 (*a).allocate(blk, pdt_dim_block_size(d, 1u32, 0u64, 0u64), SlotKind::Raw)?;
@@ -1048,7 +1048,7 @@ pub unsafe fn pdtbuf_format(mem: *mut u8, block_size: u32, descr: &PdtDescr)
 // The dims table lives in the METADATA slot right behind the fixed header.
 unsafe fn pdt_dims_table(a: *mut PkdAlloc) -> *mut PdtDim {
     let base: *mut u8 = (*a).get::<u8>(PDT_SLOT_METADATA);
-    return base.byte_add(round_up_bytes(sizeof::<PdtMeta>() as u32)) as *mut PdtDim;
+    return base.byte_add(round_up_bytes(sizeof::<PdtMeta>() as u32) as usize) as *mut PdtDim;
 }
 
 /// Lower bound of `key` over a NON-DECREASING u64 column: the first row whose
@@ -1103,12 +1103,12 @@ pub unsafe fn pdtbuf_create(mem: *mut u8, block_size: u32, descr: &PdtDescr, row
     while c < cols {
         let mut i: u32 = 0u32;
         while i < dims {
-            let d: &PdtDim = descr.dims.borrow(i as i64);
+            let d: &PdtDim = descr.dims.borrow(i as usize);
             if d.kind == PDT_DIM_VLE {
                 let offs: *mut u32 = b.offsets(c, i);
                 let mut r: u64 = 0u64;
                 while r <= rows {
-                    *offs.add(r as u32) = 0u32;
+                    *offs.add(r as usize) = 0u32;
                     r = r + 1u64;
                 }
             }
@@ -1174,7 +1174,7 @@ impl PdtBuf {
     pub fn dim_at(self: &PdtBuf, dim: u32) -> PdtDim {
         assert(dim < self.dim_count(), "PdtBuf::dim_at: dimension out of range");
         unsafe {
-            return *pdt_dims_table(self.alc()).add(dim);
+            return *pdt_dims_table(self.alc()).add(dim as usize);
         }
     }
 
@@ -1312,7 +1312,7 @@ impl PdtBuf {
 
     /// Index of (column, dim) in a payload-geometry vector — the block-side
     /// twin of PdtDescr::payload_slot, so the two orders cannot drift.
-    pub fn payload_slot(self: &PdtBuf, column: u32, dim: u32) -> i64 {
+    pub fn payload_slot(self: &PdtBuf, column: u32, dim: u32) -> usize {
         let mut ord: u32 = 0u32;
         let mut i: u32 = 0u32;
         while i < dim {
@@ -1322,7 +1322,7 @@ impl PdtBuf {
             }
             i = i + 1u32;
         }
-        return (column as i64) * (self.vle_dim_count() as i64) + (ord as i64);
+        return (column as usize) * (self.vle_dim_count() as usize) + (ord as usize);
     }
 
     fn assert_vle(self: &PdtBuf, dim: u32) {
@@ -1357,7 +1357,7 @@ impl PdtBuf {
     /// `data_size(meta) = offsets()[meta.size()]` (vle_tools.hpp:100-103).
     pub fn payload_used(self: &PdtBuf, column: u32, dim: u32) -> u64 {
         unsafe {
-            return *self.offsets(column, dim).add(self.size() as u32) as u64;
+            return *self.offsets(column, dim).add(self.size() as usize) as u64;
         }
     }
 
@@ -1387,7 +1387,7 @@ impl PdtBuf {
     pub fn row_offset(self: &PdtBuf, column: u32, dim: u32, row: u64) -> u64 {
         assert(row <= self.size(), "PdtBuf::row_offset: row past the offsets terminator");
         unsafe {
-            return *self.offsets(column, dim).add(row as u32) as u64;
+            return *self.offsets(column, dim).add(row as usize) as u64;
         }
     }
 
@@ -1404,8 +1404,8 @@ impl PdtBuf {
         let off: u64 = self.row_offset(column, dim, row);
         let len: u64 = self.row_len(column, dim, row);
         unsafe {
-            return slice_from_raw::<u8>(self.payload(column, dim).byte_add(off as i64),
-                                        len as i64);
+            return slice_from_raw::<u8>(self.payload(column, dim).byte_add(off as usize),
+                                        len as usize);
         }
     }
 
@@ -1685,9 +1685,9 @@ impl PdtBuf {
         let blk: u32 = self.block_of(column, dim, 0u32);
         let base: *mut u8 = (*self.alc()).get::<u8>(blk);
         if d.kind == PDT_DIM_VLE {
-            return base.byte_add(self.row_offset(column, dim, row) as i64);
+            return base.byte_add(self.row_offset(column, dim, row) as usize);
         }
-        return base.byte_add((row * (d.elem_size as u64)) as i64);
+        return base.byte_add((row * (d.elem_size as u64)) as usize);
     }
 
     /// Bytes cell (column, dim, row) occupies — the constant stride for FSE,
@@ -1715,7 +1715,7 @@ impl PdtBuf {
     /// Value at (column, row) (C++ SO access(column,row) :495).
     pub fn get(self: &PdtBuf, column: u32, row: u64) -> u64 {
         assert(row < self.size(), "PdtBuf::get: row out of range");
-        return self.values(column)[row as i64];
+        return self.values(column)[row as usize];
     }
 
     /// Writes (column, row). No resize, no reindex — the P0 fill path.
@@ -1727,7 +1727,7 @@ impl PdtBuf {
         let blk: u32 = self.block_of(column, 0u32, 0u32);
         unsafe {
             let base: *mut u64 = (*self.alc()).get::<u64>(blk);
-            *base.add(row as u32) = v;
+            *base.add(row as usize) = v;
         }
     }
 
@@ -1735,10 +1735,10 @@ impl PdtBuf {
     /// vector (the general shape: no per-column unrolling at any call site).
     pub fn set_row(self: &mut PdtBuf, row: u64, vals: &Vec<u64>) {
         let cols: u32 = self.columns();
-        assert(vals.length() == (cols as i64), "PdtBuf::set_row: value count != columns");
+        assert(vals.length() == (cols as usize), "PdtBuf::set_row: value count != columns");
         let mut c: u32 = 0u32;
         while c < cols {
-            self.set(c, row, vals.get(c as i64));
+            self.set(c, row, vals.get(c as usize));
             c = c + 1u32;
         }
     }
@@ -1796,7 +1796,7 @@ impl PdtBuf {
         let mut acc: u64 = 0u64;
         let mut i: u64 = start;
         while i < end {
-            acc = acc + vals[i as i64];
+            acc = acc + vals[i as usize];
             i = i + 1u64;
         }
         return acc;
@@ -1861,7 +1861,7 @@ impl PdtBuf {
         let vals: &[u64] = self.values(column);
         let mut i: u64 = start;
         while i < n {
-            let incl: u64 = prefix + vals[i as i64];
+            let incl: u64 = prefix + vals[i as usize];
             let hit: bool = if strict { incl > val } else { incl >= val };
             if hit {
                 return PdtFind { idx: i, prefix: prefix };
@@ -1884,7 +1884,7 @@ impl PdtBuf {
         let mut hi: u64 = self.size();
         while lo < hi {
             let mid: u64 = lo + (hi - lo) / 2u64;
-            let v: u64 = vals[mid as i64];
+            let v: u64 = vals[mid as usize];
             let below: bool = if strict { v <= val } else { v < val };
             if below {
                 lo = mid + 1u64;
@@ -2310,7 +2310,7 @@ impl PdtBuf {
             while i < dims {
                 let d: PdtDim = self.dim_at(i);
                 if d.kind == PDT_DIM_VLE {
-                    let k: i64 = self.payload_slot(c, i);
+                    let k: usize = self.payload_slot(c, i);
                     let want: u64 = used_after.get(k);
                     let mut t: u64 = want;
                     if policy == PDT_CAP_KEEP {
@@ -2325,7 +2325,7 @@ impl PdtBuf {
             }
             c = c + 1u32;
         }
-        assert(out.length() == (cols as i64) * (self.vle_dim_count() as i64),
+        assert(out.length() == (cols as usize) * (self.vle_dim_count() as usize),
                "PdtBuf::target_payload: geometry length mismatch");
         return out;
     }
@@ -2356,13 +2356,13 @@ impl PdtBuf {
     fn vals_bytes_per_slot(self: &PdtBuf, count: u64, vals: &PdtVals) -> Vec<u64> {
         let cols: u32 = self.columns();
         let vle: u32 = self.vle_dim_count();
-        assert(vals.lens.length() == (count as i64) * (cols as i64) * (vle as i64),
+        assert(vals.lens.length() == (count as usize) * (cols as usize) * (vle as usize),
                "PdtVals: span count != rows * columns * VLE dimensions");
         let mut out: Vec<u64> = vec_new::<u64>();
-        let mut k: i64 = 0i64;
-        while k < (cols as i64) * (vle as i64) {
+        let mut k: usize = 0;
+        while k < (cols as usize) * (vle as usize) {
             out.push(0u64);
-            k = k + 1i64;
+            k = k + 1;
         }
         let mut r: u64 = 0u64;
         while r < count {
@@ -2370,8 +2370,8 @@ impl PdtBuf {
             while c < cols {
                 let mut o: u32 = 0u32;
                 while o < vle {
-                    let src: i64 = pdt_vals_span_slot(cols, vle, r, c, o);
-                    let dst: i64 = (c as i64) * (vle as i64) + (o as i64);
+                    let src: usize = pdt_vals_span_slot(cols, vle, r, c, o);
+                    let dst: usize = (c as usize) * (vle as usize) + (o as usize);
                     out.set(dst, out.get(dst) + vals.lens.get(src));
                     o = o + 1u32;
                 }
@@ -2560,7 +2560,7 @@ impl PdtBuf {
         while c < cl.hi {
             if c != cl.ex {
                 let vals: &[u64] = self.values(c);
-                acc = acc + vals[row as i64];
+                acc = acc + vals[row as usize];
             }
             c = c + 1u32;
         }
@@ -2714,10 +2714,10 @@ impl PdtBuf {
         assert(add.length() == self.descr().payload_len(),
                "PdtBuf::prepare_insert_bytes: payload delta length != columns * VLE dimensions");
         let mut used: Vec<u64> = self.payload_used_all();
-        let mut k: i64 = 0i64;
+        let mut k: usize = 0;
         while k < used.length() {
             used.set(k, used.get(k) + add.get(k));
-            k = k + 1i64;
+            k = k + 1;
         }
         let us: PdtUpdate = self.price(PDT_OP_INSERT, policy, at, count,
                                        self.size() + count, &used);
@@ -2786,10 +2786,10 @@ impl PdtBuf {
         let add: Vec<u64> = self.vals_bytes_per_slot(count, vals);
         let drop: Vec<u64> = self.payload_range_all(at, at + count);
         let mut used: Vec<u64> = self.payload_used_all();
-        let mut k: i64 = 0i64;
+        let mut k: usize = 0;
         while k < used.length() {
             used.set(k, used.get(k) - drop.get(k) + add.get(k));
-            k = k + 1i64;
+            k = k + 1;
         }
         let us: PdtUpdate = self.price_geom(PDT_OP_UPDATE, policy, at, count,
                                             self.size(), self.capacity(), &used);
@@ -2822,10 +2822,10 @@ impl PdtBuf {
         assert(end <= self.size(), "PdtBuf::prepare_remove: range past end");
         let drop: Vec<u64> = self.payload_range_all(start, end);
         let mut used: Vec<u64> = self.payload_used_all();
-        let mut k: i64 = 0i64;
+        let mut k: usize = 0;
         while k < used.length() {
             used.set(k, used.get(k) - drop.get(k));
-            k = k + 1i64;
+            k = k + 1;
         }
         let us: PdtUpdate = self.price(PDT_OP_REMOVE, policy, start, end - start,
                                        self.size() - (end - start), &used);
@@ -2847,10 +2847,10 @@ impl PdtBuf {
         let n: u64 = other.size();
         let add: Vec<u64> = other.payload_used_all();
         let mut used: Vec<u64> = self.payload_used_all();
-        let mut k: i64 = 0i64;
+        let mut k: usize = 0;
         while k < used.length() {
             used.set(k, used.get(k) + add.get(k));
-            k = k + 1i64;
+            k = k + 1;
         }
         let us: PdtUpdate = self.price(PDT_OP_MERGE, policy, self.size(), n,
                                        self.size() + n, &used);
@@ -2880,10 +2880,10 @@ impl PdtBuf {
         let keep: Vec<u64> = self.payload_range_all(0u64, at);
         let moved: Vec<u64> = self.payload_range_all(at, self.size());
         let mut rused: Vec<u64> = other.payload_used_all();
-        let mut k: i64 = 0i64;
+        let mut k: usize = 0;
         while k < rused.length() {
             rused.set(k, rused.get(k) + moved.get(k));
-            k = k + 1i64;
+            k = k + 1;
         }
         let left: PdtUpdate = self.price(PDT_OP_SPLIT, policy, at, n, at, &keep);
         let right: PdtUpdate = other.price(PDT_OP_SPLIT, policy, 0u64, n,
@@ -2966,23 +2966,23 @@ impl PdtBuf {
                 if dim.kind == PDT_DIM_VLE {
                     let add: u64 = ins.get(self.payload_slot(c, d));
                     let offs: *mut u32 = self.offsets(c, d);
-                    let base: u64 = *offs.add(at as u32) as u64;
-                    let used: u64 = *offs.add(old_size as u32) as u64;
+                    let base: u64 = *offs.add(at as usize) as u64;
+                    let used: u64 = *offs.add(old_size as usize) as u64;
                     if used > base {
                         let p: *mut u8 = self.payload(c, d);
-                        move_bytes(p.byte_add((base + add) as i64),
-                                   p.byte_add(base as i64) as *const u8,
-                                   (used - base) as i64);
+                        move_bytes(p.byte_add((base + add) as usize),
+                                   p.byte_add(base as usize) as *const u8,
+                                   (used - base) as usize);
                     }
                     if count > 0u64 {
                         // offsets [at, old_size] -> [at+count, new_size]
-                        move_bytes((offs.add((at + count) as u32)) as *mut u8,
-                                   (offs.add(at as u32)) as *const u8,
-                                   ((tail + 1u64) * PDT_OFFSET_BYTES) as i64);
+                        move_bytes((offs.add((at + count) as usize)) as *mut u8,
+                                   (offs.add(at as usize)) as *const u8,
+                                   ((tail + 1u64) * PDT_OFFSET_BYTES) as usize);
                     }
                     let mut r: u64 = at + count;
                     while r <= old_size + count {
-                        *offs.add(r as u32) = ((*offs.add(r as u32) as u64) + add) as u32;
+                        *offs.add(r as usize) = ((*offs.add(r as usize) as u64) + add) as u32;
                         r = r + 1u64;
                     }
                 } else {
@@ -2990,7 +2990,7 @@ impl PdtBuf {
                         let src: *mut u8 = self.cell_ptr(c, d, at);
                         let dst: *mut u8 = self.cell_ptr(c, d, at + count);
                         move_bytes(dst, src as *const u8,
-                                   (tail * (dim.elem_size as u64)) as i64);
+                                   (tail * (dim.elem_size as u64)) as usize);
                     }
                 }
                 d = d + 1u32;
@@ -3014,25 +3014,25 @@ impl PdtBuf {
                 let dim: PdtDim = self.dim_at(d);
                 if dim.kind == PDT_DIM_VLE {
                     let offs: *mut u32 = self.offsets(c, d);
-                    let lo: u64 = *offs.add(start as u32) as u64;
-                    let hi: u64 = *offs.add(end as u32) as u64;
-                    let used: u64 = *offs.add(old_size as u32) as u64;
+                    let lo: u64 = *offs.add(start as usize) as u64;
+                    let hi: u64 = *offs.add(end as usize) as u64;
+                    let used: u64 = *offs.add(old_size as usize) as u64;
                     let del: u64 = hi - lo;
                     if used > hi {
                         let p: *mut u8 = self.payload(c, d);
-                        move_bytes(p.byte_add(lo as i64),
-                                   p.byte_add(hi as i64) as *const u8,
-                                   (used - hi) as i64);
+                        move_bytes(p.byte_add(lo as usize),
+                                   p.byte_add(hi as usize) as *const u8,
+                                   (used - hi) as usize);
                     }
                     if gap > 0u64 {
                         // offsets [end, old_size] -> [start, new_size]
-                        move_bytes((offs.add(start as u32)) as *mut u8,
-                                   (offs.add(end as u32)) as *const u8,
-                                   ((tail + 1u64) * PDT_OFFSET_BYTES) as i64);
+                        move_bytes((offs.add(start as usize)) as *mut u8,
+                                   (offs.add(end as usize)) as *const u8,
+                                   ((tail + 1u64) * PDT_OFFSET_BYTES) as usize);
                     }
                     let mut r: u64 = start;
                     while r <= old_size - gap {
-                        *offs.add(r as u32) = ((*offs.add(r as u32) as u64) - del) as u32;
+                        *offs.add(r as usize) = ((*offs.add(r as usize) as u64) - del) as u32;
                         r = r + 1u64;
                     }
                 } else {
@@ -3040,7 +3040,7 @@ impl PdtBuf {
                         let src: *mut u8 = self.cell_ptr(c, d, end);
                         let dst: *mut u8 = self.cell_ptr(c, d, start);
                         move_bytes(dst, src as *const u8,
-                                   (tail * (dim.elem_size as u64)) as i64);
+                                   (tail * (dim.elem_size as u64)) as usize);
                     }
                 }
                 d = d + 1u32;
@@ -3070,25 +3070,25 @@ impl PdtBuf {
                 if dim.kind == PDT_DIM_VLE {
                     let sofs: *mut u32 = other.offsets(c, d);
                     let dofs: *mut u32 = self.offsets(c, d);
-                    let sb: u64 = *sofs.add(src_row as u32) as u64;
-                    let se: u64 = *sofs.add((src_row + n) as u32) as u64;
-                    let db: u64 = *dofs.add(dst_row as u32) as u64;
+                    let sb: u64 = *sofs.add(src_row as usize) as u64;
+                    let se: u64 = *sofs.add((src_row + n) as usize) as u64;
+                    let db: u64 = *dofs.add(dst_row as usize) as u64;
                     if se > sb {
-                        copy_bytes(self.payload(c, d).byte_add(db as i64),
-                                   other.payload(c, d).byte_add(sb as i64) as *const u8,
-                                   (se - sb) as i64);
+                        copy_bytes(self.payload(c, d).byte_add(db as usize),
+                                   other.payload(c, d).byte_add(sb as usize) as *const u8,
+                                   (se - sb) as usize);
                     }
                     let mut i: u64 = 1u64;
                     while i <= n {
-                        let rel: u64 = (*sofs.add((src_row + i) as u32) as u64) - sb;
-                        *dofs.add((dst_row + i) as u32) = (db + rel) as u32;
+                        let rel: u64 = (*sofs.add((src_row + i) as usize) as u64) - sb;
+                        *dofs.add((dst_row + i) as usize) = (db + rel) as u32;
                         i = i + 1u64;
                     }
                 } else {
                     let src: *mut u8 = other.cell_ptr(c, d, src_row);
                     let dst: *mut u8 = self.cell_ptr(c, d, dst_row);
                     move_bytes(dst, src as *const u8,
-                               (n * (dim.elem_size as u64)) as i64);
+                               (n * (dim.elem_size as u64)) as usize);
                 }
                 d = d + 1u32;
             }
@@ -3109,10 +3109,10 @@ impl PdtBuf {
         let vle: u32 = self.vle_dim_count();
         let d0: PdtDim = self.dim_at(0u32);
         if d0.kind == PDT_DIM_FSE {
-            assert(vals.cells.length() == (count as i64) * (cols as i64),
+            assert(vals.cells.length() == (count as usize) * (cols as usize),
                    "PdtBuf: value block length != count * columns");
         }
-        assert(vals.lens.length() == (count as i64) * (cols as i64) * (vle as i64),
+        assert(vals.lens.length() == (count as usize) * (cols as usize) * (vle as usize),
                "PdtVals: span count != rows * columns * VLE dimensions");
         let mut r: u64 = 0u64;
         while r < count {
@@ -3120,22 +3120,22 @@ impl PdtBuf {
             while c < cols {
                 if d0.kind == PDT_DIM_FSE {
                     self.set(c, at + r,
-                             vals.cells.get((r as i64) * (cols as i64) + (c as i64)));
+                             vals.cells.get((r as usize) * (cols as usize) + (c as usize)));
                 }
                 let mut d: u32 = 0u32;
                 while d < dims {
                     let dim: PdtDim = self.dim_at(d);
                     if dim.kind == PDT_DIM_VLE {
                         let ord: u32 = (self.payload_slot(c, d)
-                                        - (c as i64) * (vle as i64)) as u32;
-                        let k: i64 = pdt_vals_span_slot(cols, vle, r, c, ord);
+                                        - (c as usize) * (vle as usize)) as u32;
+                        let k: usize = pdt_vals_span_slot(cols, vle, r, c, ord);
                         let len: u64 = vals.lens.get(k);
                         assert(len % (dim.elem_size as u64) == 0u64,
                                "PdtBuf: span length is not a whole number of payload elements");
-                        let off: i64 = vals.span_offset(k);
+                        let off: usize = vals.span_offset(k);
                         unsafe {
                             let offs: *mut u32 = self.offsets(c, d);
-                            let base: u64 = *offs.add((at + r) as u32) as u64;
+                            let base: u64 = *offs.add((at + r) as usize) as u64;
                             if len > 0u64 {
                                 // Written in the NATURAL form. It did not always
                                 // work: `Vec<u8>::as_ptr` used as the receiver of
@@ -3152,11 +3152,11 @@ impl PdtBuf {
                                 // mlir-gen `094315f2` makes a void call that
                                 // lowers to nothing a hard error), and this line
                                 // is IR-verified in the gate, not build-verified.
-                                copy_bytes(self.payload(c, d).byte_add(base as i64),
+                                copy_bytes(self.payload(c, d).byte_add(base as usize),
                                            vals.bytes.as_ptr().byte_add(off),
-                                           len as i64);
+                                           len as usize);
                             }
-                            *offs.add((at + r + 1u64) as u32) = (base + len) as u32;
+                            *offs.add((at + r + 1u64) as usize) = (base + len) as u32;
                         }
                     }
                     d = d + 1u32;
@@ -3179,16 +3179,16 @@ impl PdtBuf {
         self.assert_planned(us);
         let add: Vec<u64> = self.vals_bytes_per_slot(us.count, vals);
         let mut used: Vec<u64> = self.payload_used_all();
-        let mut k: i64 = 0i64;
+        let mut k: usize = 0;
         while k < used.length() {
             used.set(k, used.get(k) + add.get(k));
-            k = k + 1i64;
+            k = k + 1;
         }
         // An insert only ever GROWS, so geometry comes first and the whole
         // commit's peak demand is the priced total. The guard is on the
         // GEOMETRY, not on the row capacity alone: under PDT_CAP_KEEP the rows
         // can fit the existing capacity while the payload still has to grow.
-        if us.new_capacity != us.old_capacity || used.length() > 0i64 {
+        if us.new_capacity != us.old_capacity || used.length() > 0 {
             self.apply_geometry(us.new_capacity, &used, us.policy);
         }
         self.set_size(us.new_size);
@@ -3291,14 +3291,14 @@ impl PdtBuf {
         // A fixed-stride replacement moves no byte boundary, so it needs no
         // geometry and its index correction is the targeted one derived below.
         if d0.kind == PDT_DIM_FSE {
-            assert(vals.cells.length() == (us.count as i64) * (cols as i64),
+            assert(vals.cells.length() == (us.count as usize) * (cols as usize),
                    "PdtBuf::commit_update: value block length != count * columns");
             let mut r: u64 = 0u64;
             while r < us.count {
                 let row: u64 = us.at + r;
                 let mut c: u32 = 0u32;
                 while c < cols {
-                    let nv: u64 = vals.cells.get((r as i64) * (cols as i64) + (c as i64));
+                    let nv: u64 = vals.cells.get((r as usize) * (cols as usize) + (c as usize));
                     let ov: u64 = self.get(c, row);
                     if nv != ov {
                         self.set(c, row, nv);
@@ -3313,10 +3313,10 @@ impl PdtBuf {
             let add: Vec<u64> = self.vals_bytes_per_slot(us.count, vals);
             let drop: Vec<u64> = self.payload_range_all(us.at, us.at + us.count);
             let mut used: Vec<u64> = self.payload_used_all();
-            let mut k: i64 = 0i64;
+            let mut k: usize = 0;
             while k < used.length() {
                 used.set(k, used.get(k) - drop.get(k) + add.get(k));
-                k = k + 1i64;
+                k = k + 1;
             }
             let target: Vec<u64> = self.target_payload(&used, us.policy);
             // Two passes: release first, acquire second (see above).
@@ -3328,7 +3328,7 @@ impl PdtBuf {
                     while d < dims {
                         let dim: PdtDim = self.dim_at(d);
                         if dim.kind == PDT_DIM_VLE {
-                            let slot: i64 = self.payload_slot(c, d);
+                            let slot: usize = self.payload_slot(c, d);
                             let blk: u32 = self.block_of(c, d, 0u32);
                             let want: u32 = pdt_dim_block_size(&dim, 0u32, us.new_capacity,
                                                                target.get(slot));
@@ -3394,22 +3394,22 @@ impl PdtBuf {
         let n: u64 = self.size();
         unsafe {
             let offs: *mut u32 = self.offsets(column, dim);
-            let lo: u64 = *offs.add(at as u32) as u64;
-            let hi: u64 = *offs.add((at + count) as u32) as u64;
-            let used: u64 = *offs.add(n as u32) as u64;
+            let lo: u64 = *offs.add(at as usize) as u64;
+            let hi: u64 = *offs.add((at + count) as usize) as u64;
+            let used: u64 = *offs.add(n as usize) as u64;
             if used > hi {
                 let p: *mut u8 = self.payload(column, dim);
-                move_bytes(p.byte_add((lo + add) as i64),
-                           p.byte_add(hi as i64) as *const u8,
-                           (used - hi) as i64);
+                move_bytes(p.byte_add((lo + add) as usize),
+                           p.byte_add(hi as usize) as *const u8,
+                           (used - hi) as usize);
             }
             // offsets [at+count, size] shift by (add - old_len); phrased as
             // "- old_len + add" so the intermediate never underflows, since
             // every one of them is >= hi >= lo + old_len >= old_len.
             let mut r: u64 = at + count;
             while r <= n {
-                let v: u64 = *offs.add(r as u32) as u64;
-                *offs.add(r as u32) = (v - old_len + add) as u32;
+                let v: u64 = *offs.add(r as usize) as u64;
+                *offs.add(r as usize) = (v - old_len + add) as u32;
                 r = r + 1u64;
             }
         }
@@ -3471,7 +3471,7 @@ impl PdtBuf {
         }
         self.set_size(us.new_size);
         let used: Vec<u64> = self.payload_used_all();
-        if us.new_capacity != us.old_capacity || used.length() > 0i64 {
+        if us.new_capacity != us.old_capacity || used.length() > 0 {
             self.apply_geometry(us.new_capacity, &used, us.policy);
         }
         self.reindex();
@@ -3486,15 +3486,15 @@ impl PdtBuf {
         self.assert_compatible(other);
         let add: Vec<u64> = other.payload_used_all();
         let mut used: Vec<u64> = self.payload_used_all();
-        let mut k: i64 = 0i64;
+        let mut k: usize = 0;
         while k < used.length() {
             used.set(k, used.get(k) + add.get(k));
-            k = k + 1i64;
+            k = k + 1;
         }
         // Pure growth, so geometry first — and the destination's own payload
         // prefix is untouched, which is why copy_rows_from can rebase onto
         // offsets[old_size] with nothing else to move.
-        if us.new_capacity != us.old_capacity || used.length() > 0i64 {
+        if us.new_capacity != us.old_capacity || used.length() > 0 {
             self.apply_geometry(us.new_capacity, &used, us.policy);
         }
         self.set_size(us.new_size);
@@ -3525,12 +3525,12 @@ impl PdtBuf {
         let moved: Vec<u64> = self.payload_range_all(sp.left.at, sp.left.old_size);
         // ── the fresh home ────────────────────────────────────────────────
         let mut rused: Vec<u64> = other.payload_used_all();
-        let mut k: i64 = 0i64;
+        let mut k: usize = 0;
         while k < rused.length() {
             rused.set(k, rused.get(k) + moved.get(k));
-            k = k + 1i64;
+            k = k + 1;
         }
-        if sp.right.new_capacity != sp.right.old_capacity || rused.length() > 0i64 {
+        if sp.right.new_capacity != sp.right.old_capacity || rused.length() > 0 {
             other.apply_geometry(sp.right.new_capacity, &rused, sp.right.policy);
         }
         other.set_size(sp.right.new_size);
@@ -3548,7 +3548,7 @@ impl PdtBuf {
         // terminator by itself. That is the layout paying for the ordering.
         self.set_size(sp.left.new_size);
         let lused: Vec<u64> = self.payload_used_all();
-        if sp.left.new_capacity != sp.left.old_capacity || lused.length() > 0i64 {
+        if sp.left.new_capacity != sp.left.old_capacity || lused.length() > 0 {
             self.apply_geometry(sp.left.new_capacity, &lused, sp.left.policy);
         }
         self.reindex();
@@ -3900,7 +3900,7 @@ pub fn pdt_holder_create(descr: &PdtDescr, capacity: u64,
                          payload: &Vec<u64>) -> PdtHolder {
     let bs: u32 = pdtbuf_compute_block_size(descr, capacity, payload);
     unsafe {
-        let mem: *mut u8 = alloc(bs as i64);
+        let mem: *mut u8 = alloc(bs as usize);
         // EMPTY buffer over a block priced for (capacity, payload) of
         // HEADROOM — rows arrive through the same two-phase insert every
         // consumer uses, never as pre-sized zero rows.
@@ -3963,12 +3963,12 @@ impl PdtHolder {
         }
         let used: Vec<u64> = self.buf.payload_used_all();
         let mut target: Vec<u64> = vec_new::<u64>();
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i < used.length() {
             let need: u64 = used.get(i) + add.get(i);
             let doubled: u64 = used.get(i) * 2u64;
             target.push(if doubled > need { doubled } else { need });
-            i = i + 1i64;
+            i = i + 1;
         }
         let d: PdtDescr = self.buf.descr();
         let mut nh: PdtHolder = pdt_holder_create(&d, cap, &target);

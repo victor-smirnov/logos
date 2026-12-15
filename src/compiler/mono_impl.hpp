@@ -40,6 +40,9 @@ public:
     // Its diagnostics carry them as data instead of "" / 0.
     std::string diag_file_;
     uint32_t    diag_line_ = 0;
+    // ADR 0029 S3.1: the function being cloned, which a closure literal in it
+    // names as its CLOSURE_OF.
+    std::string clone_fn_name_, clone_fn_pkg_;
     explicit Mono(int max_depth) : max_depth_(max_depth) {
         // L1.6: lazy method codegen is the default. `LOGOS_LAZY_METHODS=0`
         // restores eager mode for bisecting / regression isolation.
@@ -723,6 +726,7 @@ private:
 
     // ── Type substitution (large — defined in mono_subst.cpp) ────────────
     TypeRef subst_type(TypeRef tv, const SubstMap& s) noexcept;
+    TypeRef erase_regions_(TypeRef t);
 
     // Phase 5.B step 3: when a TypeRef points into a foreign arena (cross-
     // arena body walk), re-intern it into out_.type_pool so its offset is

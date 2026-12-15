@@ -8,7 +8,7 @@ use logos.lang.str;
 fn main() -> i32 {
     let mut v: Vec<&str> = Vec::<&str>::new();
     v.push("mm");
-    let m: i32 = match *(v.borrow(0i64)) {
+    let m: i32 = match *(v.borrow(0)) {
         "mm" => 0i32,
         _ => 1i32,
     };

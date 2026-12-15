@@ -2,9 +2,9 @@
 // and `Vec__iter_mut` keys must not reach the stdlib's (rustc: E0277). Twin of
 // tests/logos/fail/localvec_for_ref_names_stdlib_as_slice.logos.
 package localvec_for_mutref_not_iterator;
-pub struct Vec<T> { a: i64, b: i64 }
+pub struct Vec<T> { a: i64, b: i64, _t: PhantomData<T> }
 fn main() -> i32 {
-    let mut v: Vec<i64> = Vec { a: 1i64, b: 2i64 };
+    let mut v: Vec<i64> = Vec { a: 1i64, b: 2i64, _t: PhantomData {} };
     for x in &mut v { *x = 1i64; }
     return 0i32;
 }

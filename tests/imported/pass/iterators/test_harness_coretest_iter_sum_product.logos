@@ -33,10 +33,10 @@ fn test_iterator_sum_i32() {
         let s_full: i32 = iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)).sum::<i32>();
         assert_eq!(s_full, 55i32);
         // Prefix-of-4: 0+1+2+3 = 6.
-        let s_pre: i32 = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)), 4i64, 0i32).sum::<i32>();
+        let s_pre: i32 = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)), 4, 0i32).sum::<i32>();
         assert_eq!(s_pre, 6i32);
         // Empty.
-        let s_empty: i32 = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)), 0i64, 0i32).sum::<i32>();
+        let s_empty: i32 = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)), 0, 0i32).sum::<i32>();
         assert_eq!(s_empty, 0i32);
     }
 }

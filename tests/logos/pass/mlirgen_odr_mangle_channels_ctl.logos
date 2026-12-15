@@ -31,7 +31,7 @@ fn main() -> i32 {
     let mut n: i64 = 0i64;
     while n < 8i64 { xs.push(ZqzNoClashA { a: n, b: n + 100i64 }); n = n + 1i64; }
     println!("t={} g={} m={} tm={} vec={} id={} last={} len={}",
-        take(e), gen::<ZqzNoClashA>(e, take), e.m(), e.tm(), xs.get(0i64).b, i.j,
-        xs.get(7i64).b, xs.len());
+        take(e), gen::<ZqzNoClashA>(e, take), e.m(), e.tm(), xs.get(0).b, i.j,
+        xs.get(7).b, xs.len());
     return 0i32;
 }

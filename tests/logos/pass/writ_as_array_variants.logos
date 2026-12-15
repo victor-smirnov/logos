@@ -14,7 +14,7 @@ use logos.lang.rc;
 use logos.mem.string;
 use logos.lang.str;
 
-pub unsafe fn main() -> i32 {
+pub fn main() -> i32 { unsafe {
     // 1. i8 slice → Array<i8>
     let buf1: [i8; 3] = [-10, 20, -30];
     let s1: &[i8] = &buf1;
@@ -96,4 +96,4 @@ pub unsafe fn main() -> i32 {
     if !t8.eq_str("<F64> [10, 20, 30]") { return 24; }
 
     return 0;
-}
+} }

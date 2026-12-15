@@ -1,0 +1,8 @@
+// No mixed-width integer comparison: `i32 == i64` is rustc's E0308 (a literal side is solved, not widened).
+package int_widen_compare_refused_fail;
+fn main() -> i32 {
+    let a: i32 = 2;
+    let b: i64 = 2;
+    if a == b { return 1; }
+    return 0;
+}

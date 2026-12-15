@@ -9,7 +9,7 @@ struct H2<'a>(&'a mut Box2);
 struct Inner<'a> { r: &'a mut Box2 }
 struct Outer<'a> { i: Inner<'a>, k: i64 }
 struct W<T> { r: T }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p: *mut Box2 = malloc(8i64) as *mut Box2;
     (*p).v = 42i64;
     let h: H = H { r: zone_mut_ref::<Box2>(p, 777i64 as *mut u8), n: 5 };
@@ -26,4 +26,4 @@ unsafe fn main() -> i32 {
     let w: W<&mut Box2> = W { r: zone_mut_ref::<Box2>(p, 111i64 as *mut u8) };
     if (zone_of(w.r) as i64) != 111i64 { return 8; }
     return 0;
-}
+} }

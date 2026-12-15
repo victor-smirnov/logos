@@ -26,12 +26,12 @@ struct Two {
 // consts above. (Named K, not N: a module const currently shadows a same-named
 // const-generic parameter in EXPRESSION position — a separate, pre-existing
 // bug that this test deliberately does not entangle itself with.)
-fn sum_arr<const K: i64>(a: [u64; K]) -> u64 {
+fn sum_arr<const K: usize>(a: [u64; K]) -> u64 {
     let mut s: u64 = 0u64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < K {
         s = s + a[i];
-        i = i + 1i64;
+        i = i + 1;
     }
     return s;
 }

@@ -1,0 +1,4 @@
+package c_variadic_ptr_arg_u8_fail;
+// E0617 through a C-variadic fn pointer: a u8 past the fixed parameters.
+extern fn printf(fmt: *const u8, ...) -> i32;
+fn main() { let f: unsafe extern "C" fn(*const u8, ...) -> i32 = printf; unsafe { f("%d\n\0".as_ptr(), 3u8); } }

@@ -29,10 +29,10 @@ fn arm2_diverges(cond: bool, x: Foo) -> i32 {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     if arm1_diverges(false, Foo { v: 7 }) != 7 { return 1; }
     if arm1_diverges(true,  Foo { v: 7 }) != 1 { return 2; }
     if arm2_diverges(true,  Foo { v: 7 }) != 7 { return 3; }
     if arm2_diverges(false, Foo { v: 7 }) != 2 { return 4; }
     return 0;
-}
+} }

@@ -27,7 +27,7 @@ fn main() -> i32 {
     println!("-- found");
     match m { Option::Some(x) => { println!("got={}", x.n); } Option::None => { println!("none"); } }
     println!("-- drain rest");
-    let c: i64 = it.count();
+    let c: usize = it.count();
     println!("rest={}", c);
     println!("-- end");
     return 0i32;

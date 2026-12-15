@@ -11,13 +11,13 @@ fn main() -> i32 {
     let b: [i64; 2] = [9i64, 8i64];
     let es: [E; 2] = [E::S(&a), E::S(&b)];
     let mut acc: i64 = 0i64;
-    let mut i: i64 = 0i64;
-    while i < 2i64 {
+    let mut i: usize = 0;
+    while i < 2 {
         match es[i] {
             E::N => { return 1i32; }
             E::S(s) => { acc = acc + s[0]; }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     if acc != 10i64 { return 10i32; }
     return 0i32;

@@ -21,5 +21,5 @@ fn main() -> i32 {
     let b: &str = { let x = a; x.clone() };
     let d: &dyn Tr = &s;
     let d2: &dyn Tr = d.clone();
-    return (r2.a + sl2[1] + iv + b.len() + d2.v()) as i32;
+    return (r2.a + sl2[1] + iv + b.len() as i64 + d2.v()) as i32;
 }

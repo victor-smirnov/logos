@@ -11,12 +11,12 @@ use logos.lang.option;
 use logos.lang.iter;
 
 unsafe fn cstr(s: &str) -> *const u8 {
-    let len: i64 = s.len();
-    let h: *mut u8 = alloc(len + 1 as i64);
-    let mut i: i64 = 0 as i64;
+    let len: usize = s.len();
+    let h: *mut u8 = alloc(len + 1);
+    let mut i: usize = 0;
     while i < len {
         h[i] = s.as_ptr()[i];
-        i = i + 1 as i64;
+        i = i + 1;
     }
     h[len] = 0 as u8;
     return h as *const u8;
@@ -27,7 +27,7 @@ fn main() -> i32 {
     let arg0: *const u8 = unsafe { cstr("/bin/sh") };
     let arg1: *const u8 = unsafe { cstr("-c") };
     let arg2: *const u8 = unsafe { cstr("printf 'alpha\\nbeta\\ngamma\\n'") };
-    let argv_buf: *mut *const u8 = unsafe { alloc(32 as i64) as *mut *const u8 };
+    let argv_buf: *mut *const u8 = unsafe { alloc(32) as *mut *const u8 };
     unsafe {
         argv_buf[0 as i64] = arg0;
         argv_buf[1 as i64] = arg1;

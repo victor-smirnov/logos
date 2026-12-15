@@ -88,23 +88,23 @@ pub deem evens(ls: &[L]) {
 // ascend along the base array in every fixture below, so the sorted sequence IS
 // this enumeration.
 fn oracle(ls: &[L], rs: &[R], out: &mut Vec<i64>) {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < ls.len() {
-        let mut j: i64 = 0i64;
+        let mut j: usize = 0;
         while j < rs.len() {
             if ls[i].k == rs[j].k { out.push(ls[i].v * 100i64 + rs[j].w); }
-            j = j + 1i64;
+            j = j + 1;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
 fn same(got: &Vec<i64>, want: &Vec<i64>) -> bool {
     if got.len() != want.len() { return false; }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < got.len() {
         if got.get(i) != want.get(i) { return false; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
@@ -149,7 +149,7 @@ fn main() -> i32 {
     if p_ba.base_n != 6i64    { return 9i32; }
     if p_ba.step_n != 3i64    { return 10i32; }
     if p_ba.margin() != 3i64  { return 11i32; }
-    if p_ab.explain().len() == 0i64 { return 12i32; }
+    if p_ab.explain().len() == 0 { return 12i32; }
 
     // ── (a) THE ROWS ARE THE PLAN-INDEPENDENT PART ────────────────────────
     // Same data, both plans. The chosen nest differs; the sequence may not.
@@ -168,12 +168,12 @@ fn main() -> i32 {
     let nl_wrong: i64 = unsafe { NL };
     let nr_wrong: i64 = unsafe { NR };
 
-    if g_right.len() != 12i64      { return 13i32; }
+    if g_right.len() != 12      { return 13i32; }
     if !same(&g_right, &w1)        { return 14i32; }
     if !same(&g_wrong, &w1)        { return 15i32; }
     // The first pair pins the MAJOR order outright: 101 then 102 is base-major.
-    if g_right.get(0i64) != 101i64 { return 16i32; }
-    if g_right.get(1i64) != 102i64 { return 17i32; }
+    if g_right.get(0) != 101i64 { return 16i32; }
+    if g_right.get(1) != 102i64 { return 17i32; }
 
     // ── (b) THE PULL LOG SHOWS THE CHOSEN SIDE DROVE ──────────────────────
     // `swap` indexes `ls`, so `ls` keys are computed first and `rs` drives;
@@ -199,7 +199,7 @@ fn main() -> i32 {
     reset();
     let h_wrong: Vec<i64> = by_key_run(&p_ab, &big_ls[..], &small_rs[..]).unwrap();
     if unsafe { FIRST } != 1i64 { return 25i32; }
-    if h_right.len() != 6i64 { return 26i32; }
+    if h_right.len() != 6 { return 26i32; }
     if !same(&h_right, &w2)  { return 27i32; }
     if !same(&h_wrong, &w2)  { return 28i32; }
 
@@ -241,7 +241,7 @@ fn main() -> i32 {
     if np.dyn_order            { return 39i32; }
     if np.base_n != -1i64      { return 40i32; }
     if np.margin() != 0i64     { return 41i32; }
-    if np.explain().len() == 0i64 { return 42i32; }
+    if np.explain().len() == 0 { return 42i32; }
     let np2: NoOrderPlan = no_order_prepare(&big_ls[..], &small_rs[..]);
     if !np.agrees(&np2)        { return 43i32; }
     let nr_rows: Vec<i64> = no_order_run(&np, &small_ls[..], &big_rs[..]).unwrap();
@@ -250,9 +250,9 @@ fn main() -> i32 {
     let ep: EvensPlan = evens_prepare(&big_ls[..]);
     if ep.dyn_order { return 45i32; }
     let ev: Vec<i64> = evens_run(&ep, &big_ls[..]).unwrap();
-    if ev.len() != 2i64     { return 46i32; }
-    if ev.get(0i64) != 3i64 { return 47i32; }
-    if ev.get(1i64) != 4i64 { return 48i32; }
+    if ev.len() != 2     { return 46i32; }
+    if ev.get(0) != 3i64 { return 47i32; }
+    if ev.get(1) != 4i64 { return 48i32; }
     let ev2: Vec<i64> = evens(&big_ls[..]).unwrap();
     if !same(&ev, &ev2) { return 49i32; }
 

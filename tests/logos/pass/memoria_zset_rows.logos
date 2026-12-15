@@ -57,10 +57,10 @@ fn edge_lt(a: &Edge, b: &Edge) -> bool {
     if a.dst != b.dst { return a.dst < b.dst; }
     let x: &str = a.label.as_str();
     let y: &str = b.label.as_str();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < x.len() && i < y.len() {
         if x.as_bytes()[i] != y.as_bytes()[i] { return x.as_bytes()[i] < y.as_bytes()[i]; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return x.len() < y.len();
 }
@@ -69,22 +69,22 @@ fn edge_copy(e: &Edge) -> Edge { return Edge { src: e.src, dst: e.dst, label: St
 
 // The model: an unordered list of (row, nonzero weight).
 fn model_add(m: &mut Vec<(Edge, i64)>, e: &Edge, w: i64) {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < m.len() {
         if edge_eq(&m[i].0, e) {
             let n: i64 = m[i].1 + w;
             if n == 0i64 { let _ = m.remove(i); } else { m[i].1 = n; }
             return;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     if w != 0i64 { m.push((edge_copy(e), w)); }
 }
 
 fn model_copy(m: &Vec<(Edge, i64)>) -> Vec<(Edge, i64)> {
     let mut c: Vec<(Edge, i64)> = Vec::new();
-    let mut i: i64 = 0i64;
-    while i < m.len() { c.push((edge_copy(&m[i].0), m[i].1)); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < m.len() { c.push((edge_copy(&m[i].0), m[i].1)); i = i + 1; }
     return c;
 }
 
@@ -92,14 +92,14 @@ fn model_copy(m: &Vec<(Edge, i64)>) -> Vec<(Edge, i64)> {
 // every stored (row, weight) is the model's.
 fn matches(got: &Vec<(Edge, i64)>, m: &Vec<(Edge, i64)>) -> bool {
     if got.len() != m.len() { return false; }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < got.len() {
-        if i > 0i64 && !edge_lt(&got[i - 1i64].0, &got[i].0) { return false; }
+        if i > 0 && !edge_lt(&got[i - 1].0, &got[i].0) { return false; }
         let mut found: bool = false;
-        let mut j: i64 = 0i64;
-        while j < m.len() { if edge_eq(&m[j].0, &got[i].0) && m[j].1 == got[i].1 { found = true; } j = j + 1i64; }
+        let mut j: usize = 0;
+        while j < m.len() { if edge_eq(&m[j].0, &got[i].0) && m[j].1 == got[i].1 { found = true; } j = j + 1; }
         if !found { return false; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
@@ -115,7 +115,7 @@ fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let mut model: Vec<(Edge, i64)> = Vec::new();
 
-    let s1: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
         let mut z = create_ctr::<typeof(Edges)>(&s1, 1u64);
         let mut round: i64 = 0i64;
@@ -129,7 +129,7 @@ fn run_all() -> i32 {
                 model_add(&mut model, &e, w);
                 batch.push((e, w));
                 if rng.next() % 4u64 == 0u64 {                     // the same row again in this batch
-                    let e2: Edge = edge_copy(&batch[batch.len() - 1i64].0);
+                    let e2: Edge = edge_copy(&batch[batch.len() - 1].0);
                     model_add(&mut model, &e2, 0i64 - w);
                     batch.push((e2, 0i64 - w));
                 }
@@ -144,7 +144,7 @@ fn run_all() -> i32 {
     let m1: Vec<(Edge, i64)> = model_copy(&model);
 
     // a fork applies more; the committed parent keeps its rows
-    let s2: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let s2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
         let mut z = open_ctr::<typeof(Edges)>(&s2, 1u64);
         let mut round: i64 = 0i64;
@@ -163,11 +163,11 @@ fn run_all() -> i32 {
 
         // cancel every stored row: the Z-set becomes empty, not zero-weighted
         let mut neg: Vec<(Edge, i64)> = Vec::new();
-        let mut i: i64 = 0i64;
-        while i < model.len() { neg.push((edge_copy(&model[i].0), 0i64 - model[i].1)); i = i + 1i64; }
+        let mut i: usize = 0;
+        while i < model.len() { neg.push((edge_copy(&model[i].0), 0i64 - model[i].1)); i = i + 1; }
         match zset_apply_rows::<Edge, _>(&mut z, &neg) { Result::Ok(_) => {} Result::Err(_) => { return 13i32; } }
         if z.size() != 0u64 { return 14i32; }
-        if zset_rows::<Edge, _>(&z).len() != 0i64 { return 15i32; }
+        if zset_rows::<Edge, _>(&z).len() != 0 { return 15i32; }
 
         // refusals apply nothing
         let one: Edge = Edge { src: 1u64, dst: 1i64, label: String::from("x") };
@@ -180,7 +180,7 @@ fn run_all() -> i32 {
             Result::Err(e) => { match e { ZError::Unsorted => {} _ => { return 17i32; } } }
         }
         let mut long: String = String::new();
-        while long.len() < 300i64 { long.push_str("y"); }
+        while long.len() < 300 { long.push_str("y"); }
         let mut lb: Vec<(Edge, i64)> = Vec::new();
         lb.push((edge_copy(&one), 1i64));
         lb.push((Edge { src: 3u64, dst: 0i64, label: long }, 1i64));

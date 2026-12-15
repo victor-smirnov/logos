@@ -19,8 +19,8 @@ fn main() -> i32 {
         let mut v: Vec<&mut i64> = Vec::new();
         v.push(&mut x);
         v.push(&mut y);
-        *v[0u64] = 7i64;
-        *v[1u64] = 8i64;
+        *v[0] = 7i64;
+        *v[1] = 8i64;
     }
     x = x + 1i64;
     return (x + y) as i32 - 16i32;

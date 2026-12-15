@@ -11,7 +11,7 @@ unsafe fn close(a: f64, b: f64) -> bool {
     return d < 0.0000001;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(8192);
     let h: &Writ = rc.deref();
 
@@ -24,4 +24,4 @@ unsafe fn main() -> i32 {
     if !close(hdec_from_str(h, "-123456.789").as_decimal().to_f64(), -123456.789) { return 7; }
 
     return 0;
-}
+} }

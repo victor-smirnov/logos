@@ -520,15 +520,23 @@ inline bool subtype(TypeRef sub, TypeRef sup,
         case K::Enum: {
             if (sub.enum_name() != sup.enum_name()) return true;
             if (sub.pkg_name() != sup.pkg_name()) return true;
+            // Per declared parameter, as for a struct: an enum whose payload
+            // holds `&mut T` is invariant in T.
+            std::string key = std::string(sub.pkg_name()) + (sub.pkg_name().empty() ? "" : ".")
+                            + std::string(sub.enum_name());
+            auto vit = vars.find(key);
+            const VarianceMap* vm = (vit == vars.end()) ? nullptr : &vit->second;
+            auto var_for = [&](size_t i, bool is_lifetime) -> Variance {
+                if (!vm) return Variance::Co;
+                auto it = vm->find((is_lifetime ? "@" : "#") + std::to_string(i));
+                return it != vm->end() ? it->second : Variance::Co;
+            };
             auto sta = sub.type_args();
             auto pta = sup.type_args();
             if (sta.size() != pta.size()) return true;
-            // B81: enum is currently treated as Co in every type-arg + lt-arg
-            // position. Variance-table per enum def isn't wired up yet (same
-            // as Struct, conservatively: fall back to Co — matches the
-            // Co-shape of Option/Result/Box). Lifetime arg variance follows.
             for (size_t i = 0; i < sta.size(); ++i)
-                if (!subtype(sta[i], pta[i], adj, vars, depth + 1, permissive_empty)) return false;
+                if (!detail::subtype_at(var_for(i, false), sta[i], pta[i], adj, vars, depth + 1, permissive_empty))
+                    return false;
             auto sl = sub.lifetime_args();
             auto pl = sup.lifetime_args();
             if (sl.empty() && !pl.empty()) {
@@ -546,7 +554,7 @@ inline bool subtype(TypeRef sub, TypeRef sup,
             }
             if (sl.size() != pl.size()) return true;
             for (size_t i = 0; i < sl.size(); ++i)
-                if (!detail::lifetime_at(Variance::Co, sl[i], pl[i], adj, permissive_empty))
+                if (!detail::lifetime_at(var_for(i, true), sl[i], pl[i], adj, permissive_empty))
                     return false;
             return true;
         }

@@ -2,4 +2,4 @@
 package test;
 struct Seg { used: i64, data: [u8] }
 unsafe fn wr(s: &Seg) { s.used = 9; }
-unsafe fn main() -> i32 { return 0; }
+fn main() -> i32 { unsafe { return 0; } }

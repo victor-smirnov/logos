@@ -131,10 +131,10 @@ metacall assemble::<@{
     ],
 }>();
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     if Assembled::id()    != 1i64 { return 1; }   // from PartA
     if Assembled::count() != 7i64 { return 2; }   // from PartB
     let nm: &str = Assembled::name();              // last-wins: PartB → "beta-b"
-    if nm.len() != 6i64 { return 3; }
+    if nm.len() != 6 { return 3; }
     return 0;
-}
+} }

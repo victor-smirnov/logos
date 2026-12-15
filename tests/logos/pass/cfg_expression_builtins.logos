@@ -1,5 +1,5 @@
 package x;
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: bool = cfg!(target_pointer_width = "64");
     let b: bool = cfg!(target_pointer_width = "32");
     let c: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
@@ -15,4 +15,4 @@ unsafe fn main() -> i32 {
     if e { count = count + 1; }
     if f { count = count + 1; }
     return count - 5;
-}
+} }

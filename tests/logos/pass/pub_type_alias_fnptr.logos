@@ -12,8 +12,8 @@ unsafe fn call(d: MemDestroyer) {
     d(0 as *mut u8, 0 as i64);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let d: MemDestroyer = noop;
     call(d);
     return 0;
-}
+} }

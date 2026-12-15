@@ -27,8 +27,8 @@ use lforge.build_cache;
 // B5: lookup a replace entry by canonicalised project display id. Returns
 // the absolute substitute path on hit, or empty String on miss.
 fn replace_lookup(replaces: &Vec<ReplaceEntry>, project_canonical: &str) -> String {
-    let n: i64 = replaces.length();
-    let mut i: i64 = 0 as i64;
+    let n: usize = replaces.length();
+    let mut i: usize = 0;
     while i < n {
         let e: &ReplaceEntry = replaces.borrow(i);
         let pv: &str = e.project.as_str();
@@ -40,7 +40,7 @@ fn replace_lookup(replaces: &Vec<ReplaceEntry>, project_canonical: &str) -> Stri
             out.push_str(e.path.as_str());
             return out;
         }
-        i = i + 1 as i64;
+        i = i + 1;
     }
     return String::new();
 }
@@ -51,7 +51,7 @@ pub fn build_external(dep: &ExternalDep, profile: &str, logosc: &String,
                              visited: &mut Vec<String>,
                              winners: &mut Vec<GitWinner>,
                              replaces: &Vec<ReplaceEntry>) -> Result<Vec<ExternalLib>, i32> { unsafe {    let saved: String = save_cwd();
-    if saved.len() == 0 as i64 {
+    if saved.len() == 0 {
         println_str(2, "lforge: getcwd failed");
         return Result::Err(1);
     }
@@ -60,13 +60,13 @@ pub fn build_external(dep: &ExternalDep, profile: &str, logosc: &String,
     // git project to a local path, behave as if the manifest had `path:`
     // set in the first place. Replaces don't apply to local-path deps.
     let mut effective_path: String = String::new();
-    if dep.path.len() == 0 as i64 && dep.project.len() > 0 as i64 && replaces.length() > 0 as i64 {
+    if dep.path.len() == 0 && dep.project.len() > 0 && replaces.length() > 0 {
         let proj_view: &str = dep.project.as_str();
         let pair: (String, String) = canonical_url(proj_view);
         let disp: String = pair.0;
         let dview: &str = disp.as_str();
         let hit: String = replace_lookup(replaces, dview);
-        if hit.len() > 0 as i64 {
+        if hit.len() > 0 {
             effective_path.push_str(hit.as_str());
             print_str(1, "lforge: replace ");
             print_str(1, dview);
@@ -84,9 +84,9 @@ pub fn build_external(dep: &ExternalDep, profile: &str, logosc: &String,
     let mut resolved_display: String = String::new();
     let mut resolved_sha: String = String::new();
     let mut resolved_tag: String = String::new();
-    if dep.path.len() > 0 as i64 {
+    if dep.path.len() > 0 {
         resolved_path.push_str(dep.path.as_str());
-    } else if effective_path.len() > 0 as i64 {
+    } else if effective_path.len() > 0 {
         resolved_path.push_str(effective_path.as_str());
     } else {
         match resolve_git_dep(dep, lock_in, lock_out) {
@@ -97,7 +97,7 @@ pub fn build_external(dep: &ExternalDep, profile: &str, logosc: &String,
                 resolved_sha = t.2;
             }
         }
-        if dep.tag.len() > 0 as i64 {
+        if dep.tag.len() > 0 {
             resolved_tag.push_str(dep.tag.as_str());
         }
         let dview: &str = resolved_display.as_str();
@@ -134,15 +134,15 @@ pub fn build_external(dep: &ExternalDep, profile: &str, logosc: &String,
     // walk are visible via the parent's externals accumulator.
     let abs_path: String = make_absolute(resolved_path.as_str());
     let abs_view: &str = abs_path.as_str();
-    let vn: i64 = (*visited).length();
-    let mut vi: i64 = 0 as i64;
+    let vn: usize = (*visited).length();
+    let mut vi: usize = 0;
     while vi < vn {
         let s: &String = (*visited).borrow(vi);
         let sv: &str = s.as_str();
         if str_eq_local(sv, abs_view) {
             return Result::Ok(vec_new::<ExternalLib>());
         }
-        vi = vi + 1 as i64;
+        vi = vi + 1;
     }
     let mut abs_copy: String = String::new();
     abs_copy.push_str(abs_path.as_str());
@@ -173,15 +173,15 @@ pub fn build_external(dep: &ExternalDep, profile: &str, logosc: &String,
     // We're currently chdir'd in the external; child resolutions chdir
     // further and restore back to here.
     let mut out: Vec<ExternalLib> = vec_new::<ExternalLib>();
-    if m.deps.length() > 0 as i64 {
+    if m.deps.length() > 0 {
         match build_all_externals(&m.deps, profile, logosc, lock_in, lock_out, visited, winners, replaces) {
             Result::Err(rc) => {
                 chdir_str(saved.as_str());
                 return Result::Err(rc);
             }
             Result::Ok(sublibs) => {
-                let sn: i64 = sublibs.length();
-                let mut si: i64 = 0 as i64;
+                let sn: usize = sublibs.length();
+                let mut si: usize = 0;
                 while si < sn {
                     let lb: &ExternalLib = sublibs.borrow(si);
                     let mut nm_c: String = String::new();
@@ -191,7 +191,7 @@ pub fn build_external(dep: &ExternalDep, profile: &str, logosc: &String,
                     let mut ck_c: String = String::new();
                     ck_c.push_str(lb.cache_key.as_str());
                     out.push(ExternalLib { name: nm_c, archive_path: ap_c, cache_key: ck_c });
-                    si = si + 1 as i64;
+                    si = si + 1;
                 }
             }
         }
@@ -200,27 +200,27 @@ pub fn build_external(dep: &ExternalDep, profile: &str, logosc: &String,
     // Cache key inputs that are constant across this dep's modules.
     // We only cache git deps (sha non-empty); local-path deps go through
     // the build path unconditionally.
-    let cache_eligible: bool = resolved_sha.len() > 0 as i64;
+    let cache_eligible: bool = resolved_sha.len() > 0;
     let lc_mtime: i64 = logosc_mtime(logosc);
     let mut sub_dep_keys: Vec<String> = vec_new::<String>();
     if cache_eligible {
-        let on: i64 = out.length();
-        let mut oi: i64 = 0 as i64;
+        let on: usize = out.length();
+        let mut oi: usize = 0;
         while oi < on {
             let lb: &ExternalLib = out.borrow(oi);
-            if lb.cache_key.len() > 0 as i64 {
+            if lb.cache_key.len() > 0 {
                 let mut k_copy: String = String::new();
                 k_copy.push_str(lb.cache_key.as_str());
                 sub_dep_keys.push(k_copy);
             }
-            oi = oi + 1 as i64;
+            oi = oi + 1;
         }
     }
 
     // Build only the requested modules. Each one must exist as a `kind: lib`
     // target in the external manifest.
-    let mn: i64 = dep.modules.length();
-    let mut i: i64 = 0 as i64;
+    let mn: usize = dep.modules.length();
+    let mut i: usize = 0;
     while i < mn {
         let nm: &String = dep.modules.borrow(i);
         let nm_view: &str = nm.as_str();
@@ -239,7 +239,7 @@ pub fn build_external(dep: &ExternalDep, profile: &str, logosc: &String,
             ck = compute_key(dview, sview, nm_view, profile, lc_mtime, &sub_dep_keys);
             let ck_view: &str = ck.as_str();
             let hit_path: String = cache_lookup(ck_view, ab_view);
-            if hit_path.len() > 0 as i64 {
+            if hit_path.len() > 0 {
                 let mut nm_copy: String = String::new();
                 nm_copy.push_str(nm.as_str());
                 let mut ck_copy: String = String::new();
@@ -249,7 +249,7 @@ pub fn build_external(dep: &ExternalDep, profile: &str, logosc: &String,
                     archive_path: hit_path,
                     cache_key: ck_copy,
                 });
-                i = i + 1 as i64;
+                i = i + 1;
                 continue;
             }
         }
@@ -263,7 +263,7 @@ pub fn build_external(dep: &ExternalDep, profile: &str, logosc: &String,
             chdir_str(saved.as_str());
             return Result::Err(1);
         }
-        let t: &Target = m.targets.borrow(idx);
+        let t: &Target = m.targets.borrow(idx as usize);
         match t.kind {
             TargetKind::Lib => { }
             TargetKind::Bin => {
@@ -322,7 +322,7 @@ pub fn build_external(dep: &ExternalDep, profile: &str, logosc: &String,
             archive_path: abs_arch,
             cache_key: ck_copy,
         });
-        i = i + 1 as i64;
+        i = i + 1;
     }
 
     if chdir_str(saved.as_str()) != 0 {
@@ -339,15 +339,15 @@ pub fn build_all_externals(deps: &Vec<ExternalDep>, profile: &str, logosc: &Stri
                                   visited:  &mut Vec<String>,
                                   winners:  &mut Vec<GitWinner>,
                                   replaces: &Vec<ReplaceEntry>) -> Result<Vec<ExternalLib>, i32> { unsafe {    let mut all: Vec<ExternalLib> = vec_new::<ExternalLib>();
-    let n: i64 = deps.length();
-    let mut i: i64 = 0 as i64;
+    let n: usize = deps.length();
+    let mut i: usize = 0;
     while i < n {
         let d: &ExternalDep = deps.borrow(i);
         match build_external(d, profile, logosc, lock_in, lock_out, visited, winners, replaces) {
             Result::Err(rc) => { return Result::Err(rc); }
             Result::Ok(libs) => {
-                let m: i64 = libs.length();
-                let mut j: i64 = 0 as i64;
+                let m: usize = libs.length();
+                let mut j: usize = 0;
                 while j < m {
                     let lb: &ExternalLib = libs.borrow(j);
                     let mut nm_copy: String = String::new();
@@ -357,11 +357,11 @@ pub fn build_all_externals(deps: &Vec<ExternalDep>, profile: &str, logosc: &Stri
                     let mut ck_copy: String = String::new();
                     ck_copy.push_str(lb.cache_key.as_str());
                     all.push(ExternalLib { name: nm_copy, archive_path: ap_copy, cache_key: ck_copy });
-                    j = j + 1 as i64;
+                    j = j + 1;
                 }
             }
         }
-        i = i + 1 as i64;
+        i = i + 1;
     }
     return Result::Ok(all);
     }

@@ -166,11 +166,24 @@ struct TaggedEnumInfo {
     mlir::LLVM::LLVMStructType          llvm_type;
     uint64_t                            payload_bytes = 0;
     uint64_t                            payload_align = 1;  // max align over variants
+    // Rust's primitive representation (layout_law `primitive_repr`): a declared
+    // integer discriminant. Each variant is the struct `{ tag, fields... }` laid
+    // out from the enum's own address, so the payload pointer IS that address
+    // and a variant's payload struct carries the tag as field 0
+    // (`VariantPayload::field_base` = 1). `tag_type` is the discriminant's
+    // storage type, i32 on the tagged rule; the value read and written is i32.
+    bool                                prefixed = false;
+    uint64_t                            prefixed_bytes = 0;
+    uint64_t                            prefixed_align = 1;
+    mlir::Type                          tag_type;
+    bool                                tag_signed = true;
     // Per-variant payload LLVM types (for bitcasting the payload area)
     struct VariantPayload {
         int64_t disc;
         std::vector<mlir::Type>        field_types;   // empty = no payload
         std::vector<TypeRef>  logos_types;   // parallel: original LogosType per field
+        mlir::Type                     prefix;        // the tag, when `prefixed`
+        int32_t                        field_base = 0; // index of field 0 in the struct
     };
     std::vector<VariantPayload> variants;
 
@@ -697,6 +710,50 @@ private:
     mlir::Type                                    cur_ret_type_;
     TypeRef                              cur_fn_ret_logos_type_ = nullptr;
     bool                                 cur_fn_unit_main_ = false;  // a unit `fn main()`: returns i32 0 to the C entry
+    // ADR 0029 S3.1: a closure literal's body function (LProgram::
+    // closure_bodies), found by the block it shares with the literal; a
+    // literal without one is a compiler defect.
+    std::unordered_map<const uint8_t*, lir_view::FunctionView> closure_by_body_;
+    lir_view::FunctionView closure_body_fn_(lir_view::EClosureBoxView v) {
+        if (closure_by_body_.empty() && prog_)
+            for (auto& cf : prog_->closure_bodies)
+                if (auto b = cf.body()) closure_by_body_.emplace(b.addr(), cf);
+        auto body = v.body();
+        auto it = body ? closure_by_body_.find(body.addr()) : closure_by_body_.end();
+        if (it == closure_by_body_.end()) {
+            std::fprintf(stderr, "internal compiler error: codegen: closure `%s` has no body function\n",
+                         std::string(v.closure_id()).c_str());
+            std::abort();
+        }
+        return it->second;
+    }
+    // While a closure body is generated, the function being lowered is the
+    // closure's: its return type, name and package (restored after).
+    struct ClosureFnCtx {
+        MLIRGenImpl& g;
+        TypeRef ret; std::string name, pkg; bool unit_main;
+        std::vector<std::string> caps; std::vector<int> reprs;
+        ClosureFnCtx(MLIRGenImpl& gi, lir_view::FunctionView cf)
+            : g(gi), ret(gi.cur_fn_ret_logos_type_), name(gi.cur_fn_name_), pkg(gi.cur_fn_pkg_),
+              unit_main(gi.cur_fn_unit_main_), caps(std::move(gi.cur_env_caps_)),
+              reprs(std::move(gi.cur_env_reprs_)) {
+            g.cur_fn_ret_logos_type_ = cf.ret_type(g.pool_impl());
+            g.cur_fn_name_ = std::string(cf.name());
+            g.cur_fn_pkg_ = std::string(cf.package());
+            g.cur_fn_unit_main_ = false;
+            g.cur_env_caps_.clear(); g.cur_env_reprs_.clear();
+            size_t ci = 0;
+            for (auto p : cf.closure_captures()) {
+                g.cur_env_caps_.push_back(closure_cap_key(ci++));
+                g.cur_env_reprs_.push_back(p.capture_repr());
+            }
+        }
+        ~ClosureFnCtx() {
+            g.cur_fn_ret_logos_type_ = ret; g.cur_fn_name_ = std::move(name);
+            g.cur_fn_pkg_ = std::move(pkg); g.cur_fn_unit_main_ = unit_main;
+            g.cur_env_caps_ = std::move(caps); g.cur_env_reprs_ = std::move(reprs);
+        }
+    };
     std::string                                   cur_fn_name_;
     bool                                          in_llvm_func_ = false;
     // Entry block of the function currently being emitted.  All LLVM::AllocaOp
@@ -977,6 +1034,10 @@ private:
         std::vector<TypeRef> params;          // the Logos param types
         mlir::Type ret;                       // null = no result
         bool unknown = false;                 // callee type named no signature
+        // C-variadic: `args[0, n_fixed)` are the function type's; the rest are
+        // this call's variadic arguments, each by its own type.
+        bool vararg = false;
+        size_t n_fixed = 0;
     };
     mlir::Type ret_abi_type(TypeRef t);
     mlir::Type param_abi_type(TypeRef t);
@@ -1447,6 +1508,9 @@ private:
     // {size, align} of one variant's payload (struct/tuple of its fields) —
     // both the enum's payload_bytes and payload_align derive from this.
     Layout variant_payload_layout(lir_view::EnumVariantView v);
+    // Both payload rules over a declaration's variants (layout_law EnumPayload).
+    logos::compiler::layout::EnumPayload enum_payload_of(lir_view::EnumView ed,
+                                                         std::optional<Layout> backing);
     // Describe ONE enum-variant payload type for `layout::classify_niche`.
     // The engine answers only what is representation-specific (is this a
     // `#[non_null]` 8-byte wrapper? what does its pointee align to?); the
@@ -1586,7 +1650,7 @@ private:
     // discriminant in an invalid bit-pattern of the payload here.
     //   enum_payload_ptr — address of the payload area for `enum_addr`.
     //   enum_store_disc  — write the discriminant for variant `disc`.
-    //   enum_load_disc   — read the discriminant as an i32 value.
+    //   enum_load_disc   — read the discriminant: i32, or a declared wider tag's own width.
     mlir::Value enum_payload_ptr(mlir::Value enum_addr, const TaggedEnumInfo& info);
     void        enum_store_disc(mlir::Value enum_addr, const TaggedEnumInfo& info,
                                 int64_t disc);
@@ -1953,25 +2017,78 @@ private:
     mlir::Value gen_expr_kind(lir_view::ELitBoolView v,  TypeRef);
     mlir::Value gen_expr_kind(lir_view::ELitStrView v,   TypeRef);
     mlir::Value gen_expr_kind(lir_view::EVarRefView v, TypeRef type);
+    mlir::Value gen_var_named(std::string name, TypeRef type);
+    mlir::Value gen_lvalue_addr_named(const std::string& vn);
+    // ADR 0029 S3.2 (bridge until R3): the closure body being lowered — its
+    // captures' binding names and what each env field holds. An env
+    // projection is lowered as the binding it denotes.
+    std::vector<std::string> cur_env_caps_;
+    // The key a closure body binds its capture i under (not an identifier a
+    // program can spell).
+    static std::string closure_cap_key(size_t i) { return std::string("\x01") + "cap" + std::to_string(i); }
+    std::vector<int>         cur_env_reprs_;
+    // The binding a place names: a VarRef's, or the capture an env projection
+    // denotes (`EnvField{i}` of a field holding the value, `*EnvField{i}` of
+    // one holding a reference). Empty otherwise.
+    std::optional<std::string> var_name_of_(lir_view::ExprRef e) const {
+        using C = lir_schema::expr::Code;
+        if (!e) return std::nullopt;
+        if (e.kind() == C::VarRef) return std::string(lir_view::EVarRefView{e}.name());
+        if (e.kind() == C::EnvField) {
+            const uint32_t i = lir_view::EEnvFieldView{e}.index();
+            if (i < cur_env_caps_.size() && cur_env_reprs_[i] == 0) return cur_env_caps_[i];
+            return std::nullopt;
+        }
+        if (e.kind() == C::Deref) {
+            auto op = lir_view::EDerefView{e}.operand();
+            if (op && op.kind() == C::EnvField) {
+                const uint32_t i = lir_view::EEnvFieldView{op}.index();
+                if (i < cur_env_caps_.size() && cur_env_reprs_[i] != 0) return cur_env_caps_[i];
+            }
+        }
+        return std::nullopt;
+    }
+    // `e`'s kind as the place lowering sees it: an env projection that denotes
+    // a capture is the binding's VarRef.
+    lir_schema::expr::Code place_kind_(lir_view::ExprRef e) const {
+        if (var_name_of_(e)) return lir_schema::expr::Code::VarRef;
+        return e.kind();
+    }
     mlir::Value gen_expr_kind(lir_view::EEnumLitView v, TypeRef type);
     mlir::Value gen_expr_kind(lir_view::EEnumLitDataView v, TypeRef type);
     mlir::Value gen_expr_kind(lir_view::EBinOpView v, TypeRef);
     mlir::Value gen_expr_kind(lir_view::EUnaryView v, TypeRef);
+    void trap_if_(mlir::Value cond);
     mlir::Value gen_expr_kind(lir_view::EAddrOfView v, TypeRef);
     mlir::Value gen_expr_kind(lir_view::EAddrOfTempView v, TypeRef);
     // #92 const promotion — read-only static storage for `&<const expr>`.
     // Null iff the shape is outside const_promote::is_const_value.
     mlir::Value gen_promoted_const(lir_view::ExprRef e, TypeRef t);
-    // A heap-env FnOnce closure body (EClosure::fn_once): before each return it
-    // calls its once-epilogue — drops the captures the body did not move out
-    // and frees the env (Rust's call_once owning self). Empty outside one.
+    // An FnOnce closure body (EClosure::fn_once): before each return it makes
+    // its once-epilogue the env's drop glue (env field 0) — the glue that drops
+    // the captures the body did not move out and frees a heap env. The
+    // consuming call then drops the closure through that glue, as it drops an
+    // Fn / FnMut closure called through `F: FnOnce` (one protocol: a generic
+    // instance serves literals of every family). Empty outside one.
     std::string closure_once_sym_;
     mlir::Value closure_once_env_;
+    // Capture-free closure literals emitted so far, and the fn-pointer thunk
+    // (`fn(params) -> ret` calling the literal with a null env) built for a
+    // value of that type cast to a fn pointer (closure_fnptr_thunk_).
+    struct CaptureFreeClosure {
+        TypeRef ty;
+        std::string sym;
+        std::vector<TypeRef> params;
+        TypeRef ret;
+        std::string thunk;
+    };
+    std::vector<CaptureFreeClosure> capture_free_closures_;
+    mlir::Value closure_fnptr_thunk_(TypeRef closure_t);
     void emit_llvm_return_(mlir::ValueRange vals) {
-        if (!closure_once_sym_.empty() && closure_once_env_)
-            builder_.create<mlir::LLVM::CallOp>(loc_, mlir::TypeRange{},
-                mlir::SymbolRefAttr::get(builder_.getContext(), closure_once_sym_),
-                mlir::ValueRange{closure_once_env_});
+        if (!closure_once_sym_.empty() && closure_once_env_) {
+            auto g = builder_.create<mlir::LLVM::AddressOfOp>(loc_, ptr_type(), closure_once_sym_);
+            builder_.create<mlir::LLVM::StoreOp>(loc_, g, closure_once_env_);
+        }
         builder_.create<mlir::LLVM::ReturnOp>(loc_, vals);
     }
     // The static-storage type of a promotable aggregate and its constant value,

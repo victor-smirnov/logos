@@ -47,32 +47,32 @@ impl BlockDevice for RamDevice {
     fn segment(self: &RamDevice) -> u64 { return self.seg; }
     fn size(self: &RamDevice) -> u64 { return (self.segs.len() as u64) * self.seg; }
     fn grow(self: &mut RamDevice) -> bool {
-        let p: *mut u8 = alloc(self.seg as i64);
+        let p: *mut u8 = alloc(self.seg as usize);
         if p == (0 as *mut u8) { return false; }
         self.segs.push(p as u64);
         return true;
     }
     fn read(self: &mut RamDevice, pos: u64, dst: *mut u8, len: u64) -> bool {
         if pos + len > self.size() { return false; }
-        unsafe { copy_bytes(dst, ram_at(self, pos) as *const u8, len as i64); }
+        unsafe { copy_bytes(dst, ram_at(self, pos) as *const u8, len as usize); }
         return true;
     }
     fn write(self: &mut RamDevice, pos: u64, src: *const u8, len: u64) -> bool {
         if pos + len > self.size() { return false; }
-        unsafe { copy_bytes(ram_at(self, pos), src, len as i64); }
+        unsafe { copy_bytes(ram_at(self, pos), src, len as usize); }
         return true;
     }
     fn barrier(self: &mut RamDevice) -> bool { return true; }
 }
 
 fn ram_at(d: &RamDevice, pos: u64) -> *mut u8 {
-    return (d.segs.get((pos / d.seg) as i64) + pos % d.seg) as *mut u8;
+    return (d.segs.get((pos / d.seg) as usize) + pos % d.seg) as *mut u8;
 }
 
 impl Drop for RamDevice {
     fn drop(self: &mut RamDevice) {
-        let n: i64 = self.segs.len();
-        let mut i: i64 = 0i64;
-        while i < n { dealloc(self.segs.get(i) as *mut u8); i = i + 1i64; }
+        let n: usize = self.segs.len();
+        let mut i: usize = 0;
+        while i < n { dealloc(self.segs.get(i) as *mut u8); i = i + 1; }
     }
 }

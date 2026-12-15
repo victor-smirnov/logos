@@ -50,10 +50,10 @@ pub struct ActionKey {
 // ── FileNode construction ─────────────────────────────────────────────────
 
 unsafe fn cstr_of(s: &str) -> *mut u8 {
-    let n: i64 = s.len();
-    let h: *mut u8 = alloc(n + 1 as i64);
-    let mut i: i64 = 0 as i64;
-    while i < n { h[i] = s.as_ptr()[i]; i = i + 1 as i64; }
+    let n: usize = s.len();
+    let h: *mut u8 = alloc(n + 1);
+    let mut i: usize = 0;
+    while i < n { h[i] = s.as_ptr()[i]; i = i + 1; }
     h[n] = 0 as u8;
     return h;
 }
@@ -93,24 +93,24 @@ pub unsafe fn file_node_of(path: &str) -> Result<FileNode, i32> {
 // which is unambiguous (no arg can contain literal `\n` in our use cases).
 pub unsafe fn make_action_key(inputs: &Vec<FileNode>, args: &Vec<String>) -> ActionKey {
     let mut buf: String = String::new();
-    let nin: i64 = inputs.length();
-    let mut i: i64 = 0 as i64;
+    let nin: usize = inputs.length();
+    let mut i: usize = 0;
     let ip: *const Vec<FileNode> = inputs as *const Vec<FileNode>;
     while i < nin {
         let f: *const FileNode = (*ip).at_const(i);
         buf.push_bytes((*f).hash.as_ptr(), (*f).hash.len());
         buf.push_u8(10 as u8);
-        i = i + 1 as i64;
+        i = i + 1;
     }
     buf.push_str("--\n");
-    let nar: i64 = args.length();
+    let nar: usize = args.length();
     let ap: *const Vec<String> = args as *const Vec<String>;
-    let mut k: i64 = 0 as i64;
+    let mut k: usize = 0;
     while k < nar {
         let s: *const String = (*ap).at_const(k);
         buf.push_bytes((*s).as_ptr(), (*s).len());
         buf.push_u8(10 as u8);
-        k = k + 1 as i64;
+        k = k + 1;
     }
     let mut hex: String = String::new();
     sha256_hex(buf.as_ptr(), buf.len(), &mut hex);
@@ -124,18 +124,18 @@ pub unsafe fn make_action_key(inputs: &Vec<FileNode>, args: &Vec<String>) -> Act
 pub fn cas_path(root: &str, key: &ActionKey) -> String {
     let mut out: String = String::new();
     out.push_str(root);
-    let n: i64 = out.len();
+    let n: usize = out.len();
     unsafe {
-        if n > 0 as i64 && (out.as_ptr()[n - 1 as i64] as i32) != 47 {
+        if n > 0 && (out.as_ptr()[n - 1] as i32) != 47 {
             out.push_u8(47 as u8);
         }
     }
     let hh: *const u8 = key.hex.as_ptr();
     unsafe {
-        out.push_bytes(hh, 2 as i64);
+        out.push_bytes(hh, 2);
         out.push_u8(47 as u8);
-        let rest_ptr: *const u8 = (hh as i64 + 2 as i64) as *const u8;
-        out.push_bytes(rest_ptr, key.hex.len() - 2 as i64);
+        let rest_ptr: *const u8 = (hh as usize + 2) as *const u8;
+        out.push_bytes(rest_ptr, key.hex.len() - 2);
     }
     return out;
 }
@@ -155,11 +155,11 @@ pub unsafe fn cas_put(root: &str, key: &ActionKey, src_path: &str) -> Result<Str
     // mkdir_p root + first-two-hex shard dir
     let mut shard: String = String::new();
     shard.push_str(root);
-    let n: i64 = shard.len();
-    if n > 0 as i64 && (shard.as_ptr()[n - 1 as i64] as i32) != 47 {
+    let n: usize = shard.len();
+    if n > 0 && (shard.as_ptr()[n - 1] as i32) != 47 {
         shard.push_u8(47 as u8);
     }
-    shard.push_bytes(key.hex.as_ptr(), 2 as i64);
+    shard.push_bytes(key.hex.as_ptr(), 2);
     let shard_view: &str = str_from_raw(shard.as_ptr(), shard.len());
     match mkdir_p(shard_view) {
         Result::Err(e) => { return Result::Err(e); }
@@ -193,7 +193,7 @@ unsafe fn write_text(path: &str, body: &str) {
     dealloc(p_cs);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     rm_rf("/tmp/__lf_b04__");
     mkdir_p("/tmp/__lf_b04__/src");
 
@@ -206,7 +206,7 @@ unsafe fn main() -> i32 {
         Result::Err(_) => { return 1; }
         Result::Ok(n)  => { n }
     };
-    if a.hash.len() != 64 as i64 { return 2; }
+    if a.hash.len() != 64 { return 2; }
     if a.size != 11 as i64       { return 3; }   // "package a;\n"
     if a.mtime_ns <= 0 as i64    { return 4; }
 
@@ -232,7 +232,7 @@ unsafe fn main() -> i32 {
     args.push(a2s);
 
     let key1: ActionKey = make_action_key(&inputs, &args);
-    if key1.hex.len() != 64 as i64 { return 12; }
+    if key1.hex.len() != 64 { return 12; }
 
     // 3. CAS put + has.
     let cache_root: &str = "/tmp/__lf_b04__/cache";
@@ -258,4 +258,4 @@ unsafe fn main() -> i32 {
 
     rm_rf("/tmp/__lf_b04__");
     return 0;
-}
+} }

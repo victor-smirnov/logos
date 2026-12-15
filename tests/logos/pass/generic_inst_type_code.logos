@@ -10,11 +10,11 @@ package generic_inst_type_code;
 #[type_code=200]
 #[datatype] pub struct Foo<i32>;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let c: u64 = type_code_of::<Foo<i32>>();
     if c != 200 as u64 { return 1; }
     let c2: u64 = type_code_of::<Foo<bool>>();
     if c2 == 200 as u64 { return 2; }
     if c2 == 0   as u64 { return 3; }
     return 0;
-}
+} }

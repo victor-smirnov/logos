@@ -25,7 +25,7 @@ fn quote_inject_hook(target_offset: u32) -> () {
 #[quote_inject]
 struct Marker {}
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let f: QuotedFoo = QuotedFoo { x: 42 };
     return f.x;
-}
+} }

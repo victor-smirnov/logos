@@ -35,7 +35,7 @@ pub container Vled {
 const LEDGER: u64 = 1u64;
 const VEC: u64 = 2u64;
 
-fn digest(s: &Arc<dyn Snapshot>) -> u64 {
+fn digest(s: &Rc<dyn Snapshot>) -> u64 {
     let l = open_ctr::<typeof(Ledger)>(s, LEDGER);
     let v = open_ctr::<typeof(Vled)>(s, VEC);
     let mut h: u64 = l.size() * 31u64 + v.size();
@@ -47,17 +47,17 @@ fn digest(s: &Arc<dyn Snapshot>) -> u64 {
     return h;
 }
 
-fn root_provisional(s: &Arc<dyn Snapshot>, id: u64) -> bool {
+fn root_provisional(s: &Rc<dyn Snapshot>, id: u64) -> bool {
     let ms: &MemorySnapshot = memory_snapshot_of(&**s);
     let e: DirEntry = ms.root_of(id);
     return ms.is_provisional(ms.id_of(block_from_addr(e.root)));
 }
 
-fn born(s: &Arc<dyn Snapshot>) -> u64 { return memory_snapshot_of(&**s).born_count(); }
+fn born(s: &Rc<dyn Snapshot>) -> u64 { return memory_snapshot_of(&**s).born_count(); }
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let s1: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
         let mut l = create_ctr::<typeof(Ledger)>(&s1, LEDGER);
         let mut i: u64 = 0u64;
@@ -74,7 +74,7 @@ fn main() -> i32 {
     // tick 1: writes that split leaves and branches in both containers, then
     // the snapshot closes uncommitted
     {
-        let s2: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+        let s2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
         println!("fork born nothing {}", born(&s2) == 0u64);
         {
             let mut l2 = open_ctr::<typeof(Ledger)>(&s2, LEDGER);
@@ -91,14 +91,14 @@ fn main() -> i32 {
 
     // tick 2: a block allocated and never linked is freed by the set alone
     {
-        let s3: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+        let s3: Rc<dyn Snapshot> = store_fork_rc(&mut store);
         let ms: &MemorySnapshot = memory_snapshot_of(&*s3);
         let b: MemBlockPtr = ms.alloc_block(4096u32, 2u32);
         println!("tick2 unlinked {} {}", ms.born_count() == 1u64, ms.is_provisional(ms.id_of(b)));
     }
 
     // the committed version is untouched, and the next tick commits
-    let s4: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let s4: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     println!("after aborts {} {}", digest(&s4) == before, digest(&s1) == before);
     {
         let mut l4 = open_ctr::<typeof(Ledger)>(&s4, LEDGER);

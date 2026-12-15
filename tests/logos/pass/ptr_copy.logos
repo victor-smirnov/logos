@@ -10,7 +10,7 @@ fn main() -> i32 {
     unsafe {
         let sp: *const i32 = &src[0] as *const i32;
         let dp: *mut i32 = &mut dst[0] as *mut i32;
-        copy_nonoverlapping::<i32>(sp, dp, 4i64);
+        copy_nonoverlapping::<i32>(sp, dp, 4);
     }
     let sum: i32 = dst[0] + dst[1] + dst[2] + dst[3];
     if sum == 100i32 { return 0i32; }

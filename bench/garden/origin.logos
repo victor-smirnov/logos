@@ -158,7 +158,7 @@ fn server_fiber(arg: i64) {
         serve_until::<FnService>(PORT, unsafe { &mut *svc }, stop_flag);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let s: *mut Scheduler = sched_new();
     sched_set_stack_pool_cap(s, 64 as i64);
     sched_set_current(s);
@@ -175,4 +175,4 @@ unsafe fn main() -> i32 {
     spawn(server_fiber, &mut sa as *mut ServerArg as i64);
     reactor_run(s, r);
     return 0;
-}
+} }

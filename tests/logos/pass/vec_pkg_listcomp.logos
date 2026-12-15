@@ -19,13 +19,13 @@
 package vec_pkg_listcomp;
 use logos.mem.collections.vec;
 
-pub struct Vec<T> { a: i64, b: i64 }
+pub struct Vec<T> { a: i64, b: i64, _t: PhantomData<T> }
 
 fn main() -> i32 {
     let src: [i64; 3] = [1i64, 2i64, 3i64];
     let v = [x * 2i64 for x in src];
-    if v.len() != 3i64 { return 1i32; }
-    if v[0i64] != 2i64 { return 2i32; }
-    if v[2i64] != 6i64 { return 3i32; }
+    if v.len() != 3 { return 1i32; }
+    if v[0] != 2i64 { return 2i32; }
+    if v[2] != 6i64 { return 3i32; }
     return 0i32;
 }

@@ -21,11 +21,11 @@ fn htn_hook(target_offset: u32) -> () {
     let item: WAny = view.node_at(target_offset);
     let name: SView = view.ast_node_name(item);
     if name.len == (0 as u64) { return; }
-    let nm: &str = unsafe { str_from_raw(name.ptr, name.len as i64) };
+    let nm: &str = unsafe { str_from_raw(name.ptr, name.len as usize) };
     let mut em: Emitter = Emitter::new();
     em.emit_target_pkg(&view);
     em.buf.push_str("pub fn caps_");
-    unsafe { em.buf.push_bytes(name.ptr, name.len as i64); }
+    unsafe { em.buf.push_bytes(name.ptr, name.len as usize); }
     em.buf.push_str("() -> i32 { return 1");
     em.buf.push_str(if has_trait_named("logos.lang.hash::Hash", nm) { "1" } else { "0" });
     em.buf.push_str(if has_trait_named("logos.lang.cmp::Eq", nm) { "1" } else { "0" });
@@ -55,10 +55,10 @@ impl Eq for Hand {}
 #[htn]
 pub struct None0 { pub a: i64 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     prints("Sku   %d\n", caps_Sku());
     prints("Color %d\n", caps_Color());
     prints("Hand  %d\n", caps_Hand());
     prints("None0 %d\n", caps_None0());
     return 0i32;
-}
+} }

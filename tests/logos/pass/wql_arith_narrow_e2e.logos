@@ -45,13 +45,13 @@ fn main() -> i32 {
 
     // 1. u32 + 1: a u32, exact.
     let a: Vec<u32> = plus(&rs[..]).unwrap();
-    if a.len() != 2i64              { return 1i32; }
-    if a.get(0i64) != 4000000001u32 { return 2i32; }
-    if a.get(1i64) != 8u32          { return 3i32; }
+    if a.len() != 2              { return 1i32; }
+    if a.get(0) != 4000000001u32 { return 2i32; }
+    if a.get(1) != 8u32          { return 3i32; }
 
     // 2. u32 + u32: 14 when it fits, Overflow when it does not.
     let b: Vec<u32> = twice(&small[..]).unwrap();
-    if b.get(0i64) != 14u32 { return 4i32; }
+    if b.get(0) != 14u32 { return 4i32; }
     match twice(&rs[..]) {
         Result::Err(ElError::Overflow) => { }
         _ => { return 5i32; }
@@ -59,7 +59,7 @@ fn main() -> i32 {
 
     // 3. the intermediate i8 value 200 overflows even though the result would fit.
     let r: Vec<i8> = roundt(&small[..]).unwrap();
-    if r.get(0i64) != 1i8 { return 12i32; }
+    if r.get(0) != 1i8 { return 12i32; }
     match roundt(&rs[..]) {
         Result::Err(ElError::Overflow) => { }
         _ => { return 13i32; }
@@ -67,7 +67,7 @@ fn main() -> i32 {
 
     // 4. u8 0 - 1 crosses the floor.
     let d1: Vec<u8> = dec(&small[..]).unwrap();
-    if d1.get(0i64) != 8u8 { return 14i32; }
+    if d1.get(0) != 8u8 { return 14i32; }
     match dec(&rs[..]) {
         Result::Err(ElError::Underflow) => { }
         _ => { return 15i32; }
@@ -75,13 +75,13 @@ fn main() -> i32 {
 
     // 6. f32 * 2.0 is an f32.
     let c: Vec<f32> = scaled(&rs[..]).unwrap();
-    if c.get(0i64) != 3.0f32 { return 6i32; }
-    if c.get(1i64) != 1.0f32 { return 7i32; }
+    if c.get(0) != 3.0f32 { return 6i32; }
+    if c.get(1) != 1.0f32 { return 7i32; }
 
     // 5. an arithmetic sort key of the node's type.
     let d: Vec<i64> = by_sum(&rs[..]).unwrap();
-    if d.get(0i64) != 2i64 { return 8i32; }
-    if d.get(1i64) != 1i64 { return 9i32; }
+    if d.get(0) != 2i64 { return 8i32; }
+    if d.get(1) != 1i64 { return 9i32; }
 
     return 0i32;
 }

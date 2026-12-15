@@ -19,7 +19,7 @@ fn extract<T: Wrap>(w: T) -> T::Inner {
     return v;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let b: BoxI32 = BoxI32 { val: 42 };
     return extract::<BoxI32>(b);
-}
+} }

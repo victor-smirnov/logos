@@ -24,7 +24,7 @@ fn main() -> i32 {
     let s: String = String::from("apple");
     b.push(DView::from(&s));
     let owned: String = b.get(0u64).to::<String>();   // heap copy out of the buffer
-    if owned.len() != 5i64 { return 5; }
+    if owned.len() != 5 { return 5; }
     match owned.as_datum().compare(&DView::from_str("apple")) { Ordering::Equal => {} _ => { return 6; } }
 
     // owned outlives the buffer: drop b, owned still valid

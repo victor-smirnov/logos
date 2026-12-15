@@ -1,0 +1,222 @@
+// dirmap_remove — ADR 0027 S8: `remove_ctr` unregisters a container and
+// releases its root (CoW on the directory). Checks:
+//   * 600 containers (upper half ascending, lower half descending, every third
+//     nested) committed; a fork removes all but 20, odd ids ascending then even
+//     ids descending: whole leaves empty and leave their branch, separators
+//     shrink with their child's max, and the root branch collapses to a leaf;
+//     after every removal the directory is well formed;
+//   * the survivors keep their values and roles (the flags travel with their
+//     rows); a removed id registers again as a fresh top-level container;
+//   * the frozen parent still reads all 600;
+//   * no block leaks: the device's live blocks are exactly those reachable from
+//     the two snapshots, and every counter matches its references;
+//   * both snapshots survive a device publication and reopen, and a save and
+//     load.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.bt.device;
+use logos.mem.bt.node;
+use logos.mem.bt.stream;              // MemStream
+use logos.mem.pkd;
+use logos.mem.pkd.pdtbuf;
+use logos.mem.collections.vec;
+use logos.mem.collections.set;
+use logos.mem.sync;
+use logos.mem.boxed;
+use logos.mem.string;
+use logos.lang.option;
+use logos.std.io;
+use logos.std.fmt;
+
+container Ledger {
+    kind ordered_map;
+    entry { key: u64, val: u64 }
+    measure max(key);
+}
+
+const N: u64 = 600u64;
+const KEEP: u64 = 580u64;      // ids 1..=KEEP are removed, KEEP+1..=N survive
+const AGAIN: u64 = 9u64;       // a removed id registered again
+
+fn ms_of(s: &Rc<dyn Snapshot>) -> &MemorySnapshot {
+    return memory_snapshot_of(&**s);
+}
+
+fn need(o: Option<Rc<dyn Snapshot>>) -> Rc<dyn Snapshot> {
+    return match o {
+        Option::Some(s) => s,
+        Option::None => { panic("dirmap_remove: snapshot not found") }
+    };
+}
+
+// Every third id nested; AGAIN, registered again in the fork, is top-level there.
+fn nested(id: u64, fork: bool) -> bool { return id % 3u64 == 0u64 && !(fork && id == AGAIN); }
+
+// The parent's ids (1..=N) or the fork's (AGAIN, then KEEP+1..=N).
+fn want_ids(fork: bool) -> Vec<u64> {
+    let mut v: Vec<u64> = vec_new::<u64>();
+    let mut id: u64 = 1u64;
+    if fork { v.push(AGAIN); id = KEEP + 1u64; }
+    while id <= N { v.push(id); id = id + 1u64; }
+    return v;
+}
+
+// The registered ids are exactly `want`, each with its role and its own value,
+// the top-level listing agrees, and the directory is well formed.
+fn check_ids(s: &Rc<dyn Snapshot>, fork: bool) -> i32 {
+    let m: &MemorySnapshot = ms_of(s);
+    let want: Vec<u64> = want_ids(fork);
+    let all: Vec<u64> = m.all_container_ids();
+    if all.len() != want.len() { return 1i32; }
+    let mut top: usize = 0;
+    let mut i: usize = 0;
+    while i < all.len() {
+        let id: u64 = all.get(i);
+        if id != want.get(i) { return 2i32; }
+        if m.ctr_top_level(id) == nested(id, fork) { return 3i32; }
+        if !nested(id, fork) { top = top + 1; }
+        let h = open_ctr::<typeof(Ledger)>(s, id);
+        if h.get_or(id, 0u64) != id * 7u64 { return 4i32; }
+        i = i + 1;
+    }
+    if m.container_ids().len() != top { return 5i32; }
+    if m.check_dir_count() != 0u64 { return 6i32; }
+    return 0i32;
+}
+
+fn refs_of(p: *mut u8) -> Vec<u64> {
+    let mut out: Vec<u64> = vec_new::<u64>();
+    unsafe {
+        let cs: u32 = node_child_slot(p);
+        if cs != NODE_NO_CHILDREN {
+            let cb: PdtBuf = pdtbuf_adopt((*node_pkd(p)).get::<u8>(cs));
+            let mut i: u64 = 0u64;
+            while i < cb.size() { out.push(cb.get(0u32, i)); i = i + 1u64; }
+        }
+        let vr: u32 = node_value_ref_slot(p);
+        if vr != NODE_NO_CHILDREN {
+            let vb: PdtBuf = pdtbuf_adopt((*node_pkd(p)).get::<u8>(vr));
+            let mut j: u64 = 0u64;
+            while j < vb.size() { let c: u64 = vb.get(0u32, j); if c != 0u64 { out.push(c); } j = j + 1u64; }
+        }
+    }
+    return out;
+}
+
+fn walk(ms: &MemorySnapshot, cell: u64, seen: &mut HashSet<u64>) {
+    if !seen.insert(cell) { return; }
+    let rs: Vec<u64> = refs_of(ms.get_child(cell));
+    let mut i: usize = 0;
+    while i < rs.len() { walk(ms, rs.get(i), seen); i = i + 1; }
+}
+
+// The blocks reachable from snapshots `a` and `b`.
+fn reach(st: &mut Arc<MemoryStore>, a: u64, b: u64) -> u64 {
+    let mut seen: HashSet<u64> = hashset_new::<u64>();
+    let sa: Rc<dyn Snapshot> = need(store_find(st, a));
+    walk(ms_of(&sa), ms_of(&sa).directory_cell(), &mut seen);
+    let sb: Rc<dyn Snapshot> = need(store_find(st, b));
+    walk(ms_of(&sb), ms_of(&sb).directory_cell(), &mut seen);
+    return seen.len() as u64;
+}
+
+fn run_all() -> i32 {
+    let dev: Box<dyn BlockDevice> = box_new(ram_device_new(DEV_RAM_SEGMENT));
+    let mut st: Arc<MemoryStore> = store_new_on(dev);
+    let mut v1_id: u64 = 0u64;
+    let mut v2_id: u64 = 0u64;
+    {
+        let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+        let mut j: u64 = N / 2u64 + 1u64;
+        while j <= N {
+            let mut h = create_ctr::<typeof(Ledger)>(&s1, j);
+            h.insert(j, j * 7u64);
+            j = j + 1u64;
+        }
+        j = N / 2u64;
+        while j >= 1u64 {
+            let mut h = create_ctr::<typeof(Ledger)>(&s1, j);
+            h.insert(j, j * 7u64);
+            j = j - 1u64;
+        }
+        let mut id: u64 = 3u64;
+        while id <= N { ms_of(&s1).set_ctr_top_level(id, false); id = id + 3u64; }
+        let r1: i32 = check_ids(&s1, false);
+        if r1 != 0i32 { return 10i32 + r1; }
+        let lv1: u32 = ms_of(&s1).directory_level();
+        if lv1 == 0u32 { return 19i32; }
+        s1.commit();
+        v1_id = s1.snapshot_id();
+
+        let s2: Rc<dyn Snapshot> = need(store_fork_from(&mut st, v1_id));
+        id = 1u64;
+        while id <= KEEP {
+            ms_of(&s2).remove_ctr(id);
+            if ms_of(&s2).check_dir_count() != 0u64 { return 20i32; }
+            id = id + 2u64;
+        }
+        id = KEEP;
+        while id >= 2u64 {
+            ms_of(&s2).remove_ctr(id);
+            if ms_of(&s2).check_dir_count() != 0u64 { return 21i32; }
+            id = id - 2u64;
+        }
+        let lv2: u32 = ms_of(&s2).directory_level();
+        if lv2 != 0u32 { return 22i32; }
+        if ms_of(&s2).has_ctr(AGAIN) { return 23i32; }
+        {
+            let mut h = create_ctr::<typeof(Ledger)>(&s2, AGAIN);
+            h.insert(AGAIN, AGAIN * 7u64);
+        }
+        let r2: i32 = check_ids(&s2, true);
+        if r2 != 0i32 { return 30i32 + r2; }
+        s2.commit();
+        v2_id = s2.snapshot_id();
+        let r3: i32 = check_ids(&s1, false);
+        if r3 != 0i32 { return 40i32 + r3; }
+        println!("removed: {} of {}, directory level {} -> {}; {} left, the parent keeps {}",
+                 KEEP, N, lv1, lv2, ms_of(&s2).all_container_ids().len(),
+                 ms_of(&s1).all_container_ids().len());
+    }
+    let live: u64 = store_device_blocks(&st);
+    if live != reach(&mut st, v1_id, v2_id) { return 50i32; }
+    if !store_verify_counters(&mut st) { return 51i32; }
+    println("blocks: every live block is reachable, every counter matches");
+    if !store_publish(&mut st) { return 60i32; }
+    let mut st2: Arc<MemoryStore> = match store_reopen(st) {
+        Option::Some(s) => s,
+        Option::None => { return 61i32; }
+    };
+    let r4: i32 = check_ids(&need(store_find(&mut st2, v1_id)), false);
+    if r4 != 0i32 { return 70i32 + r4; }
+    let r5: i32 = check_ids(&need(store_find(&mut st2, v2_id)), true);
+    if r5 != 0i32 { return 80i32 + r5; }
+    println("reopened: both snapshots keep their containers");
+    let mut img: MemStream = mem_stream_new();
+    if !store_save::<MemStream>(&st2, &mut img) { return 87i32; }
+    img.rewind();
+    let mut st3: Arc<MemoryStore> = match store_load::<MemStream>(&mut img) {
+        Option::Some(s) => s,
+        Option::None => { return 88i32; }
+    };
+    let r6: i32 = check_ids(&need(store_find(&mut st3, v1_id)), false);
+    if r6 != 0i32 { return 90i32 + r6; }
+    let r7: i32 = check_ids(&need(store_find(&mut st3, v2_id)), true);
+    if r7 != 0i32 { return 100i32 + r7; }
+    println("loaded: both snapshots keep their containers");
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL dirmap_remove: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

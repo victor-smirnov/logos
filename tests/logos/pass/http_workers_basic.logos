@@ -52,9 +52,9 @@ fn client_fiber(arg: i64) {
             if resp.status != 200 as i32 { unsafe { *rp = 0 - 1 as i64; } return; }
             unsafe {
                 let bp: *mut Vec<u8> = &resp.body as *const Vec<u8> as *mut Vec<u8>;
-                if (*bp).length() != 2 as i64 { *rp = 0 - 2 as i64; return; }
-                if (*bp).get(0 as i64) != 111 as u8 { *rp = 0 - 3 as i64; return; }
-                if (*bp).get(1 as i64) != 107 as u8 { *rp = 0 - 4 as i64; return; }
+                if (*bp).length() != 2 { *rp = 0 - 2 as i64; return; }
+                if (*bp).get(0) != 111 as u8 { *rp = 0 - 3 as i64; return; }
+                if (*bp).get(1) != 107 as u8 { *rp = 0 - 4 as i64; return; }
                 *rp = 1 as i64;
             }
         }
@@ -62,7 +62,7 @@ fn client_fiber(arg: i64) {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let s: *mut Scheduler = sched_new();
     sched_set_current(s);
     let r: *mut Reactor = reactor_new(128);
@@ -73,13 +73,13 @@ unsafe fn main() -> i32 {
     let mut pool_slot: [i64; 1] = [0 as i64; 1];
     let mut svc: FnService = fn_service(handler);
     let mut sa: ServerArg = ServerArg {
-        pool_out: &mut pool_slot[0 as i64] as *mut i64,
+        pool_out: &mut pool_slot[0] as *mut i64,
         svc:      &mut svc as *mut FnService,
     };
     spawn(server_fiber, &mut sa as *mut ServerArg as i64);
 
-    let mut i: i64 = 0 as i64;
-    while i < N_CLIENTS {
+    let mut i: usize = 0;
+    while i < N_CLIENTS as usize {
         let rp: i64 = &mut results[i] as *mut i64 as i64;
         spawn(client_fiber, rp);
         i = i + 1;
@@ -88,7 +88,7 @@ unsafe fn main() -> i32 {
 
     // All fibers drained.  Safe to block on join now: no fiber on this
     // scheduler is waiting on a CQE.
-    let pool: *mut ThreadPool = pool_slot[0 as i64] as *mut ThreadPool;
+    let pool: *mut ThreadPool = pool_slot[0] as *mut ThreadPool;
     if pool != 0 as *mut ThreadPool {
         thread_pool_join(pool);
         thread_pool_free(pool);
@@ -98,11 +98,11 @@ unsafe fn main() -> i32 {
     sched_free(s);
 
     let mut ok: i64 = 0 as i64;
-    i = 0 as i64;
-    while i < N_CLIENTS {
+    i = 0;
+    while i < N_CLIENTS as usize {
         if results[i] == 1 as i64 { ok = ok + 1; }
         i = i + 1;
     }
     if ok == N_CLIENTS { return 42; }
     return ok as i32;
-}
+} }

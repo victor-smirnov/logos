@@ -49,9 +49,9 @@ pub fn dv_tags_read(p: *const u8) -> DvTags {
     unsafe {
         return DvTags {
             ktag: read_unaligned::<u64>(p as *const u64),
-            kmeta: read_unaligned::<u64>(p.byte_add(8i64) as *const u64),
-            vtag: read_unaligned::<u64>(p.byte_add(16i64) as *const u64),
-            vmeta: read_unaligned::<u64>(p.byte_add(24i64) as *const u64),
+            kmeta: read_unaligned::<u64>(p.byte_add(8) as *const u64),
+            vtag: read_unaligned::<u64>(p.byte_add(16) as *const u64),
+            vmeta: read_unaligned::<u64>(p.byte_add(24) as *const u64),
         };
     }
 }
@@ -78,7 +78,7 @@ fn load_le_n(p: *const u8, n: u64) -> u64 {
     let mut v: u64 = 0u64;
     let mut i: u64 = 0u64;
     while i < n {
-        v = v | ((unsafe { *p.byte_add(i as i64) } as u64) << (i * 8u64));
+        v = v | ((unsafe { *p.byte_add(i as usize) } as u64) << (i * 8u64));
         i = i + 1u64;
     }
     return v;
@@ -102,11 +102,11 @@ pub fn dv_key_bytes(k: &DView, out: &mut Vec<u8>) {
         }
         push_be(out, v, n);
         let mut i: u64 = 0u64;
-        while i < n { out.push(unsafe { *p.byte_add(i as i64) }); i = i + 1u64; }
+        while i < n { out.push(unsafe { *p.byte_add(i as usize) }); i = i + 1u64; }
         return;
     }
     let mut i: u64 = 0u64;
-    while i < n { out.push(unsafe { *p.byte_add(i as i64) }); i = i + 1u64; }
+    while i < n { out.push(unsafe { *p.byte_add(i as usize) }); i = i + 1u64; }
 }
 
 /// The DView a stored key `b` decodes to under the map's key (tag, meta): a
@@ -115,7 +115,7 @@ pub fn dv_key_view(b: &[u8], tag: u64, meta: u64) -> DView {
     let sz: u64 = htag_size(tag, meta);
     let len: u64 = b.len() as u64;
     if !is_string_tag(tag) && sz > 0u64 && len == 2u64 * sz {
-        return DView::from_parts(unsafe { b.as_ptr().byte_add(sz as i64) }, sz, tag, meta);
+        return DView::from_parts(unsafe { b.as_ptr().byte_add(sz as usize) }, sz, tag, meta);
     }
     return DView::from_parts(b.as_ptr(), len, tag, meta);
 }
@@ -127,5 +127,5 @@ pub fn dv_val_view(b: &[u8], tag: u64, meta: u64) -> DView {
 
 /// The object bytes of `v`, as the slice the backing family stores.
 pub fn dv_obj_slice<'a>(v: &DView) -> &'a [u8] {
-    return unsafe { slice_from_raw::<u8>(v.obj_ptr(), v.obj_len() as i64) };
+    return unsafe { slice_from_raw::<u8>(v.obj_ptr(), v.obj_len() as usize) };
 }

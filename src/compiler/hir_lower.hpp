@@ -38,6 +38,8 @@
 //   matches!(e, P [if g])                → match e { P [if g] => true, _ => false }
 //   dbg!(e)                              → { let t = e; eprintln!("[file:line] e = {:?}", t); t }
 //   unreachable!/todo!/unimplemented!(…) → panic!("<fixed message>[: <formatted>]", …)
+//   asm!("tpl", operands…, options(…))  → __logos_asm("<llvm tpl>", "<constraints>", "<shape>",
+//                                            inputs…, &mut outputs…)  (lang item inline_asm)
 //   'a: { B }  (LABELED_BLOCK)           → 'a: loop { break 'a { B } }  (a loop that runs once)
 //   A `loop` statement ending a block whose breaks carry a value is the block's
 //   tail expression (Rust: a block-like expression statement at the end of a
@@ -89,6 +91,7 @@ enum class Origin : int64_t {
     For             = 15,  // `for p in e { B }` (ADR 0030 S10 row 1)
     Try             = 16,  // `e?` (ADR 0030 S10 row 2)
     Comprehension   = 17,  // `[v for x in it]` / `{k: v for …}` / `@[…]` / `@{…}` (ADR 0030 S10 row 3)
+    GuardLet        = 18,  // an `if let` match guard: its chain over `{ GUARD_LET_COMMIT; true }` / `false`
 };
 
 struct Diag {
@@ -129,6 +132,10 @@ public:
     // A name bound OUTSIDE the body being lowered (a parameter; the caller's
     // locals around a fragment).
     void set_local_probe(std::function<bool(std::string_view)> f) { local_ = std::move(f); }
+    // A const's integer value by name (a range pattern's `LO ..= HI` bound).
+    void set_const_int(std::function<std::optional<int64_t>(std::string_view)> f) { const_int_ = std::move(f); }
+    // A constant integer expression's value (an asm! `const` operand).
+    void set_const_expr(std::function<std::optional<int64_t>(writ::TinyMapView)> f) { const_expr_ = std::move(f); }
     // Entering (true) and leaving (false) a block: its own items and `use`s
     // are in scope inside it only, and the resolvers above answer so.
     void set_block_scope(std::function<void(writ::TinyMapView, bool)> f) { block_scope_ = std::move(f); }
@@ -203,6 +210,10 @@ private:
                                   std::string_view body, const std::vector<writ::AnyVal>& args,
                                   size_t fmt_pos, bool write_family);
     writ::AnyVal refuse(writ::TinyMapView call, std::string msg);
+    writ::AnyVal asm_expansion(writ::TinyMapView call);
+    // One expression parsed from `text`, a slice of the call's raw argument
+    // text at byte `at`; null after a parse error. `lowered` = through this pass.
+    writ::AnyVal parse_raw_expr(writ::TinyMapView call, std::string_view text, size_t at, bool lowered);
     std::deque<std::shared_ptr<std::string>> arg_texts_;   // the parsed documents view these
     std::deque<writ::Writ>                   arg_docs_;
     std::string                              file_;
@@ -211,6 +222,8 @@ private:
     std::function<std::string(std::string_view)> val_res_;
     std::function<void(writ::TinyMapView, bool)> block_scope_;
     std::function<bool(std::string_view)>        local_;
+    std::function<std::optional<int64_t>(std::string_view)> const_int_;
+    std::function<std::optional<int64_t>(writ::TinyMapView)> const_expr_;
 
     writ::Writ        doc_;
     std::vector<Diag> diags_;

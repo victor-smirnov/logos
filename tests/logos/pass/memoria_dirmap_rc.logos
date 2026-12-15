@@ -112,7 +112,7 @@ fn run_all() -> i32 {
         // every key resolves to its own root
         let mut k: u64 = 0u64;
         while k < n {
-            if dir_get::<MemBlocks>(&mem_blocks_at(1u64), br, bl, k * 7u64 + 1u64) != roots.get(k as i64) { return 20i32; }
+            if dir_get::<MemBlocks>(&mem_blocks_at(1u64), br, bl, k * 7u64 + 1u64) != roots.get(k as usize) { return 20i32; }
             k = k + 1u64;
         }
         // fork the big tree, mutate one key under snap 3, verify isolation
@@ -124,7 +124,7 @@ fn run_all() -> i32 {
           retire(3u64, og, og.level()); }  // engine releases old root
         let sg: DirRoot = dir_set::<MemBlocks>(&mem_blocks_at(3u64), pg.root, pg.level, 1u64, cell(g), 3u64);   // repoint key 1 in snap 3
         if dir_get::<MemBlocks>(&mem_blocks_at(1u64), sg.root, sg.level, 1u64) != cell(g) { return 21i32; }
-        if dir_get::<MemBlocks>(&mem_blocks_at(1u64), bA, blA, 1u64) != roots.get(0i64) { return 22i32; }   // snap-1 view intact
+        if dir_get::<MemBlocks>(&mem_blocks_at(1u64), bA, blA, 1u64) != roots.get(0) { return 22i32; }   // snap-1 view intact
 
         drop_tree(1u64, sg.root, sg.level);                // snap 3 version
         drop_tree(1u64, bA, blA);                          // snap 1 version — cascades all 600

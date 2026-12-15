@@ -14,7 +14,7 @@ impl Clone for Boxed {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let ti32   = type_of::<i32>();
     let tbool  = type_of::<bool>();
     let tboxed = type_of::<Boxed>();
@@ -30,4 +30,4 @@ unsafe fn main() -> i32 {
     if has_trait_of::<Clone>(tplain) != has_trait::<Plain, Clone>() { return 52; }
 
     return 0;
-}
+} }

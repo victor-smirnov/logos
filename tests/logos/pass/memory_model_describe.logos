@@ -17,19 +17,19 @@ fn show(r: Result<MemoryModel, ModelError>) {
     match r {
         Result::Ok(m) => {
             println!("model {}", m.name);
-            let mut i: i64 = 0i64;
+            let mut i: usize = 0;
             while i < m.levels.len() {
                 let l: &Level = &m.levels[i];
                 println!("  level {} {} domain={} {} {} {} volatile={} atomicity={} {} {}", l.name, l.addressing.name(), l.domain.name,
                          l.domain.coherence.name(), l.domain.agents.name(), l.domain.visible.name(), l.volatile, l.atomicity.name(),
                          l.latency.name(), l.bandwidth.name());
-                i = i + 1i64;
+                i = i + 1;
             }
-            i = 0i64;
+            i = 0;
             while i < m.edges.len() {
                 let e: &Edge = &m.edges[i];
                 println!("  edge {} -> {} {} {}", e.from, e.to, e.movement.name(), e.guarantee.name());
-                i = i + 1i64;
+                i = i + 1;
             }
         }
         Result::Err(e) => { println!("refused: {}", e.message); }

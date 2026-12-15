@@ -195,18 +195,17 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
                 if (!ed.has_payload()) continue;
                 auto it = tagged_enums_.find(tagged_enum_key(ed.pkg(), ed.name()));
                 if (it == tagged_enums_.end()) continue;
-                uint64_t max_bytes = 0, max_align = 1;
-                ed.each_variant([&](lir_view::EnumVariantView v) {
-                    auto pl = variant_payload_layout(v);
-                    if (pl.size  > max_bytes) max_bytes = pl.size;
-                    if (pl.align > max_align) max_align = pl.align;
-                });
-                if (max_bytes > it->second.payload_bytes ||
-                    max_align > it->second.payload_align) {
-                    it->second.payload_bytes = std::max(max_bytes, it->second.payload_bytes);
-                    it->second.payload_align = std::max(max_align, it->second.payload_align);
-                    changed = true;
-                }
+                std::optional<Layout> backing;
+                if (auto bt = ed.backing_type(pool_impl()))
+                    backing = logos::compiler::layout::backing_layout(TypeRef(bt).kind());
+                auto pl = enum_payload_of(ed, backing);
+                auto grow = [&](uint64_t& have, uint64_t now) {
+                    if (now > have) { have = now; changed = true; }
+                };
+                grow(it->second.payload_bytes,  pl.payload().size);
+                grow(it->second.payload_align,  pl.payload().align);
+                grow(it->second.prefixed_bytes, pl.prefixed().size);
+                grow(it->second.prefixed_align, pl.prefixed().align);
             }
         }
         // Phase 2: set every tagged enum's identified-struct body ONCE, now
@@ -227,14 +226,17 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
             // 4. Every read stepped 8 and `size_of` / the Vec stride said 4.
             // Found by verify_layout_engines on the stdlib's own iterators, not
             // by a failing program.
-            uint64_t pb = info.payload_bytes;
-            uint64_t pa = info.payload_align ? info.payload_align : 1;
+            uint64_t pb = info.prefixed ? info.prefixed_bytes : info.payload_bytes;
+            uint64_t pa = info.prefixed ? info.prefixed_align : info.payload_align;
+            if (!pa) pa = 1;
             uint64_t count = (pb + pa - 1) / pa;  // round up to whole elements
             auto elem = builder_.getIntegerType((unsigned)(pa * 8));
             auto payload = mlir::LLVM::LLVMArrayType::get(elem, count);
+            // The primitive representation: one blob holding the union of the
+            // `{ tag, fields... }` variant structs, tag at offset 0.
             // Phase 3.5: a niche-packed enum has NO disc word — its body is just
             // the payload (the niche-bearing pointer), so it is pointer-sized.
-            if (info.niche.packed)
+            if (info.niche.packed || info.prefixed)
                 (void)info.llvm_type.setBody({payload}, false);
             else
                 (void)info.llvm_type.setBody({i32, payload}, false);
@@ -417,7 +419,7 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
                 break;
             }
             case C::VarRef:
-                note_callee(lir_view::EVarRefView{e}.name());
+                note_callee((*var_name_of_(e)));
                 break;
             default: {
                 // Generic child walk for all other variants: read every
@@ -913,9 +915,9 @@ std::pair<mlir::Value, std::string> MLIRGenImpl::gen_recv_struct_inner(lir_view:
     namespace ec = lir_schema::expr;
     TypeRef recv_ty = recv.type(pool_impl());
     auto recv_ref = recv;
-    auto recv_kind = recv_ref ? recv_ref.kind() : ec::Code(0);
+    auto recv_kind = recv_ref ? place_kind_(recv_ref) : ec::Code(0);
     if (recv_kind == ec::Code::VarRef) {
-        std::string name(lir_view::EVarRefView{recv_ref}.name());
+        std::string name((*var_name_of_(recv_ref)));
         auto sit = var_struct_.find(name);
         if (sit != var_struct_.end())
             return {get_struct_ptr(name), sit->second};

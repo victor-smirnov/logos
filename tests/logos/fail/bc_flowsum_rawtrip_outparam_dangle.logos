@@ -33,6 +33,6 @@ fn main() -> i32 {
     let mut w: W<'_> = W { ssz: ["", "", "", ""] };
     sides(&mut w, &szs);
     szs[0].clear();
-    if w.ssz[0].len() == 2i64 { return 0i32; }
+    if w.ssz[0].len() == 2 { return 0i32; }
     return 1i32;
 }

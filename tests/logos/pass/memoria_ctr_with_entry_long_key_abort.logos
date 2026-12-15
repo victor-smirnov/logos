@@ -1,0 +1,28 @@
+// ctr_with_entry_long_key_abort — `with_entry` holds the `str` key reserve as
+// `insert` does: a key over STR_KEY_RESERVE (255) bytes is refused before any
+// mutation (SIGABRT, exit 134). Before, one long key landed in a leaf and the
+// map failed later, deep in a branch, when that key became a separator.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.string;
+use logos.lang.option;
+
+container Keys { kind ordered_map; entry { key: str, val: str } measure max(key); }
+
+fn put(o: Option<&[u8]>) -> Option<&str> { return Option::Some("v"); }
+
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut b = create_ctr::<typeof(Keys)>(&s, 1u64);
+    let mut k: String = String::new();
+    let mut i: u64 = 0u64;
+    while i < 300u64 { k.push_str("k"); i = i + 1u64; }
+    b.with_entry(k.as_str(), put);
+    return 0i32;
+}

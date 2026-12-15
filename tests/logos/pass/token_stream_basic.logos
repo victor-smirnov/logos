@@ -22,7 +22,7 @@ fn main() -> i32 {
     let mut puncts: i32 = 0i32;
     let mut lits:   i32 = 0i32;
 
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < ts.length() {
         let t: &TokenTree = ts.trees.borrow(i);
         match t {
@@ -31,7 +31,7 @@ fn main() -> i32 {
             TokenTree::Literal(_, _, _)   => { lits   = lits   + 1i32; }
             TokenTree::Group(_, _, _)     => { }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 
     // Encode counts: idents*100 + puncts*10 + lits.

@@ -2,7 +2,7 @@
 // into each `&'static` place shape.
 package bc_static_place_store_admit;
 pub struct W { pub a: &'static str }
-pub fn f(s: &'static str) -> i64 {
+pub fn f(s: &'static str) -> usize {
     let x: &'static str = s;
     let mut w: W = W { a: "" }; w.a = s;
     let mut t: (i64, &'static str) = (1, ""); t.1 = s;

@@ -124,7 +124,6 @@
 // to drift from the account the trace gives, in the place where drift is silent.
 package logos.std.wql.prepared;
 
-use logos.lang.str;      // str_byte_at
 use logos.mem.string;    // String
 use logos.std.wql.why;   // Why — the justification as a RECORD, and its one renderer
 
@@ -289,9 +288,9 @@ pub fn prep_type_name(fn_name: &str, out: &mut String) {
 /// two types are emitted for the same query and read by the same caller.
 pub fn prep_type_name_sfx(fn_name: &str, sfx: &str, out: &mut String) {
     let mut up: bool = true;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < fn_name.len() {
-        let c: u8 = str_byte_at(fn_name, i);
+        let c: u8 = fn_name.as_bytes()[i];
         if c == 95u8 {
             // `_` is a word boundary in the fn's spelling and nothing in the
             // type's.
@@ -304,7 +303,7 @@ pub fn prep_type_name_sfx(fn_name: &str, sfx: &str, out: &mut String) {
             }
             up = false;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     out.push_str(sfx);
 }
@@ -322,9 +321,9 @@ pub fn prep_derived_name(fn_name: &str, suffix: &str, out: &mut String) {
 /// quote or backslash would be a syntax error at a position no reader can use.
 pub fn push_str_lit(out: &mut String, s: &str) {
     out.push_str("\"");
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < s.len() {
-        let c: u8 = str_byte_at(s, i);
+        let c: u8 = s.as_bytes()[i];
         if c == 34u8 || c == 92u8 {
             out.push_u8(92u8);
             out.push_u8(c);
@@ -334,7 +333,7 @@ pub fn push_str_lit(out: &mut String, s: &str) {
         } else {
             out.push_u8(c);
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     out.push_str("\"");
 }

@@ -7,8 +7,8 @@
 package closure_fnmut_accumulate_cl2;
 
 fn apply_each<F: FnMut(i64)>(xs: [i64; 3], mut f: F) {
-    let mut i: i64 = 0i64;
-    while i < 3i64 { f(xs[i]); i += 1i64; }
+    let mut i: usize = 0;
+    while i < 3 { f(xs[i]); i += 1; }
 }
 
 fn main() -> i32 {

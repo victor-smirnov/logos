@@ -14,6 +14,6 @@ fn main() -> i32 {
     let r2: &&dyn Sp = &r1;
     let s: &str = "ab";
     let ss: &&str = &s;
-    let n: i64 = use_ref(&*b) + use_ref(&**r2) - 40i64 + (*b).v() - 40i64 + (**ss).len();
+    let n: i64 = use_ref(&*b) + use_ref(&**r2) - 40i64 + (*b).v() - 40i64 + (**ss).len() as i64;
     return n as i32;
 }

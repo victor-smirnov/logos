@@ -65,7 +65,7 @@ fn assemble_greeter<const CFG: WritStatic>() -> QuoteItemBlob {
 
 metacall assemble_greeter::<@{"parts": ["PartA", "PartB"]}>();
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     if Assembled::id() != 2i64 { return 1; }
     return 0;
-}
+} }

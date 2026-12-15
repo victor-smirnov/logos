@@ -8,7 +8,7 @@
 //   census liferegbpath.deposit      = 2   (both `push`es)
 //   census liferegbpath.door.outparam = 2   (the out-param door, path "")
 //   census liferegbpath.read         = 0
-// So the `params` fact IS carried to a record keyed on `v`. `return v[0u64]`
+// So the `params` fact IS carried to a record keyed on `v`. `return v[0]`
 // does not read it because the index READ is a desugared method call, not a
 // `Code::IndexRead`, and `path_params_of`'s projection walk stops there.
 // The repair is on the READ walk and prices over every `v[i]` in the stdlib —
@@ -22,7 +22,7 @@ fn f<'a>(x: &'a i64, y: &i64) -> &'a i64 {
   let mut v: Vec<&i64> = Vec::new();
   v.push(x);
   v.push(y);                  // THE DEFECT: admitted, upstream E0621
-  return v[0u64];
+  return v[0];
 }
 fn main() -> i32 { return 0i32; }
 // rustc 1.98.1 --edition 2024 (round 2026-09-15f-rustcaudit, class CONFIRMED): REFUSED — error[E0621]: explicit lifetime required in the type of `y`. Twin src/compiler/probes/2026-09-15f-rustcaudit/rust/lifereg_container_elem_read_admits.rs. Audit note: explicit lifetime required in the type of y.

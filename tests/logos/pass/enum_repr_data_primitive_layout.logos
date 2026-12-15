@@ -1,0 +1,38 @@
+package enum_repr_data_primitive_layout;
+use logos.std.fmt; use logos.mem.boxed; use logos.mem.collections.vec;
+
+#[repr(u8)]
+enum D { A(u8), B(u8, u8) }
+#[repr(u8)]
+enum W { X(u8, u64), Y(u16) }
+#[repr(i16)]
+enum S { P(i8), Q { a: u32, b: u8 } }
+#[repr(u8)]
+enum O { N, R(Box<i64>) }
+#[repr(u64)]
+enum L { M(u8), K }
+fn d(x: &D) -> u32 { match x { D::A(a) => *a as u32, D::B(a, b) => (*a as u32) * 100 + *b as u32 } }
+fn w(x: &W) -> u64 { match x { W::X(a, b) => *a as u64 + *b, W::Y(c) => *c as u64 } }
+fn s(x: &S) -> i64 { match x { S::P(p) => *p as i64, S::Q { a, b } => *a as i64 * 10 + *b as i64 } }
+fn main() {
+    let v = [D::A(7), D::B(1, 2)];
+    let ws = vec![W::X(3, 1_000_000_000_000), W::Y(65535)];
+    let ss = [S::P(-5), S::Q { a: 70000, b: 9 }];
+    let k = 42i64;
+    let o = [O::N, O::R(Box::new(k))];
+    let mut ot = 0i64;
+    for e in o.iter() { match e { O::N => ot += 1, O::R(r) => ot += **r } }
+    let ls = [L::M(9), L::K];
+    let mut lt = 0u64;
+    for e in ls.iter() { match e { L::M(m) => lt += *m as u64, L::K => lt += 100 } }
+    println!("sizes D={} W={} S={} O={} L={}", sizeof::<D>(), sizeof::<W>(), sizeof::<S>(), sizeof::<O>(), sizeof::<L>());
+    println!("arr D={} W={}", sizeof::<[D; 2]>(), sizeof::<[W; 2]>());
+    println!("d {} {}", d(&v[0]), d(&v[1]));
+    println!("w {} {}", w(&ws[0]), w(&ws[1]));
+    println!("s {} {}", s(&ss[0]), s(&ss[1]));
+    println!("o {} l {}", ot, lt);
+    let tag = unsafe { *(&ss[1] as *const S as *const i16) };
+    let dt = unsafe { *(&v[1] as *const D as *const u8) };
+    let db = unsafe { *((&v[1] as *const D as *const u8).add(2)) };
+    println!("tags {} {} {}", tag, dt, db);
+}

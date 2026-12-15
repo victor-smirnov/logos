@@ -45,7 +45,7 @@ fn eatMaybe(p: Pay, c: bool) {
     if c { pr("u=%ld ", consume(p)); }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     ps("K+ "); cellK(true);  ps("\n");
     ps("K- "); cellK(false); ps("\n");
     ps("S+ "); cellS(true);  ps("\n");
@@ -53,4 +53,4 @@ unsafe fn main() -> i32 {
     ps("P+ "); eatMaybe(mk(4), true);  ps("\n");
     ps("P- "); eatMaybe(mk(5), false); ps("\n");
     return 0;
-}
+} }

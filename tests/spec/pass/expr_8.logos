@@ -62,7 +62,7 @@ fn main() -> i64 {
         pv.push(10i64);
         pv.push(20i64);
         pv[0i64] = 77i64;                                       // IndexMut via real slot
-        if pv[0i64] != 77i64 { return 4; }
+        if pv[0] != 77i64 { return 4; }
     }
 
     // @rule expr.index.user-index-read
@@ -83,7 +83,7 @@ fn main() -> i64 {
         inner.push(22i64);
         inner.push(33i64);
         let sw: SliceWrap = SliceWrap { s: inner };
-        if sw[1i64] != 22i64 { return 7; }
+        if sw[1] != 22i64 { return 7; }
     }
 
     // @rule expr.index.generic-index-via-method
@@ -92,16 +92,16 @@ fn main() -> i64 {
         let mut gv: Vec<i64> = vec_new::<i64>();
         gv.push(9i64);
         gv.push(8i64);
-        if gv[1i64] != 8i64 { return 8; }                      // element type i64
+        if gv[1] != 8i64 { return 8; }                      // element type i64
     }
 
     // @rule expr.index.receiver-kind
     // Built-in index on Array / Slice / ref yields the element type.
     {
         let arr: [i64; 3] = [4i64, 5i64, 6i64];
-        if arr[2u64] != 6i64 { return 9; }                     // array receiver
+        if arr[2] != 6i64 { return 9; }                     // array receiver
         let sl: &[i64] = &arr;
-        if sl[0u64] != 4i64 { return 10; }                     // slice receiver
+        if sl[0] != 4i64 { return 10; }                     // slice receiver
     }
 
     // @rule expr.index.ref-to-slice-retype
@@ -112,7 +112,7 @@ fn main() -> i64 {
         let s: &[i64] = &base;
         // `&s` has type &(&[i64]); it is retyped to the pointee slice so (&s)[i]
         // indexes the underlying {data,len} pair and yields element type i64.
-        if (&s)[2u64] != 90i64 { return 11; }
+        if (&s)[2] != 90i64 { return 11; }
     }
 
     // @rule expr.arr-lit.empty-needs-hint
@@ -121,7 +121,7 @@ fn main() -> i64 {
     {
         let empty: [i64; 0] = [];
         let es: &[i64] = &empty;
-        if es.len() != 0i64 { return 12; }
+        if es.len() != 0 { return 12; }
     }
 
     // @rule expr.arr-lit.fnptr-hint
@@ -129,8 +129,8 @@ fn main() -> i64 {
     // fn-ptr element type.
     {
         let fns: [fn(i64) -> i64; 2] = [add1, add2];
-        if fns[0u64](10i64) != 11i64 { return 13; }
-        if fns[1u64](10i64) != 12i64 { return 14; }
+        if fns[0](10i64) != 11i64 { return 13; }
+        if fns[1](10i64) != 12i64 { return 14; }
     }
 
     // @rule expr.arr-lit.dyn-hint-unsize
@@ -140,8 +140,8 @@ fn main() -> i64 {
         let d: Dog = Dog {};
         let c: Cat = Cat {};
         let animals: [&dyn Speak; 2] = [&d, &c];
-        if animals[0u64].val() != 1i64 { return 15; }
-        if animals[1u64].val() != 2i64 { return 16; }
+        if animals[0].val() != 1i64 { return 15; }
+        if animals[1].val() != 2i64 { return 16; }
     }
 
     // @rule expr.arr-lit.intlit-i64-widen
@@ -149,7 +149,7 @@ fn main() -> i64 {
     // i64 so the large value round-trips.
     {
         let big = [1i64, 5000000000i64];                       // > i32 range -> i64
-        if big[1u64] != 5000000000i64 { return 17; }
+        if big[1] != 5000000000i64 { return 17; }
     }
 
     // @rule expr.list-comp.desugar-vec
@@ -157,8 +157,8 @@ fn main() -> i64 {
     {
         let src: [i64; 3] = [1i64, 2i64, 3i64];
         let mut doubled = [x * 2i64 for x in src];
-        if doubled[0i64] != 2i64 { return 18; }
-        if doubled[2i64] != 6i64 { return 19; }
+        if doubled[0] != 2i64 { return 18; }
+        if doubled[2] != 6i64 { return 19; }
     }
 
     // @rule expr.list-comp.bind-scope
@@ -167,9 +167,9 @@ fn main() -> i64 {
     {
         let src: [i64; 5] = [1i64, 2i64, 3i64, 4i64, 5i64];
         let mut evens = [x * 10i64 for x in src if (x % 2i64) == 0i64];
-        if evens.length() != 2i64 { return 20; }
-        if evens[0i64] != 20i64 { return 21; }                 // x=2 -> 20
-        if evens[1i64] != 40i64 { return 22; }                 // x=4 -> 40
+        if evens.length() != 2 { return 20; }
+        if evens[0] != 20i64 { return 21; }                 // x=2 -> 20
+        if evens[1] != 40i64 { return 22; }                 // x=4 -> 40
     }
 
     // @rule expr.map-comp.desugar-hashmap
@@ -206,7 +206,7 @@ fn main() -> i64 {
     {
         let keys: [&str; 3] = ["a", "b", "c"];
         let idx: [i32; 3] = [0, 1, 2];
-        let doc: Rc<Writ> = @{keys[x as i64]: x * 100 for x in idx};
+        let doc: Rc<Writ> = @{keys[x as usize]: x * 100 for x in idx};
         unsafe {
             let v0: WView2 = WView2 { base: 0 as *const u8 };
             let h: &Writ = doc.deref();

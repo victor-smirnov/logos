@@ -1,0 +1,9 @@
+package closure_return_in_dyn_fn;
+trait Tr { fn v(&self) -> i64; }
+struct A { a: i64 }
+impl Tr for A { fn v(&self) -> i64 { return self.a; } }
+fn mk(k: i64) -> Box<dyn Tr> {
+    let f = |x: i64| -> i64 { return x * 2; };
+    return Box::new(A { a: f(k) });
+}
+fn main() -> i32 { let b = mk(21); return b.v() as i32; }

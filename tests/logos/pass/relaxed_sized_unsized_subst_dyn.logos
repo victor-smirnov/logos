@@ -17,7 +17,7 @@ fn pass_through<T: ?Sized>(x: &T) -> i32 {
     return 100;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let sq: Square = Square { s: 4 };
     let obj: &dyn Area = &sq;
     // Explicit turbofish (uses Phase 1B-4 DYN_TYPE-at-unsized_ok path)
@@ -25,4 +25,4 @@ unsafe fn main() -> i32 {
     // Inference path (uses Phase 1B-4 unify TraitObject → UnsizedDyn)
     let b: i32 = pass_through(obj);
     return a + b - 200;
-}
+} }

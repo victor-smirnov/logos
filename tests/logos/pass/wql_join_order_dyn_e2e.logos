@@ -64,23 +64,23 @@ pub deem anti_ord(ls: &[L], rs: &[R]) {
 
 // The ORACLE: the join in QUERY order, base-major, no sort.
 fn oracle(ls: &[L], rs: &[R], out: &mut Vec<i64>) {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < ls.len() {
-        let mut j: i64 = 0i64;
+        let mut j: usize = 0;
         while j < rs.len() {
             if ls[i].k == rs[j].k { out.push(ls[i].v * 100i64 + rs[j].w); }
-            j = j + 1i64;
+            j = j + 1;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
 fn same(got: &Vec<i64>, want: &Vec<i64>) -> bool {
     if got.len() != want.len() { return false; }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < got.len() {
         if got.get(i) != want.get(i) { return false; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
@@ -112,18 +112,18 @@ fn main() -> i32 {
     let mut w1: Vec<i64> = Vec::new();
     oracle(&small_ls[..], &big_rs[..], &mut w1);
     let g1: Vec<i64> = by_key(&small_ls[..], &big_rs[..]).unwrap();
-    if g1.len() != 12i64      { return 1i32; }
+    if g1.len() != 12      { return 1i32; }
     if !same(&g1, &w1)        { return 2i32; }
     // The first pair of the sequence pins the MAJOR order outright: 101 then 102
     // is base-major, 101 then 201 would be step-major.
-    if g1.get(0i64) != 101i64 { return 3i32; }
-    if g1.get(1i64) != 102i64 { return 4i32; }
+    if g1.get(0) != 101i64 { return 3i32; }
+    if g1.get(1) != 102i64 { return 4i32; }
 
     // ── the query's own nest, same oracle ──────────────────────────────────
     let mut w2: Vec<i64> = Vec::new();
     oracle(&big_ls[..], &small_rs[..], &mut w2);
     let g2: Vec<i64> = by_key(&big_ls[..], &small_rs[..]).unwrap();
-    if g2.len() != 6i64 { return 5i32; }
+    if g2.len() != 6 { return 5i32; }
     if !same(&g2, &w2)  { return 6i32; }
 
     // ── `desc`: the key groups reverse, ties keep query order ──────────────
@@ -148,29 +148,29 @@ fn main() -> i32 {
     // ── `first` — the head of the sorted sequence, from either nest ────────
     let f1: Option<i64> = first_key(&small_ls[..], &big_rs[..]).unwrap();
     match f1 {
-        Option::Some(v) => { if v != w1.get(0i64) { return 10i32; } }
+        Option::Some(v) => { if v != w1.get(0) { return 10i32; } }
         Option::None    => { return 11i32; }
     }
     let f2: Option<i64> = first_key(&big_ls[..], &small_rs[..]).unwrap();
     match f2 {
-        Option::Some(v) => { if v != w2.get(0i64) { return 12i32; } }
+        Option::Some(v) => { if v != w2.get(0) { return 12i32; } }
         Option::None    => { return 13i32; }
     }
 
     // ── `limit` — the first three of the sorted sequence, from either nest ──
     let t1: Vec<i64> = lim_key(&small_ls[..], &big_rs[..]).unwrap();
-    if t1.len() != 3i64 { return 14i32; }
-    let mut q: i64 = 0i64;
-    while q < 3i64 {
+    if t1.len() != 3 { return 14i32; }
+    let mut q: usize = 0;
+    while q < 3 {
         if t1.get(q) != w1.get(q) { return 15i32; }
-        q = q + 1i64;
+        q = q + 1;
     }
     let t2: Vec<i64> = lim_key(&big_ls[..], &small_rs[..]).unwrap();
-    if t2.len() != 3i64 { return 16i32; }
-    let mut q2: i64 = 0i64;
-    while q2 < 3i64 {
+    if t2.len() != 3 { return 16i32; }
+    let mut q2: usize = 0;
+    while q2 < 3 {
         if t2.get(q2) != w2.get(q2) { return 17i32; }
-        q2 = q2 + 1i64;
+        q2 = q2 + 1;
     }
 
     // ── the REFUSED shapes still answer, in the query's own order ──────────
@@ -179,13 +179,13 @@ fn main() -> i32 {
 
     // anti: the left rows with no right-hand match. Only k==3 has none.
     let a1: Vec<i64> = anti_ord(&big_ls[..], &small_rs[..]).unwrap();
-    if a1.len() != 2i64     { return 19i32; }
-    if a1.get(0i64) != 5i64 { return 20i32; }
-    if a1.get(1i64) != 6i64 { return 21i32; }
+    if a1.len() != 2     { return 19i32; }
+    if a1.get(0) != 5i64 { return 20i32; }
+    if a1.get(1) != 6i64 { return 21i32; }
 
     // Empty step source: no pairs, both nests.
     let none_rs: [R; 0] = [];
     let e1: Vec<i64> = by_key(&small_ls[..], &none_rs[..]).unwrap();
-    if e1.len() != 0i64 { return 22i32; }
+    if e1.len() != 0 { return 22i32; }
     return 0i32;
 }

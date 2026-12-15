@@ -119,20 +119,20 @@ pub fn branch_datum(sep: u64, cnt: Vec<u64>, child: u64) -> BranchDatum {
 /// the last stream = CHILD. With this, branch individual ops ARE the entry
 /// forms — a branch node is the degenerate no-structure-stream case.
 pub fn branch_datum_lower(sch: &NodeSchema, bd: &BranchDatum) -> LeafBatchDatum {
-    let n: i64 = sch.streams.length();
-    assert(n >= 2i64, "alg: a branch schema has at least MAXKEY + CHILD");
-    assert(bd.cnt.length() == n - 2i64,
+    let n: usize = sch.streams.length();
+    assert(n >= 2, "alg: a branch schema has at least MAXKEY + CHILD");
+    assert(bd.cnt.length() == n - 2,
            "alg: BranchDatum count arity != the schema's CNT columns");
     let mut d: LeafBatchDatum = leaf_batch_datum_new();
     let mut ck: DatumCol = datum_col_new();
     ck.cells.push(bd.sep);
     d.cols.push(ck);
-    let mut i: i64 = 0i64;
-    while i < n - 2i64 {
+    let mut i: usize = 0;
+    while i < n - 2 {
         let mut cc: DatumCol = datum_col_new();
         cc.cells.push(bd.cnt.get(i));
         d.cols.push(cc);
-        i = i + 1i64;
+        i = i + 1;
     }
     let mut ch: DatumCol = datum_col_new();
     ch.cells.push(bd.child);

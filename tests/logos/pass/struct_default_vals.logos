@@ -12,7 +12,7 @@ fn average(a: Acc) -> i32 {
     return a.total / a.count;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut acc: Acc = Acc { total: 0, count: 0 };
     add_to(&mut acc, 10);
     add_to(&mut acc, 20);
@@ -20,4 +20,4 @@ unsafe fn main() -> i32 {
     // total=42, count=3; average=14
     // return total directly
     return acc.total;  // 42
-}
+} }

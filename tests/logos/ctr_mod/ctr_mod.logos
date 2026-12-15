@@ -6,6 +6,7 @@
 // CONSUMER's side, which is exactly what makes the re-registration load-bearing.
 package ctr_mod;
 
+use logos.lang.marker;
 use logos.std.wql.wql;
 use logos.lcm.canon.container_item;
 use logos.lang.mem;
@@ -19,23 +20,25 @@ pub container Boxes<V> {
 /// fixture pins the MODULE seam, not packed storage — conuco owns that).
 pub struct BoxCtr<T: Copy> {
     mem: *mut u8,
-    n:   i64,
-    cap: i64,
+    n:   usize,
+    cap: usize,
+    /// Mentions the parameters no other field reaches (E0392; their variance).
+    _t: PhantomData<T>,
 }
 
 impl<T: Copy> BoxCtr<T> {
-    pub static fn new(cap: i64) -> BoxCtr<T> {
-        let bytes: i64 = cap * sizeof::<T>();
-        return BoxCtr { mem: unsafe { alloc(bytes) }, n: 0i64, cap: cap };
+    pub static fn new(cap: usize) -> BoxCtr<T> {
+        let bytes: usize = cap * sizeof::<T>();
+        return BoxCtr { mem: unsafe { alloc(bytes) }, n: 0, cap: cap, _t: PhantomData {} };
     }
-    pub fn count(self: &BoxCtr<T>) -> i64 { return self.n; }
+    pub fn count(self: &BoxCtr<T>) -> i64 { return self.n as i64; }
     pub fn get(self: &BoxCtr<T>, i: i64) -> T {
-        return unsafe { *((self.mem as *mut T).add(i)) };
+        return unsafe { *((self.mem as *mut T).add(i as usize)) };
     }
     pub fn push(self: &mut BoxCtr<T>, v: T) {
         if self.n < self.cap {
             unsafe { *((self.mem as *mut T).add(self.n)) = v; }
-            self.n = self.n + 1i64;
+            self.n = self.n + 1;
         }
     }
 }

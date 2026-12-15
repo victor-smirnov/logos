@@ -71,7 +71,7 @@ fn main() -> i32 {
     v = vm0m.get("mfn");
     if !str_eq(v.as_wstr(), "count") { return 16i32; }
     v = vm0m.get("arg");
-    if v.as_wstr().len() != 0i64 { return 17i32; }
+    if v.as_wstr().len() != 0 { return 17i32; }
 
     // ── Map ─────────────────────────────────────────────────────────────
     let md: Writ = container_facts(
@@ -126,7 +126,7 @@ fn main() -> i32 {
     v = mm0m.get("mfn");
     if !str_eq(v.as_wstr(), "count") { return 34i32; }
     v = mm0m.get("arg");
-    if v.as_wstr().len() != 0i64 { return 35i32; }
+    if v.as_wstr().len() != 0 { return 35i32; }
     let mm1: WAny = mmsa.get(1i64);
     let mm1m: &WMap<WString, WAny> = mm1.as_map();
     v = mm1m.get("mfn");

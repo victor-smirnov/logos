@@ -1,0 +1,7 @@
+// A method turbofish `_` is an inference hole the arguments fill (`s.ap::<i64, _>(closure)`),
+// as for a free fn. rustc 1.98.1 --edition 2024: exit 10.
+package method_turbofish_infer_hole;
+fn ap<B, F: FnMut(i64) -> B>(x: i64, mut f: F) -> B { f(x) }
+struct S { v: i64 }
+impl S { fn ap<B, F: FnMut(i64) -> B>(&self, mut f: F) -> B { f(self.v) } }
+fn main() -> i32 { let a = ap::<i64, _>(3, |x: i64| x + 1); let s = S { v: 2 }; let b = s.ap::<i64, _>(|x: i64| x * 3); return (a + b) as i32; }

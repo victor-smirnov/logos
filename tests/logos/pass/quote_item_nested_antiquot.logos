@@ -27,7 +27,7 @@ fn nested_antiquot_inject_hook(target_offset: u32) -> () {
 #[nested_antiquot_inject]
 struct Marker {}
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let v: Wrapper = Wrapper { x: 9i64 };
     return v.x as i32;
-}
+} }

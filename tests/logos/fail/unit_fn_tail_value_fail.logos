@@ -1,0 +1,4 @@
+// A `()` fn's tail is `()`: `fn f() { 5 }` is rustc E0308.
+package unit_fn_tail_value_fail;
+fn f() { 5 }
+fn main() -> i32 { f(); return 0; }

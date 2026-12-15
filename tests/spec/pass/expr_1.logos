@@ -126,10 +126,10 @@ fn main() -> i64 {
         let i: u8 = 200u8;                        // would be negative if sign-extended
         // use a small in-range index that is still narrower than 64 bits.
         let j: u8 = 3u8;
-        if arr[j] != 40i64 { return 14; }
+        if arr[j as usize] != 40i64 { return 14; }
         // and a u32 index to confirm the path for wider-but-narrow unsigned.
         let k: u32 = 1u32;
-        if arr[k] != 20i64 { return 15; }
+        if arr[k as usize] != 20i64 { return 15; }
         let _ = i;
     }
 

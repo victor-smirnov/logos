@@ -1,0 +1,219 @@
+// keycodec_ordrow — ADR 0027 S5(e2c): the bytes form of a key codec. `OrdRow`
+// maps every `rowkey` row type to its order-preserving bytes.
+//   1. `i64` under both codecs: OrdU64 (a u64) and OrdRow (8 bytes) order every
+//      pair the same way as the integers do, and both round-trip.
+//   2. The small integers `u8 i8 u16 i16` over their whole ranges, in steps:
+//      order and round trip under OrdRow.
+//   3. `(String, i32)` keys, strings with an embedded NUL among them, stored in
+//      a BYTES-keyed BTFL tree through OrdRow: walked by rank they decode in
+//      tuple order (String bytewise, then i32), each one a row inserted.
+package test;
+
+use logos.mem.bt.btfl;
+use logos.mem.bt.btss;          // bytes_cmp
+use logos.mem.bt.keycodec;
+use logos.mem.bt.node;          // CowProfile
+use logos.mem.bt.memstore;
+use logos.mem.collections.rowkey;
+use logos.mem.collections.vec;
+use logos.mem.pkd.pdtbuf;
+use logos.mem.string;
+use logos.std.io;
+
+fn sgn(c: i32) -> i32 {
+    if c < 0i32 { return -1i32; }
+    if c > 0i32 { return 1i32; }
+    return 0i32;
+}
+
+fn cmp_i64(a: i64, b: i64) -> i32 {
+    if a < b { return -1i32; }
+    if a > b { return 1i32; }
+    return 0i32;
+}
+
+fn cmp_u64(a: u64, b: u64) -> i32 {
+    if a < b { return -1i32; }
+    if a > b { return 1i32; }
+    return 0i32;
+}
+
+fn two_codecs() -> i32 {
+    let mut xs: Vec<i64> = vec_new::<i64>();
+    xs.push(-9223372036854775807i64 - 1i64);
+    xs.push(-4611686018427387904i64);
+    xs.push(-65536i64);
+    xs.push(-256i64);
+    xs.push(-1i64);
+    xs.push(0i64);
+    xs.push(1i64);
+    xs.push(255i64);
+    xs.push(256i64);
+    xs.push(4294967296i64);
+    xs.push(9223372036854775807i64);
+    let mut i: usize = 0;
+    while i < xs.len() {
+        let a: i64 = xs.get(i);
+        let au: u64 = kc_enc::<OrdU64, i64>(a);
+        let ab: Vec<u8> = kc_enc_bytes::<OrdRow, i64>(a);
+        if kc_dec::<OrdU64, i64>(au) != a { return 1i32; }
+        if kc_dec_bytes::<OrdRow, i64>(ab.as_slice()) != a { return 2i32; }
+        let mut j: usize = 0;
+        while j < xs.len() {
+            let b: i64 = xs.get(j);
+            let want: i32 = cmp_i64(a, b);
+            if sgn(cmp_u64(au, kc_enc::<OrdU64, i64>(b))) != want { return 3i32; }
+            let bb: Vec<u8> = kc_enc_bytes::<OrdRow, i64>(b);
+            if sgn(bytes_cmp(ab.as_slice(), bb.as_slice())) != want { return 4i32; }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return 0i32;
+}
+
+fn small_ints() -> i32 {
+    // u8 and i8: every value; order against the previous one
+    let mut prev: Vec<u8> = kc_enc_bytes::<OrdRow, u8>(0u8);
+    let mut v: u64 = 1u64;
+    while v < 256u64 {
+        let b: Vec<u8> = kc_enc_bytes::<OrdRow, u8>(v as u8);
+        if kc_dec_bytes::<OrdRow, u8>(b.as_slice()) != (v as u8) { return 11i32; }
+        if bytes_cmp(prev.as_slice(), b.as_slice()) >= 0i32 { return 12i32; }
+        prev = b;
+        v = v + 1u64;
+    }
+    let mut prevs: Vec<u8> = kc_enc_bytes::<OrdRow, i8>(-128i8);
+    let mut s: i64 = -127i64;
+    while s < 128i64 {
+        let b: Vec<u8> = kc_enc_bytes::<OrdRow, i8>(s as i8);
+        if kc_dec_bytes::<OrdRow, i8>(b.as_slice()) != (s as i8) { return 13i32; }
+        if bytes_cmp(prevs.as_slice(), b.as_slice()) >= 0i32 { return 14i32; }
+        prevs = b;
+        s = s + 1i64;
+    }
+    // u16 and i16: in steps of 251 across the range
+    let mut pw: Vec<u8> = kc_enc_bytes::<OrdRow, u16>(0u16);
+    let mut w: u64 = 251u64;
+    while w < 65536u64 {
+        let b: Vec<u8> = kc_enc_bytes::<OrdRow, u16>(w as u16);
+        if kc_dec_bytes::<OrdRow, u16>(b.as_slice()) != (w as u16) { return 15i32; }
+        if bytes_cmp(pw.as_slice(), b.as_slice()) >= 0i32 { return 16i32; }
+        pw = b;
+        w = w + 251u64;
+    }
+    let mut pz: Vec<u8> = kc_enc_bytes::<OrdRow, i16>(-32768i16);
+    let mut z: i64 = -32768i64 + 251i64;
+    while z < 32768i64 {
+        let b: Vec<u8> = kc_enc_bytes::<OrdRow, i16>(z as i16);
+        if kc_dec_bytes::<OrdRow, i16>(b.as_slice()) != (z as i16) { return 17i32; }
+        if bytes_cmp(pz.as_slice(), b.as_slice()) >= 0i32 { return 18i32; }
+        pz = b;
+        z = z + 251i64;
+    }
+    return 0i32;
+}
+
+// the tuple order: the String bytewise, then the i32
+fn cmp_row(a: &(String, i32), b: &(String, i32)) -> i32 {
+    let c: i32 = bytes_cmp(a.0.as_str().as_bytes(), b.0.as_str().as_bytes());
+    if c != 0i32 { return sgn(c); }
+    return cmp_i64(a.1 as i64, b.1 as i64);
+}
+
+fn name_of(i: i64) -> String {
+    let mut s: String = String::new();
+    let names: [&str; 5] = ["pear", "apple", "fig", "applesauce", "app"];
+    s.push_str(names[(i % 5i64) as usize]);
+    if i % 7i64 == 3i64 {
+        s.push_u8(0u8);   // an embedded NUL: 00 is escaped as 00 FF
+        s.push_str("z");
+    }
+    return s;
+}
+
+fn rows_in_tree() -> i32 {
+    let mut snap: MemorySnapshot = MemorySnapshot::with_id(7u64);
+    let mut codes: Vec<u64> = vec_new::<u64>();
+    codes.push(BTFL_KIND_FSE64);
+    let mut t: Btfl<2, CowProfile> = btfl_create_keyed::<2, CowProfile>(&mut snap, 1024u32, 1280u32, BTFL_KIND_VLE, &codes);
+    let mut rows: Vec<(String, i32)> = Vec::new();
+    let mut i: i64 = 0i64;
+    while i < 60i64 {
+        let r: (String, i32) = (name_of(i), ((i * 37i64) % 23i64 - 11i64) as i32);
+        let mut dup: bool = false;
+        let mut q: usize = 0;
+        while q < rows.len() {
+            if cmp_row(&rows[q], &r) == 0i32 { dup = true; }
+            q = q + 1;
+        }
+        let kb: Vec<u8> = kc_enc_bytes::<OrdRow, (String, i32)>((r.0.clone(), r.1));
+        let mut flat: Vec<u64> = vec_new::<u64>();
+        flat.push(i as u64);
+        let mut lens: Vec<u64> = vec_new::<u64>();
+        lens.push(1u64);
+        let ok: bool = btfl_insert_entry_k::<2, CowProfile>(&mut snap, &mut t, &btfl_key_bytes(kb.as_slice()), &flat, &lens, &pdt_vals_new());
+        if ok == dup { return 21i32; }
+        if ok { rows.push(r); }
+        i = i + 1i64;
+    }
+    if !btfl_check::<2, CowProfile>(&snap, &t) { return 22i32; }
+    let n: u64 = btfl_count::<2, CowProfile>(&t, 0u64);
+    if n != (rows.len() as u64) { return 23i32; }
+    // walk by rank: each key decodes, strictly above the one before
+    let mut out: String = String::new();
+    let mut k: u64 = 0u64;
+    let mut last: (String, i32) = (String::new(), 0i32);
+    while k < n {
+        let c: BtflEntryCur = btfl_seek_nth::<2, CowProfile>(&snap, &t, k);
+        if !c.found { return 24i32; }
+        let key: BtflKey = btfl_leaf_key_k::<CowProfile>(c.leaf, c.kidx);
+        let r: (String, i32) = kc_dec_bytes::<OrdRow, (String, i32)>(btfl_key_slice(&key));
+        if k > 0u64 && cmp_row(&last, &r) >= 0i32 { return 25i32; }
+        // the decoded row IS an inserted one (a broken escape decodes wrong)
+        let mut hit: bool = false;
+        let mut q: usize = 0;
+        while q < rows.len() {
+            if cmp_row(&rows[q], &r) == 0i32 { hit = true; }
+            q = q + 1;
+        }
+        if !hit { return 26i32; }
+        if k % 10u64 == 0u64 {
+            let nb: &[u8] = r.0.as_str().as_bytes();
+            let mut x: usize = 0;
+            while x < nb.len() {
+                if nb[x] == 0u8 { out.push_str("\\0"); } else { out.push_u8(nb[x]); }
+                x = x + 1;
+            }
+            out.push_str("/");
+            out.push_i64(r.1 as i64);
+            out.push_str(" ");
+        }
+        last = r;
+        k = k + 1u64;
+    }
+    println_string(&out);
+    let mut msg: String = String::new();
+    msg.push_str("rows ");
+    msg.push_u64(n);
+    msg.push_str(" level ");
+    msg.push_u64(t.level as u64);
+    println_string(&msg);
+    btfl_drop::<2, CowProfile>(&snap, &t);
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let mut code: i32 = two_codecs();
+    if code == 0i32 { code = small_ints(); }
+    if code == 0i32 { code = rows_in_tree(); }
+    if code == 0i32 {
+        println("codecs agree");
+        return 0i32;
+    }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL keycodec_ordrow: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

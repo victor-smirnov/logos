@@ -63,8 +63,8 @@ fn noop(_x: &i32) { return; }
 fn test_iterator_enumerate_count() {
     let xs: [i32; 6] = [0i32, 1i32, 2i32, 3i32, 4i32, 5i32];
     unsafe {
-        let n: i64 = iter_enumerate::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 0i32).count();
-        assert_eq!(n, 6i64);
+        let n: usize = iter_enumerate::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 0i32).count();
+        assert_eq!(n, 6);
     }
 }
 
@@ -72,17 +72,17 @@ fn test_iterator_enumerate_count() {
 fn test_iterator_enumerate_nth() {
     let xs: [i32; 6] = [0i32, 1i32, 2i32, 3i32, 4i32, 5i32];
     unsafe {
-        let mut k: i32 = 0i32;
-        while k < 6i32 {
+        let mut k: usize = 0;
+        while k < 6 {
             let mut it = iter_enumerate::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 0i32);
-            match it.nth(k as i64) {
+            match it.nth(k) {
                 Option::Some(p) => {
-                    assert_eq!(p.0 as i32, k);
-                    assert_eq!(p.1, k);
+                    assert_eq!(p.0, k);
+                    assert_eq!(p.1, k as i32);
                 }
                 Option::None => { assert_eq!(true, false); }
             }
-            k = k + 1i32;
+            k = k + 1;
         }
     }
 }
@@ -93,15 +93,15 @@ fn test_iterator_chain_nth() {
     let ys: [i32; 4] = [30i32, 40i32, 50i32, 60i32];
     let want: [i32; 10] = [0i32, 1i32, 2i32, 3i32, 4i32, 5i32, 30i32, 40i32, 50i32, 60i32];
     unsafe {
-        let mut k: i32 = 0i32;
-        while k < 10i32 {
+        let mut k: usize = 0;
+        while k < 10 {
             let mut it = iter_chain::<CopiedIter<SliceIter<i32>, i32>, CopiedIter<SliceIter<i32>, i32>, i32>(
                 iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&ys)), 0i32);
-            match it.nth(k as i64) {
+            match it.nth(k) {
                 Option::Some(v) => { assert_eq!(v, want[k]); }
                 Option::None    => { assert_eq!(true, false); }
             }
-            k = k + 1i32;
+            k = k + 1;
         }
     }
 }
@@ -158,8 +158,8 @@ fn test_iterator_chain_all() {
 fn test_iterator_skip_nth() {
     let xs: [i32; 6] = [0i32, 1i32, 2i32, 3i32, 4i32, 5i32];
     unsafe {
-        let mut it = iter_skip::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 2i64, 0i32);
-        match it.nth(1i64) {
+        let mut it = iter_skip::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 2, 0i32);
+        match it.nth(1) {
             Option::Some(v) => { assert_eq!(v, 3i32); }
             Option::None    => { assert_eq!(true, false); }
         }
@@ -170,7 +170,7 @@ fn test_iterator_skip_nth() {
 fn test_iterator_skip_find() {
     let xs: [i32; 9] = [0i32, 1i32, 2i32, 3i32, 4i32, 5i32, 6i32, 7i32, 8i32];
     unsafe {
-        let mut it = iter_skip::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 3i64, 0i32);
+        let mut it = iter_skip::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 3, 0i32);
         match it.find(is_even) {
             Option::Some(v) => { assert_eq!(v, 4i32); }
             Option::None    => { assert_eq!(true, false); }
@@ -183,7 +183,7 @@ fn test_iterator_peekable_nth() {
     let xs: [i32; 5] = [10i32, 20i32, 30i32, 40i32, 50i32];
     unsafe {
         let mut it = iter_peekable::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 0i32);
-        match it.nth(2i64) {
+        match it.nth(2) {
             Option::Some(v) => { assert_eq!(v, 30i32); }
             Option::None    => { assert_eq!(true, false); }
         }
@@ -218,8 +218,8 @@ fn test_iterator_peekable_find() {
 fn test_iterator_filter_nth() {
     let xs: [i32; 9] = [0i32, 1i32, 2i32, 3i32, 4i32, 5i32, 6i32, 7i32, 8i32];
     unsafe {
-        let mut it = iter_filter::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), is_even);
-        match it.nth(2i64) {
+        let mut it = iter_filter::<CopiedIter<SliceIter<i32>, i32>, i32, _>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), is_even);
+        match it.nth(2) {
             Option::Some(v) => { assert_eq!(v, 4i32); }
             Option::None    => { assert_eq!(true, false); }
         }
@@ -230,8 +230,8 @@ fn test_iterator_filter_nth() {
 fn test_iterator_map_count() {
     let xs: [i32; 4] = [1i32, 2i32, 3i32, 4i32];
     unsafe {
-        let n: i64 = iter_map(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), neg).count();
-        assert_eq!(n, 4i64);
+        let n: usize = iter_map(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), neg).count();
+        assert_eq!(n, 4);
     }
 }
 
@@ -239,8 +239,8 @@ fn test_iterator_map_count() {
 fn test_iterator_take_count() {
     let xs: [i32; 6] = [0i32, 1i32, 2i32, 3i32, 4i32, 5i32];
     unsafe {
-        let n: i64 = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 4i64, 0i32).count();
-        assert_eq!(n, 4i64);
+        let n: usize = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 4, 0i32).count();
+        assert_eq!(n, 4);
     }
 }
 
@@ -248,7 +248,7 @@ fn test_iterator_take_count() {
 fn test_iterator_take_find() {
     let xs: [i32; 6] = [0i32, 1i32, 2i32, 3i32, 4i32, 5i32];
     unsafe {
-        let mut it = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 5i64, 0i32);
+        let mut it = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 5, 0i32);
         match it.find(eq_4) {
             Option::Some(v) => { assert_eq!(v, 4i32); }
             Option::None    => { assert_eq!(true, false); }
@@ -260,8 +260,8 @@ fn test_iterator_take_find() {
 fn test_iterator_take_while_count() {
     let xs: [i32; 9] = [0i32, 1i32, 2i32, 3i32, 4i32, 5i32, 6i32, 7i32, 8i32];
     unsafe {
-        let n: i64 = iter_take_while::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), lt_5_ref).count();
-        assert_eq!(n, 5i64);
+        let n: usize = iter_take_while::<CopiedIter<SliceIter<i32>, i32>, i32, _>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), lt_5_ref).count();
+        assert_eq!(n, 5);
     }
 }
 
@@ -269,8 +269,8 @@ fn test_iterator_take_while_count() {
 fn test_iterator_skip_while_count() {
     let xs: [i32; 9] = [0i32, 1i32, 2i32, 3i32, 4i32, 5i32, 6i32, 7i32, 8i32];
     unsafe {
-        let n: i64 = iter_skip_while::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), lt_5_ref).count();
-        assert_eq!(n, 4i64);
+        let n: usize = iter_skip_while::<CopiedIter<SliceIter<i32>, i32>, i32, _>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), lt_5_ref).count();
+        assert_eq!(n, 4);
     }
 }
 
@@ -279,8 +279,8 @@ fn test_iterator_step_by_count() {
     // 0..12 stride 3 → 0,3,6,9 → 4 items.
     let xs: [i32; 12] = [0i32, 1i32, 2i32, 3i32, 4i32, 5i32, 6i32, 7i32, 8i32, 9i32, 10i32, 11i32];
     unsafe {
-        let n: i64 = iter_step_by::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 3i64).count();
-        assert_eq!(n, 4i64);
+        let n: usize = iter_step_by::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 3).count();
+        assert_eq!(n, 4);
     }
 }
 
@@ -288,8 +288,8 @@ fn test_iterator_step_by_count() {
 fn test_iterator_inspect_count() {
     let xs: [i32; 4] = [10i32, 20i32, 30i32, 40i32];
     unsafe {
-        let n: i64 = iter_inspect::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), noop).count();
-        assert_eq!(n, 4i64);
+        let n: usize = iter_inspect::<CopiedIter<SliceIter<i32>, i32>, i32, _>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), noop).count();
+        assert_eq!(n, 4);
     }
 }
 
@@ -298,10 +298,10 @@ fn test_iterator_zip_count() {
     let xs: [i32; 5] = [0i32, 1i32, 2i32, 4i32, 5i32];
     let ys: [i32; 3] = [10i32, 11i32, 12i32];
     unsafe {
-        let n: i64 = iter_zip::<CopiedIter<SliceIter<i32>, i32>, CopiedIter<SliceIter<i32>, i32>, i32, i32>(
+        let n: usize = iter_zip::<CopiedIter<SliceIter<i32>, i32>, CopiedIter<SliceIter<i32>, i32>, i32, i32>(
             iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&ys)), 0i32, 0i32).count();
         // Stops at shorter (length 3).
-        assert_eq!(n, 3i64);
+        assert_eq!(n, 3);
     }
 }
 

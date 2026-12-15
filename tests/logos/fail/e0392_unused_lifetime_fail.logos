@@ -1,0 +1,4 @@
+package e0392_unused_lifetime_fail;
+// rustc 1.98.1: E0392 "lifetime parameter `'a` is never used".
+struct R<'a> { x: i32 }
+fn main() -> i32 { let r: R = R { x: 0 }; return r.x; }

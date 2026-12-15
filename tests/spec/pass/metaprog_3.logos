@@ -122,7 +122,7 @@ fn quoted_var() -> ExprBlob {
     return quote_expr! { #foo };
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // @rule metaprog.cfg.combinators
     // all = AND, any = OR, not = single-child negate, true/false literals.
     if !cfg!(all(unix, not(windows))) { return 11i32; }
@@ -208,7 +208,7 @@ unsafe fn main() -> i32 {
     let dt: Type = type_of::<i32>();
     if qt.kind != dt.kind { return 101i32; }
     if qt.uid != dt.uid { return 102i32; }
-    if qt.size != sizeof::<i32>() { return 103i32; }
+    if qt.size != sizeof::<i32>() as i64 { return 103i32; }
 
     // @rule metaprog.quote-ty.antiquot-type-var
     // `$x` inside quote_ty! lowers to a var-ref of type `Type` (the in-scope
@@ -251,4 +251,4 @@ unsafe fn main() -> i32 {
     if !str_eq(buf.as_str(), "n=99 m=7\n") { return 142i32; }
 
     return 0i32;
-}
+} }

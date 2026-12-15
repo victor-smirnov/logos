@@ -82,13 +82,13 @@ fn main() -> i32 {
 
     let sv: Vec<i64> = match root_vi(&d)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if sv.len() != 1i64 { return 2i32; }
-    if sv.get(0i64) != bits_2p5 { return 3i32; }
-    if f64_from_bits(sv.get(0i64) as u64) != 2.5f64 { return 4i32; }
+    if sv.len() != 1 { return 2i32; }
+    if sv.get(0) != bits_2p5 { return 3i32; }
+    if f64_from_bits(sv.get(0) as u64) != 2.5f64 { return 4i32; }
 
     let dv: Vec<i64> = dyn_root_vi(fv, &d);
-    if dv.len() != 1i64 { return 5i32; }
-    if dv.get(0i64) != bits_2p5 { return 6i32; }
+    if dv.len() != 1 { return 5i32; }
+    if dv.get(0) != bits_2p5 { return 6i32; }
 
     // ── (2) root = -0.0: the stored value must come back BIT-EXACT ─────────
     let d2: Writ = writ_new(65536i64);
@@ -100,22 +100,22 @@ fn main() -> i32 {
 
     let sv2: Vec<i64> = match root_vi(&d2)
     { Result::Ok(v) => { v } Result::Err(_e3) => { return 7i32; } };
-    if sv2.len() != 1i64 { return 8i32; }
-    if sv2.get(0i64) != bits_neg0 { return 9i32; }
+    if sv2.len() != 1 { return 8i32; }
+    if sv2.get(0) != bits_neg0 { return 9i32; }
     // it is a zero ...
-    if f64_from_bits(sv2.get(0i64) as u64) != 0.0f64 { return 10i32; }
+    if f64_from_bits(sv2.get(0) as u64) != 0.0f64 { return 10i32; }
     // ... and specifically a NEGATIVE zero, not the +0.0 a dropped value gives
-    if (f64_to_bits(f64_from_bits(sv2.get(0i64) as u64)) as i64) != bits_neg0 { return 11i32; }
+    if (f64_to_bits(f64_from_bits(sv2.get(0) as u64)) as i64) != bits_neg0 { return 11i32; }
 
     let dv2: Vec<i64> = dyn_root_vi(nz, &d2);
-    if dv2.len() != 1i64 { return 12i32; }
-    if dv2.get(0i64) != bits_neg0 { return 13i32; }
+    if dv2.len() != 1 { return 12i32; }
+    if dv2.get(0) != bits_neg0 { return 13i32; }
 
     // ── (3) `kind` still names the payload the consumer must reinterpret ────
     let sk: Vec<&str> = match root_kind(&d)
     { Result::Ok(v) => { v } Result::Err(_e4) => { return 14i32; } };
-    if sk.len() != 1i64 { return 15i32; }
-    if !str_eq(sk.get(0i64), "f64") { return 16i32; }
+    if sk.len() != 1 { return 15i32; }
+    if !str_eq(sk.get(0), "f64") { return 16i32; }
 
     return 0i32;
 }

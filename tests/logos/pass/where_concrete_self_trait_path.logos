@@ -1,0 +1,13 @@
+// `From::from(t)` under `where X: From<T>` (concrete X, generic trait argument) is
+// the bound's method, Self from the expected type: mono picks the impl per T.
+package where_concrete_self_trait_path;
+struct S { v: i32 }
+struct X { v: i32 }
+impl From<i32> for X { fn from(a: i32) -> X { return X { v: 10 }; } }
+impl From<i16> for X { fn from(a: i16) -> X { return X { v: 20 }; } }
+impl From<S> for X { fn from(a: S) -> X { return X { v: a.v + 100 }; } }
+fn mk<T>(t: T) -> X where X: From<T> { return From::from(t); }
+fn mk_let<T>(t: T) -> X where X: From<T> { let r: X = From::from(t); return r; }
+fn main() -> i32 {
+    return mk(1i32).v + mk(1i16).v * 2 + mk_let(S { v: 3 }).v * 3;
+}

@@ -11,6 +11,7 @@
 
 package logos.mem.collections.zset;
 
+use logos.lang.marker;
 use logos.lang.hash;
 use logos.lang.cmp;
 use logos.lang.clone;
@@ -53,7 +54,7 @@ impl<T: Hash + Eq + Clone> ZSet<T> {
     }
 
     /// The number of rows (each with a nonzero weight).
-    pub fn len(&self) -> i64 { return self.m.len(); }
+    pub fn len(&self) -> usize { return self.m.len(); }
     /// The same rows at the same weights.
     pub fn eq_zset(&self, other: &ZSet<T>) -> bool {
         if self.m.len() != other.m.len() { return false; }
@@ -66,10 +67,10 @@ impl<T: Hash + Eq + Clone> ZSet<T> {
         }
         return true;
     }
-    pub fn is_empty(&self) -> bool { return self.m.len() == 0i64; }
+    pub fn is_empty(&self) -> bool { return self.m.len() == 0; }
 
     /// Every (row, weight), in arbitrary order.
-    pub fn iter<'a>(&self) -> ZSetIter<'a, T> { return ZSetIter { inner: self.m.iter() }; }
+    pub fn iter<'a>(&self) -> ZSetIter<'a, T> { return ZSetIter { inner: self.m.iter(), _t: PhantomData {} }; }
 
     /// The sum `self + other`, leaving both as they are.
     pub fn plus(&self, other: &ZSet<T>) -> ZSet<T> {
@@ -185,11 +186,13 @@ impl<K: Hash + Eq + Clone, T: Hash + Eq + Clone> Arrangement<K, T> {
     }
 
     /// The number of keys.
-    pub fn len(&self) -> i64 { return self.m.len(); }
+    pub fn len(&self) -> usize { return self.m.len(); }
 }
 
 pub struct ZSetIter<'a, T> {
     inner: HashMapIter<'a, T, i64>,
+    /// Mentions the parameters no other field reaches (E0392; their variance).
+    _t: PhantomData<&'a ()>,
 }
 
 impl<'a, T: Hash + Eq> ZSetIter<'a, T> {

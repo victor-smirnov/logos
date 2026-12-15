@@ -15,9 +15,9 @@ fn main() -> i32 {
     let mut n: i64 = 0;
     for c in "añb".chars() { if c.is_ascii() { n = n + 1; } }
     if n != 2 { return 4; }
-    let mut at: i64 = -1;
-    for (i, c) in "aé b".char_indices() { if c == ' ' { at = i; } }
-    if at != 3 { return 5; }
+    let mut at: Option<usize> = None;
+    for (i, c) in "aé b".char_indices() { if c == ' ' { at = Some(i); } }
+    if at != Some(3) { return 5; }
     let mut sum: i64 = 0;
     for b in "ab".bytes() { sum = sum + b as i64; }
     if sum != 195 { return 6; }
@@ -33,14 +33,14 @@ fn main() -> i32 {
     if sp.next() != Some("b") { return 10; }
     if sp.next().is_some() { return 11; }
     let mut words: i64 = 0;
-    let mut wlen: i64 = 0;
+    let mut wlen: usize = 0;
     for w in "  a bb\t ccc \n".split_whitespace() { words = words + 1; wlen = wlen + w.len(); }
     if words != 3 || wlen != 6 { return 12; }
     if "   ".split_whitespace().next().is_some() { return 13; }
     let mut m: i64 = 0;
     for x in "abcabcab".matches("ab") { if x == "ab" { m = m + 1; } }
     if m != 3 { return 14; }
-    let mut pos: i64 = 0;
+    let mut pos: usize = 0;
     for (i, m) in "xaxa".match_indices('a') { if m == "a" { pos = pos + i; } }
     if pos != 4 { return 15; }
     return 0;

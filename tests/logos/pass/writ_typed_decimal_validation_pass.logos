@@ -9,7 +9,7 @@ use logos.lang.rc;
 use logos.mem.string;
 use logos.lang.str;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(8192);
     let h: &Writ = rc.deref();
 
@@ -27,4 +27,4 @@ unsafe fn main() -> i32 {
     if parse(h, "@Decimal(10,2)=\"1\"").is_null() { return 5; }
     if parse(h, "@Decimal(10,2)=\"-0.5\"").is_null() { return 6; }
     return 0;
-}
+} }

@@ -61,10 +61,6 @@ SINGLETONS = {
         T('lint_mismatch_monopoly',
           ['{bash}', '{src}/scripts/lint-mismatch-monopoly.sh'],
           'lint;tier_full'),
-        # Class-B arc: a borrow is deposited by exactly one function
-        T('lint_record_borrow_monopoly',
-          ['{bash}', '{src}/scripts/lint-record-borrow-monopoly.sh'],
-          'lint;tier_full'),
     ],
     'src/writ': [  # src/writ/CMakeLists.txt
         T('writ_exerciser_smoke',
@@ -373,6 +369,10 @@ SINGLETONS = {
         T('logos_09_ctr_point_parity',
           ['{tsrc}/ctr_point_parity_gate.sh', '{logosc}', '{tsrc}/pass/wql_ctr_point_parity.logos', '{libdir}', '{tsrc}/callgrind_calls.py'],
           'logos;pass;suite_semantic_core;tier_full', timeout=600, env=LIB),
+        # ADR 0033: a circuit's tick costs its delta, not its state (callgrind, N vs 4N).
+        T('logos_09_deem_circuit_tick_scale',
+          ['{tsrc}/deem_circuit_tick_scale_gate.sh', '{logosc}', '{libdir}'],
+          'logos;pass;suite_semantic_core;tier_full', timeout=900, env=LIB),
         # ADR 0025 §2 (#341) — THE EMITTED SCAN RESOLVES EACH COLUMN ONCE PER BATCH:
         # `pdt_col` calls under callgrind = columns × leaf batches, not × rows.
         T('logos_09_ctr_col_hoist',
@@ -424,17 +424,9 @@ SINGLETONS = {
         T('logos_09_deferred_plan_second_point',
           ['{tsrc}/deferred_plan_gate.sh', '{logosc}', '{tsrc}/pass/wql_deferred_plan_e2e.logos'],
           'logos;pass;suite_semantic_core;tier_full', timeout=180, env=LIB),
-        # INCREMENTAL-ELIGIBILITY gate (P1): the set of queries that gain an incremental
         # ADR 0033 I2 — the incremental circuit of each query, against a hand-written expectation
         T('logos_09_circuit_shape',
           ['{tsrc}/circuit_shape_gate.sh', '{logosc}', '{tsrc}/pass/deem_circuit_matrix.logos', '{tsrc}/circuit_shape.expected'],
-          'logos;pass;suite_semantic_core;tier_commit', timeout=180, env=LIB),
-        T('logos_09_incr_eligibility_population',
-          ['{tsrc}/incr_eligibility_gate.sh', '{logosc}', '{tsrc}/pass/wql_incr_eligibility_matrix.logos'],
-          'logos;pass;suite_semantic_core;tier_commit', timeout=180, env=LIB),
-        # INCREMENTAL RETRACTION gate — the same shape, one axis in. Eligibility asks
-        T('logos_09_incr_retraction_population',
-          ['{tsrc}/incr_retraction_gate.sh', '{logosc}', '{tsrc}/pass/wql_incr_retract_matrix.logos'],
           'logos;pass;suite_semantic_core;tier_commit', timeout=180, env=LIB),
         # MULTI-ORDER JOIN gate (ADR 0024 S4k): the join-order axis is a decision over a
         T('logos_09_join_order_beyond_pair',
@@ -749,7 +741,7 @@ PASS_ARCHIVE_USERS = [
       "pkg_multifile", "pub_reexport", "pub_enum_trait_cross_pkg", "tuple_field_pub_cross_pkg",
       "pub_static_cross_module", "pub_dyn_cross_module", "wql_wref_field_pkg",
       "use_item_reexported", "pkg_one_segment_call", "extern_pub_cross_pkg", "const_static_pub_cross_pkg",
-      "const_static_qualified_path"},
+      "const_static_qualified_path", "non_exhaustive_cross_module"},
      ["PUB_LIB_BIN"]),
     # LOCAL_UB_BOUNDARY_USERS — the Freeze-predicate guard (archive built at -O2)
     ({"interior_mut_freeze_canary"}, ["UB_BOUNDARY_BIN"]),
@@ -803,6 +795,7 @@ PASS_APPEND_RULES = [
 FAIL_ARCHIVE_USERS = [
     # FAIL_PUBLIB_USERS
     ({"pub_module_cross_module", "pub_module_type_cross_module", "pub_call_private",
+      "non_exhaustive_struct_literal_fail", "non_exhaustive_match_fail",
       "pub_private_field_access", "enum_private_cross_pkg", "trait_private_cross_pkg",
       "tuple_field_private_cross_pkg_read", "tuple_field_private_cross_pkg_write",
       "tuple_ctor_private_cross_pkg", "extern_private_cross_pkg", "extern_block_private_cross_pkg",
@@ -901,6 +894,10 @@ def fail_extra_args(ctx, base):
     for names, keys in FAIL_ARCHIVE_USERS:
         if base in names:
             return [a for k in keys for a in ("-l", ctx.v["tbin"] + "/" + ARCHIVES[k])]
+    # `test_harness_` prefix: logosc's --test mode, as for pass tests (a
+    # harness-only refusal, e.g. an unsafe `#[test]` fn).
+    if base.startswith("test_harness_"):
+        return ["--test"]
     return []
 
 

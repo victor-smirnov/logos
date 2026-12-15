@@ -31,8 +31,8 @@ pub fn gen_pick(s: &str) -> ItemList {
     em.buf.push_str("use logos.lang.str; ");
     em.buf.push_str("pub fn pick(ws: &[Item]) -> i64 { ");
     em.buf.push_str("  let mut acc: i64 = 0i64; ");
-    em.buf.push_str("  let mut i: i64 = 0i64; ");
-    em.buf.push_str("  while i < ws.len() { acc = acc + ws[i].dept; i = i + 1i64; } ");
+    em.buf.push_str("  let mut i: usize = 0; ");
+    em.buf.push_str("  while i < ws.len() { acc = acc + ws[i].dept; i = i + 1; } ");
     em.buf.push_str("  return acc; ");
     em.buf.push_str("} ");
     em.commit();

@@ -24,6 +24,6 @@ fn main() -> i32 {
     let o: String = String::from("hello");
     let mut w: W<'_> = W { v: "" };
     ok(o.as_str(), &mut w);
-    if w.v.len() == 5i64 { return 0i32; }
+    if w.v.len() == 5 { return 0i32; }
     return 1i32;
 }

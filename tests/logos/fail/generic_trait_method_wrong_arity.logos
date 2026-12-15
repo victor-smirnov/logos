@@ -15,6 +15,6 @@ fn call<T: Add>(x: T) -> i32 {
     return x.add();
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     return 0;
-}
+} }

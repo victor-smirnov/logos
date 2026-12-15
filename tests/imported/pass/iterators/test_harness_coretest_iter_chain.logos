@@ -26,16 +26,16 @@ fn test_iterator_chain() {
     unsafe {
         let mut it = iter_chain::<CopiedIter<SliceIter<i32>, i32>, CopiedIter<SliceIter<i32>, i32>, i32>(
             iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&ys)), 0i32);
-        let mut i: i32 = 0i32;
+        let mut i: usize = 0;
         loop {
             match it.next() {
                 Option::None    => { break; }
                 Option::Some(x) => {
                     assert_eq!(x, expected[i]);
-                    i = i + 1i32;
+                    i = i + 1;
                 }
             }
         }
-        assert_eq!(i, 10i32);
+        assert_eq!(i, 10);
     }
 }

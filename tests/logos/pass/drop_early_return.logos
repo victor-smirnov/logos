@@ -26,6 +26,6 @@ fn early(flag: i32) -> i32 {
     return result;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     return early(1);
-}
+} }

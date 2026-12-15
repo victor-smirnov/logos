@@ -1,0 +1,5 @@
+// `S::Batch<'_>` borrowed from `s` is not `S::Batch<'static>` (rustc: lifetime may not live long enough).
+package gat_projection_static_return_fail;
+trait BatchStream { type Batch<'a> where Self: 'a; fn next(self: &mut Self) -> Option<Self::Batch<'_>>; fn get(self: &mut Self) -> Self::Batch<'_>; }
+fn keep<S: BatchStream>(s: &mut S) -> S::Batch<'static> { return s.get(); }
+fn main() -> i32 { return 0; }

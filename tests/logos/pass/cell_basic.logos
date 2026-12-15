@@ -3,7 +3,7 @@ package cell_basic_test;
 
 use logos.lang.cell;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let c = Cell::new(10i32);
     if c.get() != 10 { return 1; }
 
@@ -30,4 +30,4 @@ unsafe fn main() -> i32 {
     if inner != 0 { return 10; }
 
     return 42;
-}
+} }

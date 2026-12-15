@@ -40,7 +40,7 @@ impl Clone for Boxed {
 
 fn give_type() -> Type { return type_of::<Boxed>(); }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // (1) direct literal
     let direct: i32 = if has_trait_of::<Clone>(type_of::<Boxed>()) { 1i32 } else { 0i32 };
     // (2) through ONE let hop
@@ -65,4 +65,4 @@ unsafe fn main() -> i32 {
     // THE DEFECT, RECORDED. Correct value: 1.
     if vret   != 0i32 { return 44; }
     return 0i32;
-}
+} }

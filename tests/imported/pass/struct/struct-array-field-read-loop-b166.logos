@@ -8,8 +8,8 @@ struct Row { cells: [Cell; 3] }
 fn main() -> i32 {
     let r: Row = Row { cells: [Cell{v:10i64},Cell{v:20i64},Cell{v:30i64}] };
     let mut s: i64 = 0i64;
-    let mut i: i64 = 0i64;
-    while i < 3i64 { s = s + r.cells[i].v; i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < 3 { s = s + r.cells[i].v; i = i + 1; }
     if s != 60i64 { return 1i32; }
     return 0i32;
 }

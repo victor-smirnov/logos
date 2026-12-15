@@ -1,0 +1,1 @@
+expected unit struct, unit variant or constant, found tuple variant `Opt::Some` (E0532)

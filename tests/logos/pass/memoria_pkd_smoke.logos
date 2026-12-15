@@ -19,7 +19,7 @@ fn run_all() -> i32 {
     if store_stage() < 0i64 { return 92i32; }
 
     unsafe {
-        let mem: *mut u8 = alloc(4096i64);
+        let mem: *mut u8 = alloc(4096);
         let a: *mut PkdAlloc = pkd_format(mem, 4096u32, 4u32);
         if (*a).block_size() != 4096u32 { return 1i32; }
         if (*a).elements() < 4u32 { return 2i32; }
@@ -91,11 +91,11 @@ fn run_all() -> i32 {
 
         // ── relocatability: byte-copy the block; ALL views (incl. nested
         // back-refs) work at the new address ──
-        let copy: *mut u8 = alloc(4096i64);
-        let mut i: i64 = 0i64;
-        while i < 4096i64 {
+        let copy: *mut u8 = alloc(4096);
+        let mut i: usize = 0;
+        while i < 4096 {
             *copy.byte_add(i) = *mem.byte_add(i);
-            i = i + 1i64;
+            i = i + 1;
         }
         let ca2: *mut PkdAlloc = copy as *mut PkdAlloc;
         if *((*ca2).get::<u8>(0u32)) != 0xABu8 { return 30i32; }

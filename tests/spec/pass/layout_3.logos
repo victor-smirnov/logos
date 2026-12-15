@@ -39,7 +39,7 @@ fn make_eholder() -> EHolder {
     return EHolder { e: e };
 }
 
-unsafe fn main() -> i64 {
+fn main() -> i64 { unsafe {
     // @rule layout.int.fixed-widths
     // Scalar {size,align} are fixed widths; usize/pointers are 8 on 64-bit.
     if sizeof::<bool>() != 1 { return 1; }
@@ -203,4 +203,4 @@ unsafe fn main() -> i64 {
     if w.n != 9 { return 182; }
 
     return 0;
-}
+} }

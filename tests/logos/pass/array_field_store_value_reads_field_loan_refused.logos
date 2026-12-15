@@ -2,9 +2,9 @@ package array_field_store_value_reads_field_loan_refused;
 struct S { xs: [i64; 2] }
 fn main() -> i32 {
     let mut s: S = S { xs: [1i64, 2i64] };
-    let e: &i64 = &s.xs[1u64];
-    s.xs[0u64] = *e + 1i64;
-    return (s.xs[0u64] - 3i64) as i32;
+    let e: &i64 = &s.xs[1];
+    s.xs[0] = *e + 1i64;
+    return (s.xs[0] - 3i64) as i32;
 }
 // SOUNDNESS QUEUE row array_field_store_value_reads_field_loan_refused (tier 3, refuses).
 // LEGAL: the same shape as the two rows CLOSED by round 2026-09-16n-arrstore2

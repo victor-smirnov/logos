@@ -11,16 +11,16 @@ use logos.lang.str;
 
 fn test1() {
     let mut ints: [i64; 32] = [0i64; 32];
-    ints[0i64] = ints[0i64] + 1i64;
-    assert_eq!(ints[0i64], 1i64);
+    ints[0] = ints[0] + 1i64;
+    assert_eq!(ints[0], 1i64);
 }
 
 fn test2() {
     let mut ints: [i64; 32] = [0i64; 32];
-    let mut i: i64 = 0i64;
-    while i < 32i64 { ints[i] = ints[i] + 22i64; i = i + 1i64; }
-    let mut j: i64 = 0i64;
-    while j < 32i64 { assert_eq!(ints[j], 22i64); j = j + 1i64; }
+    let mut i: usize = 0;
+    while i < 32 { ints[i] = ints[i] + 22i64; i = i + 1; }
+    let mut j: usize = 0;
+    while j < 32 { assert_eq!(ints[j], 22i64); j = j + 1; }
 }
 
 fn main() -> i32 {

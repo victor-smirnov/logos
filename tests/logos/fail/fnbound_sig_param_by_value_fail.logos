@@ -17,9 +17,9 @@ impl Drop for Pay { fn drop(self: &mut Pay) { return; } }
 
 fn consuming(x: Pay) -> bool { return x.n == 2i64; }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut s: Vec<Pay> = vec_new::<Pay>();
     let mut it: VecIntoIter<Pay> = s.into_iter();
     let m: Option<Pay> = it.find(consuming);
     return 0i32;
-}
+} }

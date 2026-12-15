@@ -3,4 +3,4 @@ package pub_use_missing_pkg;
 
 pub use missing_pkg_no_such;
 
-pub unsafe fn main() -> i32 { return 0; }
+pub fn main() -> i32 { unsafe { return 0; } }

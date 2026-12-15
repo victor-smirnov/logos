@@ -21,9 +21,9 @@ impl Blk {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let raw: *mut u8 = malloc(64i64);
     let b: &Blk = &*(raw as *const Blk);
     b.bump();                     // const receiver into *mut method: ERROR
     return 0i32;
-}
+} }

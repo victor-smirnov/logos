@@ -6,20 +6,20 @@
 // Tests array-ref->slice coercion at a fn argument and indexing the slice param.
 package coerce_array_ref_to_slice_b163;
 
-fn sum_slice(s: &[i64], n: i64) -> i64 {
+fn sum_slice(s: &[i64], n: usize) -> i64 {
     let mut acc: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < n {
         acc = acc + s[i];
-        i = i + 1i64;
+        i = i + 1;
     }
     return acc;
 }
 
 fn main() -> i32 {
     let a: [i64; 4] = [10i64, 20i64, 30i64, 40i64];
-    if sum_slice(&a, 4i64) != 100i64 { return 1i32; }
+    if sum_slice(&a, 4) != 100i64 { return 1i32; }
     let b: [i64; 2] = [7i64, 8i64];
-    if sum_slice(&b, 2i64) != 15i64 { return 2i32; }
+    if sum_slice(&b, 2) != 15i64 { return 2i32; }
     return 0i32;
 }

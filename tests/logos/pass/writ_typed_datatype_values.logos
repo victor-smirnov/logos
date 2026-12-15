@@ -11,7 +11,7 @@ use logos.mem.writ.parser;
 use logos.lang.rc;
 use logos.lang.str;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(32768);
     let h: &Writ = rc.deref();
 
@@ -49,4 +49,4 @@ unsafe fn main() -> i32 {
     if im.get("y").as_i64() != 2i64 { return 14; }
 
     return 0;
-}
+} }

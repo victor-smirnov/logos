@@ -12,10 +12,10 @@ fn main() -> i32 {
     let dd: D = D { v: 40 };
     let h: H = H { s: &arr, t: "hey", d: &dd, a: [5, 6], i: In { k: 7 }, n: 8 };
     let H { s, t, d, a, i, n } = h;
-    let mut total: i64 = s[2] + t.len() + d.g() + a[1] + i.k + n;
+    let mut total: i64 = s[2] + t.len() as i64 + d.g() + a[1] + i.k + n;
     let h2: H = H { s: &arr, t: "hi", d: &dd, a: [5, 6], i: In { k: 7 }, n: 8 };
     match h2 {
-        H { s, t, d, a, i, n } => { total = total + s[0] + t.len() + d.g() + a[0] + i.k + n; }
+        H { s, t, d, a, i, n } => { total = total + s[0] + t.len() as i64 + d.g() + a[0] + i.k + n; }
     }
     return (total - 130) as i32;
 }

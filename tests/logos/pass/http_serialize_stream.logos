@@ -66,8 +66,8 @@ fn main() -> i32 {
             tot = tot + got;
         }
         if tot != 5 as i64 { return 10; }
-        let mut i: i64 = 0 as i64;
-        while i < 5 as i64 {
+        let mut i: usize = 0;
+        while i < 5 {
             if out[i] != body.as_ptr()[i] { return 11; }
             i = i + 1;
         }

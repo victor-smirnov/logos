@@ -8,7 +8,7 @@ package bc_d1hop_reslice_onehop_admit;
 fn main() -> i64 {
     let mut a: [i64; 4] = [1i64, 2i64, 3i64, 4i64];
     let r: &[i64] = &a[0..2];
-    let x: i64 = r[0i64];
-    a[0i64] = 9i64;
-    return x + a[0i64] - 9i64;
+    let x: i64 = r[0];
+    a[0] = 9i64;
+    return x + a[0] - 9i64;
 }

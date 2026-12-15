@@ -8,7 +8,7 @@ use logos.std.compiler.metaprog;
 pub struct Pair<A, B> { pub a: A, pub b: B, }
 pub struct Trio<A, B, C> { pub a: A, pub b: B, pub c: C, }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let t = type_apply("Pair", [type_of::<i32>(), type_of::<bool>()]);
 
     // kind matches the direct producer (Struct kind tag).
@@ -38,4 +38,4 @@ unsafe fn main() -> i32 {
     if r.uid != ti.uid { return 16; }
 
     return 0;
-}
+} }

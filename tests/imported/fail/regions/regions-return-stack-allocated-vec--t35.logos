@@ -3,4 +3,4 @@
 // shelf: pin
 package regions_return_stack_allocated_vec_t35;
 fn function(x: i64) -> &'static [i64] { return &[x]; }
-fn main() -> i32 { let x = function(1i64); let y = x[0u64]; return 0i32; }
+fn main() -> i32 { let x = function(1i64); let y = x[0]; return 0i32; }

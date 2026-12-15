@@ -42,7 +42,7 @@ impl Checksum for Color {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Direct method calls (not via dispatch table — that's &tagged, deferred).
     let p: Point = Point { x: 10, y: 32 };
     let c: Color = Color { r: 1 as u8, g: 2 as u8, b: 3 as u8, a: 4 as u8 };
@@ -81,4 +81,4 @@ unsafe fn main() -> i32 {
 
     free(buf);
     return 0;
-}
+} }

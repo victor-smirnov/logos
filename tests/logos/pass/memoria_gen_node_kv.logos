@@ -23,8 +23,8 @@ container GenKV {
 
 fn beq(b: &[u8], want: &str) -> bool {
     if b.len() != want.len() { return false; }
-    let mut i: i64 = 0i64;
-    while i < b.len() { if b[i] != str_byte_at(want, i) { return false; } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < b.len() { if b[i] != str_byte_at(want, i as i64) { return false; } i = i + 1; }
     return true;
 }
 
@@ -44,7 +44,7 @@ fn run_all() -> i32 {
 
     // value bytes land where expected (val_at returns borrowed &[u8])
     if !beq(lf.val_at(0u32), "x") { return 9i32; }
-    if lf.val_at(1u32).len() != 30i64 { return 10i32; }
+    if lf.val_at(1u32).len() != 30 { return 10i32; }
     if !beq(lf.val_at(3u32), "y") { return 11i32; }
     // key order + point lookup
     if lf.key_at(3u32) != 3u64 { return 12i32; }
@@ -67,7 +67,7 @@ fn run_all() -> i32 {
     if lf.key_at(0u32) != 0u64 || lf.key_at(1u32) != 1u64 { return 20i32; }
     if rt.key_at(0u32) != 2u64 || rt.key_at(3u32) != 5u64 { return 21i32; }
     // the big value moved intact with its key
-    if rt.val_at(0u32).len() != 30i64 { return 22i32; }
+    if rt.val_at(0u32).len() != 30 { return 22i32; }
     if !beq(rt.val_at(3u32), "w") { return 23i32; }
 
     // ── replace-on-hit (Map MAX): overwrite a key's value, count unchanged ──

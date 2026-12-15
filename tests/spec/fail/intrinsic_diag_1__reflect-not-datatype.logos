@@ -3,7 +3,7 @@ package reflect_not_dt;
 
 use logos.lang.writ.wstatic;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let info: WritStatic = reflect::<i32>();
     return 0;
-}
+} }

@@ -1,0 +1,11 @@
+// An impl binding an unsized type (bare `dyn Shape`) to a trait's `type X;`, which is implicitly Sized (rustc E0277).
+package assoc_type_unsized_binding_fail;
+
+trait Shape { fn area(&self) -> i32; }
+struct S {}
+trait Foo { type X; }
+impl Foo for S { type X = dyn Shape; }
+
+fn main() -> i32 {
+    return 0;
+}

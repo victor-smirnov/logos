@@ -77,7 +77,7 @@ fn worker_accept_fiber(arg: i64) {
     listener.close();
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Main thread owns only the thread pool — no reactor/scheduler of
     // its own.  Each worker stands up its own (Scheduler, Reactor,
     // Listener) inside worker_accept_fiber.
@@ -104,4 +104,4 @@ unsafe fn main() -> i32 {
     thread_pool_join(pool);
     thread_pool_free(pool);
     return 0;
-}
+} }

@@ -1,0 +1,17 @@
+// A quote keeps a nested macro call's arguments as token text, so `#c` there
+// is never substituted; it is refused by name, not as "undefined variable ''".
+package antiquote_in_nested_macro_args_fail;
+use logos.std.fmt;
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+
+#[fn_macro]
+pub fn show(args: Vec<ExprBlob>) -> ExprBlob {
+    let c: ExprBlob = args.get(0);
+    return quote_expr! { { println!("{}", #c); 7 } };
+}
+
+fn main() -> i32 {
+    let r: i32 = show!(1);
+    return r;
+}

@@ -31,7 +31,7 @@ pub fn file_out_create(path: &str) -> Option<FileOut> {
     match create(path.as_ptr()) {
         Result::Ok(f) => {
             return Option::Some(FileOut {
-                f: f, buf: unsafe { alloc(FIO_BUF) }, fill: 0i64, off: 0i64, ok: true,
+                f: f, buf: unsafe { alloc(FIO_BUF as usize) }, fill: 0i64, off: 0i64, ok: true,
             });
         }
         Result::Err(_e) => { return Option::None; }
@@ -70,7 +70,7 @@ impl OutStream for FileOut {
         if self.fill + len > FIO_BUF {
             if !self.flush_buf() { return false; }
         }
-        unsafe { copy_bytes(self.buf.byte_add(self.fill), buf, len); }
+        unsafe { copy_bytes(self.buf.byte_add(self.fill as usize), buf, len as usize); }
         self.fill = self.fill + len;
         return true;
     }
@@ -99,7 +99,7 @@ pub fn file_in_open(path: &str) -> Option<FileIn> {
     match open(path.as_ptr()) {
         Result::Ok(f) => {
             return Option::Some(FileIn {
-                f: f, buf: unsafe { alloc(FIO_BUF) },
+                f: f, buf: unsafe { alloc(FIO_BUF as usize) },
                 fill: 0i64, pos: 0i64, off: 0i64, eof: false,
             });
         }
@@ -138,9 +138,9 @@ impl InStream for FileIn {
             }
             let avail: i64 = self.fill - self.pos;
             let take: i64 = if avail < want { avail } else { want };
-            unsafe { copy_bytes(dst, self.buf.byte_add(self.pos) as *const u8, take); }
+            unsafe { copy_bytes(dst, self.buf.byte_add(self.pos as usize) as *const u8, take as usize); }
             self.pos = self.pos + take;
-            unsafe { dst = dst.byte_add(take); }
+            unsafe { dst = dst.byte_add(take as usize); }
             want = want - take;
         }
         return true;

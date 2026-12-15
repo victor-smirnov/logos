@@ -4,13 +4,13 @@ package m46;
 use logos.std.fmt;
 use logos.mem.string;
 use logos.lang.rc;
-trait R { fn n(&self) -> i64; }
+trait R { fn n(&self) -> usize; }
 struct T { s: String }
-impl R for T { fn n(&self) -> i64 { self.s.len() } }
+impl R for T { fn n(&self) -> usize { self.s.len() } }
 struct D { k: i64 }
 impl Drop for D { fn drop(&mut self) { println!("drop {}", self.k); } }
 struct U { d: D }
-impl R for U { fn n(&self) -> i64 { self.d.k } }
+impl R for U { fn n(&self) -> usize { self.d.k as usize } }
 fn main() {
     let b: Box<dyn R> = Box::new(T { s: String::from("hello") });
     println!("{}", b.n());

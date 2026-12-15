@@ -97,55 +97,55 @@ fn syms_eq(a: &Vec<u64>, b: &Vec<u64>) -> bool {
     if a.length() != b.length() {
         return false;
     }
-    let n: i64 = a.length();
-    let mut i: i64 = 0i64;
+    let n: usize = a.length();
+    let mut i: usize = 0;
     while i < n {
         if a.get(i) != b.get(i) {
             return false;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
 
 fn syms_splice(base: &Vec<u64>, at: u64, ins: &Vec<u64>) -> Vec<u64> {
     let mut v: Vec<u64> = vec_new::<u64>();
-    let mut i: i64 = 0i64;
-    while i < at as i64 {
+    let mut i: usize = 0;
+    while i < at as usize {
         v.push(base.get(i));
-        i = i + 1i64;
+        i = i + 1;
     }
-    let mut j: i64 = 0i64;
+    let mut j: usize = 0;
     while j < ins.length() {
         v.push(ins.get(j));
-        j = j + 1i64;
+        j = j + 1;
     }
-    i = at as i64;
+    i = at as usize;
     while i < base.length() {
         v.push(base.get(i));
-        i = i + 1i64;
+        i = i + 1;
     }
     return v;
 }
 
 fn syms_cut(base: &Vec<u64>, from: u64, to: u64) -> Vec<u64> {
     let mut v: Vec<u64> = vec_new::<u64>();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < base.length() {
-        if i < from as i64 || i >= to as i64 {
+        if i < from as usize || i >= to as usize {
             v.push(base.get(i));
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return v;
 }
 
 fn syms_slice_of(base: &Vec<u64>, from: u64, to: u64) -> Vec<u64> {
     let mut v: Vec<u64> = vec_new::<u64>();
-    let mut i: i64 = from as i64;
-    while i < to as i64 {
+    let mut i: usize = from as usize;
+    while i < to as usize {
         v.push(base.get(i));
-        i = i + 1i64;
+        i = i + 1;
     }
     return v;
 }
@@ -211,7 +211,7 @@ fn verify_state(seq: &PkdSsrle, expect: &Vec<SsrleRun>, st: &mut u64, extra: i64
     // same-named locals of DIFFERENT types in one function miscompile —
     // mlir-gen resolves the later use to the wrong slot; compiler-gap
     // probe in the increment-6 report)
-    let mut k: i64 = 0i64;
+    let mut k: usize = 0;
     while k < expect.length() {
         let rv: &SsrleRun = expect.borrow(k);
         if !rv.is_valid() {
@@ -223,7 +223,7 @@ fn verify_state(seq: &PkdSsrle, expect: &Vec<SsrleRun>, st: &mut u64, extra: i64
         if rv.pattern_length > ssrle_encodable_pattern_length(bps) {
             return 7001i32;
         }
-        k = k + 1i64;
+        k = k + 1;
     }
     // sampled positions: access + rank parity
     let mut positions: Vec<u64> = vec_new::<u64>();
@@ -240,7 +240,7 @@ fn verify_state(seq: &PkdSsrle, expect: &Vec<SsrleRun>, st: &mut u64, extra: i64
         i = i + 1i64;
     }
     let syms: Vec<u64> = test_symbols(bps, st);
-    let mut pi: i64 = 0i64;
+    let mut pi: usize = 0;
     while pi < positions.length() {
         let p: u64 = positions.get(pi);
         if p < size {
@@ -248,18 +248,18 @@ fn verify_state(seq: &PkdSsrle, expect: &Vec<SsrleRun>, st: &mut u64, extra: i64
                 return 8i32;
             }
         }
-        let mut si: i64 = 0i64;
+        let mut si: usize = 0;
         while si < syms.length() {
             let sym: u64 = syms.get(si);
             if seq.rank_eq(p, sym) != ssrle_rank_eq(bps, expect, p, sym) {
                 return 9i32;
             }
-            si = si + 1i64;
+            si = si + 1;
         }
-        pi = pi + 1i64;
+        pi = pi + 1;
     }
     // sampled selects + not-found law
-    let mut si: i64 = 0i64;
+    let mut si: usize = 0;
     while si < syms.length() {
         let sym: u64 = syms.get(si);
         let total: u64 = ssrle_rank_eq(bps, expect, size, sym);
@@ -274,20 +274,20 @@ fn verify_state(seq: &PkdSsrle, expect: &Vec<SsrleRun>, st: &mut u64, extra: i64
             ranks.push(rnd(st) % (total + 2u64));
             i = i + 1i64;
         }
-        let mut ri: i64 = 0i64;
+        let mut ri: usize = 0;
         while ri < ranks.length() {
             let r: u64 = ranks.get(ri);
             let got: SsrleSelect = seq.select_fw_eq(r, sym);
             if got.idx != ssrle_select_fw_eq(bps, expect, r, sym) {
                 return 10i32;
             }
-            ri = ri + 1i64;
+            ri = ri + 1;
         }
         let nf: SsrleSelect = seq.select_fw_eq(total + 1u64, sym);
         if nf.idx != size || nf.rank != total {
             return 11i32;
         }
-        si = si + 1i64;
+        si = si + 1;
     }
     return 0i32;
 }
@@ -313,7 +313,7 @@ fn driver_insert_remove(bps: u32, st: &mut u64) -> i32 {
     // generous block: initial + inserts, all growth priced in
     let block_size: u32 = pkd_ssrle_block_size(alphabet, nunits * 4u64 + 512u64);
     unsafe {
-        let mem: *mut u8 = alloc(block_size as i64);
+        let mem: *mut u8 = alloc(block_size as usize);
         let mut seq: PkdSsrle = match pkd_ssrle_create(mem, block_size, alphabet, &initial) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
@@ -449,12 +449,12 @@ fn driver_split_merge(bps: u32, st: &mut u64, big: bool) -> i32 {
     cuts.push(size / 2u64);
     cuts.push(size - 1u64);
     cuts.push(size);
-    let mut ci: i64 = 0i64;
+    let mut ci: usize = 0;
     while ci < cuts.length() {
         let cut: u64 = cuts.get(ci);
         unsafe {
-            let mem_l: *mut u8 = alloc(block_size as i64);
-            let mem_r: *mut u8 = alloc(block_size as i64);
+            let mem_l: *mut u8 = alloc(block_size as usize);
+            let mem_r: *mut u8 = alloc(block_size as usize);
             let mut left: PkdSsrle = match pkd_ssrle_create(mem_l, block_size, alphabet, &runs) {
                 Result::Ok(q) => { q }
                 Result::Err(_) => {
@@ -512,7 +512,7 @@ fn driver_split_merge(bps: u32, st: &mut u64, big: bool) -> i32 {
                 return rc + 50i32;
             }
         }
-        ci = ci + 1i64;
+        ci = ci + 1;
     }
     return 0i32;
 }
@@ -530,7 +530,7 @@ fn misc_insert_shape(bps: u32, st: &mut u64, data_size: i64) -> i32 {
     let block_size: u32 = pkd_ssrle_block_size(
         alphabet, nunits + (times as u64) * src_units_bound + 128u64);
     unsafe {
-        let mem: *mut u8 = alloc(block_size as i64);
+        let mem: *mut u8 = alloc(block_size as usize);
         let mut seq: PkdSsrle = match pkd_ssrle_create(mem, block_size, alphabet, &syms_runs) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
@@ -572,7 +572,7 @@ fn misc_remove_shape(bps: u32, st: &mut u64, data_size: i64) -> i32 {
     // removes can transiently GROW the stream by the cut fringe
     let block_size: u32 = pkd_ssrle_block_size(alphabet, nunits + 128u64);
     unsafe {
-        let mem: *mut u8 = alloc(block_size as i64);
+        let mem: *mut u8 = alloc(block_size as usize);
         let mut seq: PkdSsrle = match pkd_ssrle_create(mem, block_size, alphabet, &syms_runs) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
@@ -617,8 +617,8 @@ fn misc_merge_shape(bps: u32, st: &mut u64, data_size: i64) -> i32 {
     let bs1: u32 = pkd_ssrle_block_size(alphabet, units1 + units2 + 64u64);
     let bs2: u32 = pkd_ssrle_block_size(alphabet, units2 + 8u64);
     unsafe {
-        let mem1: *mut u8 = alloc(bs1 as i64);
-        let mem2: *mut u8 = alloc(bs2 as i64);
+        let mem1: *mut u8 = alloc(bs1 as usize);
+        let mem2: *mut u8 = alloc(bs2 as usize);
         let mut a: PkdSsrle = match pkd_ssrle_create(mem1, bs1, alphabet, &runs1) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
@@ -657,15 +657,15 @@ fn misc_merge_shape(bps: u32, st: &mut u64, data_size: i64) -> i32 {
             let s1: Vec<u64> = ssrle_materialize(bps, &runs1);
             let s2: Vec<u64> = ssrle_materialize(bps, &runs2);
             let mut whole: Vec<u64> = vec_new::<u64>();
-            let mut j: i64 = 0i64;
+            let mut j: usize = 0;
             while j < s1.length() {
                 whole.push(s1.get(j));
-                j = j + 1i64;
+                j = j + 1;
             }
-            j = 0i64;
+            j = 0;
             while j < s2.length() {
                 whole.push(s2.get(j));
-                j = j + 1i64;
+                j = j + 1;
             }
             let rr: i32 = verify_against_stream(&a, &whole, st, 8i64);
             if rr != 0i32 {
@@ -692,7 +692,7 @@ fn check_oom_discipline(st: &mut u64) -> i32 {
     // exact fit: no headroom beyond the current stream
     let block_size: u32 = pkd_ssrle_block_size(alphabet, nunits);
     unsafe {
-        let mem: *mut u8 = alloc(block_size as i64);
+        let mem: *mut u8 = alloc(block_size as usize);
         let mut seq: PkdSsrle = match pkd_ssrle_create(mem, block_size, alphabet, &initial) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
@@ -761,8 +761,8 @@ fn check_targeted_fixes(st: &mut u64) -> i32 {
     let nunits: u64 = ssrle_compute_size(bps, &runs, 0u64);
     let block_size: u32 = pkd_ssrle_block_size(alphabet, nunits + 64u64);
     unsafe {
-        let mem_l: *mut u8 = alloc(block_size as i64);
-        let mem_r: *mut u8 = alloc(block_size as i64);
+        let mem_l: *mut u8 = alloc(block_size as usize);
+        let mem_r: *mut u8 = alloc(block_size as usize);
         let mut rc: i32 = 0i32;
         let mut left: PkdSsrle = match pkd_ssrle_create(mem_l, block_size, alphabet, &runs) {
             Result::Ok(q) => { q }
@@ -795,7 +795,7 @@ fn check_targeted_fixes(st: &mut u64) -> i32 {
             }
             if rc == 0i32 {
                 let lr: Vec<SsrleRun> = left.as_runs();
-                if lr.length() != 0i64 {
+                if lr.length() != 0 {
                     rc = 155i32;
                 }
             }
@@ -829,7 +829,7 @@ fn check_targeted_fixes(st: &mut u64) -> i32 {
     let nunits2: u64 = ssrle_compute_size(bps2, &runs2, 0u64);
     let block_size2: u32 = pkd_ssrle_block_size(alphabet2, nunits2 + 64u64);
     unsafe {
-        let mem: *mut u8 = alloc(block_size2 as i64);
+        let mem: *mut u8 = alloc(block_size2 as usize);
         let mut rc: i32 = 0i32;
         let mut seq: PkdSsrle = match pkd_ssrle_create(mem, block_size2, alphabet2, &runs2) {
             Result::Ok(q) => { q }
@@ -864,14 +864,14 @@ fn check_targeted_fixes(st: &mut u64) -> i32 {
                 // stored-run law: every decoded run encodable (the C++ fast
                 // path would have stored one over-budget run here)
                 let dr: Vec<SsrleRun> = seq.as_runs();
-                let mut k: i64 = 0i64;
+                let mut k: usize = 0;
                 while rc == 0i32 && k < dr.length() {
                     let r: &SsrleRun = dr.borrow(k);
                     if !r.is_valid()
                         || !ssrle_is_fit(bps2, r.pattern_length as u64, r.run_length) {
                         rc = 164i32;
                     }
-                    k = k + 1i64;
+                    k = k + 1;
                 }
             }
         }

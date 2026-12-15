@@ -13,7 +13,7 @@ unsafe fn check(got: &String, expected: &str, code: i32) -> i32 {
     return 0;
 }
 
-pub unsafe fn main() -> i32 {
+pub fn main() -> i32 { unsafe {
     let mut rc: i32 = 0;
 
     let r1: String = normalize("a/b/c");
@@ -57,4 +57,4 @@ pub unsafe fn main() -> i32 {
     if rc != 0 { return rc; }
 
     return 0;
-}
+} }

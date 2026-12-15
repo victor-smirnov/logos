@@ -101,7 +101,7 @@ fn main() -> i64 {
         let x: i64 = *b;             // generic autoderef -> deref() call
         if x != 31i64 { return 7; }
         let bs: Box<String> = Box::new(String::from("abcd"));
-        if bs.len() != 4i64 { return 8; }   // deref-to-method through Box
+        if bs.len() != 4 { return 8; }   // deref-to-method through Box
     }
 
     // @rule expr.assoc-const.generic-typeparam-projection
@@ -162,7 +162,7 @@ fn main() -> i64 {
     // Indexing receiver[index].
     {
         let arr: [i64; 3] = [1i64, 2i64, 3i64];
-        if arr[1u64] != 2i64 { return 19; }
+        if arr[1] != 2i64 { return 19; }
     }
 
     // @rule expr.tuple-lit.one-elem-trailing-comma
@@ -177,7 +177,7 @@ fn main() -> i64 {
     // Array literal: comma-separated elements in brackets.
     {
         let a: [i64; 3] = [60i64, 61i64, 62i64];
-        if a[0u64] + a[1u64] + a[2u64] != 183i64 { return 21; }
+        if a[0] + a[1] + a[2] != 183i64 { return 21; }
     }
 
     // @rule expr.struct-lit.field-init-and-shorthand

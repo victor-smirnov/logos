@@ -1,0 +1,16 @@
+// PAIR 3 of 6, the SHADOWING guard — `module_static_muts_` is keyed by NAME, and
+// a set of strings cannot say which binding a name denotes. This twin USED to
+// bind a local `SY` over `static mut SY` and pass. rustc refuses that binding
+// itself: E0530 "let bindings cannot shadow statics" (measured, rustc 1.98.1),
+// so the program is a fail fixture now; a local can never denote a static's
+// name, and `static_access_needs_unsafe`'s exemption has no `let` door left.
+package bc_mutstaticunsafe_shadowed_local_twin;
+
+static mut SY: i64 = 1i64;
+
+fn main() -> i32 {
+    let mut SY: i64 = 7i64;
+    let y: &mut i64 = &mut SY;
+    *y = 2i64;
+    return (*y - 2i64) as i32;
+}

@@ -45,8 +45,8 @@ fn main() -> i32 {
     let a: Vec<(i64, i64)> = match plain(&c)    { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
     let b: Vec<(i64, i64)> = match narrowed(&c) { Result::Ok(v) => { v } Result::Err(_e) => { return 2i32; } };
     if a.len() != b.len() { return 3i32; }
-    let mut i: i64 = 0i64;
-    while i < a.len() { if a.get(i) != b.get(i) { return 4i32; } i = i + 1i64; }
-    if a.len() != 5i64 { return 5i32; }
+    let mut i: usize = 0;
+    while i < a.len() { if a.get(i) != b.get(i) { return 4i32; } i = i + 1; }
+    if a.len() != 5 { return 5i32; }
     return 0i32;
 }

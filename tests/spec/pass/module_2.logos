@@ -24,7 +24,7 @@ fn main() -> i64 {
     let b: Box<i64> = box_new(7i64);
     if *b != 7i64 { return 1; }
     let s: String = String::new();
-    if s.len() != 0i64 { return 2; }
+    if s.len() != 0 { return 2; }
 
     return 0;
 }

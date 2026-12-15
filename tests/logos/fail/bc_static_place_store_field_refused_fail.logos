@@ -4,5 +4,5 @@ package bc_static_place_store_field_refused_fail;
 use logos.mem.string;
 pub struct W { pub a: &'static str }
 pub fn sas(s: &String) -> &str { return s.as_str(); }
-pub fn f(s: &String) -> i64 { let mut w: W = W { a: "" }; w.a = sas(s); return w.a.len(); }
+pub fn f(s: &String) -> usize { let mut w: W = W { a: "" }; w.a = sas(s); return w.a.len(); }
 fn main() -> i32 { let s = String::from("ab"); return f(&s) as i32; }

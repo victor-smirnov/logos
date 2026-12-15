@@ -19,10 +19,10 @@ trait Iterable<A> {
 
 impl Iterable<i64> for Coll {
     fn iterate<F: FnMut(&i64) -> bool>(self: &Self, mut f: F) -> bool {
-        let mut i: i64 = 0i64;
-        while i < 4i64 {
-            if !f(&self.data[i as u64]) { return false; }
-            i += 1i64;
+        let mut i: usize = 0;
+        while i < 4 {
+            if !f(&self.data[i]) { return false; }
+            i += 1;
         }
         return true;
     }

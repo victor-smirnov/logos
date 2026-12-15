@@ -55,7 +55,7 @@ pub unsafe fn wstring_in_alloc(alloc: *mut Allocator, s: &str) -> *mut WString {
     let total: i64 = (vlen_encode_size(n) as i64) + (n as i64);
     let raw: *mut u8 = alloc_tagged(alloc, total, W_STRING);   // in-band Ref tag
     let pfx: u32 = vlen_write(raw, n);
-    copy_bytes(raw.byte_add(pfx as i64), s.as_ptr(), n as i64);
+    copy_bytes(raw.byte_add(pfx as usize), s.as_ptr(), s.len());
     return raw as *mut WString;
 }
 
@@ -101,8 +101,8 @@ impl WString {
         unsafe {
             let p: *const u8 = self.bytes.as_ptr();
             let payload: u64 = vlen_read(p);
-            let body: *const u8 = p.byte_add(vlen_prefix_size(p) as i64);
-            return str_from_raw(body, payload as i64);
+            let body: *const u8 = p.byte_add(vlen_prefix_size(p) as usize);
+            return str_from_raw(body, payload as usize);
         }
     }
 }

@@ -10,7 +10,7 @@ use logos.lang.mem;
 fn main() -> i32 {
     unsafe {
         // Build null-terminated path on heap
-        let path: *mut u8 = alloc(32 as i64);
+        let path: *mut u8 = alloc(32);
         // /tmp/logos_fs_test.txt\0
         path[0]=47;  path[1]=116; path[2]=109;  path[3]=112; path[4]=47;
         path[5]=108; path[6]=111; path[7]=103;  path[8]=111; path[9]=115;
@@ -40,7 +40,7 @@ fn main() -> i32 {
             Result::Err(_) => { dealloc(path); return 5; }
         };
 
-        let rbuf: *mut u8 = alloc(32 as i64);
+        let rbuf: *mut u8 = alloc(32);
         let n: i32 = f.read_at(rbuf, 14, 0 as i64);
         if n != 14 { dealloc(rbuf); f.close(); dealloc(path); return 6; }
         if rbuf[0] != 72 { dealloc(rbuf); f.close(); dealloc(path); return 7; }  // 'H'

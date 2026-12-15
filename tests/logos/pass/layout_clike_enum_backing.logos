@@ -38,7 +38,7 @@ extern fn malloc(n: i64) -> *mut u8;
 enum B64 : u64 { X, Y }
 enum B8  : u8  { P, Q }
 enum BD        { M, N }      // no backing clause — the default i32 disc
-enum G64<T> : u64 { X, Y }   // generic: the backing must survive mono
+enum G64 : u64 { X, Y }      // held by the generic GH<T>: the backing must survive its mono
 
 trait Tr { fn v(&self) -> i64; }
 struct A { x: i64 }
@@ -55,22 +55,22 @@ impl<T: ?Sized> R64<T> { fn setk(&mut self, v: u8) { unsafe { self.inner.k = v; 
 impl<T: ?Sized> R8<T>  { fn setk(&mut self, v: u8) { unsafe { self.inner.k = v; } } }
 impl<T: ?Sized> RD<T>  { fn setk(&mut self, v: u8) { unsafe { self.inner.k = v; } } }
 
-struct GH<T> { pub h: G64<T>, pub k: u8, pub v: i64 }
+struct GH<T> { pub h: G64, pub k: u8, pub v: i64, _t: PhantomData<T> }
 
 unsafe fn zeroed(n: i64) -> *mut u8 {
     let raw: *mut u8 = malloc(n);
     let mut i: i64 = 0;
-    while i < n { *(raw.add(i)) = 0u8; i = i + 1; }
+    while i < n { *(raw.add(i as usize)) = 0u8; i = i + 1; }
     return raw;
 }
 // Where did the write REALLY land? No engine is asked.
 unsafe fn scan(raw: *mut u8, n: i64) -> i64 {
     let mut i: i64 = 0;
-    while i < n { if *(raw.add(i)) == 171u8 { return i; } i = i + 1; }
+    while i < n { if *(raw.add(i as usize)) == 171u8 { return i; } i = i + 1; }
     return -1;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // ── u64-backed: the width at which mono was four bytes short ────────────
     {
         let ra: *mut u8 = zeroed(128i64);
@@ -128,8 +128,8 @@ unsafe fn main() -> i32 {
     }
     // ── the backing type survives MONOMORPHISATION ──────────────────────────
     {
-        if sizeof::<G64<i32>>() as i64 != sizeof::<B64>() as i64 { return 10i32; }
-        if sizeof::<G64<i32>>() as i64 != 8i64 { return 11i32; }
+        if sizeof::<G64>() as i64 != sizeof::<B64>() as i64 { return 10i32; }
+        if sizeof::<G64>() as i64 != 8i64 { return 11i32; }
         let ra: *mut u8 = zeroed(128i64);
         let p: *mut GH<i32> = ra as *mut GH<i32>;
         p.k = 171u8;
@@ -137,4 +137,4 @@ unsafe fn main() -> i32 {
         if scan(ra, 128i64) != 8i64 { return 13i32; }
     }
     return 0i32;
-}
+} }

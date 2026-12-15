@@ -7,7 +7,7 @@ use logos.lang.result;
 
 fn make_42() -> i32 { return 42; }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let c = once_cell_new::<i32>();
     if c.is_set() { return 1; }
 
@@ -53,4 +53,4 @@ unsafe fn main() -> i32 {
     if !c2.is_set() { return 10; }
 
     return 42;
-}
+} }

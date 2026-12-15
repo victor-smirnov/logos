@@ -50,7 +50,7 @@ pub fn test_rc_count<T>(r: *const Rc<T>) -> i32 {
     unsafe { return r.inner.strong; }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut r: Rc<i64> = test_rc_new::<i64>(42i64);
     if test_rc_count::<i64>(&r as *const Rc<i64>) != 1 { return 1; }
     test_rc_retain::<i64>(&mut r as *mut Rc<i64>);
@@ -69,4 +69,4 @@ unsafe fn main() -> i32 {
     let vi32: i32 = (*s.inner).val;
     if vi32 != 7 { return 6; }
     return 0;
-}
+} }

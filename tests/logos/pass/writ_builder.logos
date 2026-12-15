@@ -10,7 +10,7 @@ use logos.lang.rc;
 use logos.mem.string;
 use logos.lang.str;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(4096);
     let h: &Writ = rc.deref();
 
@@ -31,6 +31,6 @@ unsafe fn main() -> i32 {
     if n.as_i64() != 42i64 { return 4; }
 
     let text: String = stringify(root);
-    if text.len() != 27i64 { return 5; }   // {"greet": "hello", "n": 42} (key order hash-dependent)
+    if text.len() != 27 { return 5; }   // {"greet": "hello", "n": 42} (key order hash-dependent)
     return 0;
-}
+} }

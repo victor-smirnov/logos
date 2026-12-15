@@ -81,7 +81,7 @@ fn main() -> i32 {
     unsafe {
         let mut raw: String = String::new();
         sha256_str("abc", &mut raw);
-        if raw.len() != 32 as i64 { return 9; }
+        if raw.len() != 32 { return 9; }
         if raw.as_ptr()[0 as i64] != 0xba as u8 { return 10; }
         if raw.as_ptr()[31 as i64] != 0xad as u8 { return 11; }
     }

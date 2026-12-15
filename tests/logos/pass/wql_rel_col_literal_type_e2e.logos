@@ -12,8 +12,8 @@ pub deem q(ss: &[S]) {
 fn main() -> i32 {
     let ss: [S; 1] = [ S { id: 4i64 } ];
     let o: Vec<(i64, u128, i32, u8)> = q(&ss[..]).unwrap();
-    if o.len() != 1i64 { return 1i32; }
-    let r: (i64, u128, i32, u8) = o.get(0i64);
+    if o.len() != 1 { return 1i32; }
+    let r: (i64, u128, i32, u8) = o.get(0);
     if r.0 != 4i64 || r.1 != 0u128 || r.2 != -1i32 || r.3 != 255u8 { return 2i32; }
     return 0i32;
 }

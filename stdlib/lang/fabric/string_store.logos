@@ -37,16 +37,16 @@ impl Storage for WritStringStorage {
     }
     fn storage_get(s: *const WritStringStorage, idx: u64) -> StringView {
         unsafe {
-            let end_p: *mut u32 = s.ends.add(idx as i64);
+            let end_p: *mut u32 = s.ends.add(idx as usize);
             let end_off: u64 = *end_p as u64;
             let start_off: u64 = if idx == 0 {
                 0
             } else {
-                let prev: *mut u32 = s.ends.add(idx as i64 - 1);
+                let prev: *mut u32 = s.ends.add((idx - 1) as usize);
                 *prev as u64
             };
             return StringView {
-                ptr: s.bytes.byte_add(start_off as i64) as *const u8,
+                ptr: s.bytes.byte_add(start_off as usize) as *const u8,
                 len: end_off - start_off,
             };
         }
@@ -103,9 +103,9 @@ impl DynamicStorage for WritStringStorage {
                 let mut new_cap: u64 = if s.b_cap == 0 { 16 } else { s.b_cap * 2 };
                 while new_cap < need_b { new_cap = new_cap * 2; }
                 let new_buf: *mut u8 = if s.bytes == 0 as *mut u8 {
-                    alloc(new_cap as i64)
+                    alloc(new_cap as usize)
                 } else {
-                    realloc_buf(s.bytes, new_cap as i64)
+                    realloc_buf(s.bytes, new_cap as usize)
                 };
                 if new_buf == 0 as *mut u8 { return; }
                 s.bytes = new_buf;
@@ -115,9 +115,9 @@ impl DynamicStorage for WritStringStorage {
             if s.o_len == s.o_cap {
                 let new_cap: u64 = if s.o_cap == 0 { 4 } else { s.o_cap * 2 };
                 let new_buf: *mut u8 = if s.ends == 0 as *mut u32 {
-                    alloc((new_cap * 4) as i64)
+                    alloc((new_cap * 4) as usize)
                 } else {
-                    realloc_buf(s.ends as *mut u8, (new_cap * 4) as i64)
+                    realloc_buf(s.ends as *mut u8, (new_cap * 4) as usize)
                 };
                 if new_buf == 0 as *mut u8 { return; }
                 s.ends  = new_buf as *mut u32;
@@ -126,14 +126,14 @@ impl DynamicStorage for WritStringStorage {
             // Copy bytes.
             let mut i: u64 = 0;
             while i < v.len {
-                let dst: *mut u8 = s.bytes.byte_add(s.b_len as i64 + i as i64);
-                let src: *const u8 = v.ptr.byte_add(i as i64);
+                let dst: *mut u8 = s.bytes.byte_add((s.b_len + i) as usize);
+                let src: *const u8 = v.ptr.byte_add(i as usize);
                 *dst = *src;
                 i = i + 1;
             }
             s.b_len = s.b_len + v.len;
             // Append end-offset.
-            let slot: *mut u32 = s.ends.add(s.o_len as i64);
+            let slot: *mut u32 = s.ends.add(s.o_len as usize);
             *slot = s.b_len as u32;
             s.o_len = s.o_len + 1;
         }

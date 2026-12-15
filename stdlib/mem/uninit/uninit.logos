@@ -53,7 +53,7 @@ impl<T> MaybeUninit<T> {
     /// bit-pattern for `T` (integer/pointer primitives yes; not generally enums/refs).
     pub fn zeroed() -> MaybeUninit<T> {
         unsafe {
-            let sz: i64 = sizeof::<MaybeUninit<T>>();
+            let sz: usize = sizeof::<MaybeUninit<T>>();
             let raw: *mut u8 = alloc(sz);
             zero_bytes(raw, sz);
             let m: MaybeUninit<T> = logos.lang.ptr::read(raw as *const MaybeUninit<T>);   // #463

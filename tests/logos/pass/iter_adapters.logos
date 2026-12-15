@@ -5,18 +5,18 @@ use logos.lang.option;
 use logos.lang.iter;
 use logos.lang.range;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // ── TakeIter ──────────────────────────────────────────────────────────────
     // range 0..10, take 4 → sum = 0+1+2+3 = 6
     let r1: RangeI32 = range_i32(0, 10);
-    let t1: TakeIter<RangeI32, i32> = iter_take::<RangeI32, i32>(r1, 4 as i64, 0);
+    let t1: TakeIter<RangeI32, i32> = iter_take::<RangeI32, i32>(r1, 4, 0);
     let s1: i32 = iter_sum_i32::<TakeIter<RangeI32, i32>>(t1);
     if s1 != 6 { return 1; }
 
     // ── SkipIter ──────────────────────────────────────────────────────────────
     // range 0..5, skip 3 → items 3,4 → sum = 7
     let r2: RangeI32 = range_i32(0, 5);
-    let sk: SkipIter<RangeI32, i32> = iter_skip::<RangeI32, i32>(r2, 3 as i64, 0);
+    let sk: SkipIter<RangeI32, i32> = iter_skip::<RangeI32, i32>(r2, 3, 0);
     let s2: i32 = iter_sum_i32::<SkipIter<RangeI32, i32>>(sk);
     if s2 != 7 { return 2; }
 
@@ -30,9 +30,9 @@ unsafe fn main() -> i32 {
 
     // ── iter_count via take ───────────────────────────────────────────────────
     let r3: RangeI32 = range_i32(0, 10);
-    let t2: TakeIter<RangeI32, i32> = iter_take::<RangeI32, i32>(r3, 7 as i64, 0);
-    let cnt: i64 = iter_count::<TakeIter<RangeI32, i32>, i32>(t2);
-    if cnt != 7 as i64 { return 4; }
+    let t2: TakeIter<RangeI32, i32> = iter_take::<RangeI32, i32>(r3, 7, 0);
+    let cnt: usize = iter_count::<TakeIter<RangeI32, i32>, i32>(t2);
+    if cnt != 7 { return 4; }
 
     // ── EnumIter ─────────────────────────────────────────────────────────────
     // range 5..8 → pairs (0,5),(1,6),(2,7) → sum of idx+val = (0+5)+(1+6)+(2+7) = 21
@@ -73,9 +73,9 @@ unsafe fn main() -> i32 {
     // inference rather than spelling closure types in turbofish.
     let r5: RangeI32 = range_i32(1, 100);
     let m5 = iter_map(r5, |x: i32| -> i32 { return x * 2; });
-    let t5 = iter_take(m5, 5 as i64, 0);
+    let t5 = iter_take(m5, 5, 0);
     let s5: i32 = iter_sum_i32(t5);
     if s5 != 30 { return 7; }
 
     return 42;
-}
+} }

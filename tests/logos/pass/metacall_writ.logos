@@ -11,7 +11,7 @@ unsafe fn build_cfg() -> Rc<Writ> {
     return @{"k": x for x in arr};
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Compile-time: metacall JITs build_cfg, freezes the Rc<Writ> into a
     // WritStatic rodata blob.
     let cfg_meta: WritStatic = metacall build_cfg();
@@ -35,4 +35,4 @@ unsafe fn main() -> i32 {
     if v0.get_int(rk) != 40i64 { return 6; }
 
     return 42;
-}
+} }

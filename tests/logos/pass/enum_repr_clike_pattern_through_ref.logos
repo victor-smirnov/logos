@@ -1,0 +1,15 @@
+package enum_repr_clike_pattern_through_ref;
+use logos.std.fmt;
+#[repr(u8)]
+
+enum C { A, B }
+struct H { c: C, x: u8, y: u8, z: u8 }
+fn main() {
+    let h = H { c: C::B, x: 5, y: 6, z: 7 };
+    let g = H { c: C::A, x: 9, y: 9, z: 9 };
+    let mut r = 0;
+    match (&h.c, &g.c) { (C::B, C::A) => r += 1, _ => r += 100 }
+    let t = (&h.c, 1);
+    match &t { (C::B, _) => r += 10, _ => r += 1000 }
+    println!("r {} {}", r, h.x as u32 + h.y as u32 + h.z as u32 + g.x as u32);
+}

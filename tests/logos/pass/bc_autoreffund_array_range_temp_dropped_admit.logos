@@ -11,7 +11,7 @@ impl PartialEq for D { fn eq(&self, other: &D) -> bool { return self.v > 0i64 &&
 impl Eq for D {}
 fn mkarr(p: *mut i64) -> [D; 2] { return [D { v: 1i64, c: p }, D { v: 1000i64, c: p }]; }
 fn body(p: *mut i64) -> i64 {
-    let k: i64 = mkarr(p)[0i64..1i64].len() as i64;
+    let k: i64 = mkarr(p)[0..1].len() as i64;
     return k - 1i64;
 }
 

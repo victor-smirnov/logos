@@ -19,22 +19,22 @@ fn sum(s: &[i64]) -> i64 {
 fn main() -> i32 {
     let a: [i64; 5] = [10i64, 20i64, 30i64, 40i64, 50i64];
 
-    if sum(a[1i64..3i64]) != 50i64  { return 1i32; }   // [20,30]
-    if sum(a[2i64..])     != 120i64 { return 2i32; }   // [30,40,50]
-    if sum(a[..2i64])     != 30i64  { return 3i32; }   // [10,20]
+    if sum(a[1..3]) != 50i64  { return 1i32; }   // [20,30]
+    if sum(a[2..])     != 120i64 { return 2i32; }   // [30,40,50]
+    if sum(a[..2])     != 30i64  { return 3i32; }   // [10,20]
     if sum(a[..])         != 150i64 { return 4i32; }   // all
-    if sum(a[1i64..=3i64])!= 90i64  { return 5i32; }   // [20,30,40]
+    if sum(a[1..=3])!= 90i64  { return 5i32; }   // [20,30,40]
 
     // slice-of-slice + element access + len
     let s: &[i64] = a[..];
-    let mid: &[i64] = s[1i64..4i64];
-    if mid.len() != 3i64 { return 6i32; }
-    if mid[0i64] != 20i64 { return 7i32; }
-    if mid[2i64] != 40i64 { return 8i32; }
+    let mid: &[i64] = s[1..4];
+    if mid.len() != 3 { return 6i32; }
+    if mid[0] != 20i64 { return 7i32; }
+    if mid[2] != 40i64 { return 8i32; }
 
     // empty / clamped
-    if sum(a[3i64..3i64]) != 0i64 { return 9i32; }     // empty
-    if sum(a[2i64..100i64]) != 120i64 { return 10i32; } // hi clamped to len
+    if sum(a[3..3]) != 0i64 { return 9i32; }     // empty
+    if sum(a[2..100]) != 120i64 { return 10i32; } // hi clamped to len
 
     return 0i32;
 }

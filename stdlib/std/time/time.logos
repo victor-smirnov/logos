@@ -109,7 +109,7 @@ impl Copy for Instant {}
 /// Returns the current `Instant` from the monotonic clock (`CLOCK_MONOTONIC`).
 /// `unsafe`: allocates a raw buffer for the libc `clock_gettime` call.
 pub unsafe fn instant_now() -> Instant {
-    let buf: *mut u8 = alloc(16 as i64);
+    let buf: *mut u8 = alloc(16);
     clock_gettime(1, buf);   // CLOCK_MONOTONIC = 1
     let ns: i64 = read_timespec_nanos(buf);
     dealloc(buf);
@@ -146,7 +146,7 @@ pub struct SystemTime {
 /// Returns the current wall-clock time (`CLOCK_REALTIME`).
 /// `unsafe`: allocates a raw buffer for the libc `clock_gettime` call.
 pub unsafe fn system_time_now() -> SystemTime {
-    let buf: *mut u8 = alloc(16 as i64);
+    let buf: *mut u8 = alloc(16);
     clock_gettime(0, buf);   // CLOCK_REALTIME = 0
     let ns: i64 = read_timespec_nanos(buf);
     dealloc(buf);
@@ -183,7 +183,7 @@ extern fn nanosleep(req: *const u8, rem: *mut u8) -> i32;
 /// Returns immediately if `d` is zero or negative.
 pub unsafe fn sleep(d: Duration) {
     if d.nanos <= 0 as i64 { return; }
-    let buf: *mut u8 = alloc(16 as i64);
+    let buf: *mut u8 = alloc(16);
     let sec:  i64 = d.nanos / 1000000000 as i64;
     let nsec: i64 = d.nanos % 1000000000 as i64;
     let sec_ptr:  *mut i64 = buf as *mut i64;

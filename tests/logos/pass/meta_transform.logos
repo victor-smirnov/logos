@@ -13,7 +13,7 @@ fn id_ty(t: Type) -> Type { return t; }
 // Constant: collapse every element to the same Type.
 fn to_bool(_t: Type) -> Type { return type_of::<bool>(); }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let xs: [Type; 3] = transform::<i32, i64, u8>(id_ty);
     if xs[0].kind != (1 as u32) { return 1; }   // i32  = kind 1
     if xs[1].kind != (2 as u32) { return 2; }   // i64  = kind 2
@@ -28,4 +28,4 @@ unsafe fn main() -> i32 {
     if z[0].kind != (2 as u32) { return 6; }
 
     return 0;
-}
+} }

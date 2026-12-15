@@ -5,8 +5,8 @@ fn range_sum(lo: i32, hi: i32) -> i32 {
     for i in lo..hi { s = s + i; }
     return s;
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: i32 = range_sum(1, 10);   // 1+2+...+9 = 45
     let b: i32 = range_sum(0, 3);    // 0+1+2 = 3
     return a - b;                    // 45-3=42
-}
+} }

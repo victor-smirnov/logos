@@ -10,7 +10,7 @@ use logos.lang.rc;
 use logos.mem.string;
 use logos.lang.str;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Build an i32 slice from a local array and cast to a typed writ array.
     let arr: [i32; 3] = [10, 20, 30];
     let s: &[i32] = &arr;
@@ -34,4 +34,4 @@ unsafe fn main() -> i32 {
     if !text2.eq_str("<U64> [100, 200]") { return 6; }
 
     return 0;
-}
+} }

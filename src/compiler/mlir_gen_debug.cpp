@@ -498,9 +498,14 @@ void MLIRGenImpl::collect_enum_meta(TypeRef t) {
     } else if (te) {
         uint64_t pa = te->payload_align ? te->payload_align : 1;
         // Where the payload starts is the enum rule, not a local `align_up(4,…)`.
-        uint64_t payload_off =
-            logos::compiler::layout::tagged_enum_payload_offset(pa);
-        rec = "{\"kind\":\"tagged\",\"disc_off\":0,\"disc_size\":4,\"payload_off\":" +
+        // Under the primitive representation each variant's fields follow the
+        // tag at their own alignment, which is how the printers walk them.
+        uint64_t tag_bytes = te->tag_type ? te->tag_type.getIntOrFloatBitWidth() / 8 : 4;
+        uint64_t payload_off = te->prefixed
+            ? tag_bytes
+            : logos::compiler::layout::tagged_enum_payload_offset(pa);
+        rec = "{\"kind\":\"tagged\",\"disc_off\":0,\"disc_size\":" +
+              std::to_string(tag_bytes) + ",\"payload_off\":" +
               std::to_string(payload_off) + ",\"variants\":[";
         bool first = true;
         for (auto& [d, n] : names) {
@@ -511,8 +516,15 @@ void MLIRGenImpl::collect_enum_meta(TypeRef t) {
         }
         rec += "]}";
     } else {
-        // C-like enum (no payload) — disc value → name.
-        rec = "{\"kind\":\"c\",\"disc_off\":0,\"disc_size\":4,\"variants\":[";
+        // C-like enum (no payload) — disc value → name. The value IS the
+        // discriminant, at its declared width.
+        uint64_t disc_size = 4;
+        if (ev)
+            if (auto bt = ev->backing_type(pool_impl()))
+                if (auto bl = logos::compiler::layout::backing_layout(TypeRef(bt).kind()))
+                    disc_size = bl->size;
+        rec = "{\"kind\":\"c\",\"disc_off\":0,\"disc_size\":" +
+              std::to_string(disc_size) + ",\"variants\":[";
         bool first = true;
         for (auto& [d, n] : names) {
             if (!first) rec += ",";

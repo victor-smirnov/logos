@@ -658,6 +658,57 @@ lir_view::StmtRef SemaChecker::lower_stmt(TinyMapView stmt) {
     return make_stmt_emit(node_line_, std::move(sb));
 }
 
+// The innermost point of an `if let` guard's chain: every binding the chain
+// made (the frames above the arm's) moves into storage declared in the match
+// statement's collector — an `Option<T>`, `None` until here, so it is
+// initialised on every path (the borrow checker does not follow a guard's
+// `true` into the arm) and a guard that fails leaves nothing to drop — and the
+// arm body takes it back under its name.
+lir_view::StmtRef SemaChecker::lower_guard_let_commit_() {
+    std::vector<lir_view::StmtRef> out;
+    auto [opt_pkg, opt_esi] = lang_enum_("Option");
+    int64_t some_disc = -1, none_disc = -1;
+    if (opt_esi)
+        for (auto& v : opt_esi->variants) {
+            if (v.name == "Some") some_disc = v.value;
+            else if (v.name == "None") none_disc = v.value;
+        }
+    if (!guard_lets_ || !guard_let_hoist_ || guard_binding_frame_ < 0 || !opt_esi) {
+        error("internal compiler error: an `if let` guard's commit outside a match arm's guard");
+    } else {
+        StrSet seen;
+        for (size_t fi = scope_.size(); fi-- > size_t(guard_binding_frame_) + 1;) {
+            const auto order = scope_[fi].var_order;
+            for (auto it = order.rbegin(); it != order.rend(); ++it) {
+                const std::string b = *it;
+                if (b.rfind("__", 0) == 0 || !seen.insert(b).second) continue;
+                auto vit = scope_[fi].vars.find(b);
+                if (vit == scope_[fi].vars.end()) continue;
+                const TypeRef t = vit->second.type;
+                const bool m = vit->second.is_mut;
+                const TypeRef ot = make_generic_enum("Option", {t}, {}, opt_pkg);
+                std::string nm = std::format("__lit_temp_gl{}", destruct_counter_++);
+                guard_let_hoist_->push_back({nm, ot, builder().enum_lit("Option", "None", none_disc, ot), true});
+                if (guard_let_hoist_frame_ < scope_.size()) {
+                    auto& hf = scope_[guard_let_hoist_frame_];
+                    if (!hf.vars.count(nm)) hf.var_order.push_back(nm);
+                    hf.vars[nm] = {ot, true, false, next_slot_++};
+                }
+                auto src = builder().var_ref(b, t);
+                mark_moved_expr(expr_ref_of(src));
+                std::vector<lir_view::ExprRef> payload;
+                payload.push_back(expr_ref_of(src));
+                out.push_back(builder().stmt_assign(
+                    nm, builder().enum_lit_data("Option", "Some", some_disc, std::move(payload), ot), node_line_));
+                guard_lets_->push_back({b, nm, ot, m});
+            }
+        }
+    }
+    lir::SBlock sb; sb.body = lir_mirror_block(*cur_prog_, out);
+    sb.transparent = true;
+    return make_stmt_emit(node_line_, std::move(sb));
+}
+
 // E0594's sentence for `*p = v` / `*p op= v` through a SHARED reference, in
 // the borrow checker's wording for the same refusal.
 std::string SemaChecker::shared_ref_write_msg(TinyMapView place) {
@@ -670,8 +721,7 @@ std::string SemaChecker::shared_ref_write_msg(TinyMapView place) {
 
 
 lir_view::StmtRef SemaChecker::lower_stmt_inner(TinyMapView stmt) {
-    node_line_ = get_line(stmt);
-    node_span_ = get_span(stmt);
+    enter_node_pos_(stmt);
     int32_t c = code_of(stmt);
 
     if (c == la::LET)          return lower_let(stmt);
@@ -709,6 +759,14 @@ lir_view::StmtRef SemaChecker::lower_stmt_inner(TinyMapView stmt) {
         return lower_return(map_of(ret));
     }
     if (c == la::IF)           return lower_if(stmt);
+    if (c == la::GUARD_LET_COMMIT) return lower_guard_let_commit_();
+    if (c == la::GUARD_LET_FAIL) {   // an `if let` guard failed: its temporaries drop now
+        std::vector<lir_view::StmtRef> out;
+        if (guard_temps_) guard_temp_drops_(*guard_temps_, out);
+        lir::SBlock sb; sb.body = lir_mirror_block(*cur_prog_, out);
+        sb.transparent = true;
+        return make_stmt_emit(node_line_, std::move(sb));
+    }
     if (c == la::IF_LET_CHAIN) {   // desugared by the HIR pass (hir_lower.cpp)
         hir_gate_(stmt);
         return builder().stmt_expr(error_expr(), node_line_);
@@ -803,6 +861,16 @@ lir_view::StmtRef SemaChecker::lower_stmt_inner(TinyMapView stmt) {
         lir::LExprPtr e = stmt.has_key(la::VALUE)
             ? lower_expr(map_of(stmt.get(la::VALUE.code)))
             : error_expr();
+        // A `()` fn's tail is `()` too (`fn f() { 5 }`, rustc E0308).
+        const bool void_fn_tail = tail_as_return_ && ret_type_ &&
+                                  TypeRef(ret_type_).kind() == LogosType::Kind::Void;
+        if ((discard_tail_ || void_fn_tail) && e && expr_type(e)) {
+            const auto k = TypeRef(expr_type(e)).kind();
+            if (k != LogosType::Kind::Void && k != LogosType::Kind::Never && k != LogosType::Kind::Error)
+                error(std::format("mismatched types (E0308): expected `()`, found `{}` — a value in "
+                                  "statement position is discarded; end it with `;` or use it",
+                                  type_str(expr_type(e))));
+        }
         return builder().stmt_expr(std::move(e), node_line_);
     }
     if (c == la::BREAK) {
@@ -924,10 +992,10 @@ lir_view::StmtRef SemaChecker::lower_stmt_inner(TinyMapView stmt) {
             TypeRef ptt = expr_type(p);
             std::string nm = std::format("__rtmp_{}", destruct_counter_++);
             register_stmt_temp(nm, ptt, std::move(p), false);
-            auto cur = builder().deref(builder().var_ref(nm, ptt), el);
+            auto cur = builder().deref(builder().var_ref(nm, ptt, lookup_slot(nm)), el);
             if (bop != "<<" && bop != ">>") widen_int_expr(r, el, builder());
             auto bin = builder().bin_op(bop, std::move(cur), std::move(r), el);
-            return builder().stmt_deref_write(builder().var_ref(nm, ptt), std::move(bin), node_line_);
+            return builder().stmt_deref_write(builder().var_ref(nm, ptt, lookup_slot(nm)), std::move(bin), node_line_);
         };
         auto ptr   = lower_mut_place(ptr_node);
         {
@@ -1176,7 +1244,12 @@ lir_view::BlockRef SemaChecker::lower_block(TinyMapView block) {
                     }
                 }
             }
+            const bool not_last = i + 1 < stmts.size();
+            const bool saved_tail = tail_as_return_, saved_discard = discard_tail_;
+            if (not_last) { tail_as_return_ = false; discard_tail_ = true; }
             auto lowered = lower_stmt(s);
+            tail_as_return_ = saved_tail;
+            discard_tail_ = saved_discard;
             // #118 — splice in any conditional-move drop flags this statement
             // armed for THIS frame's locals. The declaration must precede
             // every read (the guarded drop at scope exit) and every write (the
@@ -1523,7 +1596,7 @@ bool SemaChecker::pattern_irrefutable(lir_view::PatRef p, TypeRef ty) {
             // sub-pattern is irrefutable only against an array of its length.
             const SemaStructInfo* si = nullptr;
             if (t && TypeRef(t).kind() == LogosType::Kind::Struct)
-                si = find_struct_by_name(std::string(TypeRef(t).struct_name())).second;
+                si = get_struct_si(t);
             bool ok = true;
             lir_view::PatStructView{p}.each_field([&](lir_view::PatFieldBindingView f) {
                 TypeRef ft;
@@ -1596,12 +1669,19 @@ lir_view::StmtRef SemaChecker::lower_let_else_core(lir::LExprPtr scrut, TinyMapV
                                 node_line_);
         else_blk = lower_block(map_of(spin));
     } else {
+        // The else block is a block EXPRESSION of type `!`: its tail is its
+        // value, never the fn's implicit return. Read in fn-body context it
+        // "diverged" and `else { 1 }` returned 1 from the fn (rustc E0308).
         auto body_node = else_node;
+        const bool saved_tail = std::exchange(tail_as_return_, false);
+        const bool saved_discard = std::exchange(discard_tail_, false);
         if (!block_always_diverts(body_node)) {
             error("'let-else' else-block must diverge "
                   "(end in 'return', 'break', 'continue', 'panic', or 'loop {}')");
         }
         else_blk = lower_block(body_node);
+        tail_as_return_ = saved_tail;
+        discard_tail_ = saved_discard;
     }
     pop_scope();
 
@@ -1716,6 +1796,9 @@ lir_view::StmtRef SemaChecker::lower_let(TinyMapView node) {
         AnyVal av = node.get(la::IS_MUT.code);
         if (!av.is_null() && av.is_value()) is_mut = av.as_value<uint8_t>() != 0;
     }
+    refuse_const_shadow_(name, hir_origin_(node) == hir::Origin::For ? "`for` loop binding" : "local binding",
+                         !is_mut && !(node.has_key(la::IS_REF) && node.get(la::IS_REF.code).is_value() &&
+                                      node.get(la::IS_REF.code).as_value<uint8_t>() != 0));
 
     // Parse type annotation first so we can use it as a hint for enum literal inference
     TypeRef ann = nullptr;
@@ -1727,6 +1810,8 @@ lir_view::StmtRef SemaChecker::lower_let(TinyMapView node) {
         auto tnode = map_of(node.get(la::TYPE.code));
         ann = resolve_type(tnode);
         if (ann) check_written_type_wf(ann, "let annotation", current_outlives_, /*decl_site=*/false);
+        if (ann && contains_impl_trait_(ann))
+            error("`impl Trait` is not allowed in the type of variable bindings (E0562)");
         // E0277: A LOCAL MUST BE `Sized`. `let y: dyn Tr = *x;` and `let v: T = …`
         // with `T: ?Sized` bind an unsized value (rustc refuses both). The stdlib
         // keeps the idiom internally — `Box`'s drop and `ptr::drop_in_place` move
@@ -2431,9 +2516,14 @@ lir_view::StmtRef SemaChecker::lower_let(TinyMapView node) {
     // assignment drops the old value iff it is set and sets it; the scope exit
     // drops iff it is set (one flag carrier, visible to the BIR).
     if (!rhs && !node.has_key(la::VALUE)) (void)cond_move_flag_for(std::string(name), /*initially_live=*/false);
-    if (rhs && expr_ref_of(rhs).kind() == lir_schema::expr::Code::ClosureBox && !scope_.empty())
-        scope_.back().vars[std::string(name)].closure_id =
-            std::string(lir_view::EClosureBoxView{expr_ref_of(rhs)}.closure_id());
+    if (rhs && expr_ref_of(rhs).kind() == lir_schema::expr::Code::ClosureBox && !scope_.empty()) {
+        auto& vi = scope_.back().vars[std::string(name)];
+        vi.closure_id = std::string(lir_view::EClosureBoxView{expr_ref_of(rhs)}.closure_id());
+        // The literal's own type states its family (ADR 0029 S1).
+        if (TypeRef lt = expr_type(rhs); lt && TypeRef(lt).kind() == LogosType::Kind::Closure &&
+            TypeRef(lt).closure_fn_family() != TypeRef::FnFamily::Unstated)
+            vi.closure_family = int(TypeRef(lt).closure_fn_family()) - 1;
+    }
     // Mark an owning `Box<dyn Trait>` binding so collect_drops emits its
     // drop_in_place + free sequence (the type collapsed to bare TraitObject).
     // ONLY when the RHS genuinely TRANSFERS OWNERSHIP — a fresh `box_new(..) as
@@ -2572,13 +2662,15 @@ lir_view::StmtRef SemaChecker::lower_compound_assign(TinyMapView node) {
                 "(Rust `items.static.mut.safety`)", name));
         return lower_place_compound_assign(node, place_node, base_op);
     }
-    if (!lookup_is_mut(name))
+    if (guard_binding_(std::string(name), true))
+        error(std::format("cannot assign to `{}`, as it is immutable for the pattern guard (E0594)", name));
+    else if (!lookup_is_mut(name))
         error(std::format("compound assignment to immutable variable '{}'", name));
 
     if (auto st = typevar_op_assign_(var_type, node.get(la::RECEIVER.code), node.get(la::VALUE.code), base_op))
         return *st;
     // Desugar: `x op= expr` → `x = x op expr`
-    auto lhs_ref = builder().var_ref(std::string(name), var_type);
+    auto lhs_ref = builder().var_ref(std::string(name), var_type, lookup_slot(name));
     auto rhs = node.has_key(la::VALUE)
         ? lower_expr(map_of(node.get(la::VALUE.code))) : error_expr();
 
@@ -2702,10 +2794,10 @@ lir_view::StmtRef SemaChecker::lower_place_compound_assign(
                                       {}, std::move(wa), ref_o);
                             std::string nm = std::format("__rtmp_{}", destruct_counter_++);
                             register_stmt_temp(nm, ref_o, std::move(wc), false);
-                            auto cur1 = builder().deref(builder().var_ref(nm, ref_o), out_t);
+                            auto cur1 = builder().deref(builder().var_ref(nm, ref_o, lookup_slot(nm)), out_t);
                             if (base_op != "<<" && base_op != ">>") widen_int_expr(rhs2, out_t, builder());
                             auto comb = builder().bin_op(base_op, std::move(cur1), std::move(rhs2), out_t);
-                            return builder().stmt_deref_write(builder().var_ref(nm, ref_o),
+                            return builder().stmt_deref_write(builder().var_ref(nm, ref_o, lookup_slot(nm)),
                                                               std::move(comb), node_line_);
                         }
                         lir::LExprPtr cur = nullptr;
@@ -2763,7 +2855,7 @@ lir_view::StmtRef SemaChecker::lower_place_compound_assign(
                                builder().addr_of_temp(std::move(mp), /*is_mut=*/true, ref_t,
                                                       BorrowOrigin::CompoundAssign),
                                false);
-            if (auto call = op_assign_call_(pt1, [&] { return builder().var_ref(nm, ref_t); }, rhs1, base_op,
+            if (auto call = op_assign_call_(pt1, [&] { return builder().var_ref(nm, ref_t, lookup_slot(nm)); }, rhs1, base_op,
                                             render_place_node(place_node))) {
                 if (!*call) { lir::SExprStmt es; es.expr = error_expr(); return make_stmt_emit(node_line_, std::move(es)); }
                 return builder().stmt_expr(std::move(*call), node_line_);
@@ -2773,10 +2865,10 @@ lir_view::StmtRef SemaChecker::lower_place_compound_assign(
                             std::format("compound assignment to '{}': type mismatch —",
                                         render_place_node(place_node)));
             if (base_op != "<<" && base_op != ">>") widen_int_expr(rhs1, pt1, builder());
-            auto cur1 = builder().deref(builder().var_ref(nm, ref_t), pt1);
+            auto cur1 = builder().deref(builder().var_ref(nm, ref_t, lookup_slot(nm)), pt1);
             auto newval1 = builder().bin_op(base_op, std::move(cur1), std::move(rhs1), pt1);
             track_write_move(newval1);
-            return builder().stmt_deref_write(builder().var_ref(nm, ref_t), std::move(newval1), node_line_);
+            return builder().stmt_deref_write(builder().var_ref(nm, ref_t, lookup_slot(nm)), std::move(newval1), node_line_);
         }
     }
     if (!place_write_supported(place_node)) {
@@ -2857,6 +2949,10 @@ lir_view::StmtRef SemaChecker::lower_assign_to(std::string_view name, TinyMapVie
             error(std::format(
                 "write to mutable static `{}` requires `unsafe` block "
                 "(Rust `items.static.mut.safety`)", name));
+    } else if (guard_binding_(std::string(name), true)) {
+        // A guard sees the arm's bindings by shared reference (rustc), `mut`
+        // or not.
+        error(std::format("cannot assign to `{}`, as it is immutable for the pattern guard (E0594)", name));
     } else if (!lookup_is_mut(name)) {
         // A declared-uninitialised `let x: T;` may be assigned once without
         // `mut`; the borrow checker judges "assigned twice" per CFG path and
@@ -3154,6 +3250,10 @@ lir_view::StmtRef SemaChecker::finish_return_(lir::LExprPtr val, TinyMapView vno
                     "`dyn Trait` if the type must vary)",
                     type_str(vt), type_str(impl_ret_type_inferred_)));
         }
+    } else if (ret_type_ && widening_only_relates(expr_type(val), ret_type_)) {
+        // No implicit widening at a return (outside DIVERGENCES A18's sites): rustc's E0308.
+        error(std::format("mismatched types (E0308): the function returns `{}`, this value is `{}` — "
+                          "convert it with `as`", type_str(ret_type_), type_str(expr_type(val))));
     } else if (ret_type_ &&
                !expect_type(val, ret_type_, CoercePos::Return,
                             "return type mismatch —")) {
@@ -3276,6 +3376,40 @@ lir::Pattern SemaChecker::make_pat_wild(std::string_view name, bool is_mut) {
     return p;
 }
 
+// A struct literal of constants as the struct pattern that matches exactly its
+// value: an integer / bool / char literal, a negated integer, a nested struct
+// literal, a const's name (matched by the same rule). Null when a field's value
+// is anything else (not structurally comparable here).
+writ::AnyVal SemaChecker::const_struct_as_pattern_(TinyMapView e, int32_t name_pat_code, int d) {
+    if (e.is_null() || d > 8) return writ::AnyVal{};
+    const uint32_t ln = node_line_;
+    const int32_t c = code_of(e);
+    if (c == la::LIT_INT) return synth_node(la::PAT_INT.code, ln, {{la::VALUE.code, e.get(la::VALUE.code)}});
+    if (c == la::LIT_BOOL) return synth_node(la::PAT_BOOL.code, ln, {{la::VALUE.code, e.get(la::VALUE.code)}});
+    if (c == la::LIT_CHAR) return synth_node(la::PAT_CHAR.code, ln, {{la::VALUE.code, e.get(la::VALUE.code)}});
+    if (c == la::UNARY && e.has_key(la::VALUE) && str_of(e.get(la::OP.code)) == "-") {
+        auto v = map_of(e.get(la::VALUE.code));
+        if (code_of(v) == la::LIT_INT) return synth_node(la::PAT_NEG_INT.code, ln, {{la::VALUE.code, v.get(la::VALUE.code)}});
+        return writ::AnyVal{};
+    }
+    if (c == la::VAR_REF && e.has_key(la::NAME) && resolve_const_value(std::string(str_of(e.get(la::NAME.code)))))
+        return synth_node(name_pat_code, ln, {{la::NAME.code, e.get(la::NAME.code)}});
+    if (c == la::STRUCT_LIT && !e.has_key(la::BASE) && e.has_key(la::ITEMS)) {
+        std::vector<writ::AnyVal> fields;
+        auto items = arr_of(e.get(la::ITEMS.code));
+        for (uint64_t i = 0; i < items.size(); ++i) {
+            auto f = map_of(items.get(i));
+            if (code_of(f) != la::FIELD_INIT || !f.has_key(la::NAME) || !f.has_key(la::VALUE)) return writ::AnyVal{};
+            writ::AnyVal sub = const_struct_as_pattern_(map_of(f.get(la::VALUE.code)), name_pat_code, d + 1);
+            if (sub.is_null()) return writ::AnyVal{};
+            fields.push_back(synth_node(la::PAT_FIELD.code, ln, {{la::NAME.code, f.get(la::NAME.code)}, {la::VALUE.code, sub}}));
+        }
+        writ::AnyVal list = synth_node(0, ln, {{la::ITEMS.code, synth_array(fields)}});
+        return synth_node(la::PAT_STRUCT.code, ln, {{la::NAME.code, e.get(la::NAME.code)}, {la::ITEMS.code, list}});
+    }
+    return writ::AnyVal{};
+}
+
 lir::Pattern SemaChecker::build_pattern(TinyMapView pnode, TypeRef scrut_type) {
     // build_pattern_impl now sets mirror_ptr_ directly via per-kind direct
     // emitters; no bulk lir_mirror_emit_pat_node call needed here.
@@ -3367,8 +3501,21 @@ lir::Pattern SemaChecker::build_pattern_variant(TinyMapView pnode, TypeRef scrut
             if (!tgt.empty()) pename = std::move(tgt);
         }
     }
-    int32_t disc = 0;
+    int64_t disc = 0;
     auto [epkg_pv, esi_pv] = find_enum_by_name(pename);
+    // `S::FIVE` where S is no enum but has an associated const FIVE: a
+    // constant pattern (rustc), as a module const's name is.
+    if (path_eit == enums_.end() && !esi_pv && !pvname.empty()) {
+        if (auto ait = assoc_const_impls_.find(inherent_key(pename, pvname)); ait != assoc_const_impls_.end()) {
+            if (auto r = ctfe_eval_const(map_of(ait->second.value_ast), holder_)) {
+                lir::Pattern p_;
+                p_.mirror_ptr_ = r.value().kind == LogosType::Kind::Bool
+                    ? lir_mirror_emit_pat_bool(*cur_prog_, r.value().b)
+                    : lir_mirror_emit_pat_int(*cur_prog_, r.value().i);
+                return p_;
+            }
+        }
+    }
     auto eit = path_eit != enums_.end() ? path_eit
              : esi_pv ? enums_.find(type_id(epkg_pv, pename)) : enums_.end();
     if (eit == enums_.end()) eit = enums_.find(type_id({}, pename));   // the root's
@@ -3378,7 +3525,16 @@ lir::Pattern SemaChecker::build_pattern_variant(TinyMapView pnode, TypeRef scrut
         check_pattern_enum_scrut_(eit->second, pename, scrut_type);
         bool found = false;
         for (auto& v : eit->second.variants)
-            if (v.name == pvname) { disc = v.value; found = true; break; }
+            if (v.name == pvname) {
+                disc = v.value; found = true;
+                // A variant with a payload named bare matches no value: rustc
+                // E0532 (tuple variant, `Opt::Some(_)`) / E0533 (struct variant).
+                if (!v.payload_types.empty() || v.is_variadic)
+                    error(v.is_struct_shape
+                        ? std::format("expected unit struct, unit variant or constant, found struct variant `{}::{}` (E0533)", pename, pvname)
+                        : std::format("expected unit struct, unit variant or constant, found tuple variant `{}::{}` (E0532)", pename, pvname));
+                break;
+            }
         if (!found)
             error(std::format("pattern: enum '{}' has no variant '{}'", pename, pvname));
     }
@@ -3534,7 +3690,7 @@ lir::Pattern SemaChecker::build_pattern_variant_data(TinyMapView pnode, TypeRef 
             if (!tgt.empty()) pename = std::move(tgt);
         }
     }
-    int32_t disc = 0;
+    int64_t disc = 0;
     const SemaVariantInfo* vinfo = nullptr;
     auto [epkg_pvd, esi_pvd] = find_enum_by_name(pename);
     auto eit = path_eit != enums_.end() ? path_eit
@@ -4400,6 +4556,18 @@ void SemaChecker::collect_ast_pat_bindings(TinyMapView pat,
         pat.get(la::IS_MUT.code).as_value<uint8_t>() != 0)
         pat_scan_saw_ref_mut_ = true;
     int32_t c = code_of(pat);
+    auto flag = [&](uint8_t key) {
+        return pat.has_key(key) && pat.get(key).is_value() && pat.get(key).as_value<uint8_t>() != 0;
+    };
+    // A desugared `for`'s `Some(p)`: p is the loop's binding, where a constant
+    // pattern is refutable.
+    struct SiteGuard { const char*& s; const char* old; ~SiteGuard() { s = old; } } site_guard{const_pat_site_, const_pat_site_};
+    if (c == la::PAT_VARIANT_DATA && hir_origin_(pat) == hir::Origin::For) const_pat_site_ = "`for` loop binding";
+    if ((c == la::PAT_WILD || c == la::PAT_AT || c == la::PAT_REST ||
+         (c == la::PAT_FIELD && !pat.has_key(la::VALUE))) && pat.has_key(la::NAME))
+        refuse_const_shadow_(str_of(pat.get(la::NAME.code)), const_pat_site_,
+                             (c == la::PAT_WILD || c == la::PAT_FIELD) && !flag(la::IS_REF.code) &&
+                                 !flag(la::IS_MUT.code));
     auto recurse_list = [&](writ::TinyMapView node, uint8_t key) {
         if (!node.has_key(key)) return;
         auto av = node.get(key);
@@ -5549,8 +5717,14 @@ lir::Pattern SemaChecker::build_pattern_impl(TinyMapView pnode, TypeRef scrut_ty
                 auto flist_node = map_of(items_av);
                 if (flist_node.has_key(la::ITEMS)) {
                     auto fitems = arr_of(flist_node.get(la::ITEMS.code));
+                    std::set<std::string> fields_named;   // E0025
                     for (uint64_t i = 0; i < fitems.size(); ++i) {
                         auto fnode = map_of(fitems.get(i));
+                        if (code_of(fnode) != la::PAT_REST && fnode.has_key(la::NAME)) {
+                            std::string fn0(str_of(fnode.get(la::NAME.code)));
+                            if (!fields_named.insert(fn0).second)
+                                error(std::format("field `{}` bound multiple times in the pattern (E0025)", fn0));
+                        }
                         if (code_of(fnode) == la::PAT_REST) {
                             // G3: .. must be last — error if named field follows rest.
                             if (ps.has_rest)
@@ -5831,7 +6005,7 @@ lir::Pattern SemaChecker::build_pattern_impl(TinyMapView pnode, TypeRef scrut_ty
                 for (auto& v : vesi->variants)
                     if (v.name == wname) { vinfo = &v; break; }
                 if (vinfo && vinfo->payload_types.empty()) {
-                    int32_t disc = vinfo->value;
+                    int64_t disc = vinfo->value;
                     if (scrut_type && TypeRef(scrut_type).kind() == LogosType::Kind::Enum &&
                         TypeRef(scrut_type).enum_name() != vit->second)
                         error(std::format("pattern: enum '{}' != scrutinee '{}'",
@@ -5885,6 +6059,22 @@ lir::Pattern SemaChecker::build_pattern_impl(TinyMapView pnode, TypeRef scrut_ty
                 lir::Pattern p_;
                 p_.mirror_ptr_ = lir_mirror_emit_pat_slice(*cur_prog_, elems, none, none);
                 return p_;
+            }
+        }
+        // A struct const whose initializer is a struct literal of constants is
+        // matched structurally, as rustc matches it: its fields become the
+        // sub-patterns. rustc requires the type to be structural-match
+        // (`#[derive(PartialEq)]`); here: an implementation of PartialEq.
+        if (cval && code_of(cval) == la::STRUCT_LIT && !cval.has_key(la::BASE)) {
+            AnyVal sp = const_struct_as_pattern_(cval, code_of(pnode), 0);
+            if (!sp.is_null()) {
+                const std::string sn(str_of(cval.get(la::NAME.code)));
+                TypeRef ct = lookup_type_by_name(sn);
+                if (ct && TypeRef(ct).kind() != LogosType::Kind::Error && !obl_env_().lang.partial_eq.empty() &&
+                    !obl::select(obl_table_now_(), obl_env_(), obl_env_().lang.partial_eq, ct, {}).holds())
+                    error(std::format("to use a constant of type `{}` in a pattern, `{}` must implement "
+                                      "`PartialEq` (rustc: be annotated with `#[derive(PartialEq)]`)", sn, sn));
+                return build_pattern_impl(map_of(sp), scrut_type);
             }
         }
         if (cval) {
@@ -7110,6 +7300,10 @@ bool SemaChecker::check_place_writable(TinyMapView place) {
         // A field write into a never-initialised binding is E0381 (the
         // borrow checker's "partially assigned binding"), whatever its
         // mutability: rustc judges initialisation first.
+        if (guard_binding_(std::string(name), true)) {
+            error(std::format("cannot assign to `{}`, as it is immutable for the pattern guard (E0594)", name));
+            return false;
+        }
         if (!lookup_is_mut(name) && !is_deferred_init(name)) {
             error(std::format("assignment to immutable variable '{}'", name));
             return false;
@@ -8263,6 +8457,33 @@ void SemaChecker::mark_match_scrutinee_moved(const lir::LExprPtr& scrut,
 // at the top, else the generic sentence. `decided` = the matrix answered.
 bool SemaChecker::check_exhaustive_(std::vector<writ::TinyMapView> pats, TypeRef scrut_type,
                                     bool& decided) {
+    // `#[non_exhaustive]` enum of another module (crate): only a catch-all arm
+    // covers the variants it may add (Rust E0004, "`_` not covered").
+    {
+        TypeRef e = scrut_type;
+        while (e && is_ref_like(TypeRef(e).kind()) && TypeRef(e).pointee()) e = TypeRef(e).pointee();
+        if (e && TypeRef(e).kind() == LogosType::Kind::Enum)
+            if (auto* ei = get_enum_si(e); ei && ei->non_exhaustive && ei->module_id != cur_module_id_) {
+                // An arm's pattern is a PAT_OR of its alternatives; `_` / a plain binding is PAT_WILD.
+                std::function<bool(writ::TinyMapView)> covers_all = [&](writ::TinyMapView p) -> bool {
+                    if (code_of(p) == la::PAT_WILD) return true;
+                    if (code_of(p) == la::PAT_OR && p.has_key(la::ITEMS)) {
+                        auto alts = arr_of(p.get(la::ITEMS.code));
+                        for (uint64_t i = 0; i < alts.size(); ++i)
+                            if (covers_all(map_of(alts.get(i)))) return true;
+                    }
+                    return false;
+                };
+                bool catch_all = false;
+                for (auto& p : pats) catch_all = catch_all || covers_all(p);
+                if (!catch_all) {
+                    decided = true;
+                    error(std::format("match is not exhaustive (E0004): pattern `_` not covered — `{}` is "
+                                      "#[non_exhaustive]", type_str(e)));
+                    return false;
+                }
+            }
+    }
     std::vector<std::string> missing;
     const bool exh = ast_patterns_exhaustive(std::move(pats), scrut_type, &decided, &missing);
     if (exh || !decided) return exh;
@@ -8543,7 +8764,7 @@ bool SemaChecker::ast_patterns_exhaustive(
             });
         }
         if (k0 == K::Struct) {
-            const SemaStructInfo* si = find_struct_by_name(std::string(TypeRef(t0).struct_name())).second;
+            const SemaStructInfo* si = get_struct_si(t0);
             if (!si) { undecidable = true; return false; }
             std::vector<std::string> names; std::vector<TypeRef> ftys;
             for (auto& f : si->fields) { names.emplace_back(f.name); ftys.push_back(f.type); }
@@ -8917,6 +9138,13 @@ bool SemaChecker::bare_name_is_value_pattern_(std::string_view nm, TypeRef ty) {
 // drifted (E0507 at the arm, the Writ root helper and the exhaustiveness
 // backstop in one; the guard-move union and Never-aware divergence in the other).
 SemaChecker::MatchCore SemaChecker::lower_match_core(TinyMapView node, MatchForm form) {
+    // A struct literal at the top of the scrutinee (rustc: "struct literals are
+    // not allowed here" — parenthesise it). Parentheses survive as PAREN_EXPR.
+    if (node.has_key(la::VALUE)) {
+        AnyVal sv = node.get(la::VALUE.code);
+        if (!sv.is_null() && sv.is_pointer() && code_of(map_of(sv)) == la::STRUCT_LIT)
+            error("struct literals are not allowed here: a match scrutinee — surround the struct literal with parentheses");
+    }
     MatchCore mc;
     const bool value_form = form == MatchForm::Value;
     // An `if let` / let-chain in EXPRESSION position without `else` (the HIR
@@ -9039,6 +9267,25 @@ SemaChecker::MatchCore SemaChecker::lower_match_core(TinyMapView node, MatchForm
     // ⚠ WAS A FIVE-TERM LIST, WRITTEN OUT TWICE, BOTH MISSING SliceIndex — so
     // `match slice[0]` over a Drop-bearing element was hoisted and destructured
     // out of a value the backing array still owns. The property is "is a place".
+    // An `if let` guard's scrutinee temporary lives to the end of the ARM
+    // (rustc: `_ if let Some(ref s) = make() => s.len()`): it is stored in the
+    // match statement's collector, assigned here, dropped by its flag.
+    if (scrut && scrut_type && guard_let_hoist_ && hir_origin_(node) == hir::Origin::GuardLet &&
+        !lir_view::is_place_expr(expr_ref_of(scrut))) {
+        std::string nm = std::format("__lit_temp_gs{}", destruct_counter_++);
+        guard_let_hoist_->push_back({nm, scrut_type, nullptr, true});
+        if (guard_let_hoist_frame_ < scope_.size()) {
+            auto& hf = scope_[guard_let_hoist_frame_];
+            if (!hf.vars.count(nm)) hf.var_order.push_back(nm);
+            hf.vars[nm] = {scrut_type, true, false, next_slot_++};
+        }
+        decl_uninit_vars_.insert(nm);
+        (void)cond_move_flag_for(nm, /*initially_live=*/false);
+        mc.hoists.push_back(builder().stmt_assign(nm, std::move(scrut), node_line_));
+        arm_ext_temp_flag_(nm, mc.hoists);
+        if (guard_temps_) guard_temps_->push_back(nm);
+        scrut = builder().var_ref(nm, scrut_type);
+    } else
     if (scrut && scrut_type && is_move_type(scrut_type) &&
         !lir_view::is_place_expr(expr_ref_of(scrut))) {
         mc.temp_scrut_var = "__match_scrut_" + std::to_string(tmp_var_count_++);
@@ -9202,6 +9449,9 @@ SemaChecker::MatchCore SemaChecker::lower_match_core(TinyMapView node, MatchForm
             lir::LExprPtr synth_guard = nullptr;
             std::vector<lir_view::StmtRef> body_prologue;
             std::vector<WritPatBinding> body_binds;
+            std::vector<GuardLet> arm_guard_lets;   // an `if let` guard's bindings
+            std::vector<lir_view::StmtRef> guard_let_binds;   // …and their `let`s, the arm value's head
+            std::vector<std::string> arm_guard_temps;          // …and its scrutinee temporaries
             if (has_writ_pat && arm.has_key(la::LHS)) {
                 std::vector<lir_view::StmtRef> g_stmts;
                 std::vector<WritPatBinding> g_binds;
@@ -9326,7 +9576,38 @@ SemaChecker::MatchCore SemaChecker::lower_match_core(TinyMapView node, MatchForm
                 // `a` twice). And A GUARD THAT RAN AND FAILED STILL MOVED: its
                 // moves are the next arms' starting state.
                 auto guard_pre = moved_vars_;
-                auto g = lower_expr(map_of(arm.get(la::GUARD.code)));
+                const int saved_guard_frame = guard_binding_frame_;
+                guard_binding_frame_ = int(scope_.size()) - 1;
+                auto* saved_gl = guard_lets_;
+                auto* saved_glh = guard_let_hoist_;
+                const size_t saved_glf = guard_let_hoist_frame_;
+                guard_lets_ = &arm_guard_lets;
+                auto* saved_gt = guard_temps_;
+                guard_temps_ = &arm_guard_temps;
+                guard_let_hoist_ = stmt_ext_hoist_;
+                guard_let_hoist_frame_ = stmt_ext_hoist_frame_;
+                auto g = lower_expr_temp_scoped(map_of(arm.get(la::GUARD.code)));   // a guard is a temporary scope (rustc): its temps drop when it ends
+                guard_binding_frame_ = saved_guard_frame;
+                guard_lets_ = saved_gl;
+                guard_temps_ = saved_gt;
+                guard_let_hoist_ = saved_glh;
+                guard_let_hoist_frame_ = saved_glf;
+                // The guard's `if let` bindings, in the arm's scope: `let [mut]
+                // y = <storage>.unwrap();` at the head of the arm's value.
+                for (auto& gl : arm_guard_lets) {
+                    auto call = synth_node(la::METHOD_CALL.code, node_line_,
+                                           {{la::RECEIVER.code, synth_node(la::VAR_REF.code, node_line_,
+                                                                           {{la::NAME.code, synth_str(gl.storage)}})},
+                                            {la::NAME.code, synth_str("unwrap")},
+                                            {la::ARGS.code, synth_array({})}});
+                    auto let = gl.is_mut
+                        ? synth_node(la::LET.code, node_line_, {{la::IS_MUT.code, AnyVal::from_value(true)},
+                                                                {la::NAME.code, synth_str(gl.name)},
+                                                                {la::VALUE.code, call}})
+                        : synth_node(la::LET.code, node_line_, {{la::NAME.code, synth_str(gl.name)},
+                                                                {la::VALUE.code, call}});
+                    guard_let_binds.push_back(lower_stmt(map_of(let)));
+                }
                 if (TypeRef(expr_type(g)).kind() != LogosType::Kind::Bool &&
                     TypeRef(expr_type(g)).kind() != LogosType::Kind::Error)
                     error("match guard must be bool");
@@ -9403,6 +9684,7 @@ SemaChecker::MatchCore SemaChecker::lower_match_core(TinyMapView node, MatchForm
                 // B-fn-06: a trailing TAIL_EXPR is the arm value, not an
                 // implicit return.
                 bool saved_tail = tail_as_return_;
+                const bool saved_tail_dt = std::exchange(discard_tail_, false);
                 tail_as_return_ = false;
                 arm_diverges = (code_of(body_node) == la::BLOCK) ? block_always_diverts(body_node)
                                                                  : stmt_always_diverts(body_node);
@@ -9429,13 +9711,15 @@ SemaChecker::MatchCore SemaChecker::lower_match_core(TinyMapView node, MatchForm
                     val = builder().block_expr(lir_mirror_block(*cur_prog_, blk), error_expr(), void_t());
                 }
                 tail_as_return_ = saved_tail;
+                discard_tail_ = saved_tail_dt;
             } else {
                 error("match expression: arm has no body");
                 val = error_expr();
             }
             // The Writ @-pattern prologue wraps the arm value.
-            if (!body_prologue.empty() || !body_binds.empty()) {
-                std::vector<lir_view::StmtRef> prologue = std::move(body_prologue);
+            if (!body_prologue.empty() || !body_binds.empty() || !guard_let_binds.empty()) {
+                std::vector<lir_view::StmtRef> prologue = std::move(guard_let_binds);
+                for (auto& st : body_prologue) prologue.push_back(std::move(st));
                 for (const auto& b : body_binds) {
                     lir::SLet sl;
                     sl.name = b.name; sl.type = anyval_t; sl.is_mut = false;
@@ -9461,6 +9745,7 @@ SemaChecker::MatchCore SemaChecker::lower_match_core(TinyMapView node, MatchForm
                 TypeRef(expr_type(val)).kind() != LogosType::Kind::Never) {
                 mark_moved_in_expr_recursive(expr_ref_of(val));
                 auto arm_drops = collect_drops();
+                guard_temp_drops_(arm_guard_temps, arm_drops);   // the guard held: its temporaries end with the arm
                 if (!arm_drops.empty()) {
                     TypeRef vt = expr_type(val);
                     std::vector<lir_view::StmtRef> blk;

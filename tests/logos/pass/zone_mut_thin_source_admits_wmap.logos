@@ -15,7 +15,7 @@ use logos.lang.writ.wmap;
 use logos.lang.rc;
 use logos.lang.str;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let src: Rc<Writ> = writ_rc(8192);
     let h: &Writ = src.deref();
 
@@ -55,4 +55,4 @@ unsafe fn main() -> i32 {
     let ro: &WMap<WString, WAny> = &*(v.resolve() as *const WMap<WString, WAny>);
     if ro.len() != 6i64 { return 7; }
     return 0;
-}
+} }

@@ -59,7 +59,8 @@
 [circuit] q_min out n2 (emission: no use of the circuit type (O1))
 [circuit] q_fsum n0 Scan rs as r
 [circuit] q_fsum n1 Group n0 aggs sum
-[circuit] q_fsum gap n1 an f64 aggregate: no exact inverse, per-group recompute in the integral's order (I3)
+[circuit] q_fsum n2 Project n1
+[circuit] q_fsum out n2 (emission: no use of the circuit type (O1))
 [circuit] q_left n0 Scan rs as r
 [circuit] q_left n1 Scan ss as s
 [circuit] q_left n2 Probe n0 n1

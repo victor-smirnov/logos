@@ -18,10 +18,10 @@ pub fn sum_vec(n: i32) -> i64 {
         i = i + 1i64;
     }
     let mut total: i64 = 0;
-    let mut j: i64 = 0;
+    let mut j: usize = 0;
     while j < v.length() {
         total = total + v.get(j);
-        j = j + 1i64;
+        j = j + 1;
     }
     return total;
 }

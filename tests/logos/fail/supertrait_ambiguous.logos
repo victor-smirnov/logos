@@ -12,6 +12,6 @@ fn render<T: Widget>(x: T) -> i32 {
     return x.show();
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     return 0;
-}
+} }

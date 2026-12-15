@@ -1,0 +1,1 @@
+the trait bound `i64: Into<i32>` is not satisfied, required by the bound on `Conv::Out` (E0277)

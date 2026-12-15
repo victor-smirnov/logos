@@ -36,7 +36,7 @@ fn wider(a: Type, b: Type) -> Type {
     return a;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
 
     // ── F1. type_of as a value, kind predicates as methods ──────────
     let ti  = type_of::<i32>();
@@ -113,7 +113,7 @@ unsafe fn main() -> i32 {
     if struct_count != 1 { return 53; }
 
     return 0;
-}
+} }
 
 // Helper projections passed to the type-pack algorithms.
 fn type_size(t: Type) -> i64 { return t.size; }

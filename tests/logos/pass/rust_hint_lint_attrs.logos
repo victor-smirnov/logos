@@ -1,0 +1,16 @@
+// Rust's hint and lint attributes are accepted on items, impl and trait members, and inner (rustc: silent).
+#![allow(unused)]
+package rust_hint_lint_attrs;
+use logos.std.fmt;
+#[allow(dead_code)]
+struct S { a: i32 }
+impl S {
+    #[inline(always)]
+    fn f(&self) -> i32 { return self.a; }
+}
+#[must_use]
+#[deprecated(note = "x")]
+fn g() -> i32 { return 2; }
+#[warn(clippy::all)]
+const K: i32 = 1;
+fn main() -> i32 { let s = S { a: 4 }; println!("{}", s.f() + g() + K); return 0; }

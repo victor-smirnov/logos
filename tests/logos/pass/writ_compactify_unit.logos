@@ -30,7 +30,7 @@ fn main() -> i32 {
     // the compacted copy is fully independent — round-trips through HBS by itself
     let bytes: Vec<u8> = wbs_write(comp);
     let h3: Writ = writ_new(4096i64);
-    let back: WAny = wbs_read(&h3, bytes.as_slice().as_ptr(), bytes.len());
+    let back: WAny = wbs_read(&h3, bytes.as_slice().as_ptr(), bytes.len() as i64);
     if !str_eq(stringify(back).as_str(), before.as_str()) { return 2; }
 
     // spot-check structure of the compacted map

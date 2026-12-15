@@ -152,12 +152,25 @@ stdlib/lang/cell/cell.logos	OnceCellTakeGuard	-
 stdlib/lang/writ/objdata.logos	WritObjectData	-
 stdlib/lang/writ/row.logos	RowBuf	-
 stdlib/mem/any/anybox.logos	AnyBox	-
+stdlib/mem/bt/memstore.logos	CtrInstance	-
+stdlib/mem/bt/memstore.logos	MemorySnapshot	-
 stdlib/mem/bt/memstore.logos	SnapDesc	-
 stdlib/mem/deem/tpl.logos	Tpl	-
 stdlib/mem/sync/arc.logos	ArcInner	-
 stdlib/mem/version/reference.logos	RefStore	-
 stdlib/mem/version/reference.logos	RefWs	-
 stdlib/std/io/bytes/bytes.logos	BytesInner	-
+#
+# — `CtrInstance`, `MemorySnapshot` (logos.mem.bt.memstore, ADR 0027
+# S13) APPEAR here. REVIEWED and intended. A snapshot wrapper keeps its instance
+# pool as `RefCell<HashMap<u64, Rc<CtrInstance>>>`, and a `CtrInstance` keeps its
+# typed slots as `RefCell<Vec<CtrSlot>>`; both are written through `&self`
+# (`ctr_instance` inserts, `put_slot` and the metadata-write reset replace), so
+# non-Freeze is the sound answer: a `&MemorySnapshot` earning noalias+readonly
+# would be wrong across a `ctr_instance` call. Single-threaded by design (User
+#: one wrapper per thread, each with its own pool), so RefCell, not a
+# lock. No axis: the pool is not a hot path, and every `&MemorySnapshot`
+# parameter is inside memstore, ctrmeta and the store wrappers.
 #
 # 2026-10-15 — `RefStore`, `RefWs` (logos.mem.version.reference, ADR 0039 M2)
 # APPEAR here. REVIEWED and intended. Both hold the lineage as

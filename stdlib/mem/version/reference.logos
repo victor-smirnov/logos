@@ -31,10 +31,10 @@ pub fn ref_lineage_commit(l: &Rc<RefCell<RefLineage>>, base: u64) -> u64 {
     g.next = g.next + 1u64;
     let v: u64 = g.next;
     let mut kept: Vec<u64> = Vec::new();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < g.heads.len() {
         if g.heads[i] != base { kept.push(g.heads[i]); }
-        i = i + 1i64;
+        i = i + 1;
     }
     kept.push(v);
     g.heads = kept;
@@ -49,16 +49,16 @@ pub fn ref_lineage_heads(l: &Rc<RefCell<RefLineage>>) -> Vec<u64> {
 /// row lists (no tree, no sharing), the oracle for a model's `delta_since`.
 pub fn ref_rows_delta(cur: &Vec<(u64, u64)>, prev: &Vec<(u64, u64)>) -> Vec<(u64, u64, i64)> {
     let mut out: Vec<(u64, u64, i64)> = Vec::new();
-    let mut i: i64 = 0i64;
-    let mut j: i64 = 0i64;
+    let mut i: usize = 0;
+    let mut j: usize = 0;
     while i < prev.len() || j < cur.len() {
         if j >= cur.len() || (i < prev.len() && prev[i].0 < cur[j].0) {
-            out.push((prev[i].0, prev[i].1, -1i64)); i = i + 1i64;
+            out.push((prev[i].0, prev[i].1, -1i64)); i = i + 1;
         } else if i >= prev.len() || cur[j].0 < prev[i].0 {
-            out.push((cur[j].0, cur[j].1, 1i64)); j = j + 1i64;
+            out.push((cur[j].0, cur[j].1, 1i64)); j = j + 1;
         } else {
             if prev[i].1 != cur[j].1 { out.push((prev[i].0, prev[i].1, -1i64)); out.push((cur[j].0, cur[j].1, 1i64)); }
-            i = i + 1i64; j = j + 1i64;
+            i = i + 1; j = j + 1;
         }
     }
     return out;

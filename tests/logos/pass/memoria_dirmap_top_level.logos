@@ -1,0 +1,171 @@
+// dirmap_top_level — ADR 0027 S9 (D7): a directory leaf carries each
+// container's flags, bit 0 = top_level. `container_ids` lists the top-level
+// containers, `all_container_ids` every one. Checks:
+//   * 600 containers, the upper half registered ascending and the lower half
+//     descending: leaves split many times, the new row landing in the right
+//     half and then in the left, and the flags travel with their rows; every
+//     third marked nested;
+//   * a write to a nested container repoints its root and keeps its flags; a
+//     container registered afterwards is top-level and moves no neighbour's;
+//   * a fork flips two roles; the frozen parent still reads its own;
+//   * the flags survive a device publication and reopen, and a save and load.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.bt.device;
+use logos.mem.bt.stream;              // MemStream
+use logos.mem.collections.vec;
+use logos.mem.sync;
+use logos.mem.boxed;
+use logos.mem.string;
+use logos.lang.option;
+use logos.std.io;
+use logos.std.fmt;
+
+container Ledger {
+    kind ordered_map;
+    entry { key: u64, val: u64 }
+    measure max(key);
+}
+
+const N: u64 = 600u64;
+
+fn ms_of(s: &Rc<dyn Snapshot>) -> &MemorySnapshot {
+    return memory_snapshot_of(&**s);
+}
+
+fn need(o: Option<Rc<dyn Snapshot>>) -> Rc<dyn Snapshot> {
+    return match o {
+        Option::Some(s) => s,
+        Option::None => { panic("dirmap_top_level: snapshot not found") }
+    };
+}
+
+// The roles of the parent snapshot: every third id nested, and id N + 1 (the
+// late registration) top-level.
+fn nested_v1(id: u64) -> bool { return id % 3u64 == 0u64; }
+// The fork's: id 3 back to top-level, id 1 nested.
+fn nested_v2(id: u64) -> bool {
+    if id == 3u64 { return false; }
+    if id == 1u64 { return true; }
+    return nested_v1(id);
+}
+
+// Every registered id has its role, the listings agree with the roles, each
+// container still holds its own value, and the directory is well formed.
+fn check_roles(s: &Rc<dyn Snapshot>, v2: bool) -> i32 {
+    let m: &MemorySnapshot = ms_of(s);
+    let all: Vec<u64> = m.all_container_ids();
+    if all.len() != ((N + 1u64) as usize) { return 1i32; }
+    let top: Vec<u64> = m.container_ids();
+    let mut want: Vec<u64> = vec_new::<u64>();
+    let mut i: usize = 0;
+    while i < all.len() {
+        let id: u64 = all.get(i);
+        if id != (i as u64) + 1u64 { return 2i32; }
+        let nested: bool = if v2 { nested_v2(id) } else { nested_v1(id) };
+        if m.ctr_top_level(id) == nested { return 3i32; }
+        if !nested { want.push(id); }
+        let h = open_ctr::<typeof(Ledger)>(s, id);
+        if h.get_or(id, 0u64) != id * 7u64 { return 4i32; }
+        i = i + 1;
+    }
+    if top.len() != want.len() { return 5i32; }
+    let mut j: usize = 0;
+    while j < top.len() {
+        if top.get(j) != want.get(j) { return 6i32; }
+        j = j + 1;
+    }
+    if m.check_dir_count() != 0u64 { return 7i32; }
+    return 0i32;
+}
+
+fn run_all() -> i32 {
+    let dev: Box<dyn BlockDevice> = box_new(ram_device_new(DEV_RAM_SEGMENT));
+    let mut st: Arc<MemoryStore> = store_new_on(dev);
+    let mut v1_id: u64 = 0u64;
+    let mut v2_id: u64 = 0u64;
+    {
+        let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+        // the upper half ascending, so a full leaf takes the new row into the
+        // RIGHT half of its split; then the lower half descending, so into the
+        // LEFT half
+        let mut j: u64 = N / 2u64 + 1u64;
+        while j <= N {
+            let mut h = create_ctr::<typeof(Ledger)>(&s1, j);
+            h.insert(j, 0u64);
+            j = j + 1u64;
+        }
+        j = N / 2u64;
+        while j >= 1u64 {
+            let mut h = create_ctr::<typeof(Ledger)>(&s1, j);
+            h.insert(j, 0u64);
+            j = j - 1u64;
+        }
+        let mut id: u64 = 3u64;
+        while id <= N { ms_of(&s1).set_ctr_top_level(id, false); id = id + 3u64; }
+        // a write to every container repoints its root; the flags stay
+        id = 1u64;
+        while id <= N {
+            let mut h = open_ctr::<typeof(Ledger)>(&s1, id);
+            h.insert(id, id * 7u64);
+            id = id + 1u64;
+        }
+        {
+            let mut h = create_ctr::<typeof(Ledger)>(&s1, N + 1u64);
+            h.insert(N + 1u64, (N + 1u64) * 7u64);
+        }
+        let r1: i32 = check_roles(&s1, false);
+        if r1 != 0i32 { return 10i32 + r1; }
+        s1.commit();
+        v1_id = s1.snapshot_id();
+
+        let s2: Rc<dyn Snapshot> = need(store_fork_from(&mut st, v1_id));
+        ms_of(&s2).set_ctr_top_level(3u64, true);
+        ms_of(&s2).set_ctr_top_level(1u64, false);
+        let r2: i32 = check_roles(&s2, true);
+        if r2 != 0i32 { return 20i32 + r2; }
+        s2.commit();
+        v2_id = s2.snapshot_id();
+        let r3: i32 = check_roles(&s1, false);
+        if r3 != 0i32 { return 30i32 + r3; }
+        println!("roles: {} registered, {} top-level; the fork flipped 2, its parent kept its own",
+                 ms_of(&s1).all_container_ids().len(), ms_of(&s1).container_ids().len());
+    }
+    if !store_publish(&mut st) { return 40i32; }
+    let mut st2: Arc<MemoryStore> = match store_reopen(st) {
+        Option::Some(s) => s,
+        Option::None => { return 41i32; }
+    };
+    let r4: i32 = check_roles(&need(store_find(&mut st2, v1_id)), false);
+    if r4 != 0i32 { return 50i32 + r4; }
+    let r5: i32 = check_roles(&need(store_find(&mut st2, v2_id)), true);
+    if r5 != 0i32 { return 60i32 + r5; }
+    println("reopened: both snapshots keep their roles");
+    let mut img: MemStream = mem_stream_new();
+    if !store_save::<MemStream>(&st2, &mut img) { return 70i32; }
+    img.rewind();
+    let mut st3: Arc<MemoryStore> = match store_load::<MemStream>(&mut img) {
+        Option::Some(s) => s,
+        Option::None => { return 71i32; }
+    };
+    let r6: i32 = check_roles(&need(store_find(&mut st3, v1_id)), false);
+    if r6 != 0i32 { return 80i32 + r6; }
+    let r7: i32 = check_roles(&need(store_find(&mut st3, v2_id)), true);
+    if r7 != 0i32 { return 90i32 + r7; }
+    println("loaded: both snapshots keep their roles");
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL dirmap_top_level: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

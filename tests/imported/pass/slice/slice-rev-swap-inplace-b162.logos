@@ -10,21 +10,21 @@
 //   a `&mut [T]` parameter, plus read-back of the reversed array.
 package slice_rev_swap_inplace_b162;
 
-fn reverse(a: &mut [i64], n: i64) {
-    let mut i: i64 = 0i64;
-    let mut j: i64 = n - 1i64;
+fn reverse(a: &mut [i64], n: usize) {
+    let mut i: usize = 0;
+    let mut j: usize = n - 1;
     while i < j {
         let tmp: i64 = a[i];
         a[i] = a[j];
         a[j] = tmp;
-        i = i + 1i64;
-        j = j - 1i64;
+        i = i + 1;
+        j = j - 1;
     }
 }
 
 fn main() -> i32 {
     let mut arr: [i64; 5] = [1i64, 2i64, 3i64, 4i64, 5i64];
-    reverse(&mut arr, 5i64);
+    reverse(&mut arr, 5);
     if arr[0] != 5i64 { return 1i32; }
     if arr[1] != 4i64 { return 2i32; }
     if arr[2] != 3i64 { return 3i32; }

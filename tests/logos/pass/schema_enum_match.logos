@@ -16,8 +16,8 @@ schema enum Expr : category(0x0002000000000000) {
 
 fn eval(e: &Expr) -> i64 {
     match e {
-        Expr::L(l) => { return l.v; }
-        Expr::B(b) => { return b.lhs + b.rhs; }
+        Expr::L(l) => { return l.v as i64; }
+        Expr::B(b) => { return (b.lhs + b.rhs) as i64; }
     }
 }
 

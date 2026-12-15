@@ -50,15 +50,15 @@ pub deem both_engines(a: &Writ, b: &Writ) {
 }
 
 // ── independent oracle walk ──────────────────────────────────────────────────
-fn count_maps(v: WAny) -> i64 {
-    let mut n: i64 = 0i64;
+fn count_maps(v: WAny) -> usize {
+    let mut n: usize = 0;
     if v.is_map() {
         let m: &WMap<WString, WAny> = v.as_map();
         let mut s: i64 = 0i64;
         while s < m.slots() {
             if !m.key_at(s).is_null() {
                 let cv: WAny = m.val_at(s);
-                if cv.is_map() { n = n + 1i64; }
+                if cv.is_map() { n = n + 1; }
                 n = n + count_maps(cv);
             }
             s = s + 1i64;
@@ -70,7 +70,7 @@ fn count_maps(v: WAny) -> i64 {
         let mut i: i64 = 0i64;
         while i < a.len() {
             let cv: WAny = a.get(i);
-            if cv.is_map() { n = n + 1i64; }
+            if cv.is_map() { n = n + 1; }
             n = n + count_maps(cv);
             i = i + 1i64;
         }
@@ -93,24 +93,24 @@ fn main() -> i32 {
     // ── (a) flat: engines anywhere ───────────────────────────────────────────
     let eng: Vec<&str> = match engines(&doc)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if eng.len() != 2i64 { return 2i32; }
+    if eng.len() != 2 { return 2i32; }
     // source order: db before cache
-    if !str_eq(eng.get(0i64), "pg") { return 3i32; }
-    if !str_eq(eng.get(1i64), "redis") { return 4i32; }
+    if !str_eq(eng.get(0), "pg") { return 3i32; }
+    if !str_eq(eng.get(1), "redis") { return 4i32; }
 
     // ── (e) oracle: map-edge count agrees with the hand walk ───────────────
     let maps: Vec<i64> = match nmaps(&doc)
     { Result::Ok(v) => { v } Result::Err(_e2) => { return 5i32; } };
     // +1: the VIRTUAL ROOT EDGE (the root itself is a map)
-    if maps.len() != count_maps(doc.root()) + 1i64 { return 6i32; }
-    if maps.len() != 4i64 { return 7i32; }          // ROOT(virtual), db, pool, cache
+    if maps.len() != count_maps(doc.root()) + 1 { return 6i32; }
+    if maps.len() != 4 { return 7i32; }          // ROOT(virtual), db, pool, cache
 
     // ── (b) recursion over the graph param ─────────────────────────────────
     let vals: Vec<i64> = match ints_under_db(&doc)
     { Result::Ok(v) => { v } Result::Err(_e3) => { return 8i32; } };
-    if vals.len() != 2i64 { return 9i32; }
-    if vals.get(0i64) != 2i64 { return 10i32; }     // pool.min
-    if vals.get(1i64) != 16i64 { return 11i32; }    // pool.max
+    if vals.len() != 2 { return 9i32; }
+    if vals.get(0) != 2i64 { return 10i32; }     // pool.min
+    if vals.get(1) != 16i64 { return 11i32; }    // pool.max
 
     // ── (c) graph ⋈ slice ───────────────────────────────────────────────────
     let labels: [Label; 2] = [
@@ -119,16 +119,16 @@ fn main() -> i32 {
     ];
     let tt: Vec<(&str, i64)> = match titled(&doc, &labels[..])
     { Result::Ok(v) => { v } Result::Err(_e4) => { return 12i32; } };
-    if tt.len() != 2i64 { return 13i32; }
+    if tt.len() != 2 { return 13i32; }
     // order-insensitive: both (title, value) pairs must be present
     let mut saw_rep: bool = false;
     let mut saw_min: bool = false;
-    let mut ti: i64 = 0i64;
+    let mut ti: usize = 0;
     while ti < tt.len() {
         let r: (&str, i64) = tt.get(ti);
         if str_eq(r.0, "replica count") && r.1 == 3i64 { saw_rep = true; }
         if str_eq(r.0, "pool floor") && r.1 == 2i64 { saw_min = true; }
-        ti = ti + 1i64;
+        ti = ti + 1;
     }
     if !saw_rep { return 14i32; }
     if !saw_min { return 15i32; }
@@ -138,8 +138,8 @@ fn main() -> i32 {
     if doc2.root().is_null() { return 91i32; }
     let be: Vec<(&str, &str)> = match both_engines(&doc, &doc2)
     { Result::Ok(v) => { v } Result::Err(_e5) => { return 16i32; } };
-    if be.len() != 2i64 { return 17i32; }           // {pg,redis} × {mysql}
-    let b0: (&str, &str) = be.get(0i64);
+    if be.len() != 2 { return 17i32; }           // {pg,redis} × {mysql}
+    let b0: (&str, &str) = be.get(0);
     if !str_eq(b0.1, "mysql") { return 18i32; }
 
     return 0i32;

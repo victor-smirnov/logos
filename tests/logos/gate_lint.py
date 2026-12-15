@@ -216,14 +216,6 @@ NOT_GATES = {
     "facts_fold.sh":           "a sourced bash LIBRARY (one function, no main); "
                                "its verdict is pronounced by the three "
                                "logos_09_* census gates that source it",
-    # ADR 0028's shadow MEASUREMENT loop, not a gate. `rerun.sh` compiles a list
-    # of inputs with LOGOS_DL_SHADOW=bc and appends a census; it asserts nothing
-    # and has no pass/fail — the numbers are read by summ.py/top.py and quoted in
-    # a commit. Registering it would be a ctest test that takes ~28 minutes over
-    # 11k inputs and always exits 0. Same ground as tools/dlog's rules: it grades
-    # a measurement, not the tree.
-    "rerun.sh":                "ADR 0028 shadow-census driver: appends a census "
-                               "over an input list, asserts nothing",
     # THE TWO POPULATIONS `ceiling-probe.sh` COULD NOT SEE, added 2026-08-30.
     # Same ground as ceiling-probe.sh itself: each prices ONE hypothesis over a
     # population that exists only while a probe is armed, so there is nothing

@@ -28,7 +28,7 @@ use logos.lang.writ.wstatic;
 
 pub struct Foo<const CFG: WritStatic> { pub x: i32, }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: Type = type_of::<Foo<@{"k": 1}>>();
     let b: Type = type_of::<Foo<@{"k": 1}>>();   // identical bytes → same uid
     let c: Type = type_of::<Foo<@{"k": 2}>>();   // different value → different uid
@@ -46,4 +46,4 @@ unsafe fn main() -> i32 {
     if f.x != 7 { return 6; }
 
     return 0;
-}
+} }

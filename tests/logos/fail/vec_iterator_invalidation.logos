@@ -9,7 +9,7 @@ package vec_iterator_invalidation;
 fn main() -> i32 {
     let mut v: Vec<i64> = Vec::<i64>::new();
     v.push(10i64);
-    let r: &i64 = &v[0i64];          // borrows v's buffer
+    let r: &i64 = &v[0];          // borrows v's buffer
     v.push(20i64);                   // ERROR: &mut v while r borrows v (realloc → UAF)
     return *r as i32;
 }

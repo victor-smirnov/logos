@@ -5,7 +5,7 @@ use logos.lang.cell;
 
 fn make_value() -> i32 { return 1234; }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let lc = lazy_cell_new::<i32>(make_value);
 
     // first force runs init
@@ -17,4 +17,4 @@ unsafe fn main() -> i32 {
     if *r2 != 1234 { return 2; }
 
     return 42;
-}
+} }

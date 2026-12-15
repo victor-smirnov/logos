@@ -69,44 +69,44 @@ fn model_new() -> Model {
 }
 
 fn model_find(md: &Model, k: u64) -> i64 {
-    let n: i64 = md.mk.len();
-    let mut i: i64 = 0i64;
+    let n: usize = md.mk.len();
+    let mut i: usize = 0;
     while i < n {
         if md.mk.get(i) == k {
-            return i;
+            return i as i64;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return -1i64;
 }
 
 fn model_insert(md: &mut Model, k: u64, m: u64) {
-    let n: i64 = md.mk.len();
-    let mut pos: i64 = 0i64;
+    let n: usize = md.mk.len();
+    let mut pos: usize = 0;
     while pos < n && md.mk.get(pos) < k {
-        pos = pos + 1i64;
+        pos = pos + 1;
     }
     let mut nk: Vec<u64> = vec_new::<u64>();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < pos {
         nk.push(md.mk.get(i));
-        i = i + 1i64;
+        i = i + 1;
     }
     nk.push(k);
     while i < n {
         nk.push(md.mk.get(i));
-        i = i + 1i64;
+        i = i + 1;
     }
     let mut nvo: Vec<u64> = vec_new::<u64>();
-    let mut w: i64 = 0i64;
+    let mut w: usize = 0;
     while w <= pos {
         nvo.push(md.voff.get(w));
-        w = w + 1i64;
+        w = w + 1;
     }
     nvo.push(md.voff.get(pos) + m);
     while w <= n {
         nvo.push(md.voff.get(w) + m);
-        w = w + 1i64;
+        w = w + 1;
     }
     md.mk = nk;
     md.voff = nvo;
@@ -115,7 +115,7 @@ fn model_insert(md: &mut Model, k: u64, m: u64) {
 // ── the equivalence + laws check (run after EVERY mutation) ─────────────────
 
 fn check_full(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32 {
-    let n: i64 = md.mk.len();
+    let n: usize = md.mk.len();
     let t0: u64 = btfl_count::<2, CowProfile>(t, 0u64);
     let t1: u64 = btfl_count::<2, CowProfile>(t, 1u64);
     if t0 != (n as u64) {
@@ -127,7 +127,7 @@ fn check_full(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32
     if !btfl_check::<2, CowProfile>(snap, t) {
         return 3i32;
     }
-    let mut j: i64 = 0i64;
+    let mut j: usize = 0;
     while j < n {
         let k: u64 = md.mk.get(j);
         let pj: u64 = (j as u64) + md.voff.get(j);
@@ -153,7 +153,7 @@ fn check_full(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32
         }
         // every value of key j: select position law, access inverse, and the
         // BYTE CONTENT recovered through the leaf rank projection
-        let mv: u64 = md.voff.get(j + 1i64) - md.voff.get(j);
+        let mv: u64 = md.voff.get(j + 1) - md.voff.get(j);
         let mut l: u64 = 0u64;
         while l < mv {
             let r: u64 = md.voff.get(j) + l;
@@ -182,7 +182,7 @@ fn check_full(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32
             }
             l = l + 1u64;
         }
-        j = j + 1i64;
+        j = j + 1;
     }
     // negatives
     let sx: BtflLoc = btfl_select::<2, CowProfile>(snap, t, 0u64, t0);
@@ -260,7 +260,7 @@ fn run_all() -> i32 {
 
     // ── 10..19: empty tree ──────────────────────────────────────────────────
     {
-        let t: Btfl<2, CowProfile> = btfl_create_shaped::<2, CowProfile>(&mut snap, 832u32, 368u32, &codes);
+        let t: Btfl<2, CowProfile> = btfl_create_shaped::<2, CowProfile>(&mut snap, 832u32, 432u32, &codes);
         if btfl_count::<2, CowProfile>(&t, 0u64) != 0u64 { return 11i32; }
         if btfl_count::<2, CowProfile>(&t, 1u64) != 0u64 { return 12i32; }
         if !btfl_check::<2, CowProfile>(&snap, &t) { return 13i32; }
@@ -271,7 +271,7 @@ fn run_all() -> i32 {
 
     // ── 20..49: config A — small leaves, leaf + branch splits ───────────────
     {
-        let mut t: Btfl<2, CowProfile> = btfl_create_shaped::<2, CowProfile>(&mut snap, 832u32, 368u32, &codes);
+        let mut t: Btfl<2, CowProfile> = btfl_create_shaped::<2, CowProfile>(&mut snap, 832u32, 512u32, &codes);
         let mut md: Model = model_new();
         let mut lcg: Lcg = Lcg { s: 0x8a23u64 };
         let rc: i32 = drive(&mut snap, &mut t, &mut md, &mut lcg,
@@ -287,9 +287,9 @@ fn run_all() -> i32 {
         btfl_drop::<2, CowProfile>(&snap, &t);
     }
 
-    // ── 50..79: config B — smaller branches, deeper trees ───────────────────
+    // ── 50..79: config B — smaller branches (the three-row least), deeper trees
     {
-        let mut t: Btfl<2, CowProfile> = btfl_create_shaped::<2, CowProfile>(&mut snap, 832u32, 336u32, &codes);
+        let mut t: Btfl<2, CowProfile> = btfl_create_shaped::<2, CowProfile>(&mut snap, 832u32, 432u32, &codes);
         let mut md: Model = model_new();
         let mut lcg: Lcg = Lcg { s: 0xb1e5u64 };
         let rc: i32 = drive(&mut snap, &mut t, &mut md, &mut lcg,

@@ -6,7 +6,7 @@ package default_binding_mode_ref_tuple;
 use logos.mem.string;
 
 fn add(p: &(i64, i64)) -> i64 { match p { (a, b) => { return a + b; } } }
-fn slen(p: &(String, i64)) -> i64 { match p { (s, n) => { return s.len() + *n; } } }
+fn slen(p: &(String, i64)) -> i64 { match p { (s, n) => { return s.len() as i64 + *n; } } }
 
 fn main() -> i64 {
     let c: (i64, i64) = (2, 3);

@@ -7,9 +7,9 @@ fn main() -> i32 {
     let mut w: Vec<i64> = Vec::new();
     w.push(1i64); w.push(2i64);
     v.push(w);
-    let e: &Vec<i64> = &v[0u64];
+    let e: &Vec<i64> = &v[0];
     let mut z: Vec<i64> = Vec::new();
-    v[0u64] = z;
-    let _n: i64 = e.len();
+    v[0] = z;
+    let _n: usize = e.len();
     return 0i32;
 }

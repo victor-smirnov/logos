@@ -6,7 +6,7 @@ use logos.lang.writ.tmpl;
 use logos.lang.writ.container;
 use logos.lang.rc;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let doc: Rc<Writ> = @{"pt": $undefined_var};
     return 0;
-}
+} }

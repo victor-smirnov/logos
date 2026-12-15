@@ -11,6 +11,7 @@
 // (the pkd_arr idiom).
 package memoria.ctr.vec;
 
+use logos.lang.marker;
 use logos.mem.pkd;          // pkd_format, PkdAlloc, PkdError
 use logos.mem.pkd.pdtbuf;   // PdtBuf — the element column (PkdArray retirement)
 use logos.mem.collections.vec;  // Vec — the two-phase cell carrier
@@ -34,16 +35,18 @@ pub container Vector<V> {
 pub struct VecCtr<T: Copy + Fst + StableLayout> {
     mem: *mut u8,
     cap: u32,
+    /// Mentions the parameters no other field reaches (E0392; their variance).
+    _t: PhantomData<T>,
 }
 
 impl<T: Copy + Fst + StableLayout> VecCtr<T> {
     /// Fresh vector over one owned block of `cap_bytes` (slot 0 = elements).
     pub static fn new(cap_bytes: u32) -> VecCtr<T> {
         unsafe {
-            let mem: *mut u8 = alloc(cap_bytes as i64);
+            let mem: *mut u8 = alloc(cap_bytes as usize);
             let a: *mut PkdAlloc = pkd_format(mem, cap_bytes, 1u32);
             VecCtr::<T>::fmt_col(a);
-            return VecCtr { mem: mem, cap: cap_bytes };
+            return VecCtr { mem: mem, cap: cap_bytes, _t: PhantomData {} };
         }
     }
 
@@ -126,7 +129,7 @@ impl<T: Copy + Fst + StableLayout> VecCtr<T> {
     fn grow(self: &mut VecCtr<T>) {
         unsafe {
             let new_cap: u32 = self.cap * 2u32;
-            let nmem: *mut u8 = alloc(new_cap as i64);
+            let nmem: *mut u8 = alloc(new_cap as usize);
             let na: *mut PkdAlloc = pkd_format(nmem, new_cap, 1u32);
             VecCtr::<T>::fmt_col(na);
             // ONE two-phase bulk copy: all old cells into the fresh column.

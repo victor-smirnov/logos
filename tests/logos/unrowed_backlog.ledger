@@ -54,7 +54,7 @@ lt_turbofish_absent        defect     2  tests/imported/admit/regions/multiple-s
     # the invariant form is a re-port (it is not — it substitutes the construct) or its own
     # finding, and if the latter, write it as a native fixture with its own root.
 
-const_expr_array_len_absent defect     1  tests/imported/admit/lifetimes/issue-64173-unused-lifetimes
+const_expr_array_len_absent defect     1  tests/imported/fail/lifetimes/issue-64173-unused-lifetimes
     # 2026-09-07 — MISSING FEATURE, blocking a re-port. An array length must be a literal:
     # `struct Foo<'s> { array: [i64; size_of_t::<i64>()] }` reports "syntax error near
     # 'struct'". Upstream's test is `[(); size_of::<&Self>()]` / `[(); foo::<&'a ()>()]`,
@@ -425,10 +425,25 @@ emit_module_user_derive_emitted_twice  defect  1  scratch module, binary 0.81.0-
     # (logosc x.logos) builds. Seen writing tests/logos/mround_dangling. Measure: how many times
     # the dispatch appends the derive's synth doc in emit_module vs the program path.
 
-repr_un_enum_layout_ignores_backing  defect  1  probe (size_of over module and block-local enums)
-    # — `#[repr(u8)] enum E { A = 1u8, B = 7u8 }` and a plain fieldless `enum F { A, B }`
-    # both report size_of 4; rustc: 1 and 1. `as u8` reads the right value. Layout = ABI: needs a
-    # VERSION bump. Measure which consumers (mlir enum layout, size_of fold, archives) read the width.
+emit_module_unimported_type_resolves  defect  1  stdlib/mem with ctrmeta lacking `use logos.mem.bt.map;`, binary 0.90.0-preview+main-g79b75914c
+    # — reported by the deem session (S8 step B). Under `logosc --emit-module`, a file
+    # naming `DirEntry` (logos.mem.bt.map) WITHOUT importing that package passes sema; mlir_gen then
+    # drops `let nid = user_meta_spill(e.root)` and its dependents ("initializer produced no value",
+    # "undefined 'nid'") and exits 1. The same shape in a program is "unknown type 'DirEntry'".
+    # Suspect: a module compile resolves the name through another file's imports (cur_imports_ not
+    # the lowered body's own), so the type resolves, but to a key mlir cannot lay out. Repro: copy
+    # stdlib/mem into a scratch tree, drop that `use`, run the --emit-module command from build.ninja.
 
-# TOTAL 27
-# SYNC-HASH 1a5376384521b5dc31c2e4580f0fa9c7
+global_allocator_hook_absent  feature    1  tests/logos/fail/attr_global_allocator_unsupported_fail
+    # — `#[global_allocator]` is refused as not supported (it was silently
+    # ignored: squeue global_allocator_attr_ignored_admitted). Rust's way needs a
+    # GlobalAlloc trait and a Layout at EVERY dealloc: lang.mem dealloc(ptr) takes no
+    # size today (~200 stdlib call sites) and mlir_gen calls malloc/free itself.
+link_attr_absent  feature    1  tests/logos/fail/attr_link_unsupported_fail
+    # — `#[link(name = ..)]` (also link_name / link_section / export_name)
+    # is refused as not supported (squeue link_attr_ignored_admitted). Needs a
+    # toolchain choice: logosc links executables itself (as rustc), or the build links
+    # with lld and logosc emits `.deplibs` (GNU ld ignores it).
+
+# TOTAL 29
+# SYNC-HASH 571089ca06ac463b2e965777e8ebef5b

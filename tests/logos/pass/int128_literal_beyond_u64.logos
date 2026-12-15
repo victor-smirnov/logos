@@ -1,0 +1,13 @@
+// An unsuffixed literal beyond u64::MAX takes a 128-bit expected type (rustc):
+// u128 / i128 extremes, a negated i128::MIN. It was "out of range". Stdout from
+// rustc 1.98.1.
+package int128_literal_beyond_u64;
+use logos.std.fmt;
+fn main() {
+    let a: u128 = 18446744073709551616;
+    let b: i128 = 170141183460469231731687303715884105727;
+    let c: i128 = -170141183460469231731687303715884105728;
+    let d: u128 = 340282366920938463463374607431768211455;
+    println!("{} {} {} {}", a, b, c, d);
+    println!("{}", a + 1);
+}

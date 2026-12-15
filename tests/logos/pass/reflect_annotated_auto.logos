@@ -7,8 +7,8 @@ use logos.lang.writ.wstatic;
 
 #[annotation]
 #[datatype] struct Deprecated {
-    msg: str,
-    since: str,
+    msg: &'static str,
+    since: &'static str,
 }
 
 // MyData is annotated but we never call reflect::<MyData>() explicitly before main.
@@ -18,7 +18,7 @@ use logos.lang.writ.wstatic;
     value: i32,
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let info: TypeInfo = TypeInfo::<MyData>::make();
 
     // Must be a datatype (kind == 2)
@@ -38,4 +38,4 @@ unsafe fn main() -> i32 {
     if msg.len == 0 { return 4; }
 
     return 42;
-}
+} }

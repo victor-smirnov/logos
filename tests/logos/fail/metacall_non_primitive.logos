@@ -10,7 +10,7 @@ fn make_pair() -> Pair {
     return Pair { a: 1, b: 2 };
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p: Pair = metacall make_pair();
     return 0;
-}
+} }

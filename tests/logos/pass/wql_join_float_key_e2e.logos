@@ -53,13 +53,13 @@ fn main() -> i32 {
     let i: Vec<i64> = i_sal(&iemps[..], &idepts[..]).unwrap();
     // Same cardinality, same values, same order — tier-independent semantics.
     if f.len() != i.len() { return 1i32; }
-    let mut k: i64 = 0i64;
+    let mut k: usize = 0;
     while k < f.len() {
         if f.get(k) != i.get(k) { return 2i32; }
-        k = k + 1i64;
+        k = k + 1;
     }
-    if f.len() != 2i64      { return 3i32; }
-    if f.get(0i64) != 50i64 { return 4i32; }
-    if f.get(1i64) != 70i64 { return 5i32; }
+    if f.len() != 2      { return 3i32; }
+    if f.get(0) != 50i64 { return 4i32; }
+    if f.get(1) != 70i64 { return 5i32; }
     return 0i32;
 }

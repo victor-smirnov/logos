@@ -42,6 +42,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <cerrno>
 #include <filesystem>
 #include <unordered_set>
 #include <fstream>
@@ -706,6 +707,19 @@ static CompileStats                          g_dispatch_stats;
 // same reason the phase timings are: written once by the emitter, read once by
 // the archive step, and the compile path is single-threaded at the point that
 // matters (which is precisely the thing being measured).
+// `objcopy -I binary` names its symbols after the INPUT PATH
+// (`_binary_<path>_start`); run from the input's directory so they carry the
+// file name only, and an archive does not depend on where it was staged.
+static std::string objcopy_binary_cmd(const std::string& section, const std::string& in,
+                                      const std::string& out) {
+    fs::path ip(in);
+    std::error_code ec;
+    fs::path op = fs::absolute(out, ec);
+    if (ec) op = out;
+    std::string dir = ip.has_parent_path() ? ip.parent_path().string() : std::string(".");
+    return "cd '" + dir + "' && objcopy -I binary -O elf64-x86-64 --rename-section .data=" +
+           section + " '" + ip.filename().string() + "' '" + op.string() + "'";
+}
 static std::vector<std::string>              shard_objs;
 
 namespace {
@@ -1367,7 +1381,7 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
     // not re-check them. THIS layer's own generics carry from_binary_module=false,
     // so they ARE checked; lower-layer deps are skipped (already checked at theirs).
     _pt.emplace("borrow_check");
-    prog = borrow_check(std::move(prog), /*generic_templates_only=*/true, /*library_build=*/true);
+    prog = borrow_check(std::move(prog), /*generic_templates_only=*/true);
     _pt.reset();
     prog.print_diags(stderr);
     if (!prog.ok()) return false;
@@ -1882,6 +1896,7 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
     // here; lower_and_emit_object's own idempotent calls then find it ready.
     llvm::InitializeNativeTarget();
     llvm::InitializeNativeTargetAsmPrinter();
+    llvm::InitializeNativeTargetAsmParser();   // inline asm (asm!) is parsed by the object streamer
 
     std::atomic<int>  next{0};
     std::atomic<bool> failed{false};
@@ -2188,15 +2203,27 @@ bool emit_module(const ModuleManifest& manifest,
     // intermediate files go in a temp dir and `ar` builds the .a.
     std::string obj_path;
     std::string h0_path;
+    // The archive's intermediates live in a directory of THIS process: a
+    // name-keyed one was shared by two concurrent builds of one module, and
+    // `ar` read the other build's half-written object ("file truncated").
+    // `ar` stores members by basename, so the archive does not change.
+    struct TmpDirGuard {
+        fs::path dir;
+        ~TmpDirGuard() { if (!dir.empty()) { std::error_code ec; fs::remove_all(dir, ec); } }
+    } tmp_guard;
     if (!opts.only_file.empty()) {
         obj_path = output_path + ".o";
         h0_path  = output_path + ".writ0";
     } else {
-        auto tmp_dir = fs::temp_directory_path() / ("logos_emit_" + manifest.name);
-        std::error_code ec;
-        fs::create_directories(tmp_dir, ec);
-        obj_path = (tmp_dir / (manifest.name + ".o")).string();
-        h0_path  = (tmp_dir / (manifest.name + ".writ0")).string();
+        std::string tmpl = (fs::temp_directory_path() / ("logos_emit_" + manifest.name + "_XXXXXX")).string();
+        if (!::mkdtemp(tmpl.data())) {
+            std::fprintf(stderr, "emit_module: cannot create a temp directory '%s': %s\n",
+                         tmpl.c_str(), std::strerror(errno));
+            return false;
+        }
+        tmp_guard.dir = tmpl;
+        obj_path = (tmp_guard.dir / (manifest.name + ".o")).string();
+        h0_path  = (tmp_guard.dir / (manifest.name + ".writ0")).string();
     }
 
     // Build AST + filename arrays for codegen — skip ast_only modules.
@@ -2421,9 +2448,7 @@ bool emit_module(const ModuleManifest& manifest,
             h0_path.substr(0, h0_path.find_last_of('.')) + ".wr0";
         {
             std::ostringstream cmd;
-            cmd << "objcopy -I binary -O elf64-x86-64 "
-                << "--rename-section .data=.lwrit "
-                << h0_path << " " << h0_obj;
+            cmd << objcopy_binary_cmd(".lwrit", h0_path, h0_obj);
             if (verbose) {
                 std::fprintf(stderr, "emit_module: %s\n", cmd.str().c_str());
             }
@@ -2491,9 +2516,7 @@ bool emit_module(const ModuleManifest& manifest,
         h0_path.substr(0, h0_path.find_last_of('.')) + ".wr0";
     {
         std::ostringstream cmd;
-        cmd << "objcopy -I binary -O elf64-x86-64 "
-            << "--rename-section .data=.lwrit "
-            << h0_path << " " << h0_obj_path;
+        cmd << objcopy_binary_cmd(".lwrit", h0_path, h0_obj_path);
         if (verbose) {
             std::fprintf(stderr, "emit_module: %s\n", cmd.str().c_str());
         }
@@ -2587,9 +2610,7 @@ bool emit_module(const ModuleManifest& manifest,
         h0_path.substr(0, h0_path.find_last_of('.')) + ".pkgi";
     {
         std::ostringstream cmd;
-        cmd << "objcopy -I binary -O elf64-x86-64 "
-            << "--rename-section .data=.lpkgindex "
-            << pkgi_raw_path << " " << pkgi_obj_path;
+        cmd << objcopy_binary_cmd(".lpkgindex", pkgi_raw_path, pkgi_obj_path);
         if (verbose) {
             std::fprintf(stderr, "emit_module: %s\n", cmd.str().c_str());
         }
@@ -2633,9 +2654,7 @@ bool emit_module(const ModuleManifest& manifest,
         imp_obj_path =
             h0_path.substr(0, h0_path.find_last_of('.')) + ".imp";
         std::ostringstream cmd;
-        cmd << "objcopy -I binary -O elf64-x86-64 "
-            << "--rename-section .data=.limports "
-            << imp_raw_path << " " << imp_obj_path;
+        cmd << objcopy_binary_cmd(".limports", imp_raw_path, imp_obj_path);
         if (verbose) {
             std::fprintf(stderr, "emit_module: %s\n", cmd.str().c_str());
         }

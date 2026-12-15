@@ -11,8 +11,8 @@ struct Holder<'a> { s: &'a mut [i64] }
 
 fn sum(x: &mut [i64]) -> i64 {
     let mut t: i64 = 0i64;
-    let mut i: i64 = 0i64;
-    while i < x.len() { t = t + x[i]; i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < x.len() { t = t + x[i]; i = i + 1; }
     return t;
 }
 

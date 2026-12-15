@@ -118,6 +118,8 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
             tnt.trait_name = std::string(inner.trait_name());
             tnt.pkg_name   = std::string(inner.pkg_name());   // #438: the trait's package
             tnt.type_args = inner.type_args();
+            tnt.gat_args = inner.gat_args();   // `dyn P<Out = T>`'s bindings
+            tnt.assoc_type_name = std::string(inner.assoc_type_name());
             if (raw_ptr) { tnt.mut_ptr = tv.mut_ptr(); tnt.const_val = int64_t(TypeRef::RAW_FAT_BIT); }
             else if (tv.kind() == LogosType::Kind::MutRef) tnt.const_val = int64_t(TypeRef::DYN_MUT_BORROW_BIT);   // #741
             return out_.type_pool.alloc(std::move(tnt));
@@ -300,18 +302,21 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
     case LogosType::Kind::UnsizedDyn: {
         // Phase 1B-4: substitute trait type args. Same survival pattern as
         // UnsizedSlice — only reachable outside a `&` / `*` wrapper.
-        if (tv.type_args().empty()) return tv;
-        std::vector<TypeRef> new_args;
+        if (tv.type_args().empty() && tv.gat_args().empty()) return tv;
+        std::vector<TypeRef> new_args, new_binds;
         bool changed = false;
         for (auto a : tv.type_args()) {
             auto na = subst_type(a, s);
             changed |= (na != a);
             new_args.push_back(na);
         }
+        for (auto g : tv.gat_args()) { auto ng = subst_type(g, s); changed |= (ng != g); new_binds.push_back(ng); }
         if (!changed) return tv;
         LogosTypeBuilder nt; nt.kind = LogosType::Kind::UnsizedDyn;
         nt.trait_name = std::string(tv.trait_name());
         nt.type_args = std::move(new_args);
+        nt.gat_args = std::move(new_binds);   // `dyn P<Out = T>`'s bindings
+        nt.assoc_type_name = std::string(tv.assoc_type_name());
         return out_.type_pool.alloc(std::move(nt));
     }
     case LogosType::Kind::DstRef: {
@@ -335,17 +340,19 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
         return out_.type_pool.alloc(std::move(dn));
     }
     case LogosType::Kind::TraitObject: {
-        if (tv.type_args().empty()) return tv;
-        std::vector<TypeRef> new_args;
+        if (tv.type_args().empty() && tv.gat_args().empty()) return tv;
+        std::vector<TypeRef> new_args, new_binds;
         bool changed = false;
         for (auto a : tv.type_args()) {
             auto na = subst_type(a, s);
             changed |= (na != a);
             new_args.push_back(na);
         }
+        for (auto g : tv.gat_args()) { auto ng = subst_type(g, s); changed |= (ng != g); new_binds.push_back(ng); }
         if (!changed) return tv;
         LogosTypeBuilder nt = tv.to_builder();
         nt.type_args = std::move(new_args);
+        nt.gat_args = std::move(new_binds);   // `dyn P<Out = T>`'s bindings
         return out_.type_pool.alloc(std::move(nt));
     }
     case LogosType::Kind::Tuple: {

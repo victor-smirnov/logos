@@ -1,0 +1,8 @@
+// A fn's `where X: From<T>` on a concrete X is checked at each call with the call's T:
+// `mk(1u8)` with no `From<u8> for X` (rustc E0277; was a mono internal error).
+package where_concrete_self_unsatisfied_fail;
+struct X { v: i32 }
+impl From<i32> for X { fn from(a: i32) -> X { return X { v: 10 }; } }
+impl From<i16> for X { fn from(a: i16) -> X { return X { v: 20 }; } }
+fn mk<T>(t: T) -> X where X: From<T> { return X::from(t); }
+fn main() -> i32 { return mk(1u8).v; }

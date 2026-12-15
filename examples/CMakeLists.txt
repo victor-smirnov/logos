@@ -90,3 +90,4 @@ set(MEMORIA_ARCHIVES
     ${CMAKE_BINARY_DIR}/tests/logos/libmemoria-testkit.a)
 logos_add_example(deem_memoria_showcase ARCHIVES ${MEMORIA_ARCHIVES})
 add_dependencies(example_deem_memoria_showcase memoria_binaries)
+logos_add_example(deem_incremental_showcase)

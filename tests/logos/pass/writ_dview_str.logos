@@ -30,7 +30,7 @@ fn main() -> i32 {
     // error[E0716] "temporary value dropped while borrowed" (MEASURED 2026-09-21).
     let dv: DView = b.get(1u64);
     let a: &str = dv.as_str();
-    if a.len() != 5i64 { return 5; }                       // "apple"
+    if a.len() != 5 { return 5; }                       // "apple"
     if unsafe { *(a.as_ptr()) } != 97u8 { return 6; }      // 'a'
 
     // common-prefix length rule: "app" < "apple"

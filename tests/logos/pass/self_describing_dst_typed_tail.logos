@@ -19,7 +19,7 @@ impl SelfDescribing for Block {
     fn dst_len(self: *const Block) -> i64 { return unsafe { (*self).count }; }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let n: i64 = 3i64;
     let raw: *mut u8 = malloc(8i64 + n * 8i64);     // header(8) + 3·i64
     let b: *mut Block = raw as *mut Block;           // thin self-describing ptr
@@ -34,10 +34,10 @@ unsafe fn main() -> i32 {
     // prefix read + typed tail index-read + length via dst_len
     let s: &Block = &*b;
     if s.count != 3i64 { return 1i32; }
-    if s.tail.len() != 3i64 { return 2i32; }
+    if s.tail.len() != 3 { return 2i32; }
     let sum: i64 = s.tail[0] + s.tail[1] + s.tail[2];
 
     free(raw);
     if sum != 42i64 { return 3i32; }
     return 0i32;
-}
+} }

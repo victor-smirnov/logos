@@ -19,7 +19,7 @@ unsafe fn check(hs: &WritStatic, expected: &str, err_code: i32) -> i32 {
     return 0;
 }
 
-pub unsafe fn main() -> i32 {
+pub fn main() -> i32 { unsafe {
     let mut rc: i32 = 0;
 
     // 1. Array<i8>
@@ -73,4 +73,4 @@ pub unsafe fn main() -> i32 {
     if rc != 0 { return rc; }
 
     return 0;
-}
+} }

@@ -141,7 +141,7 @@ fn c_md_inner() { let m: ManuallyDrop<Pay> = manually_drop_new::<Pay>(mk(28i64))
                   let p: Pay = manually_drop_into_inner::<Pay>(m); pr("x%ld ", p.n); }
 fn c_plaingen() { sink::<Pay>(mk(29i64)); }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     ps("local    "); c_local();    ps("\n");
     ps("sibling  "); c_sibling();  ps("\n");
     ps("vec      "); c_vec();      ps("\n");
@@ -168,4 +168,4 @@ unsafe fn main() -> i32 {
     ps("md_inner "); c_md_inner(); ps("\n");
     ps("plaingen "); c_plaingen(); ps("\n");
     return 0;
-}
+} }

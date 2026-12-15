@@ -8,7 +8,7 @@ impl Box {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let b: Box = Box {};
     return b.id(42);
-}
+} }

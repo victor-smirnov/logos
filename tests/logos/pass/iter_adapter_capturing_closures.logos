@@ -1,0 +1,25 @@
+// Iterator::filter / take_while / skip_while / inspect take any
+// FnMut(&Item) closure, capturing ones included (Rust); they took a bare
+// fn pointer and refused a capture. Stdout from rustc 1.98.1.
+package iter_adapter_capturing_closures;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+
+fn main() {
+    let v: Vec<i32> = vec![1, 2, 3, 4, 5, 6];
+    let threshold: i32 = 3;
+    let r: Vec<i32> = v.clone().into_iter().filter(|x| *x > threshold).collect();
+    println!("filter {:?}", r);
+    let back: Vec<i32> = v.clone().into_iter().filter(|x| *x > threshold).rev().collect();
+    println!("rev {:?}", back);
+    let tw: Vec<i32> = v.clone().into_iter().take_while(|x| *x <= threshold).collect();
+    println!("take_while {:?}", tw);
+    let sw: Vec<i32> = v.clone().into_iter().skip_while(|x| *x < threshold).collect();
+    println!("skip_while {:?}", sw);
+    let mut seen: i32 = 0;
+    let s: i32 = v.clone().into_iter().inspect(|x| seen += *x).sum();
+    println!("inspect {} {}", s, seen);
+    let mut calls = 0;
+    let n = v.into_iter().filter(|x| { calls += 1; *x % 2 == 0 }).count();
+    println!("count {} calls {}", n, calls);
+}

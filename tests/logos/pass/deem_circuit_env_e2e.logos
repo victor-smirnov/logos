@@ -36,8 +36,8 @@ impl Lcg {
 
 fn same(a: &Vec<i64>, b: &Vec<i64>) -> bool {
     if a.len() != b.len() { return false; }
-    let mut i: i64 = 0i64;
-    while i < a.len() { if a[i] != b[i] { return false; } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < a.len() { if a[i] != b[i] { return false; } i = i + 1; }
     return true;
 }
 
@@ -67,14 +67,14 @@ fn run_all() -> i32 {
             if pick == 0u64 {
                 let mut r: R = R { k: (rng.next() % 5u64) as i64, v: (rng.next() % 6u64) as i64 - 1i64 };
                 let mut w: i64 = 1i64;
-                if del && rs.len() > 0i64 { r = rs.remove((rng.next() % (rs.len() as u64)) as i64); w = -1i64; }
+                if del && rs.len() > 0 { r = rs.remove((rng.next() % (rs.len() as u64)) as usize); w = -1i64; }
                 e1.rs.insert(o1_row_rs(&r), w); e2.rs.insert(o2_row_rs(&r), w); e3.rs.insert(o3_row_rs(&r), w);
                 e4.rs.insert(o4_row_rs(&r), w); e5.rs.insert(o5_row_rs(&r), w); e6.rs.insert(o6_row_rs(&r), w);
                 if w > 0i64 { rs.push(r); }
             } else {
                 let mut s: S = S { k: (rng.next() % 5u64) as i64, w: (rng.next() % 4u64) as i64 };
                 let mut w: i64 = 1i64;
-                if del && ss.len() > 0i64 { s = ss.remove((rng.next() % (ss.len() as u64)) as i64); w = -1i64; }
+                if del && ss.len() > 0 { s = ss.remove((rng.next() % (ss.len() as u64)) as usize); w = -1i64; }
                 e5.ss.insert(o5_row_ss(&s), w);
                 if w > 0i64 { ss.push(s); }
             }
@@ -93,8 +93,8 @@ fn run_all() -> i32 {
             Result::Ok(v) => {
                 let got: Vec<i64> = c4.read();
                 match v {
-                    Option::Some(x) => { if got.len() != 1i64 || got[0i64] != x { return 14i32; } }
-                    Option::None => { if got.len() != 0i64 { return 14i32; } }
+                    Option::Some(x) => { if got.len() != 1 || got[0] != x { return 14i32; } }
+                    Option::None => { if got.len() != 0 { return 14i32; } }
                 }
             }
             Result::Err(_) => { return 24i32; }

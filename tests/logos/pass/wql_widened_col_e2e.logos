@@ -66,43 +66,43 @@ fn main() -> i32 {
 
     // 1. u64 projection — the element type is `u64`, and u64::MAX is itself.
     let vs: Vec<u64> = vals(&rs[..]).unwrap();
-    if vs.len() != 3i64                      { return 1i32; }
-    if vs.get(0i64) != 18446744073709551615u64 { return 2i32; }
-    if vs.get(2i64) != 9223372036854775808u64  { return 3i32; }
+    if vs.len() != 3                      { return 1i32; }
+    if vs.get(0) != 18446744073709551615u64 { return 2i32; }
+    if vs.get(2) != 9223372036854775808u64  { return 3i32; }
 
     // 2. u32 projection above the i32 range.
     let w: Vec<u32> = ws(&rs[..]).unwrap();
-    if w.get(0i64) != 4000000000u32 { return 4i32; }
+    if w.get(0) != 4000000000u32 { return 4i32; }
 
     // 3. f32 projection.
     let f: Vec<f32> = fs(&rs[..]).unwrap();
-    if f.get(1i64) != 0.5f32 { return 5i32; }
+    if f.get(1) != 0.5f32 { return 5i32; }
 
     // 4. u32 sort key: 7, 7, 4000000000 — the big one LAST.
     let a: Vec<i64> = by_w(&rs[..]).unwrap();
-    if a.len() != 3i64    { return 6i32; }
-    if a.get(0i64) != 2i64 { return 7i32; }
-    if a.get(1i64) != 3i64 { return 8i32; }
-    if a.get(2i64) != 1i64 { return 9i32; }
+    if a.len() != 3    { return 6i32; }
+    if a.get(0) != 2i64 { return 7i32; }
+    if a.get(1) != 3i64 { return 8i32; }
+    if a.get(2) != 1i64 { return 9i32; }
 
     // 5. f32 sort key: 0.5, 1.5, 2.5 → ids 2, 1, 3.
     let b: Vec<i64> = by_f(&rs[..]).unwrap();
-    if b.get(0i64) != 2i64 { return 10i32; }
-    if b.get(1i64) != 1i64 { return 11i32; }
-    if b.get(2i64) != 3i64 { return 12i32; }
+    if b.get(0) != 2i64 { return 10i32; }
+    if b.get(1) != 1i64 { return 11i32; }
+    if b.get(2) != 3i64 { return 12i32; }
 
     // 6. u32 group key: {4000000000 → 1 row, 7 → 2 rows} in first-seen order —
     //    and the key column IS a u32.
     let g: Vec<(u32, i64)> = grp(&rs[..]).unwrap();
-    if g.len() != 2i64 { return 13i32; }
+    if g.len() != 2 { return 13i32; }
     let mut total: i64 = 0i64;
-    let mut i: i64 = 0i64;
-    while i < g.len() { total = total + g.get(i).1; i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < g.len() { total = total + g.get(i).1; i = i + 1; }
     if total != 3i64 { return 14i32; }
-    if g.get(0i64).0 != 4000000000u32 { return 15i32; }
-    if g.get(0i64).1 != 1i64          { return 16i32; }
-    if g.get(1i64).0 != 7u32          { return 17i32; }
-    if g.get(1i64).1 != 2i64          { return 18i32; }
+    if g.get(0).0 != 4000000000u32 { return 15i32; }
+    if g.get(0).1 != 1i64          { return 16i32; }
+    if g.get(1).0 != 7u32          { return 17i32; }
+    if g.get(1).1 != 2i64          { return 18i32; }
 
     return 0i32;
 }

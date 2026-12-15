@@ -18,7 +18,7 @@ fn conditional() -> i32 {
     return y;
 }
 
-fn move_type() -> i64 {
+fn move_type() -> usize {
     let s: String;
     s = String::from("hello");
     return s.len();
@@ -27,6 +27,6 @@ fn move_type() -> i64 {
 fn main() -> i32 {
     if straight()    != 5     { return 1; }
     if conditional() != 10    { return 2; }
-    if move_type()   != 5i64  { return 3; }
+    if move_type()   != 5     { return 3; }
     return 0;
 }

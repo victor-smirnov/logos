@@ -37,8 +37,8 @@ impl T for Foo {
     fn double_id(&self) -> i64 { self.x + self.y }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let f = Foo { x: 1, y: 2 };
     let r: i64 = f.double_id();
     return (r - 3) as i32;
-}
+} }

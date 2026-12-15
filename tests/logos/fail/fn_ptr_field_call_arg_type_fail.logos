@@ -1,0 +1,5 @@
+package fn_ptr_field_call_arg_type_fail;
+// `(h.f)(..)`/`h.f(..)` through a fn-pointer field checks each argument (rustc E0308).
+struct H { f: fn(i64) -> i64 }
+fn inc(x: i64) -> i64 { return x + 1; }
+fn main() { let h = H { f: inc }; let b = h.f("x"); }

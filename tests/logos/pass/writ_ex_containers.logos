@@ -9,7 +9,7 @@ use logos.lang.writ.wstring;
 use logos.lang.rc;
 use logos.lang.str;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(65536);
     let h: &Writ = rc.deref();
 
@@ -59,4 +59,4 @@ unsafe fn main() -> i32 {
     if !m.get("zz").is_null()                                    { return 17; }
 
     return 42;
-}
+} }

@@ -7,6 +7,6 @@ fn bad<T: ?Send>(x: T) -> T {
     return x;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     return bad::<i32>(0);
-}
+} }

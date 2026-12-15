@@ -1,0 +1,1 @@
+expected "Rust" fn, found "C" fn (E0580)

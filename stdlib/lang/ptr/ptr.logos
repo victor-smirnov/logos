@@ -87,22 +87,22 @@ pub unsafe fn write<T>(dst: *mut T, src: T) {
 // `memmove` runtime intrinsic via `mem/mem::move_bytes` once Logos
 // supports a `count: usize` parameter on the slice copy primitives
 // without per-arch lowering.
-pub unsafe fn copy<T: Copy>(src: *const T, dst: *mut T, count: i64) {
+pub unsafe fn copy<T: Copy>(src: *const T, dst: *mut T, count: usize) {
     unsafe {
         // If source < destination, copy backwards to handle overlap.
-        let dp: i64 = dst as i64;
-        let sp: i64 = src as i64;
-        if dp > sp && dp < sp + count * (sizeof::<T>() as i64) {
-            let mut i: i64 = count;
-            while i > 0i64 {
-                i = i - 1i64;
+        let dp: usize = dst as usize;
+        let sp: usize = src as usize;
+        if dp > sp && dp < sp + count * sizeof::<T>() {
+            let mut i: usize = count;
+            while i > 0 {
+                i = i - 1;
                 dst[i] = src[i];
             }
         } else {
-            let mut i: i64 = 0i64;
+            let mut i: usize = 0;
             while i < count {
                 dst[i] = src[i];
-                i = i + 1i64;
+                i = i + 1;
             }
         }
     }
@@ -111,12 +111,12 @@ pub unsafe fn copy<T: Copy>(src: *const T, dst: *mut T, count: i64) {
 /// Copies `count` elements from `src` to `dst`; the regions must not overlap.
 ///
 /// Cheaper than `copy` — no overlap direction check. Overlapping regions are UB.
-pub unsafe fn copy_nonoverlapping<T: Copy>(src: *const T, dst: *mut T, count: i64) {
+pub unsafe fn copy_nonoverlapping<T: Copy>(src: *const T, dst: *mut T, count: usize) {
     unsafe {
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i < count {
             dst[i] = src[i];
-            i = i + 1i64;
+            i = i + 1;
         }
     }
 }
@@ -312,25 +312,19 @@ impl<T> NonNull<T> {
 
     /// Returns the pointer advanced by `count` elements (`count * sizeof::<T>()` bytes).
     ///
-    /// `count` may be negative; `add`/`sub`/`offset` mirror Rust's pointer arithmetic.
-    pub unsafe fn add(self: NonNull<T>, count: i64) -> NonNull<T> {
-        unsafe {
-            let new_ptr: *mut T = ((self.ptr as i64) + count * (sizeof::<T>() as i64)) as *mut T;
-            return NonNull { ptr: new_ptr };
-        }
+    /// `add`/`sub`/`offset` mirror Rust's pointer arithmetic.
+    pub unsafe fn add(self: NonNull<T>, count: usize) -> NonNull<T> {
+        unsafe { return NonNull { ptr: self.ptr.add(count) }; }
     }
 
     /// Returns the pointer moved back by `count` elements (`count * sizeof::<T>()` bytes).
-    pub unsafe fn sub(self: NonNull<T>, count: i64) -> NonNull<T> {
-        unsafe {
-            let new_ptr: *mut T = ((self.ptr as i64) - count * (sizeof::<T>() as i64)) as *mut T;
-            return NonNull { ptr: new_ptr };
-        }
+    pub unsafe fn sub(self: NonNull<T>, count: usize) -> NonNull<T> {
+        unsafe { return NonNull { ptr: self.ptr.sub(count) }; }
     }
 
-    /// Returns the pointer offset by `count` elements; alias of `add`.
-    pub unsafe fn offset(self: NonNull<T>, count: i64) -> NonNull<T> {
-        unsafe { return self.add(count); }
+    /// Returns the pointer offset by `count` elements (`count` may be negative).
+    pub unsafe fn offset(self: NonNull<T>, count: isize) -> NonNull<T> {
+        unsafe { return NonNull { ptr: self.ptr.offset(count) }; }
     }
 }
 
@@ -340,12 +334,12 @@ impl<T> NonNull<T> {
 impl<T: Clone, const N: usize> Clone for [T; N] {
     fn clone(&self) -> [T; N] {
         unsafe {
-            let sz: i64 = sizeof::<[T; N]>();
-            let raw: *mut u8 = logos.lang.mem::alloc(if sz > 0i64 { sz } else { 1i64 });
+            let sz: usize = sizeof::<[T; N]>();
+            let raw: *mut u8 = logos.lang.mem::alloc(if sz > 0 { sz } else { 1 });
             let p: *mut T = raw as *mut T;
             let mut i: usize = 0usize;
             while i < N {
-                write::<T>(&mut p[i as i64] as *mut T, self[i].clone());
+                write::<T>(&mut p[i] as *mut T, self[i].clone());
                 i = i + 1usize;
             }
             let out: [T; N] = read::<[T; N]>(raw as *const [T; N]);

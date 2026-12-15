@@ -8,8 +8,8 @@ fn apply(f: |i32| -> i32, x: i32) -> i32 {
     return f(x);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let offset: i32 = 37;
     let add_offset = |x: i32| -> i32 { return x + offset; };
     return apply(add_offset, 5);
-}
+} }

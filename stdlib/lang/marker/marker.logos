@@ -104,7 +104,8 @@ pub struct PhantomPinned {}
 /// auto-traits — otherwise a type anchor, equivalent to a `_t: T` field
 /// without needing an actual `T` value.
 /// Construct with the empty struct literal `PhantomData::<T>{}`.
-pub struct PhantomData<T> {}
+#[lang = "phantom_data"]
+pub struct PhantomData<T: ?Sized> {}
 
 /// An empty (uninhabited) enum: the error type of a `Result` that can never be `Err`.
 /// Not the never type — Logos has a real `!` (type of a divergent `fn … -> !`); use `!`

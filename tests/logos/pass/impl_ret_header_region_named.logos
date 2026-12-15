@@ -1,0 +1,14 @@
+package impl_ret_header_region_named;
+use logos.std.fmt;
+// The header's region named and returned (a view not borrowed from `self`), and
+// an inherent method's self-tied `-> &X`: both as rustc accepts them.
+trait Br<K> { fn first(&self) -> K; }
+struct W<X> { x: X, p: *const X }
+impl<'h, X> Br<&'h X> for W<X> { fn first(&self) -> &'h X { return unsafe { &*self.p }; } }
+impl<X> W<X> { fn get(&self) -> &X { return &self.x; } }
+fn main() -> i32 {
+    let v = 7i64;
+    let w = W { x: 5i64, p: &v as *const i64 };
+    println!("{} {}", *w.first(), *w.get());
+    return 0;
+}

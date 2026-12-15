@@ -3,8 +3,8 @@ package expected_type_flows_into_builders;
 extern fn printf(fmt: *const u8, ...) -> i32;
 struct S { v: Vec<i64>, o: Option<Vec<i64>> }
 struct G2<T> { d: Vec<T> }
-impl<T> Index<u64> for G2<T> { type Output = T; fn index(self: &G2<T>, i: u64) -> &T { return &self.d[i]; } }
-impl<T> IndexMut<u64> for G2<T> { fn index_mut(self: &mut G2<T>, i: u64) -> &mut T { return &mut self.d[i]; } }
+impl<T> Index<u64> for G2<T> { type Output = T; fn index(self: &G2<T>, i: u64) -> &T { return &self.d[i as usize]; } }
+impl<T> IndexMut<u64> for G2<T> { fn index_mut(self: &mut G2<T>, i: u64) -> &mut T { return &mut self.d[i as usize]; } }
 fn main() -> i32 {
     let mut b: Box<Vec<i64>> = Box::new(Vec::new());
     (*b).push(4i64);
@@ -13,7 +13,7 @@ fn main() -> i32 {
     let mut g: G2<i64> = G2 { d: Vec::new() };
     g.d.push(1i64); g.d.push(2i64);
     g[1u64] = g[0u64] + 10i64;
-    let on = match s.o { Option::Some(ref w) => w.len(), Option::None => 99i64 };
-    unsafe { printf("%lld %lld %lld %lld\n".as_ptr(), b.len(), s.v[0u64], g[1u64], on); }
+    let on = match s.o { Option::Some(ref w) => w.len(), Option::None => 99 };
+    unsafe { printf("%lld %lld %lld %lld\n".as_ptr(), b.len(), s.v[0], g[1u64], on); }
     return 0i32;
 }

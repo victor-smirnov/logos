@@ -1,0 +1,25 @@
+// An Iterator default adapter instance (map / split().filter) is borrow-checked as the generic
+// body, without the caller's regions: `Words<'a>::map` with a closure typed at the call site from
+// a `'static` literal used to demand `'a: 'static`. rustc 1.98.1 compiles the twin; exit 0.
+package adapter_instance_region_free_of_caller;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.lang.str;
+struct Words<'a> { s: &'a str, done: bool }
+impl<'a> Iterator for Words<'a> {
+    type Item = &'a str;
+    fn next(self: &mut Words<'a>) -> Option<&'a str> {
+        if self.done { return None; }
+        self.done = true;
+        return Some(self.s);
+    }
+}
+fn main() -> i32 {
+    let w = Words { s: "abc", done: false };
+    let v = w.map(|x| x.len() as i64).collect::<Vec<i64>>();
+    if v.len() != 1 || v[0] != 3 { return 1; }
+    let s = String::from("a//b/c");
+    let n = s.as_str().split('/').filter(|p| !p.is_empty()).count();
+    if n != 3 { return 2; }
+    return 0;
+}

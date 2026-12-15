@@ -1,0 +1,4 @@
+package fn_ptr_invoke_arity_fail;
+// `(f)(..)` through a fn pointer checks its arity (rustc E0057).
+fn inc(x: i64) -> i64 { return x + 1; }
+fn main() { let f: fn(i64) -> i64 = inc; let a = (f)(1, 2); }

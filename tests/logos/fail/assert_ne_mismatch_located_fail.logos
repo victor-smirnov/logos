@@ -1,0 +1,8 @@
+package assert_ne_mismatch_located_fail;
+// assert_eq!'s neighbour: the mismatch is reported at the invocation.
+use logos.std.fmt;
+fn main() {
+    let v: Vec<i32> = Vec::new();
+    let k: i64 = 3i64;
+    assert_ne!(v.len(), k);
+}

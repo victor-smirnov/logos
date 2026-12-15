@@ -1,0 +1,10 @@
+// ADR 0027 S5(b) — one `value` clause per container.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container Docs { kind ordered_map; entry { key: u64, val: str } value unbounded; value unbounded; measure max(key); }
+
+fn main() -> i32 {
+    return 0i32;
+}

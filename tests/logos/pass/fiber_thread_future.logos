@@ -42,7 +42,7 @@ fn consumer(arg: i64) {
     thread_pool_signal_done(pool);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let pool: *mut ThreadPool = thread_pool_new(2);
     thread_pool_start(pool);
 
@@ -61,4 +61,4 @@ unsafe fn main() -> i32 {
 
     if result == 42 { return 42; }
     return result;
-}
+} }

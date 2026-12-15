@@ -24,7 +24,7 @@ fn idg<T>(x: i64) -> i64 { return x + 10i64; }
 
 #[fn_macro]
 pub fn qs_turbofish(args: Vec<ExprBlob>) -> ExprBlob {
-    let e: ExprBlob = args.get(0i64);
+    let e: ExprBlob = args.get(0);
     // turbofish METHOD_CALL: args ride the {ITEMS} wrapper
     return quote_expr! { b.get::<u8>(#e) };
 }
@@ -37,7 +37,7 @@ pub fn qs_turbofish(args: Vec<ExprBlob>) -> ExprBlob {
 
 #[fn_macro]
 pub fn qs_nested(args: Vec<ExprBlob>) -> ExprBlob {
-    let e: ExprBlob = args.get(0i64);
+    let e: ExprBlob = args.get(0);
     // the alg_kernel shape: turbofish receiver-call + nested plain call,
     // the SAME blob spliced at two arg sites
     return quote_expr! { b.get::<u8>(b.geti(#e)).wrapping_add(idg::<u8>(#e)) };
@@ -62,7 +62,7 @@ pub fn qs_aq_ident(args: Vec<ExprBlob>) -> ExprBlob {
 #[fn_macro]
 pub fn qs_aq_mixed(args: Vec<ExprBlob>) -> ExprBlob {
     let f: Ident = Ident::new("take3");
-    let e: ExprBlob = args.get(0i64);
+    let e: ExprBlob = args.get(0);
     return quote_expr! { #f(#e, 5i64, 6i64) };
 }
 

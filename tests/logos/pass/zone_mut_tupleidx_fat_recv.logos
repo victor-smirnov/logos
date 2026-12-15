@@ -10,7 +10,7 @@
 package t2;
 extern fn malloc(n: i64) -> *mut u8;
 #[zone_mut] struct Box2 { v: i64 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p: *mut Box2 = malloc(8i64) as *mut Box2;
     (*p).v = 42i64;
     let fat: &mut Box2 = zone_mut_ref::<Box2>(p, 12345i64 as *mut u8);
@@ -21,4 +21,4 @@ unsafe fn main() -> i32 {
     if (zone_of(e) as i64) != 12345i64 { return 12; }
     if t.0.v != 42i64 { return 13; }          // field read straight off t.0
     return 0;
-}
+} }

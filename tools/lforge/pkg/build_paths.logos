@@ -49,15 +49,15 @@ pub fn resolve_logos_lib_dir() -> String {
         Option::None => {}
     }
     let candidates: [&str; 2] = ["./build/lib/logos", "/usr/local/lib/logos"];
-    let mut i: i64 = 0 as i64;
-    while i < 2 as i64 {
+    let mut i: usize = 0;
+    while i < 2 {
         let c: &str = candidates[i];
         if is_dir(c) {
             let mut out: String = String::new();
             out.push_str(c);
             return out;
         }
-        i = i + 1 as i64;
+        i = i + 1;
     }
     // Installed slot tree (lib/logos/<slot>/lib/): query the resolved logosc for
     // ALL its metadata as a Writ doc (--print-metadata) and read lib_dir. The
@@ -76,7 +76,7 @@ pub fn resolve_logos_lib_dir() -> String {
         let root: WAny = parse(h, view);
         if root.is_map() {
             let lib: String = read_str_opt(root, "lib_dir");
-            if lib.len() > 0 as i64 { return lib; }
+            if lib.len() > 0 { return lib; }
         }
     }
     return String::new();
@@ -90,7 +90,7 @@ pub fn resolve_logosc_path() -> String {
     // DEFAULT: the logosc sibling in THIS lforge's slot tree (predictable —
     // lforge-<slot> uses logosc-<slot>, not the PATH-default alternative).
     let sib: String = sibling_tool("logosc");
-    if sib.len() > 0 as i64 { return sib; }
+    if sib.len() > 0 { return sib; }
     let mut out: String = String::new();
     if is_file("./build/bin/logosc") { out.push_str("./build/bin/logosc"); }
     else  { out.push_str("logosc"); }
@@ -163,14 +163,14 @@ pub fn bin_path(profile: &str, bin_name: &str) -> String {
 pub fn dep_archive_paths(targets: &Vec<Target>, deps: &Vec<String>, profile: &str,
                                 externals: &Vec<ExternalLib>) -> Vec<String> {
     let mut out: Vec<String> = vec_new::<String>();
-    let dn: i64 = deps.length();
-    let mut i: i64 = 0 as i64;
+    let dn: usize = deps.length();
+    let mut i: usize = 0;
     while i < dn {
         let nm: &String = deps.borrow(i);
         let nm_view: &str = nm.as_str();
         let ei: i64 = external_lookup(externals, nm_view);
         if ei >= 0 as i64 {
-            let lb: &ExternalLib = externals.borrow(ei);
+            let lb: &ExternalLib = externals.borrow(ei as usize);
             let mut p: String = String::new();
             p.push_str(lb.archive_path.as_str());
             out.push(p);
@@ -178,7 +178,7 @@ pub fn dep_archive_paths(targets: &Vec<Target>, deps: &Vec<String>, profile: &st
             let p: String = lib_archive_path(profile, nm_view);
             out.push(p);
         }
-        i = i + 1 as i64;
+        i = i + 1;
     }
     return out;
 }
@@ -193,11 +193,11 @@ pub fn collect_logos_files(dir: &str) -> Vec<String> {
     let mut out: Vec<String> = vec_new::<String>();
     if is_dir(dir) {
         let entries: Vec<DirEntry> = walk_dir(dir);
-        let n: i64 = entries.length();
-        let mut i: i64 = 0 as i64;
+        let n: usize = entries.length();
+        let mut i: usize = 0;
         while i < n {
             let de: &DirEntry = entries.borrow(i);
-            i = i + 1 as i64;
+            i = i + 1;
             if de.is_dir { continue; }
             let pview: &str = de.name.as_str();
             if !str_ends_with(pview, ".logos") { continue; }
@@ -213,15 +213,15 @@ pub fn collect_logos_files(dir: &str) -> Vec<String> {
 // stat fails.
 pub fn newest_mtime(paths: &Vec<String>) -> i64 {
     let mut max_mt: i64 = 0 as i64;
-    let n: i64 = paths.length();
-    let mut i: i64 = 0 as i64;
+    let n: usize = paths.length();
+    let mut i: usize = 0;
     while i < n {
         let s: &String = paths.borrow(i);
         match mtime_ns(s.as_str()) {
             Result::Ok(t)  => { if t > max_mt { max_mt = t; } }
             Result::Err(_) => { }
         }
-        i = i + 1 as i64;
+        i = i + 1;
     }
     return max_mt;
 }

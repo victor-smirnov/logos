@@ -16,7 +16,7 @@ fn sleeper(arg: i64) {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let s: *mut Scheduler = sched_new();
     sched_set_current(s);
 
@@ -40,4 +40,4 @@ unsafe fn main() -> i32 {
 
     if counter != 5 { return 2; }
     return 42;
-}
+} }

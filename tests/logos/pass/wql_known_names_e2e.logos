@@ -16,5 +16,5 @@ pub deem q(rs: &[R]) { from rs r where r.a < WROW_MAX_SPAN && r.a > LIMIT select
 fn main() -> i32 {
     let rs: [R; 3] = [R { a: 1i64 }, R { a: 3i64 }, R { a: 70000i64 }];
     let v = q(&rs[..]).unwrap();
-    return (v.len() - 1i64) as i32;
+    return (v.len() - 1) as i32;
 }

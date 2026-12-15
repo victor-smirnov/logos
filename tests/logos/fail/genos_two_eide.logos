@@ -23,4 +23,4 @@ impl Thingy for FooB {}
 impl Behave for FooA { fn greet(&self) -> i32 { return 1; } }
 impl Behave for FooB { fn greet(&self) -> i32 { return 2; } }
 
-unsafe fn main() -> i32 { return 0; }
+fn main() -> i32 { unsafe { return 0; } }

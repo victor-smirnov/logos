@@ -21,7 +21,7 @@ fn use_inject_hook(target_offset: u32) -> () {
                 let mut v: Vec<i64> = vec_new::<i64>();
                 v.push(41i64);
                 v.push(1i64);
-                return v.get(0i64) + v.get(1i64);
+                return v.get(0) + v.get(1);
             }
         }
     };

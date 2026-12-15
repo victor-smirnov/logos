@@ -38,19 +38,19 @@ fn make(n: i64) -> Vals {
 
 // The original pdtbuf shape: generic method as the RECEIVER of pointer
 // arithmetic, the whole thing in ARGUMENT position of a void call.
-unsafe fn write_arg(v: &Vals, dst: *mut u8, off: i64, n: i64) {
+unsafe fn write_arg(v: &Vals, dst: *mut u8, off: usize, n: usize) {
     copy_bytes(dst, v.bytes.as_ptr().byte_add(off), n);
 }
 
 // Same operand, but the enclosing position produces a VALUE — this one used
 // to compile clean and silently emit nothing.
-unsafe fn write_let(v: &Vals, dst: *mut u8, off: i64, n: i64) {
+unsafe fn write_let(v: &Vals, dst: *mut u8, off: usize, n: usize) {
     let src = v.bytes.as_ptr().byte_add(off);
     copy_bytes(dst, src, n);
 }
 
 // PtrDiff operand.
-unsafe fn span(v: &Vals, off: i64) -> i64 {
+unsafe fn span(v: &Vals, off: usize) -> isize {
     return v.bytes.as_ptr().byte_add(off).byte_offset_from(v.bytes.as_ptr());
 }
 
@@ -62,18 +62,18 @@ fn main() -> i32 {
         let dst = &mut buf[0] as *mut u8;
 
         // bytes 2..5 of {1,2,3,4,5,6,7,8} → {3,4,5}
-        write_arg(&v, dst, 2i64, 3i64);
+        write_arg(&v, dst, 2, 3);
         if buf[0] != 3u8 { return 1i32; }
         if buf[1] != 4u8 { return 2i32; }
         if buf[2] != 5u8 { return 3i32; }
 
         // bytes 5..8 → {6,7,8}
-        write_let(&v, dst, 5i64, 3i64);
+        write_let(&v, dst, 5, 3);
         if buf[0] != 6u8 { return 4i32; }
         if buf[1] != 7u8 { return 5i32; }
         if buf[2] != 8u8 { return 6i32; }
 
-        if span(&v, 4i64) != 4i64 { return 7i32; }
+        if span(&v, 4) != 4 { return 7i32; }
     }
 
     return 42i32;

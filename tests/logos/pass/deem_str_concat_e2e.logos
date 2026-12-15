@@ -34,15 +34,15 @@ pub deem relcat(ps: &[P]) {
 fn main() -> i32 {
     let ps: [P; 3] = [ P { a: "ab", b: "cd", n: 1i64 }, P { a: "x", b: "y", n: 2i64 }, P { a: "", b: "z", n: 3i64 } ];
     let a: Vec<String> = joined(&ps[..]).unwrap();
-    if a.len() != 3i64 || !str_eq(a.borrow(0i64).as_str(), "ab-cd") || !str_eq(a.borrow(2i64).as_str(), "-z") { return 1i32; }
+    if a.len() != 3 || !str_eq(a.borrow(0).as_str(), "ab-cd") || !str_eq(a.borrow(2).as_str(), "-z") { return 1i32; }
     let b: Vec<i64> = pick(&ps[..]).unwrap();
-    if b.len() != 1i64 || b.get(0i64) != 1i64 { return 2i32; }
+    if b.len() != 1 || b.get(0) != 1i64 { return 2i32; }
     let c: Vec<String> = shout(&ps[..]).unwrap();
-    if c.len() != 3i64 || !str_eq(c.borrow(0i64).as_str(), "ABcd") || !str_eq(c.borrow(1i64).as_str(), "Xy") { return 3i32; }
+    if c.len() != 3 || !str_eq(c.borrow(0).as_str(), "ABcd") || !str_eq(c.borrow(1).as_str(), "Xy") { return 3i32; }
     let qs: [Q; 2] = [ Q { s: String::from_str("hi"), n: 2i64 }, Q { s: String::from_str("yo"), n: 1i64 } ];
     let d: Vec<String> = from_owned(&qs[..]).unwrap();
-    if d.len() != 2i64 || !str_eq(d.borrow(0i64).as_str(), "yo+") || !str_eq(d.borrow(1i64).as_str(), "hi+") { return 4i32; }
+    if d.len() != 2 || !str_eq(d.borrow(0).as_str(), "yo+") || !str_eq(d.borrow(1).as_str(), "hi+") { return 4i32; }
     let e: Vec<String> = relcat(&ps[..]).unwrap();
-    if e.len() != 2i64 || !str_eq(e.borrow(0i64).as_str(), "yx") || !str_eq(e.borrow(1i64).as_str(), "z") { return 5i32; }
+    if e.len() != 2 || !str_eq(e.borrow(0).as_str(), "yx") || !str_eq(e.borrow(1).as_str(), "z") { return 5i32; }
     return 0i32;
 }

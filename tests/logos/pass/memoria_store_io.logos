@@ -36,7 +36,7 @@ container Ledger {
 const N_CTRS: u64 = 40u64;
 const N_KEYS: u64 = 60u64;
 
-fn ms_of(s: &Arc<dyn Snapshot>) -> &MemorySnapshot {
+fn ms_of(s: &Rc<dyn Snapshot>) -> &MemorySnapshot {
     return memory_snapshot_of(&**s);
 }
 
@@ -44,7 +44,7 @@ fn ms_of(s: &Arc<dyn Snapshot>) -> &MemorySnapshot {
 // "feature" and edits ONE container (so most blocks stay SHARED between the
 // two snapshots — the sharing witness below depends on it).
 fn build(store: &mut Arc<MemoryStore>) {
-    let s1: Arc<dyn Snapshot> = store_fork_arc(store);
+    let s1: Rc<dyn Snapshot> = store_fork_rc(store);
     {
         let mut c: u64 = 1u64;
         while c <= N_CTRS {
@@ -56,7 +56,7 @@ fn build(store: &mut Arc<MemoryStore>) {
     }
     s1.commit();
 
-    let s2: Arc<dyn Snapshot> = store_fork_arc(store);
+    let s2: Rc<dyn Snapshot> = store_fork_rc(store);
     s2.set_as_branch("feature");
     {
         let mut h = open_ctr::<typeof(Ledger)>(&s2, 7u64);
@@ -75,11 +75,11 @@ fn verify(store: &mut Arc<MemoryStore>) -> i32 {
     if store_snapshot_status(store, 1u64) != SNAP_COMMITTED { return 4i32; }
     if store_snapshot_status(store, 2u64) != SNAP_COMMITTED { return 5i32; }
 
-    let m: Arc<dyn Snapshot> = match store_find(store, 1u64) {
+    let m: Rc<dyn Snapshot> = match store_find(store, 1u64) {
         Option::Some(s) => s,
         Option::None => { return 6i32; }
     };
-    let f: Arc<dyn Snapshot> = match store_find(store, 2u64) {
+    let f: Rc<dyn Snapshot> = match store_find(store, 2u64) {
         Option::Some(s) => s,
         Option::None => { return 7i32; }
     };
@@ -113,7 +113,7 @@ fn verify(store: &mut Arc<MemoryStore>) -> i32 {
     if ms_of(&f).check_dir_count() != 0u64 { return 14i32; }
     if ms_of(&m).check_ctr_count(7u64) != 0u64 { return 15i32; }
     if ms_of(&f).check_ctr_count(7u64) != 0u64 { return 16i32; }
-    if ms_of(&m).container_ids().len() != (N_CTRS as i64) { return 17i32; }
+    if ms_of(&m).container_ids().len() != (N_CTRS as usize) { return 17i32; }
 
     // STRUCTURAL SHARING: container 20 was never touched in v2, so both
     // snapshots must resolve it to the SAME block, and that block must carry

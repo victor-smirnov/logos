@@ -5,7 +5,7 @@ fn sign(x: i32) -> i32 {
     else if x < 0 { return -1; }
     else { return 0; }
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // sign(-10)=-1, sign(0)=0, sign(5)=1
     let a: i32 = sign(-10);  // -1
     let b: i32 = sign(0);    // 0
@@ -15,4 +15,4 @@ unsafe fn main() -> i32 {
     // Use: c * 14 + b * 10 + a * (-14) + 42 = 14+0+14+42... nope
     // simpler: sign(100)*42 = 42
     return sign(100) * 42;
-}
+} }

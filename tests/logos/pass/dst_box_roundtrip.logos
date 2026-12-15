@@ -12,7 +12,7 @@ unsafe fn read_through_box(b: &MyBox<Foo>) -> i64 {
     return p.hdr;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let buf: [u8; 12] = [42u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
                          1u8, 2u8, 3u8, 4u8];
     let raw: *const u8 = &buf as *const [u8] as *const u8;
@@ -23,4 +23,4 @@ unsafe fn main() -> i32 {
     let mb: MyBox<Foo> = box_new(f_ref as *mut Foo);
     let mb_ref: &MyBox<Foo> = &mb;
     return (read_through_box(mb_ref) - 42 as i64) as i32;
-}
+} }

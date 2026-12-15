@@ -16,6 +16,6 @@ pub fn bad() -> &'static str {
 }
 
 fn main() -> i32 {
-    if bad().len() == 5i64 { return 0i32; }
+    if bad().len() == 5 { return 0i32; }
     return 1i32;
 }

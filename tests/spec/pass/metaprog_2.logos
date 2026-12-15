@@ -99,20 +99,20 @@ unsafe fn dispatch_node(o: *const u8) -> i32 {
     return t.total();
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // @rule metaprog.type-intrinsic.type-reflection-value
     // type_of::<T>() yields a Type struct literal whose fields agree with the
     // standalone intrinsics: size==sizeof, align==align_of, and uid is the
     // registered identity (same T => same uid, distinct T => distinct uid).
     let ti: Type = type_of::<i64>();
-    if ti.size != sizeof::<i64>() { return 1; }
-    if ti.align != align_of::<i64>() { return 1; }
+    if ti.size != sizeof::<i64>() as i64 { return 1; }
+    if ti.align != align_of::<i64>() as i64 { return 1; }
     if ti.size != 8i64 { return 1; }
     let ti2: Type = type_of::<i64>();
     if ti.uid != ti2.uid { return 1; }          // same type => same uid
     let tb: Type = type_of::<bool>();
     if ti.uid == tb.uid { return 1; }           // distinct types => distinct uid
-    if tb.size != sizeof::<bool>() { return 1; }
+    if tb.size != sizeof::<bool>() as i64 { return 1; }
 
     // @rule metaprog.enum-intrinsic.variant-count-of
     // i64 count of variants; 0 for a non-enum or empty enum.
@@ -124,7 +124,7 @@ unsafe fn main() -> i32 {
     // @rule metaprog.enum-intrinsic.variant-names-of
     // array of variant name strings in declaration order.
     let names = variant_names_of::<Color>();
-    if names[0].len() != 3i64 { return 3; }     // "Red"
+    if names[0].len() != 3 { return 3; }     // "Red"
     if names[0][0] != 82u8 { return 3; }        // 'R'
     if names[1][0] != 71u8 { return 3; }        // 'G' (Green)
     if names[2][0] != 66u8 { return 3; }        // 'B' (Blue)
@@ -194,7 +194,7 @@ unsafe fn main() -> i32 {
             if diff < -0.0001f64 { return 12; }
             // @rule metaprog.annot.string-escapes
             // label="a\tb" decodes \t to a tab: bytes 'a', 0x09, 'b'.
-            if mm.label.len() != 3i64 { return 13; }
+            if mm.label.len() != 3 { return 13; }
             if mm.label[0] != 97u8 { return 13; }   // 'a'
             if mm.label[1] != 9u8  { return 13; }   // '\t'
             if mm.label[2] != 98u8 { return 13; }   // 'b'
@@ -227,7 +227,7 @@ unsafe fn main() -> i32 {
     // #[tag_dispatch(WritTagSystem)] records the trait's tagged-dispatch
     // system; a tagged ref over that system dispatches to TagNode::total.
     let buf: *mut u8 = malloc(64i64);
-    let no: *mut u8 = buf.byte_add(16i64);
+    let no: *mut u8 = buf.byte_add(16);
     write_tag(no, type_code_of::<TagNode>());
     let np: *mut TagNode = no as *mut TagNode;
     np.val = 33i32;
@@ -248,4 +248,4 @@ unsafe fn main() -> i32 {
     if  cfg!(definitely_not_a_feature) { return 20; }
 
     return 0;
-}
+} }

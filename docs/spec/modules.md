@@ -520,7 +520,7 @@ _Source: `src/compiler/module_loader.cpp#L95-L103`_
 
 ### `module.prelude.implicit-injection` — Implicit prelude is wildcard-injected into source modules unless opted out
 
-The configured implicit-prelude package is implicitly wildcard-imported into every source-side module loaded for the current compilation, making prelude names resolvable unqualified, EXCEPT: (1) modules loaded from a binary archive (their producer already applied its own prelude when the archive was built), (2) the prelude package itself (self-import skipped), and (3) any file carrying the inner attribute `#![no_implicit_prelude]`. The injection is deduplicated against an explicit `use` of the same package, and an empty implicit-prelude setting injects nothing.
+The configured implicit-prelude package is implicitly wildcard-imported into every source-side module loaded for the current compilation, making prelude names resolvable unqualified, EXCEPT: (1) modules loaded from a binary archive (their producer already applied its own prelude when the archive was built), (2) the prelude package itself (self-import skipped), and (3) any file carrying the inner attribute `#![no_implicit_prelude]`. A file carrying `#![no_main]` (Rust) has no entry point: its `fn main` is an ordinary, mangled function (the entry checks do not apply) and the program supplies the C entry itself (`#[no_mangle] extern "C" fn main`). A file carrying `#![no_std]` (Rust) gets the core prelude, `logos.lang.prelude`, instead of the configured one: std's names (`Vec`, `String`, …) are not in scope unless imported. The injection is deduplicated against an explicit `use` of the same package, and an empty implicit-prelude setting injects nothing.
 
 
 ```logos

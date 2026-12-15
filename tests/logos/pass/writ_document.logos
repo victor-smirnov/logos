@@ -6,7 +6,7 @@ use logos.lang.writ.anyval;
 use logos.lang.writ.container;
 use logos.lang.rc;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Static blob: the header IS the first word.
     let s: WritStatic = @{"k": 1};
     let w: i64 = *(s.ptr as *const i64);
@@ -30,4 +30,4 @@ unsafe fn main() -> i32 {
     if h.root().as_i64() != 7i64 { return 7; }
 
     return 42;
-}
+} }

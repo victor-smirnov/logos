@@ -1,0 +1,46 @@
+// A container handle named through its projection, `<typeof(C) as CtrFamily>::Handle`, is
+// the generated handle type: it meets `T: 'static`, and a value holding it unsizes into
+// `Box<dyn Trait>` (directly and through a generic fn). The family's impl is emitted by
+// the metaclass drain after the first round, so the judgment waits for it.
+package test;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.rowindex;
+use logos.lcm.canon.writcell;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.writ.table;
+use logos.mem.boxed;
+use logos.lang.writ.objdata;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.row;
+use logos.lang.writ.wstring;
+use logos.mem.sync;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.option;
+use logos.lang.result;
+use logos.mem.collections.vec;
+use logos.std.io;
+use logos.std.fmt;
+container MQty { kind ordered_map; entry { key: i64, val: str } value unbounded; measure max(key); }
+type MQtyH = <typeof(MQty) as CtrFamily>::Handle;
+pub trait RI<K> { fn ix_len(&self) -> i64; }
+impl<V: IndexValue, I: IndexId, M: BytesMap<V>> RI<I> for MultiIndex<V, I, M> { fn ix_len(&self) -> i64 { return 5i64; } }
+fn boxit<V: IndexValue + 'static, I: IndexId + 'static, M: BytesMap<V> + 'static>(u: MultiIndex<V, I, M>) -> Box<dyn RI<I>> {
+    let b: Box<dyn RI<I>> = box_new(u);
+    return b;
+}
+fn st<T: 'static>(t: T) -> i64 { return 1i64; }
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let s: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let a = st::<MQtyH>(create_ctr::<typeof(MQty)>(&s, 2u64));
+    let u: MultiIndex<i64, i64, MQtyH> = multi_index::<i64, i64, MQtyH>(create_ctr::<typeof(MQty)>(&s, 3u64), 2i64);
+    let b: Box<dyn RI<i64>> = box_new(u);
+    let v: MultiIndex<i64, i64, MQtyH> = multi_index::<i64, i64, MQtyH>(create_ctr::<typeof(MQty)>(&s, 4u64), 2i64);
+    let c: Box<dyn RI<i64>> = boxit::<i64, i64, MQtyH>(v);
+    println!("{} {} {}", a, b.ix_len(), c.ix_len());
+    return 0i32;
+}

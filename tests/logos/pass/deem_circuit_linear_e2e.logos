@@ -35,7 +35,7 @@ impl Lcg {
 fn oracle(rows: &Vec<R>) -> ZSet<(i64, i64)> {
     let mut z: ZSet<(i64, i64)> = ZSet::new();
     match q(rows.as_slice()) {
-        Result::Ok(v) => { let mut i: i64 = 0i64; while i < v.len() { z.insert(v[i], 1i64); i = i + 1i64; } }
+        Result::Ok(v) => { let mut i: usize = 0; while i < v.len() { z.insert(v[i], 1i64); i = i + 1; } }
         Result::Err(_) => { assert(false, "one-shot failed"); }
     }
     return z;
@@ -63,8 +63,8 @@ fn run_all() -> i32 {
         let n: u64 = 1u64 + rng.next() % 6u64;
         let mut i: u64 = 0u64;
         while i < n {
-            if held.len() > 0i64 && rng.next() % 3u64 == 0u64 {
-                let at: i64 = (rng.next() % (held.len() as u64)) as i64;
+            if held.len() > 0 && rng.next() % 3u64 == 0u64 {
+                let at: usize = (rng.next() % (held.len() as u64)) as usize;
                 let r: R = held.remove(at);
                 d.rs.insert(q_row_rs(&r), 0i64 - 1i64);
             } else {
@@ -96,7 +96,7 @@ fn run_all() -> i32 {
     while kk < 10i64 { d2.rs.insert(big_row_rs(&R { k: kk, v: 1, f: 0.0 }), 1i64); kk = kk + 1i64; }   // fit: 2^62
     d2.rs.insert(big_row_rs(&R { k: 20, v: 5, f: 0.0 }), 1i64);                                         // overflows
     match b.step(&d2) { Result::Ok(_o) => { return 11i32; } Result::Err(_) => {} }
-    if b.snapshot().len() != 0i64 { return 12i32; }
+    if b.snapshot().len() != 0 { return 12i32; }
 
     // m = 2: rows 1, 3, 3, 5 → 5 (weight 2), 7; then retract one 3
     let mut p: QpCircuit = QpCircuit::new(2i64);
@@ -105,7 +105,7 @@ fn run_all() -> i32 {
     dp.ss.insert(qp_row_ss(&S { x: 3 }), 2i64);
     dp.ss.insert(qp_row_ss(&S { x: 5 }), 1i64);
     match p.step(&dp) { Result::Ok(_o) => {} Result::Err(_) => { return 20i32; } }
-    if p.snapshot().len() != 2i64 || p.snapshot().weight(&5i64) != 2i64 || p.snapshot().weight(&7i64) != 1i64 { return 21i32; }
+    if p.snapshot().len() != 2 || p.snapshot().weight(&5i64) != 2i64 || p.snapshot().weight(&7i64) != 1i64 { return 21i32; }
     let mut dq: QpDeltaIn = QpDeltaIn::new();
     dq.ss.insert(qp_row_ss(&S { x: 3 }), 0i64 - 1i64);
     match p.step(&dq) { Result::Ok(_o) => {} Result::Err(_) => { return 22i32; } }
@@ -118,7 +118,7 @@ fn run_all() -> i32 {
     df.gs.insert(qf_row_gs(&G { g: 0.25f32, n: 4i24 }), 1i64);
     df.gs.insert(qf_row_gs(&G { g: 1.5f32, n: 9i24 }), 1i64);
     match f.step(&df) { Result::Ok(_o) => {} Result::Err(_) => { return 30i32; } }
-    if f.snapshot().len() != 2i64 || f.snapshot().weight(&(0i64 - 7i64)) != 1i64 || f.snapshot().weight(&9i64) != 1i64 { return 31i32; }
+    if f.snapshot().len() != 2 || f.snapshot().weight(&(0i64 - 7i64)) != 1i64 || f.snapshot().weight(&9i64) != 1i64 { return 31i32; }
     return 0i32;
 }
 

@@ -1,0 +1,209 @@
+// ctr_volume_deem — ADR 0027 S5(d3): a BTSS map whose value is `str` (a
+// volume family) or a Writ object is a Deem source whose value column is a
+// LAZY HANDLE, the same surface as an unbounded map's (`len`, `read`,
+// `to_vec`, `obj`) plus `bytes`, which lends the leaf's cell. Queries: full
+// scan, key ranges (ge / le / both, eq hit and miss), key-only, pairs, a
+// signed key, and Writ values. The family is also a `CtrLeafFamily` now (the
+// admit side of the volume arm; the refusal moved to
+// `fail/ctr_leaf_family_str_key_refused`). Values differ per key and position; 2000 keys span many leaves.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.writcell;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.lang.writ.objdata;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.rc;
+use logos.lang.str;
+use logos.lang.result;
+use logos.lang.option;
+use logos.std.io;
+use logos.std.fmt;
+
+container Vols { kind ordered_map; entry { key: u64, val: str } measure max(key); }
+container SVols { kind ordered_map; entry { key: i64, val: str } measure max(key); }
+container Docs { kind ordered_map; entry { key: u64, val: WritObjectData } measure max(key); }
+
+pub type VolWalk = <typeof(Vols) as CtrLeafFamily>::LeafWalk;
+
+pub deem all_vals(m: &<typeof(Vols) as CtrFamily>::Handle) {
+    from m e select e.val
+}
+pub deem vals_between(m: &<typeof(Vols) as CtrFamily>::Handle, lo: u64, hi: u64) {
+    from m e where e.key >= lo && e.key <= hi select e.val
+}
+pub deem vals_from(m: &<typeof(Vols) as CtrFamily>::Handle, lo: u64) {
+    from m e where e.key >= lo select e.val
+}
+pub deem vals_upto(m: &<typeof(Vols) as CtrFamily>::Handle, hi: u64) {
+    from m e where e.key <= hi select e.val
+}
+pub deem val_at(m: &<typeof(Vols) as CtrFamily>::Handle, k: u64) {
+    from m e where e.key == k select e.val
+}
+pub deem keys(m: &<typeof(Vols) as CtrFamily>::Handle) {
+    from m e select e.key
+}
+pub deem pairs(m: &<typeof(Vols) as CtrFamily>::Handle, lo: u64) {
+    from m e where e.key >= lo select (e.key, e.val)
+}
+pub deem neg_vals(m: &<typeof(SVols) as CtrFamily>::Handle) {
+    from m e where e.key < 0 select e.val
+}
+pub deem docs(m: &<typeof(Docs) as CtrFamily>::Handle) {
+    from m e select e.val
+}
+
+fn vb(k: u64, i: u64) -> u8 {
+    return 97u8 + ((k * 31u64 + i * 7u64) % 26u64) as u8;
+}
+// Key k's value length: 1 to 300 bytes.
+fn vlen(k: u64) -> u64 {
+    return 1u64 + (k * 7919u64) % 300u64;
+}
+fn val(k: u64) -> String {
+    let mut s: String = String::new();
+    let mut i: u64 = 0u64;
+    while i < vlen(k) { s.push_u8(vb(k, i)); i = i + 1u64; }
+    return s;
+}
+fn val_ok(b: &[u8], k: u64) -> bool {
+    if b.len() as u64 != vlen(k) { return false; }
+    let mut i: u64 = 0u64;
+    while i < vlen(k) { if b[i as usize] != vb(k, i) { return false; } i = i + 1u64; }
+    return true;
+}
+
+fn ser(v: WAny) -> WritObjectData {
+    match wod_serialize(v) { Result::Ok(d) => { return d; } Result::Err(_) => { assert(false, "serialize"); return wod_serialize(WAny::null()).unwrap(); } }
+}
+
+fn run_all() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut m = create_ctr::<typeof(Vols)>(&snap, 1u64);
+    // keys 3, 6, …, 6000 (2000 keys)
+    let mut k: u64 = 3u64;
+    while k <= 6000u64 { m.insert(k, val(k).as_str()); k = k + 3u64; }
+
+    // the leaf family: batches in key order, as many rows as keys
+    let mut w: VolWalk = m.leaf_batches();
+    let mut rows: u64 = 0u64;
+    let mut leaves: u64 = 0u64;
+    loop {
+        match w.next_batch() {
+            Option::Some(bt) => {
+                let mut r: u64 = 0u64;
+                while r < bt.len() {
+                    if bt.key_at(r) != 3u64 * (rows + 1u64) { return 2i32; }
+                    if !val_ok(bt.val_at(r).bytes(), bt.key_at(r)) { return 3i32; }
+                    rows = rows + 1u64; r = r + 1u64;
+                }
+                leaves = leaves + 1u64;
+            }
+            Option::None => { break; }
+        }
+    }
+    if rows != 2000u64 || leaves < 2u64 { return 4i32; }
+
+    // full scan: one handle per key, in key order, each value intact
+    let all = all_vals(&m).unwrap();
+    if all.len() != 2000 { return 5i32; }
+    let mut i: usize = 0;
+    let mut bytes: u64 = 0u64;
+    while i < all.len() {
+        let h = all.get(i);
+        let kk: u64 = 3u64 * ((i as u64) + 1u64);
+        if h.key() != kk { return 6i32; }
+        if h.len() != vlen(kk) { return 7i32; }
+        if !val_ok(h.to_vec().as_slice(), kk) { return 8i32; }
+        bytes = bytes + h.len();
+        i = i + 1;
+    }
+    println_string(&format!("scan: values {} bytes {} leaves {}", all.len(), bytes, leaves));
+
+    // key ranges
+    let mid = vals_between(&m, 31u64, 60u64).unwrap();     // 33 … 60
+    if mid.len() != 10 || mid.get(0).key() != 33u64 || mid.get(9).key() != 60u64 { return 10i32; }
+    i = 0;
+    while i < mid.len() { let h = mid.get(i); if !val_ok(h.bytes(), h.key()) { return 11i32; } i = i + 1; }
+    let from = vals_from(&m, 5980u64).unwrap();            // 5982 … 6000
+    if from.len() != 7 || from.get(0).key() != 5982u64 { return 12i32; }
+    let upto = vals_upto(&m, 10u64).unwrap();              // 3, 6, 9
+    if upto.len() != 3 || upto.get(2).key() != 9u64 { return 13i32; }
+    let hit = val_at(&m, 3000u64).unwrap();
+    if hit.len() != 1 { return 14i32; }
+    let mut got: Vec<u8> = vec_new::<u8>();
+    hit.get(0).read(&mut got);
+    if !val_ok(got.as_slice(), 3000u64) { return 15i32; }
+    if val_at(&m, 3001u64).unwrap().len() != 0 { return 16i32; }
+    if vals_from(&m, 6001u64).unwrap().len() != 0 { return 17i32; }
+
+    // key-only and pairs
+    let ks = keys(&m).unwrap();
+    if ks.len() != 2000 || ks.get(1999) != 6000u64 { return 20i32; }
+    let ps = pairs(&m, 5970u64).unwrap();                  // 5970 … 6000
+    if ps.len() != 11 { return 21i32; }
+    i = 0;
+    while i < ps.len() {
+        let p = ps.get(i);
+        if p.0 != p.1.key() || !val_ok(p.1.bytes(), p.0) { return 22i32; }
+        i = i + 1;
+    }
+    println_string(&format!("ranges: between {} from {} upto {} pairs {}", mid.len(), from.len(), upto.len(), ps.len()));
+
+    // a signed key: the handle's key keeps the key type
+    let mut sv = create_ctr::<typeof(SVols)>(&snap, 3u64);
+    let mut sk: i64 = -500i64;
+    while sk <= 500i64 { sv.insert(sk, val((sk + 1000i64) as u64).as_str()); sk = sk + 5i64; }
+    let neg = neg_vals(&sv).unwrap();                      // -500 … -5
+    if neg.len() != 100 || neg.get(0).key() != -500i64 || neg.get(99).key() != -5i64 { return 25i32; }
+    i = 0;
+    while i < neg.len() { let h = neg.get(i); if !val_ok(h.bytes(), (h.key() + 1000i64) as u64) { return 26i32; } i = i + 1; }
+    println_string(&format!("signed: values {}", neg.len()));
+
+    // Writ values through the handle
+    let src: Rc<Writ> = writ_rc(262144);
+    let h: &Writ = src.deref();
+    let mut d = create_ctr::<typeof(Docs)>(&snap, 2u64);
+    let mut objs: Vec<WritObjectData> = Vec::new();
+    let mut j: u64 = 0u64;
+    while j < 300u64 {
+        let mut s: String = String::new();
+        let mut q: u64 = 0u64;
+        while q < (j % 40u64) * 5u64 + 1u64 { s.push_u8(97u8 + ((j + q) % 26u64) as u8); q = q + 1u64; }
+        objs.push(ser(WAny::from(h.wstring(s.as_str()))));
+        d.insert_obj(j, objs.borrow(j as usize));
+        j = j + 1u64;
+    }
+    let ds = docs(&d).unwrap();
+    if ds.len() != 300 { return 30i32; }
+    i = 0;
+    while i < ds.len() {
+        match ds.get(i).obj() {
+            Option::Some(o) => {
+                if o.len() != objs.borrow(i).len() { return 31i32; }
+                if !str_eq(o.as_string().as_str(), objs.borrow(i).as_string().as_str()) { return 32i32; }
+            }
+            Option::None => { return 33i32; }
+        }
+        i = i + 1;
+    }
+    println_string(&format!("docs: values {}", ds.len()));
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    eprintln_string(&format!("FAIL ctr_volume_deem: diagnostic code {}", code));
+    return 1i32;
+}

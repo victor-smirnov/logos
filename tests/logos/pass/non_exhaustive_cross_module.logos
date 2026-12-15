@@ -1,0 +1,8 @@
+// `#[non_exhaustive]` items of another module: built by their module's fn, matched with a catch-all arm (Rust).
+package non_exhaustive_cross_module;
+use mylib;
+fn main() -> i32 {
+    let c = ne_config();
+    let r = match ne_kind_b() { NeKind::NA => 10, NeKind::NB => 20, _ => 30 };
+    return c.x + r - 24;
+}

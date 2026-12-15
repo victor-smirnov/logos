@@ -1,0 +1,8 @@
+// A fn's `where T::A: Copy` is checked at the call, like the bound written inline (rustc E0277).
+package where_projection_bound_unsatisfied_fail;
+use logos.mem.string;
+trait Tr { type A; fn get(&self) -> Self::A; }
+struct N { v: i64 }
+impl Tr for N { type A = String; fn get(&self) -> String { return String::new(); } }
+fn need<T: Tr>(t: &T) -> i32 where T::A: Copy { return 0; }
+fn main() -> i32 { return need(&N { v: 1 }); }

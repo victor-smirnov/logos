@@ -56,12 +56,12 @@ fn main() -> i32 {
     let mut ss: Vec<S> = Vec::new();
     ss.push(S { k: 1, w: 10 });
     let lc: QLinCircuit = QLinCircuit::new();   // a use of the circuit type: q_lin's is emitted (O1)
-    if lc.snapshot().len() != 0i64 { return 30i32; }
+    if lc.snapshot().len() != 0 { return 30i32; }
     let jc: QJoinCircuit = QJoinCircuit::new();   // and q_join's
-    if jc.snapshot().len() != 0i64 { return 31i32; }
-    match q_lin(rs.as_slice()) { Result::Ok(v) => { if v.len() != 2i64 { return 1i32; } } Result::Err(_) => { return 2i32; } }
-    match q_join(rs.as_slice(), ss.as_slice()) { Result::Ok(v) => { if v.len() != 2i64 { return 3i32; } } Result::Err(_) => { return 4i32; } }
-    match q_anti(rs.as_slice(), ss.as_slice()) { Result::Ok(v) => { if v.len() != 1i64 { return 5i32; } } Result::Err(_) => { return 6i32; } }
-    match q_grp(rs.as_slice()) { Result::Ok(v) => { if v.len() != 1i64 { return 7i32; } } Result::Err(_) => { return 8i32; } }
+    if jc.snapshot().len() != 0 { return 31i32; }
+    match q_lin(rs.as_slice()) { Result::Ok(v) => { if v.len() != 2 { return 1i32; } } Result::Err(_) => { return 2i32; } }
+    match q_join(rs.as_slice(), ss.as_slice()) { Result::Ok(v) => { if v.len() != 2 { return 3i32; } } Result::Err(_) => { return 4i32; } }
+    match q_anti(rs.as_slice(), ss.as_slice()) { Result::Ok(v) => { if v.len() != 1 { return 5i32; } } Result::Err(_) => { return 6i32; } }
+    match q_grp(rs.as_slice()) { Result::Ok(v) => { if v.len() != 1 { return 7i32; } } Result::Err(_) => { return 8i32; } }
     return 0i32;
 }

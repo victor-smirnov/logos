@@ -22,7 +22,7 @@ fn handler(req: &Request) -> Response {
     let body: &str = "ready";
     unsafe {
         let bp: *mut Vec<u8> = &resp.body as *const Vec<u8> as *mut Vec<u8>;
-        let mut i: i64 = 0;
+        let mut i: usize = 0;
         while i < body.len() { (*bp).push(body.as_ptr()[i]); i = i + 1; }
     }
     return resp;
@@ -44,7 +44,7 @@ fn client_fiber(arg: i64) {
             unsafe {
                 let bp: *mut Vec<u8> = &resp.body as *const Vec<u8> as *mut Vec<u8>;
                 if (*bp).length() != expected.len() { *rp = 11; return; }
-                let mut i: i64 = 0;
+                let mut i: usize = 0;
                 while i < expected.len() {
                     if (*bp).get(i) != expected.as_ptr()[i] { *rp = 12; return; }
                     i = i + 1;
@@ -56,7 +56,7 @@ fn client_fiber(arg: i64) {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let s: *mut Scheduler = sched_new();
     sched_set_current(s);
     let r: *mut Reactor = reactor_new(64);
@@ -72,4 +72,4 @@ unsafe fn main() -> i32 {
     reactor_free(r);
     sched_free(s);
     return result;
-}
+} }

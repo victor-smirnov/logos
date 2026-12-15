@@ -1,0 +1,41 @@
+// A trait default's own generics (`fn mp<B, F>`, `fn fw<B, F>`) synthesized into
+// impls that bind the same spellings — as impl parameters (`impl<B: Copy> It for
+// Wr<B>`) or as the target struct's declared ones (`struct Mp<I, F, B>` under
+// `impl<X, G, C>`) — name other parameters (Rust: the trait's scope never sees the
+// impl's). With turbofish `_` holes. Stdout as rustc 1.98.1 --edition 2024.
+package default_method_generics_renamed_apart;
+use logos.lang.marker;
+use logos.std.fmt;
+trait It {
+    type Item;
+    fn nx(&mut self) -> Option<Self::Item>;
+    fn mp<B, F: FnMut(Self::Item) -> B>(self, f: F) -> Mp<Self, F, B> where Self: Sized { Mp { it: self, f: f, _b: PhantomData::<B> {} } }
+    fn fw<B, F>(self, init: B, mut f: F) -> B where Self: Sized, F: FnMut(B, Self::Item) -> B {
+        let mut s = self;
+        let mut acc = init;
+        while let Some(x) = s.nx() { acc = f(acc, x); }
+        acc
+    }
+}
+struct Up { i: i64, n: i64 }
+impl It for Up {
+    type Item = i64;
+    fn nx(&mut self) -> Option<i64> { if self.i < self.n { self.i = self.i + 1; Some(self.i) } else { None } }
+}
+struct Mp<I, F, B> { it: I, f: F, _b: PhantomData<B> }
+// The impl's names differ from the struct's declared ones and from the default's.
+impl<X: It, G: FnMut(X::Item) -> C, C> It for Mp<X, G, C> {
+    type Item = C;
+    fn nx(&mut self) -> Option<C> { match self.it.nx() { Some(x) => Some((self.f)(x)), None => None } }
+}
+struct Wr<B> { a: B, b: B, i: i64 }
+impl<B: Copy> It for Wr<B> {
+    type Item = B;
+    fn nx(&mut self) -> Option<B> { self.i = self.i + 1; if self.i == 1 { Some(self.a) } else if self.i == 2 { Some(self.b) } else { None } }
+}
+fn main() {
+    let a = Up { i: 0, n: 3 }.mp(|x: i64| x * 10).mp(|y: i64| y + 1).fw(0i64, |s: i64, x: i64| s + x);
+    let b = Wr { a: 1i64, b: 2i64, i: 0 }.mp::<i64, _>(|x: i64| x * 2).fw(0i64, |s: i64, x: i64| s + x);
+    let c = Wr { a: 4i64, b: 5i64, i: 0 }.fw::<i64, _>(1i64, |s: i64, x: i64| s * x);
+    println!("{} {} {}", a, b, c);
+}

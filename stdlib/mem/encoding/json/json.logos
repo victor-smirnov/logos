@@ -18,10 +18,10 @@ use logos.lang.str;
 /// Appends a JSON string literal (including surrounding double quotes) encoding the bytes
 /// `[src, src+len)` to `out`.
 /// Non-ASCII bytes pass through as-is (valid per RFC 8259 for UTF-8 input).
-pub fn json_escape_string(src: *const u8, len: i64, out: &mut String) {
+pub fn json_escape_string(src: *const u8, len: usize, out: &mut String) {
     unsafe {
         out.push_u8(34 as u8);          // '"'
-        let mut i: i64 = 0 as i64;
+        let mut i: usize = 0;
         while i < len {
             let b: u8 = src[i];
             if b == 34 as u8 {                                // '"'
@@ -46,7 +46,7 @@ pub fn json_escape_string(src: *const u8, len: i64, out: &mut String) {
             } else {
                 out.push_u8(b);
             }
-            i = i + 1 as i64;
+            i = i + 1;
         }
         out.push_u8(34 as u8);          // '"'
     }
@@ -62,46 +62,46 @@ pub fn json_escape_str(s: &str, out: &mut String) {
 /// appending the decoded bytes to `out`.
 /// Returns bytes consumed including both quotes, or -1 on malformed input — in which case
 /// `out` may already hold a partial decode.
-pub fn json_unescape_string(src: *const u8, len: i64, out: &mut String) -> i64 {
+pub fn json_unescape_string(src: *const u8, len: usize, out: &mut String) -> i64 {
     unsafe {
-        if len < 2 as i64 { return 0 - 1 as i64; }
-        if src[0 as i64] != 34 as u8 { return 0 - 1 as i64; }
-        let mut i: i64 = 1 as i64;
+        if len < 2 { return 0 - 1 as i64; }
+        if src[0] != 34 as u8 { return 0 - 1 as i64; }
+        let mut i: usize = 1;
         while i < len {
             let b: u8 = src[i];
             if b == 34 as u8 {                 // closing '"'
-                return i + 1 as i64;
+                return (i + 1) as i64;
             }
             if b == 92 as u8 {                 // '\'
-                if (i + 1 as i64) >= len { return 0 - 1 as i64; }
-                let e: u8 = src[i + 1 as i64];
-                if      e == 34 as u8  { out.push_u8(34 as u8);  i = i + 2 as i64; }
-                else if e == 92 as u8  { out.push_u8(92 as u8);  i = i + 2 as i64; }
-                else if e == 47 as u8  { out.push_u8(47 as u8);  i = i + 2 as i64; }
-                else if e == 98 as u8  { out.push_u8(8 as u8);   i = i + 2 as i64; }
-                else if e == 102 as u8 { out.push_u8(12 as u8);  i = i + 2 as i64; }
-                else if e == 110 as u8 { out.push_u8(10 as u8);  i = i + 2 as i64; }
-                else if e == 114 as u8 { out.push_u8(13 as u8);  i = i + 2 as i64; }
-                else if e == 116 as u8 { out.push_u8(9 as u8);   i = i + 2 as i64; }
+                if (i + 1) >= len { return 0 - 1 as i64; }
+                let e: u8 = src[i + 1];
+                if      e == 34 as u8  { out.push_u8(34 as u8);  i = i + 2; }
+                else if e == 92 as u8  { out.push_u8(92 as u8);  i = i + 2; }
+                else if e == 47 as u8  { out.push_u8(47 as u8);  i = i + 2; }
+                else if e == 98 as u8  { out.push_u8(8 as u8);   i = i + 2; }
+                else if e == 102 as u8 { out.push_u8(12 as u8);  i = i + 2; }
+                else if e == 110 as u8 { out.push_u8(10 as u8);  i = i + 2; }
+                else if e == 114 as u8 { out.push_u8(13 as u8);  i = i + 2; }
+                else if e == 116 as u8 { out.push_u8(9 as u8);   i = i + 2; }
                 else if e == 117 as u8 {                         // \uXXXX
-                    if (i + 5 as i64) >= len { return 0 - 1 as i64; }
-                    let cp: i32 = parse_hex4(src, i + 2 as i64);
+                    if (i + 5) >= len { return 0 - 1 as i64; }
+                    let cp: i32 = parse_hex4(src, i + 2);
                     if cp < 0 { return 0 - 1 as i64; }
                     // Surrogate pair handling.
                     if cp >= 0xD800 && cp <= 0xDBFF {
-                        if (i + 11 as i64) >= len { return 0 - 1 as i64; }
-                        if src[i + 6 as i64] != 92 as u8  { return 0 - 1 as i64; }
-                        if src[i + 7 as i64] != 117 as u8 { return 0 - 1 as i64; }
-                        let lo: i32 = parse_hex4(src, i + 8 as i64);
+                        if (i + 11) >= len { return 0 - 1 as i64; }
+                        if src[i + 6] != 92 as u8  { return 0 - 1 as i64; }
+                        if src[i + 7] != 117 as u8 { return 0 - 1 as i64; }
+                        let lo: i32 = parse_hex4(src, i + 8);
                         if lo < 0xDC00 || lo > 0xDFFF { return 0 - 1 as i64; }
                         let cu: u32 = (0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)) as u32;
                         out.push_char(cu);
-                        i = i + 12 as i64;
+                        i = i + 12;
                     } else if cp >= 0xDC00 && cp <= 0xDFFF {
                         return 0 - 1 as i64;                     // stray low surrogate
                     } else {
                         out.push_char(cp as u32);
-                        i = i + 6 as i64;
+                        i = i + 6;
                     }
                 } else {
                     return 0 - 1 as i64;
@@ -110,7 +110,7 @@ pub fn json_unescape_string(src: *const u8, len: i64, out: &mut String) -> i64 {
                 return 0 - 1 as i64;             // unescaped control byte
             } else {
                 out.push_u8(b);
-                i = i + 1 as i64;
+                i = i + 1;
             }
         }
         return 0 - 1 as i64;                     // no closing quote
@@ -121,10 +121,11 @@ pub fn json_unescape_string(src: *const u8, len: i64, out: &mut String) -> i64 {
 /// Returns the byte length of the first valid JSON value in `[src, src+len)`, after skipping
 /// leading whitespace; -1 on malformed input.
 /// Purely syntactic; trailing bytes after the value are ignored.
-pub fn json_validate(src: *const u8, len: i64) -> i64 {
+pub fn json_validate(src: *const u8, len: usize) -> i64 {
     unsafe {
-        let start: i64 = skip_ws(src, len, 0 as i64);
-        let end: i64 = parse_value(src, len, start);
+        let n: i64 = len as i64;
+        let start: i64 = skip_ws(src, n, 0 as i64);
+        let end: i64 = parse_value(src, n, start);
         if end < 0 as i64 { return 0 - 1 as i64; }
         return end - start;
     }
@@ -152,7 +153,7 @@ pub struct JsonWriter {
     buf: String,
     stack_kind: [u8; 64],
     stack_count: [i32; 64],
-    depth: i32,
+    depth: usize,
     object_expecting_key: [bool; 64],
 }
 
@@ -175,7 +176,7 @@ impl JsonWriter {
     /// Returns a raw pointer to the emitted bytes; valid for `len()` bytes until the next write.
     pub fn as_str(&self) -> *const u8 { return self.buf.as_ptr(); }
     /// Returns the number of bytes emitted so far.
-    pub fn len(&self) -> i64 { return self.buf.len(); }
+    pub fn len(&self) -> usize { return self.buf.len(); }
 
     /// Appends the emitted JSON bytes to `out`.
     pub fn append_into(&self, out: &mut String) {
@@ -183,7 +184,7 @@ impl JsonWriter {
     }
 
     fn before_value(&mut self) {
-        let d: i32 = self.depth;
+        let d: usize = self.depth;
         let k: u8 = self.stack_kind[d];
         if k == 1 as u8 {                        // in array
             if self.stack_count[d] > 0 { self.buf.push_u8(44 as u8); }  // ','
@@ -194,7 +195,7 @@ impl JsonWriter {
     }
 
     fn after_value(&mut self) {
-        let d: i32 = self.depth;
+        let d: usize = self.depth;
         if self.stack_kind[d] == 2 as u8 {
             self.object_expecting_key[d] = true;
             self.stack_count[d] = self.stack_count[d] + 1;
@@ -238,7 +239,7 @@ impl JsonWriter {
     /// Writes an object key (quoted, escaped) followed by `:`, with a preceding comma if needed.
     /// Must be called before each value inside an object.
     pub fn write_key(&mut self, k: &str) {
-        let d: i32 = self.depth;
+        let d: usize = self.depth;
         if self.stack_count[d] > 0 { self.buf.push_u8(44 as u8); }
         json_escape_str(k, &mut self.buf);
         self.buf.push_u8(58 as u8);              // ':'
@@ -246,7 +247,7 @@ impl JsonWriter {
     }
 
     fn emit_separator_for_value(&mut self) {
-        let d: i32 = self.depth;
+        let d: usize = self.depth;
         let k: u8 = self.stack_kind[d];
         if k == 1 as u8 {
             if self.stack_count[d] > 0 { self.buf.push_u8(44 as u8); }
@@ -315,15 +316,15 @@ fn hex_upper(n: u8) -> u8 {
     return (ni - 10 + 65) as u8;
 }
 
-unsafe fn parse_hex4(src: *const u8, off: i64) -> i32 {
+unsafe fn parse_hex4(src: *const u8, off: usize) -> i32 {
     let mut v: i32 = 0;
-    let mut i: i64 = 0 as i64;
-    while i < 4 as i64 {
+    let mut i: usize = 0;
+    while i < 4 {
         let c: i32 = src[off + i] as i32;
         let d: i32 = nibble_of(c);
         if d < 0 { return 0 - 1; }
         v = (v << 4) | d;
-        i = i + 1 as i64;
+        i = i + 1;
     }
     return v;
 }
@@ -387,7 +388,7 @@ unsafe fn parse_string_skip(src: *const u8, len: i64, i: i64) -> i64 {
             let e: u8 = src[j + 1 as i64];
             if e == 117 as u8 {
                 if (j + 5 as i64) >= len { return 0 - 1 as i64; }
-                if parse_hex4(src, j + 2 as i64) < 0 { return 0 - 1 as i64; }
+                if parse_hex4(src, (j + 2) as usize) < 0 { return 0 - 1 as i64; }
                 j = j + 6 as i64;
             } else if e == 34 as u8 || e == 92 as u8 || e == 47 as u8
                   || e == 98 as u8 || e == 102 as u8

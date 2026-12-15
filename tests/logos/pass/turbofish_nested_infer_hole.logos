@@ -1,0 +1,18 @@
+// A `_` nested in a turbofish type argument is inferred from the argument and the
+// written parts kept (rustc). It reached mlir_gen as an InferredType field ("unknown
+// field type"). The second call is the adapter shape that found it. Exit 0 as rustc.
+package turbofish_nested_infer_hole;
+use logos.mem.collections.vec;
+pub struct W<T, F> { pub t: T, pub f: F }
+fn mk<T, F: Fn(T) -> T>(t: T, f: F) -> W<T, F> { return W { t: t, f: f }; }
+trait Tag { fn tag(self: &Self) -> i32; }
+impl<T, F> Tag for W<T, F> { fn tag(self: &Self) -> i32 { return 10; } }
+fn take<X: Tag>(x: X) -> i32 { return x.tag(); }
+fn main() -> i32 {
+    let w2 = mk(5, |x: i32| -> i32 { return x * 2; });
+    let v: Vec<i32> = vec![1, 2, 3, 4];
+    let f = v.into_iter().filter(|x| *x % 2 == 0);
+    let n = iter_count_of::<FilterIter<VecIntoIter<i32>, i32, _>>(f);
+    return take::<W<i32, _>>(w2) - 10 + n - 2;
+}
+fn iter_count_of<I: Iterator<Item = i32>>(it: I) -> i32 { return it.count() as i32; }

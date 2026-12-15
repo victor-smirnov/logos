@@ -139,19 +139,19 @@ pub deem s_tomtag(e: &[DynEdge]) { from e x where x.kind == "tom" select x.tag }
 
 fn eq_pairs(a: &Vec<(i64, i64)>, b: &Vec<(i64, i64)>) -> bool {
     if a.len() != b.len() { return false; }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < a.len() {
         if a.get(i).0 != b.get(i).0 { return false; }
         if a.get(i).1 != b.get(i).1 { return false; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
 
 fn eq_i64(a: &Vec<i64>, b: &Vec<i64>) -> bool {
     if a.len() != b.len() { return false; }
-    let mut i: i64 = 0i64;
-    while i < a.len() { if a.get(i) != b.get(i) { return false; } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < a.len() { if a.get(i) != b.get(i) { return false; } i = i + 1; }
     return true;
 }
 
@@ -192,12 +192,12 @@ fn main() -> i32 {
     // total edges: VIRTUAL ROOT EDGE (0→root) = 1, root{left,right,meta}=3,
     // left{seven,s}=2, right{seven,s,back}=3, shared{x}=1 (EXPANDED ONCE),
     // meta{alpha,beta}=2 = 12 — termination + DAG-once in one number.
-    if st.len()  != 12i64 { return 1i32; }
-    if dyr.len() != 12i64 { return 2i32; }
-    if dy.len()  != 12i64 { return 3i32; }
+    if st.len()  != 12 { return 1i32; }
+    if dyr.len() != 12 { return 2i32; }
+    if dy.len()  != 12 { return 3i32; }
 
     // ── (f) PARITY over the whole relation, row for row, all eight columns ──
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < st.len() {
         let x: WritEdgeRow = st.get(i);
         let y: WritEdgeRow = dyr.get(i);
@@ -209,32 +209,32 @@ fn main() -> i32 {
         if x.5 != y.5        { return 9i32; }
         if x.6 != y.6        { return 10i32; }
         if !str_eq(x.7, y.7) { return 11i32; }
-        i = i + 1i64;
+        i = i + 1;
     }
 
     // ── (a) DAG: `s` edges from BOTH parents; shared child = ONE id ─────────
     let ws: Vec<(i64, i64)> = match w_s(&d)             { Result::Ok(v) => { v } Result::Err(_a) => { return 12i32; } };
     let ss: Vec<(i64, i64)> = match s_s(dy.as_slice())  { Result::Ok(v) => { v } Result::Err(_b) => { return 12i32; } };
-    if ws.len() != 2i64 { return 13i32; }                 // two DISTINCT edges
-    if ws.get(0i64).0 == ws.get(1i64).0 { return 14i32; } // different parents
+    if ws.len() != 2 { return 13i32; }                 // two DISTINCT edges
+    if ws.get(0).0 == ws.get(1).0 { return 14i32; } // different parents
     // (c-container) one shared identity across both edges, and it IS the handle
-    if ws.get(0i64).1 != ws.get(1i64).1 { return 15i32; }
-    if ws.get(0i64).1 != (WAny::from(&*shared).raw() as i64) { return 16i32; }
+    if ws.get(0).1 != ws.get(1).1 { return 15i32; }
+    if ws.get(0).1 != (WAny::from(&*shared).raw() as i64) { return 16i32; }
     if !eq_pairs(&ws, &ss) { return 17i32; }
 
     // shared's OWN child ("x") appears exactly once (expansion-once): one edge,
     // and its parent is the shared handle.
     let wx: Vec<(i64, i64)> = match w_x(&d)            { Result::Ok(v) => { v } Result::Err(_c) => { return 18i32; } };
     let sx: Vec<(i64, i64)> = match s_x(dy.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 18i32; } };
-    if wx.len() != 1i64 { return 19i32; }
-    if wx.get(0i64).0 != (WAny::from(&*shared).raw() as i64) { return 20i32; }
+    if wx.len() != 1 { return 19i32; }
+    if wx.get(0).0 != (WAny::from(&*shared).raw() as i64) { return 20i32; }
     if !eq_pairs(&wx, &sx) { return 21i32; }
 
     // ── (b) cycle: the back edge exists and points AT the root's handle ─────
     let wb: Vec<i64> = match w_back(&d)            { Result::Ok(v) => { v } Result::Err(_f) => { return 22i32; } };
     let sb: Vec<i64> = match s_back(dy.as_slice()) { Result::Ok(v) => { v } Result::Err(_g) => { return 22i32; } };
-    if wb.len() != 1i64 { return 23i32; }
-    if wb.get(0i64) != (WAny::from(&*right).raw() as i64) { return 24i32; }
+    if wb.len() != 1 { return 23i32; }
+    if wb.get(0) != (WAny::from(&*right).raw() as i64) { return 24i32; }
     if !eq_i64(&wb, &sb) { return 25i32; }
 
     // a recursive closure over the CYCLIC edge set converges, and its set is
@@ -243,8 +243,8 @@ fn main() -> i32 {
     // meta.beta = 10.
     let wr: Vec<i64> = match w_reach(&d)            { Result::Ok(v) => { v } Result::Err(_i) => { return 26i32; } };
     let sr: Vec<i64> = match s_reach(dy.as_slice()) { Result::Ok(v) => { v } Result::Err(_j) => { return 26i32; } };
-    if wr.len() != 10i64 { return 27i32; }
-    if sr.len() != 10i64 { return 28i32; }
+    if wr.len() != 10 { return 27i32; }
+    if sr.len() != 10 { return 28i32; }
     // ⚠ CARDINALITY IS NOT AGREEMENT. Every other leg here ends elementwise and
     // this one did not: two producers can both return ten ids and disagree on
     // which ten. The `rel dsc` closure over the cyclic edge set is the only
@@ -289,19 +289,19 @@ fn main() -> i32 {
     // ── (c) leaf identity: the two `seven` leaves are DISTINCT ids ──────────
     let wv: Vec<(i64, i64)> = match w_seven(&d)            { Result::Ok(v) => { v } Result::Err(_k) => { return 30i32; } };
     let sv: Vec<(i64, i64)> = match s_seven(dy.as_slice()) { Result::Ok(v) => { v } Result::Err(_l) => { return 30i32; } };
-    if wv.len() != 2i64 { return 31i32; }
-    if wv.get(0i64).0 == wv.get(1i64).0 { return 32i32; }   // different parents
-    if wv.get(0i64).1 == wv.get(1i64).1 { return 33i32; }   // DISTINCT ids
+    if wv.len() != 2 { return 31i32; }
+    if wv.get(0).0 == wv.get(1).0 { return 32i32; }   // different parents
+    if wv.get(0).1 == wv.get(1).1 { return 33i32; }   // DISTINCT ids
     if !eq_pairs(&wv, &sv) { return 34i32; }
 
     // ── (d) TOM expansion: field edges with idx = the key codes (0 and 3) ───
     let wt: Vec<(i64, i64)> = match w_tom(&d)            { Result::Ok(v) => { v } Result::Err(_m) => { return 35i32; } };
     let stm: Vec<(i64, i64)> = match s_tom(dy.as_slice()) { Result::Ok(v) => { v } Result::Err(_n) => { return 35i32; } };
-    if wt.len() != 2i64 { return 36i32; }
-    if wt.get(0i64).0 != 0i64   { return 37i32; }   // alpha @ key code 0
-    if wt.get(0i64).1 != 100i64 { return 38i32; }
-    if wt.get(1i64).0 != 3i64   { return 39i32; }   // beta  @ key code 3
-    if wt.get(1i64).1 != 200i64 { return 40i32; }
+    if wt.len() != 2 { return 36i32; }
+    if wt.get(0).0 != 0i64   { return 37i32; }   // alpha @ key code 0
+    if wt.get(0).1 != 100i64 { return 38i32; }
+    if wt.get(1).0 != 3i64   { return 39i32; }   // beta  @ key code 3
+    if wt.get(1).1 != 200i64 { return 40i32; }
     if !eq_pairs(&wt, &stm) { return 41i32; }
 
     // ── (e) tag column, via GROUP BY … AGGREGATE over the walk ─────────────
@@ -309,17 +309,17 @@ fn main() -> i32 {
     // the tom edge's (open vocabulary, exact codes not hardcoded here).
     let wk: Vec<(i64, i64)> = match w_maptag(&d)            { Result::Ok(v) => { v } Result::Err(_o) => { return 42i32; } };
     let sk: Vec<(i64, i64)> = match s_maptag(dy.as_slice()) { Result::Ok(v) => { v } Result::Err(_p) => { return 42i32; } };
-    if wk.len() != 1i64 { return 43i32; }           // ONE code for all maps
+    if wk.len() != 1 { return 43i32; }           // ONE code for all maps
     // map-kind EDGES: virtual 0→root, root→left, root→right, left→s,
     // right→s, right→back = 6 (edges, not distinct nodes)
-    if wk.get(0i64).1 != 6i64 { return 44i32; }
+    if wk.get(0).1 != 6i64 { return 44i32; }
     if !eq_pairs(&wk, &sk) { return 45i32; }
-    let map_tag: i64 = wk.get(0i64).0;
+    let map_tag: i64 = wk.get(0).0;
 
     let wtt: Vec<i64> = match w_tomtag(&d)            { Result::Ok(v) => { v } Result::Err(_q) => { return 46i32; } };
     let stt: Vec<i64> = match s_tomtag(dy.as_slice()) { Result::Ok(v) => { v } Result::Err(_r) => { return 46i32; } };
-    if wtt.len() != 1i64 { return 47i32; }
-    if wtt.get(0i64) == map_tag { return 48i32; }
+    if wtt.len() != 1 { return 47i32; }
+    if wtt.get(0) == map_tag { return 48i32; }
     if !eq_i64(&wtt, &stt) { return 49i32; }
 
     return 0i32;

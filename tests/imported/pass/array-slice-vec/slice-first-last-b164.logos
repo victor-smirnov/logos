@@ -8,12 +8,12 @@ package slice_first_last_b164;
 fn min_max(s: &[i64]) -> (i64, i64) {
     let mut lo: i64 = s[0];
     let mut hi: i64 = s[0];
-    let mut i: i64 = 1i64;
-    let n: i64 = s.len();
+    let mut i: usize = 1;
+    let n: usize = s.len();
     while i < n {
         if s[i] < lo { lo = s[i]; }
         if s[i] > hi { hi = s[i]; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return (lo, hi);
 }

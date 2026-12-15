@@ -4,9 +4,9 @@
 // with a method whose return depends only on a non-generic field; monomorphized at two distinct types
 // must not ICE. isize->i64; `&self`->self:&Tagged<T>; assert->return-code.
 package phantom_marker_param_g2;
-struct Tagged<T> { count: i64 }
+struct Tagged<T> { count: i64, _t: PhantomData<T> }
 impl<T> Tagged<T> {
-    fn new(c: i64) -> Tagged<T> { return Tagged { count: c }; }
+    fn new(c: i64) -> Tagged<T> { return Tagged { count: c, _t: PhantomData {} }; }
     fn count(self: &Tagged<T>) -> i64 { return (*self).count; }
 }
 fn main() -> i32 {

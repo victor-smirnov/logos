@@ -160,8 +160,8 @@ impl<T: ?Sized> Arc<T> {
     }
 
     /// The current strong reference count (Rust's `Arc::strong_count`).
-    pub fn strong_count(this: &Arc<T>) -> i64 {
-        unsafe { return (&this.inner.strong).load() as i64; }
+    pub fn strong_count(this: &Arc<T>) -> usize {
+        unsafe { return (&this.inner.strong).load() as usize; }
     }
 
     /// `true` if both handles point at the same allocation (Rust's `Arc::ptr_eq`).
@@ -201,8 +201,8 @@ impl<T: ?Sized> Arc<T> {
 
     /// The current weak count, excluding the implicit weak held by strong refs
     /// (Rust's `Arc::weak_count`).
-    pub fn weak_count(this: &Arc<T>) -> i64 {
-        unsafe { return ((&this.inner.weak).load() - 1) as i64; }
+    pub fn weak_count(this: &Arc<T>) -> usize {
+        unsafe { return ((&this.inner.weak).load() - 1) as usize; }
     }
 
     /// Atomically decrements the strong count; drops `T` when it hits 0, then frees
@@ -294,10 +294,10 @@ impl<T> Weak<T> {
 
 impl<T: ?Sized> Weak<T> {
     /// The number of strong handles to the allocation (0 for `Weak::new`).
-    pub fn strong_count(&self) -> i64 {
+    pub fn strong_count(&self) -> usize {
         unsafe {
             if (self.inner as *mut u8) == (0 as *mut u8) { return 0; }
-            return (&self.inner.strong).load() as i64;
+            return (&self.inner.strong).load() as usize;
         }
     }
 

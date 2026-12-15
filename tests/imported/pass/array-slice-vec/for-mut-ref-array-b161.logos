@@ -7,8 +7,8 @@ package for_mut_ref_array_b161;
 fn main() -> i32 {
     let mut ints: [i64; 4] = [1i64, 2i64, 3i64, 4i64];
     for i in &mut ints { *i = *i + 22i64; }
-    if ints[0i64] != 23i64 { return 1i32; }
-    if ints[3i64] != 26i64 { return 2i32; }
+    if ints[0] != 23i64 { return 1i32; }
+    if ints[3] != 26i64 { return 2i32; }
     // shared borrow read-back still works
     let mut total: i64 = 0i64;
     for i in &ints { total = total + *i; }

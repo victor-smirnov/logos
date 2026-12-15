@@ -49,10 +49,10 @@ fn derive_clone_q_hook(target_offset: u32) -> () {
 #[derive_clone_q]
 struct PairQ { a: i32, b: i64 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p: PairQ = PairQ { a: 7, b: 100 };
     let q: PairQ = p.clone();
     if q.a != 7 { return 11; }
     if q.b != (100 as i64) { return 12; }
     return 0;
-}
+} }

@@ -11,11 +11,11 @@
 package bc_recvselfderef_unresolved_callee_twin;
 use logos.mem.collections.vec;
 
-fn fill(target: &mut Vec<i64>, n: i64) {
-    let mut c: i64 = 0i64;
+fn fill(target: &mut Vec<i64>, n: usize) {
+    let mut c: usize = 0;
     while c < n {
-        target.set(c, c * 2i64);
-        c = c + 1i64;
+        target.set(c, (c * 2) as i64);
+        c = c + 1;
     }
 }
 
@@ -25,6 +25,6 @@ fn main() -> i32 {
     v.push(0i64);
     v.push(0i64);
     v.push(0i64);
-    fill(&mut v, 4i64);
-    return (v.get(3i64) - 6i64) as i32;
+    fill(&mut v, 4);
+    return (v.get(3) - 6i64) as i32;
 }

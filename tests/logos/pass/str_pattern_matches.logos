@@ -11,21 +11,21 @@ fn main() -> i32 {
     // ── u32 codepoint Pattern ──
     // 'l' = 0x6C in "hello" — first occurrence at byte 2.
     let s: &str = "hello";
-    let l_idx: i64 = (0x6Cu32).find_in(s, 0i64);
-    if l_idx != 2i64 { return fail(1); }
+    let l_idx: Option<usize> = (0x6Cu32).find_in(s, 0);
+    if l_idx != Some(2) { return fail(1); }
 
     // Codepoint not present.
-    let z_idx: i64 = (0x7Au32).find_in(s, 0i64);
-    if z_idx != -1i64 { return fail(2); }
+    let z_idx: Option<usize> = (0x7Au32).find_in(s, 0);
+    if z_idx.is_some() { return fail(2); }
 
     // Multi-byte codepoint: 'é' = U+00E9 in "café" — starts at byte 3.
     let cafe: &str = "café";
-    let e_idx: i64 = (0x00E9u32).find_in(cafe, 0i64);
-    if e_idx != 3i64 { return fail(3); }
+    let e_idx: Option<usize> = (0x00E9u32).find_in(cafe, 0);
+    if e_idx != Some(3) { return fail(3); }
 
     // match_len for codepoint = encoded byte length.
-    if (0x6Cu32).match_len()   != 1i64 { return fail(4); }
-    if (0x00E9u32).match_len() != 2i64 { return fail(5); }
+    if (0x6Cu32).match_len()   != 1 { return fail(4); }
+    if (0x00E9u32).match_len() != 2 { return fail(5); }
 
     // ── Matches iterator with str pattern ──
     // "ab" in "ababab" → 3 matches.
@@ -37,15 +37,15 @@ fn main() -> i32 {
 
     // Non-overlapping: "aa" in "aaaa" → 2 matches at 0, 2.
     let mut mi: MatchIndices<&str> = str_match_indices::<&str>("aaaa", "aa");
-    let mi1: Option<(i64, &str)> = mi.next();
+    let mi1: Option<(usize, &str)> = mi.next();
     if !mi1.is_some() { return fail(20); }
-    let v1: (i64, &str) = mi1.unwrap();
-    if v1.0 != 0i64 { return fail(21); }
-    let mi2: Option<(i64, &str)> = mi.next();
+    let v1: (usize, &str) = mi1.unwrap();
+    if v1.0 != 0 { return fail(21); }
+    let mi2: Option<(usize, &str)> = mi.next();
     if !mi2.is_some() { return fail(22); }
-    let v2: (i64, &str) = mi2.unwrap();
-    if v2.0 != 2i64 || v2.1 != "aa" { return fail(23); }
-    let mi3: Option<(i64, &str)> = mi.next();
+    let v2: (usize, &str) = mi2.unwrap();
+    if v2.0 != 2 || v2.1 != "aa" { return fail(23); }
+    let mi3: Option<(usize, &str)> = mi.next();
     if mi3.is_some() { return fail(24); }
 
     // ── u8 byte Pattern through Matches ──

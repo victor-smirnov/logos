@@ -3,7 +3,7 @@ package logic_and_or;
 fn check(a: bool, b: bool, c: bool) -> bool {
     return (a && b) || c;
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let t: bool = true;
     let f: bool = false;
     // (t&&t)||f = true => 1
@@ -19,4 +19,4 @@ unsafe fn main() -> i32 {
     if !t             { sum = sum + 10; }  // false, skip
     // sum = 30, need 42: return sum + 12
     return sum + 12;
-}
+} }

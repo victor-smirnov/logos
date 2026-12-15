@@ -4,24 +4,40 @@
 // contains / starts_with / ends_with over any `Pattern`), trimming,
 // prefix/suffix stripping, split_once, and the iterator constructors
 // (chars / char_indices / bytes / lines / split / split_whitespace /
-// matches / match_indices). Byte offsets and lengths are `i64` (a blessed
-// divergence from Rust's `usize`). The allocating half (replace, repeat,
+// matches / match_indices). Byte offsets and lengths are `usize`, as Rust's.
+// The allocating half (replace, repeat,
 // to_uppercase, ...) lives in logos.mem.string, above the heap.
 
 package logos.lang.str;
 
 use logos.lang.iter;
 use logos.lang.option;
+use logos.lang.panic;
+
+/// `s[lo..hi]` on a `str`: the range index of a `str` receiver (the compiler
+/// names it). Clamped as `slice_get_range` clamps; a bound that splits a
+/// codepoint panics, as Rust's does ("byte index is not a char boundary").
+pub fn str_get_range(s: &str, lo: usize, hi: usize) -> &str {
+    let n: usize = s.len();
+    let l0: usize = if lo > n { n } else { lo };
+    let h0: usize = if hi > n { n } else { hi };
+    if !s.is_char_boundary(l0) || !s.is_char_boundary(h0) {
+        panic("byte index is not a char boundary");
+    }
+    let cnt: usize = if h0 > l0 { h0 - l0 } else { 0 };
+    unsafe { return str_from_raw(s.as_ptr().add(l0), cnt); }
+}
 
 impl str {
     /// Returns `true` if `self` has a length of zero bytes.
-    pub fn is_empty(&self) -> bool { return (*self).len() == 0i64; }
+    pub fn is_empty(&self) -> bool { return (*self).len() == 0; }
 
     /// Returns `true` if byte offset `i` is the start of a codepoint (or `i == len`).
-    pub fn is_char_boundary(&self, i: i64) -> bool {
+    pub fn is_char_boundary(&self, i: usize) -> bool {
         let s: &str = self;
-        if i == 0i64 || i == s.len() { return true; }
-        if i < 0i64 || i > s.len() { return false; }
+        let n: usize = s.len();
+        if i == 0 || i == n { return true; }
+        if i > n { return false; }
         unsafe {
             let b: i32 = s.as_ptr()[i] as i32;
             return (b & 0xC0) != 0x80;
@@ -29,63 +45,59 @@ impl str {
     }
 
     /// Byte offset of the first match of `pat`, or `None`.
-    pub fn find<P: Pattern>(&self, pat: P) -> Option<i64> {
-        let i: i64 = pat.find_in(*self, 0i64);
-        if i < 0i64 { return Option::None; }
-        return Option::Some(i);
+    pub fn find<P: Pattern>(&self, pat: P) -> Option<usize> {
+        return pat.find_in(*self, 0);
     }
 
     /// Byte offset of the last match of `pat`, or `None`.
-    pub fn rfind<P: Pattern>(&self, pat: P) -> Option<i64> {
-        let i: i64 = pat.rfind_in(*self);
-        if i < 0i64 { return Option::None; }
-        return Option::Some(i);
+    pub fn rfind<P: Pattern>(&self, pat: P) -> Option<usize> {
+        return pat.rfind_in(*self);
     }
 
     /// Returns `true` if `pat` matches anywhere in `self`.
     pub fn contains<P: Pattern>(&self, pat: P) -> bool {
-        return pat.find_in(*self, 0i64) >= 0i64;
+        return pat.find_in(*self, 0).is_some();
     }
 
     /// Returns `true` if `pat` matches at the start of `self`.
     pub fn starts_with<P: Pattern>(&self, pat: P) -> bool {
-        return pat.prefix_len(*self) >= 0i64;
+        return pat.prefix_len(*self).is_some();
     }
 
     /// Returns `true` if `pat` matches at the end of `self`.
     pub fn ends_with<P: Pattern>(&self, pat: P) -> bool {
-        return pat.suffix_len(*self) >= 0i64;
+        return pat.suffix_len(*self).is_some();
     }
 
     /// `self` without the prefix `pat`, or `None` if it does not start with it.
     pub fn strip_prefix<P: Pattern>(&self, pat: P) -> Option<&str> {
         let s: &str = self;
-        let n: i64 = pat.prefix_len(s);
-        if n < 0i64 { return Option::None; }
-        unsafe {
-            let p: *const u8 = (s.as_ptr() as i64 + n) as *const u8;
-            return Option::Some(str_from_raw(p, s.len() - n));
+        match pat.prefix_len(s) {
+            Option::Some(n) => { unsafe { return Option::Some(str_from_raw(s.as_ptr().add(n), s.len() - n)); } }
+            Option::None => { return Option::None; }
         }
     }
 
     /// `self` without the suffix `pat`, or `None` if it does not end with it.
     pub fn strip_suffix<P: Pattern>(&self, pat: P) -> Option<&str> {
         let s: &str = self;
-        let n: i64 = pat.suffix_len(s);
-        if n < 0i64 { return Option::None; }
-        unsafe { return Option::Some(str_from_raw(s.as_ptr(), s.len() - n)); }
+        match pat.suffix_len(s) {
+            Option::Some(n) => { unsafe { return Option::Some(str_from_raw(s.as_ptr(), s.len() - n)); } }
+            Option::None => { return Option::None; }
+        }
     }
 
     /// Splits at the first match of `pat` into (before, after); `None` if no match.
     pub fn split_once<P: Pattern + Copy>(&self, pat: P) -> Option<(&str, &str)> {
         let s: &str = self;
-        let i: i64 = pat.find_in(s, 0i64);
-        if i < 0i64 { return Option::None; }
-        let m: i64 = pat.match_len();
+        let i: usize = match pat.find_in(s, 0) {
+            Option::Some(i) => i,
+            Option::None => { return Option::None; }
+        };
+        let m: usize = pat.match_len();
         unsafe {
             let head: &str = str_from_raw(s.as_ptr(), i);
-            let tp: *const u8 = (s.as_ptr() as i64 + i + m) as *const u8;
-            let tail: &str = str_from_raw(tp, s.len() - i - m);
+            let tail: &str = str_from_raw(s.as_ptr().add(i + m), s.len() - i - m);
             return Option::Some((head, tail));
         }
     }
@@ -93,13 +105,14 @@ impl str {
     /// Splits at the last match of `pat` into (before, after); `None` if no match.
     pub fn rsplit_once<P: Pattern + Copy>(&self, pat: P) -> Option<(&str, &str)> {
         let s: &str = self;
-        let i: i64 = pat.rfind_in(s);
-        if i < 0i64 { return Option::None; }
-        let m: i64 = pat.match_len();
+        let i: usize = match pat.rfind_in(s) {
+            Option::Some(i) => i,
+            Option::None => { return Option::None; }
+        };
+        let m: usize = pat.match_len();
         unsafe {
             let head: &str = str_from_raw(s.as_ptr(), i);
-            let tp: *const u8 = (s.as_ptr() as i64 + i + m) as *const u8;
-            let tail: &str = str_from_raw(tp, s.len() - i - m);
+            let tail: &str = str_from_raw(s.as_ptr().add(i + m), s.len() - i - m);
             return Option::Some((head, tail));
         }
     }
@@ -116,7 +129,7 @@ impl str {
         let a: &str = self;
         let b: &str = other;
         if a.len() != b.len() { return false; }
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         unsafe {
             while i < a.len() {
                 let mut x: u8 = a.as_ptr()[i];
@@ -124,7 +137,7 @@ impl str {
                 if x >= 65u8 && x <= 90u8 { x = x + 32u8; }
                 if y >= 65u8 && y <= 90u8 { y = y + 32u8; }
                 if x != y { return false; }
-                i = i + 1i64;
+                i = i + 1;
             }
         }
         return true;
@@ -144,7 +157,7 @@ impl str {
     }
     /// Iterator over the whitespace-separated, non-empty words.
     pub fn split_whitespace<'a>(self: &'a str) -> SplitWhitespace<'a> {
-        return SplitWhitespace { haystack: self, pos: 0i64 };
+        return SplitWhitespace { haystack: self, pos: 0 };
     }
     /// Iterator over the non-overlapping matches of `pat`.
     pub fn matches<'a, P: Pattern>(self: &'a str, pat: P) -> Matches<'a, P> {
@@ -160,21 +173,20 @@ impl str {
 /// Whitespace is `char::is_whitespace` restricted to ASCII.
 pub struct SplitWhitespace<'a> {
     haystack: &'a str,
-    pos: i64,
+    pos: usize,
 }
 
 impl<'a> Iterator for SplitWhitespace<'a> {
     type Item = &'a str;
     fn next(self: &mut SplitWhitespace<'a>) -> Option<&'a str> {
-        let n: i64 = self.haystack.len();
+        let n: usize = self.haystack.len();
         unsafe {
             let base: *const u8 = self.haystack.as_ptr();
-            while self.pos < n && is_ws_byte(base[self.pos]) { self.pos = self.pos + 1i64; }
+            while self.pos < n && is_ws_byte(base[self.pos]) { self.pos = self.pos + 1; }
             if self.pos >= n { return Option::None; }
-            let start: i64 = self.pos;
-            while self.pos < n && !is_ws_byte(base[self.pos]) { self.pos = self.pos + 1i64; }
-            let p: *const u8 = (base as i64 + start) as *const u8;
-            return Option::Some(str_from_raw(p, self.pos - start));
+            let start: usize = self.pos;
+            while self.pos < n && !is_ws_byte(base[self.pos]) { self.pos = self.pos + 1; }
+            return Option::Some(str_from_raw(base.add(start), self.pos - start));
         }
     }
 }

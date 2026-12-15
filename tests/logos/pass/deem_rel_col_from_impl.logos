@@ -29,8 +29,8 @@ struct Ledger { pub xs: Vec<(i64, i64)> }
 
 pub fn ledger_items(l: &Ledger) -> Vec<(i64, i64)> {
     let mut out: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
-    let mut i: i64 = 0i64;
-    while i < l.xs.len() { out.push(l.xs.get(i)); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < l.xs.len() { out.push(l.xs.get(i)); i = i + 1; }
     return out;
 }
 
@@ -46,8 +46,8 @@ fn main() -> i32 {
     let led: Ledger = Ledger { xs: xs };
     let got: Vec<(i64, i64)> = match big(&led)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if got.len() != 2i64 { return 2i32; }
-    if got.get(0i64).0 != 2i64 { return 3i32; }
-    if got.get(1i64).1 != 50i64 { return 4i32; }
+    if got.len() != 2 { return 2i32; }
+    if got.get(0).0 != 2i64 { return 3i32; }
+    if got.get(1).1 != 50i64 { return 4i32; }
     return 0i32;
 }

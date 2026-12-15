@@ -5,7 +5,7 @@
 package localvec_for_ref_own_into_iter;
 use logos.lang.option;
 use logos.lang.iter;
-pub struct Vec<T> { a: i64, b: i64 }
+pub struct Vec<T> { a: i64, b: i64, _t: PhantomData<T> }
 pub struct VIt { cur: i64, end: i64 }
 impl Iterator for VIt {
     type Item = i64;
@@ -21,7 +21,7 @@ impl<T> IntoIterator for &Vec<T> {
     fn into_iter(self: Self) -> VIt { return VIt { cur: self.a, end: self.b }; }
 }
 fn main() -> i32 {
-    let v: Vec<i64> = Vec { a: 1i64, b: 4i64 };
+    let v: Vec<i64> = Vec { a: 1i64, b: 4i64, _t: PhantomData {} };
     let mut t: i64 = 0i64;
     for x in &v { t = t + x; }
     return t as i32;

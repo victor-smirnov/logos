@@ -28,24 +28,24 @@ use logos.mem.bt.ops;
 /// A container delta as rows (key, value).
 pub fn bt_delta_rows<K: Hash + Eq + Clone, V: Hash + Eq + Clone>(d: &BtDelta<K, V>) -> Delta<(K, V)> {
     let mut z: Delta<(K, V)> = ZSet::new();
-    let mut i: i64 = 0i64;
-    while i < d.weights.len() { z.insert((d.keys[i].clone(), d.vals[i].clone()), d.weights[i]); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < d.weights.len() { z.insert((d.keys[i].clone(), d.vals[i].clone()), d.weights[i]); i = i + 1; }
     return z;
 }
 
 /// The same for a `str` key, owned as a String.
 pub fn bt_delta_rows_str<V: Hash + Eq + Clone>(d: &BtDelta<&str, V>) -> Delta<(String, V)> {
     let mut z: Delta<(String, V)> = ZSet::new();
-    let mut i: i64 = 0i64;
-    while i < d.weights.len() { z.insert((String::from(d.keys[i]), d.vals[i].clone()), d.weights[i]); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < d.weights.len() { z.insert((String::from(d.keys[i]), d.vals[i].clone()), d.weights[i]); i = i + 1; }
     return z;
 }
 
 fn log_since<T: Hash + Eq + Clone>(log: &Vec<(T, i64)>, v: u64) -> Delta<T> {
     if v > log.len() as u64 { panic("capture: a version past the change log"); }
     let mut d: Delta<T> = ZSet::new();
-    let mut i: i64 = v as i64;
-    while i < log.len() { d.insert(log[i].0.clone(), log[i].1); i = i + 1i64; }
+    let mut i: usize = v as usize;
+    while i < log.len() { d.insert(log[i].0.clone(), log[i].1); i = i + 1; }
     return d;
 }
 
@@ -54,15 +54,15 @@ pub struct TrackedVec<T> { v: Vec<T>, log: Vec<(T, i64)> }
 
 impl<T: Hash + Eq + Clone> TrackedVec<T> {
     pub fn new() -> TrackedVec<T> { return TrackedVec { v: Vec::new(), log: Vec::new() }; }
-    pub fn len(&self) -> i64 { return self.v.len(); }
+    pub fn len(&self) -> usize { return self.v.len(); }
     pub fn as_slice(&self) -> &[T] { return self.v.as_slice(); }
     pub fn push(&mut self, t: T) { self.log.push((t.clone(), 1i64)); self.v.push(t); }
-    pub fn remove(&mut self, i: i64) -> T {
+    pub fn remove(&mut self, i: usize) -> T {
         let t: T = self.v.remove(i);
         self.log.push((t.clone(), -1i64));
         return t;
     }
-    pub fn set(&mut self, i: i64, t: T) {
+    pub fn set(&mut self, i: usize, t: T) {
         let old: T = self.v.remove(i);
         self.log.push((old, -1i64));
         self.log.push((t.clone(), 1i64));
@@ -82,7 +82,7 @@ pub struct TrackedHashMap<K, V> { m: HashMap<K, V>, log: Vec<((K, V), i64)> }
 
 impl<K: Hash + Eq + Clone, V: Hash + Eq + Clone> TrackedHashMap<K, V> {
     pub fn new() -> TrackedHashMap<K, V> { return TrackedHashMap { m: HashMap::new(), log: Vec::new() }; }
-    pub fn len(&self) -> i64 { return self.m.len(); }
+    pub fn len(&self) -> usize { return self.m.len(); }
     pub fn get(&self, k: &K) -> Option<&V> { return self.m.get(k); }
     pub fn inner(&self) -> &HashMap<K, V> { return &self.m; }
     pub fn insert(&mut self, k: K, v: V) -> Option<V> {
@@ -110,7 +110,7 @@ pub struct TrackedBTreeMap<K, V> { m: BTreeMap<K, V>, log: Vec<((K, V), i64)> }
 
 impl<K: Ord + Hash + Eq + Clone, V: Hash + Eq + Clone> TrackedBTreeMap<K, V> {
     pub fn new() -> TrackedBTreeMap<K, V> { return TrackedBTreeMap { m: BTreeMap::new(), log: Vec::new() }; }
-    pub fn len(&self) -> i64 { return self.m.len(); }
+    pub fn len(&self) -> usize { return self.m.len(); }
     pub fn contains_key(&self, k: &K) -> bool { return self.m.contains_key(k); }
     pub fn inner(&self) -> &BTreeMap<K, V> { return &self.m; }
     pub fn insert(&mut self, k: K, v: V) -> Option<V> {

@@ -1,0 +1,278 @@
+// btfl_bytes_keys — ADR 0027 S5(e2b.2): a BTFL tree whose key column is BYTES
+// (the leaf stream 0 and the branch separators are VLE, in bytes_cmp order),
+// against a reference model, through inserts, appends that continue a run
+// across leaves, and removes that merge nodes. Keys are the decimal digits of
+// an id followed by a letter pad, so their order is NOT the ids' order
+// ("10" < "9"), lengths run from 1 to 255 (STR_KEY_RESERVE), and the long
+// ones force deep trees on small blocks. Every step checks the tree's laws;
+// every eighth step (and the last) checks each key's rank and its values
+// against the model; at the end the height is logarithmic in the entries.
+package test;
+
+use logos.mem.bt.btfl;
+use logos.mem.bt.btss;   // bytes_cmp — the model's order
+use logos.mem.bt.node;   // CowProfile — the node profile
+use logos.mem.pkd;
+use logos.mem.pkd.pdtbuf;
+use logos.mem.bt.memstore;
+use logos.lang.arith;
+use logos.lang.result;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.std.io;
+
+struct Lcg {
+    s: u64,
+}
+
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 {
+        self.s = wrapping_add::<u64>(
+            wrapping_mul::<u64>(self.s, 6364136223846793005u64),
+            1442695040888963407u64);
+        return self.s >> 33u64;
+    }
+}
+
+// The key of `id`: its decimal digits, then a pad of one letter. Digits never
+// collide with the pad, so the digit run names the id.
+fn key_bytes(id: u64) -> Vec<u8> {
+    let mut d: Vec<u8> = vec_new::<u8>();
+    let mut m: u64 = id;
+    if m == 0u64 {
+        d.push(48u8);
+    }
+    while m > 0u64 {
+        d.push(48u8 + ((m % 10u64) as u8));
+        m = m / 10u64;
+    }
+    let mut out: Vec<u8> = vec_new::<u8>();
+    let mut i: usize = d.len();
+    while i > 0 {
+        out.push(d.get(i - 1));
+        i = i - 1;
+    }
+    let pad: usize = if id % 11u64 == 0u64 { 255 - out.len() } else if id % 7u64 == 0u64 { 150 } else { (id % 13u64) as usize };
+    let mut p: usize = 0;
+    while p < pad {
+        out.push(97u8 + ((id % 26u64) as u8));
+        p = p + 1;
+    }
+    return out;
+}
+
+fn key_of(id: u64) -> BtflKey {
+    let b: Vec<u8> = key_bytes(id);
+    return btfl_key_bytes(b.as_slice());
+}
+
+fn val(id: u64, l: u64) -> u64 {
+    return id * 1000u64 + l;
+}
+
+// the model: the live ids (any order) and each one's value count
+struct Model {
+    ids: Vec<u64>,
+    cnt: Vec<u64>,
+}
+
+fn model_find(md: &Model, id: u64) -> i64 {
+    let mut i: usize = 0;
+    while i < md.ids.len() {
+        if md.ids.get(i) == id {
+            return i as i64;
+        }
+        i = i + 1;
+    }
+    return -1i64;
+}
+
+fn model_remove(md: &mut Model, at: usize) {
+    let mut ni: Vec<u64> = vec_new::<u64>();
+    let mut nc: Vec<u64> = vec_new::<u64>();
+    let mut i: usize = 0;
+    while i < md.ids.len() {
+        if i != at {
+            ni.push(md.ids.get(i));
+            nc.push(md.cnt.get(i));
+        }
+        i = i + 1;
+    }
+    md.ids = ni;
+    md.cnt = nc;
+}
+
+fn check_laws(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32 {
+    if btfl_count::<2, CowProfile>(t, 0u64) != (md.ids.len() as u64) {
+        return 1i32;
+    }
+    let mut vals: u64 = 0u64;
+    let mut i: usize = 0;
+    while i < md.cnt.len() {
+        vals = vals + md.cnt.get(i);
+        i = i + 1;
+    }
+    if btfl_count::<2, CowProfile>(t, 1u64) != vals {
+        return 2i32;
+    }
+    if !btfl_check::<2, CowProfile>(snap, t) {
+        return 3i32;
+    }
+    return 0i32;
+}
+
+fn check_keys(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32 {
+    let n: usize = md.ids.len();
+    let mut j: usize = 0;
+    while j < n {
+        let id: u64 = md.ids.get(j);
+        let kb: Vec<u8> = key_bytes(id);
+        let mut rank: u64 = 0u64;
+        let mut q: usize = 0;
+        while q < n {
+            let ob: Vec<u8> = key_bytes(md.ids.get(q));
+            if bytes_cmp(ob.as_slice(), kb.as_slice()) < 0i32 {
+                rank = rank + 1u64;
+            }
+            q = q + 1;
+        }
+        let k: BtflKey = key_of(id);
+        let sk: BtflSeek = btfl_seek_k::<2, CowProfile>(snap, t, &k);
+        if !sk.found {
+            return 4i32;
+        }
+        if sk.rank != rank {
+            return 5i32;
+        }
+        let lk: BtflKey = btfl_leaf_key_k::<CowProfile>(sk.leaf, sk.kidx);
+        if bytes_cmp(btfl_key_slice(&lk), kb.as_slice()) != 0i32 {
+            return 6i32;
+        }
+        let mut out: Vec<u64> = vec_new::<u64>();
+        if !btfl_key_stream_k::<2, CowProfile>(snap, t, &k, 1u32, &mut out) {
+            return 7i32;
+        }
+        let m: u64 = md.cnt.get(j);
+        if (out.len() as u64) != m {
+            return 8i32;
+        }
+        let mut l: u64 = 0u64;
+        while l < m {
+            if out.get(l as usize) != val(id, l) {
+                return 9i32;
+            }
+            l = l + 1u64;
+        }
+        j = j + 1;
+    }
+    return 0i32;
+}
+
+fn drive(snap: &mut MemorySnapshot, t: &mut Btfl<2, CowProfile>, md: &mut Model, lcg: &mut Lcg,
+         steps: i64, span: u64) -> i32 {
+    let mut i: i64 = 0i64;
+    while i < steps {
+        let id: u64 = lcg.next() % span;
+        let k: BtflKey = key_of(id);
+        let at: i64 = model_find(md, id);
+        let op: u64 = lcg.next() % 8u64;
+        if op < 2u64 && at >= 0i64 {
+            if !btfl_remove_k::<2, CowProfile>(snap, t, &k) {
+                return 41i32;
+            }
+            model_remove(md, at as usize);
+        } else if op < 4u64 && at >= 0i64 {
+            // a long append: the run continues in keyless leaves
+            let have: u64 = md.cnt.get(at as usize);
+            let m: u64 = 1u64 + (lcg.next() % 300u64);
+            let mut cells: Vec<u64> = vec_new::<u64>();
+            let mut l: u64 = 0u64;
+            while l < m {
+                cells.push(val(id, have + l));
+                l = l + 1u64;
+            }
+            if !btfl_append_rows_k::<2, CowProfile>(snap, t, &k, 1u32, &cells, &pdt_vals_new()) {
+                return 42i32;
+            }
+            md.cnt.set(at as usize, have + m);
+        } else {
+            let m: u64 = lcg.next() % 4u64;
+            let mut flat: Vec<u64> = vec_new::<u64>();
+            let mut l: u64 = 0u64;
+            while l < m {
+                flat.push(val(id, l));
+                l = l + 1u64;
+            }
+            let mut lens: Vec<u64> = vec_new::<u64>();
+            lens.push(m);
+            let ok: bool = btfl_insert_entry_k::<2, CowProfile>(snap, t, &k, &flat, &lens, &pdt_vals_new());
+            if ok == (at >= 0i64) {
+                return 43i32;
+            }
+            if ok {
+                md.ids.push(id);
+                md.cnt.push(m);
+            }
+        }
+        let rc: i32 = check_laws(snap, t, md);
+        if rc != 0i32 {
+            return rc;
+        }
+        if i % 8i64 == 7i64 || i + 1i64 == steps {
+            let rk: i32 = check_keys(snap, t, md);
+            if rk != 0i32 {
+                return 10i32 + rk;
+            }
+        }
+        i = i + 1i64;
+    }
+    return 0i32;
+}
+
+fn run(snap: &mut MemorySnapshot, leaf: u32, branch: u32, seed: u64, steps: i64, span: u64, tag: &str) -> i32 {
+    let mut codes: Vec<u64> = vec_new::<u64>();
+    codes.push(BTFL_KIND_FSE64);
+    let mut t: Btfl<2, CowProfile> = btfl_create_keyed::<2, CowProfile>(snap, leaf, branch, BTFL_KIND_VLE, &codes);
+    if !btfl_key_vle::<2, CowProfile>(&t) {
+        return 1i32;
+    }
+    let mut md: Model = Model { ids: vec_new::<u64>(), cnt: vec_new::<u64>() };
+    let mut lcg: Lcg = Lcg { s: seed };
+    let rc: i32 = drive(snap, &mut t, &mut md, &mut lcg, steps, span);
+    if rc != 0i32 {
+        return 100i32 + rc;
+    }
+    // a branch holds two children or more, a leaf an entry or more: the height
+    // is logarithmic in the entries (a one-child chain is not)
+    let ents: u64 = btfl_count::<2, CowProfile>(&t, 0u64) + btfl_count::<2, CowProfile>(&t, 1u64);
+    if t.level > 0u32 && (1u64 << ((t.level - 1u32) as u64)) > ents {
+        return 2i32;
+    }
+    let mut msg: String = String::new();
+    msg.push_str(tag);
+    msg.push_str(": keys ");
+    msg.push_u64(btfl_count::<2, CowProfile>(&t, 0u64));
+    msg.push_str(" values ");
+    msg.push_u64(btfl_count::<2, CowProfile>(&t, 1u64));
+    msg.push_str(" level ");
+    msg.push_u64(t.level as u64);
+    println_string(&msg);
+    btfl_drop::<2, CowProfile>(snap, &t);
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let mut snap: MemorySnapshot = MemorySnapshot::with_id(91u64);
+    let mut code: i32 = run(&mut snap, 2048u32, 1280u32, 0x5e2bu64, 400i64, 300u64, "small");
+    if code == 0i32 {
+        code = run(&mut snap, 4096u32, 2048u32, 0x77a1u64, 600i64, 2000u64, "wide");
+    }
+    if code == 0i32 {
+        return 0i32;
+    }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL btfl_bytes_keys: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

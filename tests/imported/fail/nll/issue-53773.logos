@@ -49,7 +49,7 @@ fn error(it: Iter) {
     for child in it {
         members.push(child.raw);     // THE DEFECT: admitted, upstream E0713
     }
-    let _n: i64 = members.len();
+    let _n: usize = members.len();
 }
 fn main() -> i32 {
     let mut ch: Child = Child { n: 1i64 };

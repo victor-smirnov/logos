@@ -16,7 +16,7 @@ fn extract_first<A: HasVal, B>(a: A, b: B) -> i32 {
     return a.val();
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // A=i32, B=bool (bool param ignored at runtime)
     let x: i32 = pair_first(21, true);
 
@@ -25,4 +25,4 @@ unsafe fn main() -> i32 {
     let y: i32 = extract_first(s, 99);
 
     return x + y;
-}
+} }

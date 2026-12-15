@@ -24,9 +24,9 @@ impl Printable for Num {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let n = Num { val: 7 };
     let total = print_twice(n);
     printi("total: %d\n", total);
     return 0;
-}
+} }

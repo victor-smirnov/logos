@@ -1,0 +1,1 @@
+error [fn S__leak]: return type mismatch: variance mismatch

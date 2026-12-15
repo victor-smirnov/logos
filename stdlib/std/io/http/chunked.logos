@@ -18,7 +18,7 @@ fn write_hex_len(n: i64, out: &mut Vec<u8>) {
     if n == 0 { vec_push_u8(out, 48 as u8); return; }
     let mut buf: [u8; 32] = [0 as u8; 32];
     let mut v: i64 = n;
-    let mut k: i64 = 0;
+    let mut k: usize = 0;
     while v > 0 {
         let d: i64 = v & 15 as i64;
         if d < 10 { buf[k] = (d + 48) as u8; }
@@ -400,22 +400,22 @@ fn cw_write_hex_len<W: Write>(w: &mut W, n: i64) -> i64 {
     }
     let mut buf: [u8; 32] = [0 as u8; 32];
     let mut v: i64 = n;
-    let mut k: i64 = 0;
+    let mut k: usize = 0;
     while v > 0 as i64 {
         let d: i64 = v & 15 as i64;
         if d < 10 as i64 { buf[k] = (d + 48 as i64) as u8; }
         else             { buf[k] = (d - 10 as i64 + 97 as i64) as u8; }
         v = v >> 1 >> 1 >> 1 >> 1;
-        k = k + 1 as i64;
+        k = k + 1;
     }
     // Reverse into a second buffer so bytes come out high-order first.
     let mut out: [u8; 32] = [0 as u8; 32];
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < k {
-        out[i] = buf[k - 1 as i64 - i];
-        i = i + 1 as i64;
+        out[i] = buf[k - 1 - i];
+        i = i + 1;
     }
-    unsafe { return w.write(&out[0] as *const u8, k); }
+    unsafe { return w.write(&out[0] as *const u8, k as i64); }
 }
 
 fn cw_write_crlf<W: Write>(w: &mut W) -> i64 {

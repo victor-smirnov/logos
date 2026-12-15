@@ -1,0 +1,4 @@
+// A static of an unsized type (`[i32]`) is refused (rustc E0277); a `const S: &str` is a sized reference and legal.
+package static_unsized_type_fail;
+static S: [i32] = [1, 2];
+fn main() -> i32 { return 0; }

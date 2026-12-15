@@ -55,17 +55,17 @@ fn main() -> i32 {
 
     // Expect [50, 70] — the two employees in dept 1 (budget 200 > 100), in
     // source order. Emp dept 2 fails the budget filter; emp dept 9 has no match.
-    if rows.len() != 2i64 { return 1i32; }
-    if rows.get(0i64) != 50i64 { return 2i32; }
-    if rows.get(1i64) != 70i64 { return 3i32; }
+    if rows.len() != 2 { return 1i32; }
+    if rows.get(0) != 50i64 { return 2i32; }
+    if rows.get(1) != 70i64 { return 3i32; }
     // Negative guard: the unmatched/filtered salaries must NOT appear.
-    if rows.get(0i64) == 60i64 { return 4i32; }
-    if rows.get(1i64) == 99i64 { return 5i32; }
+    if rows.get(0) == 60i64 { return 4i32; }
+    if rows.get(1) == 99i64 { return 5i32; }
 
     // ANTI JOIN: only emp dept 9 has no matching department (depts are 1/2/3),
     // so just its salary (99) survives the anti-join.
     let orphans: Vec<i64> = orphan_salaries(&emps[..], &depts[..]).unwrap();
-    if orphans.len() != 1i64 { return 6i32; }
-    if orphans.get(0i64) != 99i64 { return 7i32; }
+    if orphans.len() != 1 { return 6i32; }
+    if orphans.get(0) != 99i64 { return 7i32; }
     return 0i32;
 }

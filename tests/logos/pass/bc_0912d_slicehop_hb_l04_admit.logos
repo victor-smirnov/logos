@@ -6,8 +6,8 @@ fn f<'a>(x: &'a i64, w: &'a i64) -> &'a i64 {
   let mut out: [&i64; 2] = [x, w];
   {
     let s: &mut [&i64] = &mut out;
-    s[0u64] = s[1u64];
+    s[0] = s[1];
   }
-  return out[0u64];
+  return out[0];
 }
 fn main() -> i32 { return 0i32; }

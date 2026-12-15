@@ -23,8 +23,8 @@ use logos.lang.convert;
 /// On drop, each live element is dropped and the buffer is freed.
 pub struct Vec<T> {
     ptr: *mut T,
-    len: i64,
-    cap: i64,
+    len: usize,
+    cap: usize,
 }
 
 // Vec owns its buffer exclusively — Send/Sync follow the element type
@@ -34,8 +34,8 @@ unsafe impl<T: Sync> Sync for Vec<T> {}
 
 /// Creates an empty `Vec<T>`; allocates an initial capacity of 8 up front.
 pub fn vec_new<T>() -> Vec<T> {
-    let init_cap: i64 = 8;
-    let byte_size: i64 = init_cap * sizeof::<T>();
+    let init_cap: usize = 8;
+    let byte_size: usize = init_cap * sizeof::<T>();
     let raw: *mut u8 = alloc(byte_size);
     let ptr: *mut T = raw as *mut T;
     return Vec { ptr: ptr, len: 0, cap: init_cap };
@@ -46,14 +46,14 @@ pub fn vec_new<T>() -> Vec<T> {
 /// elements MOVE out of the array into the Vec (rustc's vec! is
 /// `<[_]>::into_vec(Box::new([a, b, c]))`), so no `Copy` bound: each slot is read
 /// once, bitwise, and the emptied array is forgotten rather than dropped.
-pub fn vec_from_arr<T, const N: i64>(arr: [T; N]) -> Vec<T> {
+pub fn vec_from_arr<T, const N: usize>(arr: [T; N]) -> Vec<T> {
     let mut v: Vec<T> = vec_new::<T>();
     unsafe {
         let p: *const T = &arr as *const [T; N] as *const T;
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i < N {
             v.push(p[i]);
-            i = i + 1i64;
+            i = i + 1;
         }
     }
     forget::<[T; N]>(arr);
@@ -62,22 +62,18 @@ pub fn vec_from_arr<T, const N: i64>(arr: [T; N]) -> Vec<T> {
 
 /// `vec![elem; n]`: `n` copies of `elem` — `n - 1` clones, then `elem` itself moves
 /// in last, as rustc's `vec::from_elem`; with `n == 0` the element is dropped.
-pub fn vec_from_elem<T: Clone>(elem: T, n: i64) -> Vec<T> {
+pub fn vec_from_elem<T: Clone>(elem: T, n: usize) -> Vec<T> {
     let mut v: Vec<T> = vec_new::<T>();
-    if n <= 0i64 {
+    if n == 0 {
         return v;
     }
-    let mut i: i64 = 1i64;
+    let mut i: usize = 1;
     while i < n {
         v.push(elem.clone());
-        i = i + 1i64;
+        i = i + 1;
     }
     v.push(elem);
     return v;
-}
-/// `vec![elem; n]` with a `usize` count, as Rust writes it.
-pub fn vec_from_elem<T: Clone>(elem: T, n: usize) -> Vec<T> {
-    return vec_from_elem::<T>(elem, n as i64);
 }
 
 impl<T> Vec<T> {
@@ -87,7 +83,7 @@ impl<T> Vec<T> {
         unsafe {
             if self.len == self.cap {
                 self.cap = self.cap * 2;
-                let byte_size: i64 = self.cap * sizeof::<T>();
+                let byte_size: usize = self.cap * sizeof::<T>();
                 let raw: *mut u8 = realloc_buf(self.ptr as *mut u8, byte_size);
                 self.ptr = raw as *mut T;
             }
@@ -97,8 +93,8 @@ impl<T> Vec<T> {
     }
 
     /// Returns the element at index `i` by value. Panics on out-of-bounds.
-    pub fn get(&self, i: i64) -> T {
-        if i < 0 || i >= self.len {
+    pub fn get(&self, i: usize) -> T {
+        if i >= self.len {
             panic("Vec::get: index out of bounds");
         }
         unsafe { return self.ptr[i]; }
@@ -107,47 +103,47 @@ impl<T> Vec<T> {
     /// Returns a raw mutable pointer to the `i`-th element (no copy, no bounds check).
     /// Caller must keep the `Vec` alive and un-resized while the pointer is used.
     /// Rust's `vec.as_mut_ptr().add(i)` idiom.
-    pub unsafe fn at(&mut self, i: i64) -> *mut T {
+    pub unsafe fn at(&mut self, i: usize) -> *mut T {
         return &mut self.ptr[i];
     }
 
     /// Returns a raw const pointer to the `i`-th element; bounds check is the caller's job.
-    pub unsafe fn at_const(&self, i: i64) -> *const T {
+    pub unsafe fn at_const(&self, i: usize) -> *const T {
         return &self.ptr[i];
     }
 
     /// Borrows the `i`-th element without copying (Rust's `&vec[i]`).
     /// Panics on out-of-bounds.
-    pub fn borrow(&self, i: i64) -> &T {
-        if i < 0 || i >= self.len {
+    pub fn borrow(&self, i: usize) -> &T {
+        if i >= self.len {
             panic("Vec::borrow: index out of bounds");
         }
         unsafe { return &self.ptr[i]; }
     }
 
     /// Mutably borrows the `i`-th element (Rust's `&mut vec[i]`). Panics on out-of-bounds.
-    pub fn borrow_mut(&mut self, i: i64) -> &mut T {
-        if i < 0 || i >= self.len {
+    pub fn borrow_mut(&mut self, i: usize) -> &mut T {
+        if i >= self.len {
             panic("Vec::borrow_mut: index out of bounds");
         }
         unsafe { return &mut self.ptr[i]; }
     }
 
     /// Returns `Some(&T)` for an in-bounds index, `None` otherwise (Rust's `vec.get(i)`).
-    pub fn try_borrow(&self, i: i64) -> Option<&T> {
-        if i < 0 || i >= self.len { return Option::None; }
+    pub fn try_borrow(&self, i: usize) -> Option<&T> {
+        if i >= self.len { return Option::None; }
         unsafe { return Option::Some(&self.ptr[i]); }
     }
 
     /// Returns `Some(&mut T)` for an in-bounds index, `None` otherwise (Rust's `vec.get_mut(i)`).
-    pub fn try_borrow_mut(&mut self, i: i64) -> Option<&mut T> {
-        if i < 0 || i >= self.len { return Option::None; }
+    pub fn try_borrow_mut(&mut self, i: usize) -> Option<&mut T> {
+        if i >= self.len { return Option::None; }
         unsafe { return Option::Some(&mut self.ptr[i]); }
     }
 
     /// `Some(&mut self[i])` for an in-bounds index, `None` otherwise (Rust's `Vec::get_mut`).
-    pub fn get_mut(&mut self, i: i64) -> Option<&mut T> {
-        if i < 0 || i >= self.len { return Option::None; }
+    pub fn get_mut(&mut self, i: usize) -> Option<&mut T> {
+        if i >= self.len { return Option::None; }
         unsafe { return Option::Some(&mut self.ptr[i]); }
     }
 
@@ -158,15 +154,15 @@ impl<T> Vec<T> {
     }
 
     /// Writes `val` at index `i`. Panics on out-of-bounds.
-    pub fn set(&mut self, i: i64, val: T) {
-        if i < 0 || i >= self.len {
+    pub fn set(&mut self, i: usize, val: T) {
+        if i >= self.len {
             panic("Vec::set: index out of bounds");
         }
         unsafe { self.ptr[i] = val; }
     }
 
     /// Returns the number of elements. Logos-specific alias of `len`.
-    pub fn length(&self) -> i64 {
+    pub fn length(&self) -> usize {
         return self.len;
     }
 
@@ -184,33 +180,33 @@ impl<T> Vec<T> {
     // §2 Wave 9 — Rust API parity: `len()` is the canonical name. The
     // existing `length()` stays as a Logos-specific alias.
     /// Returns the number of elements.
-    pub fn len(&self) -> i64 {
+    pub fn len(&self) -> usize {
         return self.len;
     }
 
     /// Returns `true` if the vector contains no elements.
     pub fn is_empty(&self) -> bool {
-        return self.len == 0 as i64;
+        return self.len == 0;
     }
 
     // §2 Wave 9 — Rust API parity additions.
     /// Returns a reference to the first element, or `None` if empty.
     pub fn first(&self) -> Option<&T> {
-        if self.len == 0i64 { return Option::None; }
-        unsafe { return Option::Some(&self.ptr[0i64]); }
+        if self.len == 0 { return Option::None; }
+        unsafe { return Option::Some(&self.ptr[0]); }
     }
     /// Returns a reference to the last element, or `None` if empty.
     pub fn last(&self) -> Option<&T> {
-        if self.len == 0i64 { return Option::None; }
-        unsafe { return Option::Some(&self.ptr[self.len - 1i64]); }
+        if self.len == 0 { return Option::None; }
+        unsafe { return Option::Some(&self.ptr[self.len - 1]); }
     }
     /// Creates an empty `Vec<T>`; delegates to `vec_new` (preallocates capacity 8).
     pub fn new() -> Vec<T> {
         return vec_new::<T>();
     }
     /// Swaps the elements at indices `i` and `j`. Panics if either index is out of bounds.
-    pub fn swap(&mut self, i: i64, j: i64) {
-        if i < 0i64 || i >= self.len || j < 0i64 || j >= self.len {
+    pub fn swap(&mut self, i: usize, j: usize) {
+        if i >= self.len || j >= self.len {
             panic("Vec::swap: index out of bounds");
         }
         if i == j { return; }
@@ -223,11 +219,11 @@ impl<T> Vec<T> {
 
     /// Removes and returns the last element, or `None` if empty.
     pub fn pop(&mut self) -> Option<T> {
-        if self.len == 0 as i64 { 
+        if self.len == 0 { 
             return Option::None; 
         }
         unsafe {
-            self.len = self.len - 1 as i64;
+            self.len = self.len - 1;
             let val: T = self.ptr[self.len];
             return Option::Some(val);
         }
@@ -235,13 +231,13 @@ impl<T> Vec<T> {
 
     /// Removes and returns the element at index `i`, shifting later elements left (O(n)).
     /// Panics if `i` is out of bounds.
-    pub fn remove(&mut self, i: i64) -> T {
-        if i < 0 || i >= self.len {
+    pub fn remove(&mut self, i: usize) -> T {
+        if i >= self.len {
             panic("Vec::remove: index out of bounds");
         }
         unsafe {
             let val: T = self.ptr[i];
-            let mut j: i64 = i + 1;
+            let mut j: usize = i + 1;
             while j < self.len {
                 self.ptr[j - 1] = self.ptr[j];
                 j = j + 1;
@@ -254,15 +250,15 @@ impl<T> Vec<T> {
     /// Reverses the order of elements in place.
     pub fn reverse(&mut self) {
         unsafe {
-            if self.len < 2i64 { return; }
-            let mut i: i64 = 0i64;
-            let mut j: i64 = self.len - 1i64;
+            if self.len < 2 { return; }
+            let mut i: usize = 0;
+            let mut j: usize = self.len - 1;
             while i < j {
                 let tmp: T = self.ptr[i];
                 self.ptr[i] = self.ptr[j];
                 self.ptr[j] = tmp;
-                i = i + 1i64;
-                j = j - 1i64;
+                i = i + 1;
+                j = j - 1;
             }
         }
     }
@@ -272,14 +268,14 @@ impl<T> Vec<T> {
         unsafe {
             let p: *mut T = self.ptr;
             if p != 0 as *mut T {
-                let mut i: i64 = 0;
+                let mut i: usize = 0;
                 while i < self.len {
                     let _x: T = p[i];   // move-and-drop on scope exit
                     i = i + 1;
                 }
             }
         }
-        self.len = 0i64;
+        self.len = 0;
     }
 
     /// Borrows the whole vector as `&[T]` (Rust's `Vec::as_slice`).
@@ -296,7 +292,8 @@ impl<T> Vec<T> {
     pub fn iter<'a>(self: &'a Vec<T>) -> VecIter<'a, T> {
         return VecIter {
             data: self.ptr as *const T, len: self.len,
-            idx: 0i64, back_idx: self.len,
+            idx: 0, back_idx: self.len,
+            _t: PhantomData {},
         };
     }
 
@@ -309,11 +306,11 @@ impl<T> Vec<T> {
 // `v[i]` / `v[i] = x` (Rust parity). `Index`/`IndexMut` route to the existing
 // bounds-checked `borrow` / `borrow_mut`; the `a[i]` lowering derefs the
 // returned `&T` (read) or writes through the `&mut T` place.
-impl<T> Index<i64, T> for Vec<T> {
-    fn index(&self, idx: i64) -> &T { return self.borrow(idx); }
+impl<T> Index<usize, T> for Vec<T> {
+    fn index(&self, idx: usize) -> &T { return self.borrow(idx); }
 }
-impl<T> IndexMut<i64, T> for Vec<T> {
-    fn index_mut(&mut self, idx: i64) -> &mut T { return self.borrow_mut(idx); }
+impl<T> IndexMut<usize, T> for Vec<T> {
+    fn index_mut(&mut self, idx: usize) -> &mut T { return self.borrow_mut(idx); }
 }
 
 // `Vec<T>: Deref<Target = [T]>` (Rust parity): method autoderef reaches every
@@ -330,11 +327,11 @@ impl<T> DerefMut<[T]> for Vec<T> {
 impl<T: Clone> Clone for Vec<T> {
     fn clone(&self) -> Vec<T> {
         let mut out: Vec<T> = Vec::<T>::new();
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i < self.len {
             let e: &T = self.borrow(i);
             out.push(e.clone());
-            i = i + 1i64;
+            i = i + 1;
         }
         return out;
     }
@@ -349,9 +346,11 @@ impl<T: Clone> Clone for Vec<T> {
 #[borrow_carrying]
 pub struct VecIter<'a, T> {
     data: *const T,
-    len:  i64,
-    idx:  i64,
-    back_idx: i64,
+    len:  usize,
+    idx:  usize,
+    back_idx: usize,
+    /// Mentions the parameters no other field reaches (E0392; their variance).
+    _t: PhantomData<&'a ()>,
 }
 
 impl<'a, T> Iterator for VecIter<'a, T> {
@@ -385,7 +384,7 @@ impl<'a, T> DoubleEndedIterator for VecIter<'a, T> {
 }
 
 impl<'a, T> ExactSizeIterator for VecIter<'a, T> {
-    fn len(&self) -> i64 { return self.back_idx - self.idx; }
+    fn len(&self) -> usize { return self.back_idx - self.idx; }
 }
 
 // ── VecIntoIter<T> — owning iterator (`Vec::into_iter` / `for x in v`) ─────────
@@ -396,9 +395,9 @@ impl<'a, T> ExactSizeIterator for VecIter<'a, T> {
 /// On drop, un-yielded elements are dropped and the buffer is deallocated.
 pub struct VecIntoIter<T> {
     data: *const T,
-    len:  i64,
-    idx:  i64,
-    back_idx: i64,
+    len:  usize,
+    idx:  usize,
+    back_idx: usize,
 }
 
 impl<T> Iterator for VecIntoIter<T> {
@@ -429,7 +428,7 @@ impl<T> DoubleEndedIterator for VecIntoIter<T> {
 }
 
 impl<T> ExactSizeIterator for VecIntoIter<T> {
-    fn len(&self) -> i64 { return self.back_idx - self.idx; }
+    fn len(&self) -> usize { return self.back_idx - self.idx; }
 }
 
 impl<T> Drop for VecIntoIter<T> {
@@ -437,10 +436,10 @@ impl<T> Drop for VecIntoIter<T> {
         unsafe {
             let p: *mut T = self.data as *mut T;
             if p != 0 as *mut T {
-                let mut i: i64 = self.idx;
+                let mut i: usize = self.idx;
                 while i < self.back_idx {
                     let _x: T = p[i];   // move-and-drop on scope exit
-                    i = i + 1i64;
+                    i = i + 1;
                 }
                 dealloc(p as *mut u8);
             }
@@ -454,8 +453,8 @@ impl<T> Drop for VecIntoIter<T> {
 #[borrow_carrying]
 pub struct VecIterMut<'a, T> {
     data: *mut T,
-    len:  i64,
-    idx:  i64,
+    len:  usize,
+    idx:  usize,
     // INVARIANT in `T`, as Rust's `IterMut<'a, T>` (an exclusive borrow of the
     // elements): a raw `*mut T` alone reads as covariant, so `*r = &x` through
     // the iterator would put a shorter-lived reference into the Vec unseen.
@@ -490,7 +489,7 @@ impl<T> IntoIterator for Vec<T> {
         // double-free.
         let it: VecIntoIter<T> = VecIntoIter {
             data: self.ptr as *const T, len: self.len,
-            idx: 0i64, back_idx: self.len,
+            idx: 0, back_idx: self.len,
         };
         unsafe {
             let pp: *mut *mut T = (&self.ptr) as *const *mut T as *mut *mut T;
@@ -507,7 +506,8 @@ impl<'a, T> IntoIterator for &'a Vec<T> {
     fn into_iter(self: &'a Vec<T>) -> VecIter<'a, T> {
         return VecIter {
             data: self.ptr as *const T, len: self.len,
-            idx: 0i64, back_idx: self.len,
+            idx: 0, back_idx: self.len,
+            _t: PhantomData {},
         };
     }
 }
@@ -547,7 +547,7 @@ impl<T> FromIterator<T> for Vec<T> {
 /// Returns `true` if `v` contains an element equal to `val` — linear scan, requires `T: Eq`.
 /// Free-fn form keeps the base `impl<T> Vec<T>` bound-free; see also `Vec::contains`.
 pub fn vec_contains<T: PartialEq>(v: &Vec<T>, val: &T) -> bool {
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     unsafe {
         while i < v.len {
             let item: &T = &*v.ptr.add(i);
@@ -563,12 +563,12 @@ pub fn vec_contains<T: PartialEq>(v: &Vec<T>, val: &T) -> bool {
 // Element-wise equality (Rust's `impl<T: PartialEq<U>, U> PartialEq<Vec<U>> for Vec<T>`).
 impl<T: PartialEq> PartialEq for Vec<T> {
     fn eq(&self, other: &Vec<T>) -> bool {
-        let n: i64 = self.length();
+        let n: usize = self.length();
         if n != other.length() { return false; }
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i < n {
             if !(*self.borrow(i) == *other.borrow(i)) { return false; }
-            i = i + 1i64;
+            i = i + 1;
         }
         return true;
     }
@@ -579,10 +579,10 @@ impl<T: Eq> Eq for Vec<T> {}
 // for Vec<T>`, through `[T]`), so equal vectors hash equally.
 impl<T: Hash> Hash for Vec<T> {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        let n: i64 = self.length();
+        let n: usize = self.length();
         state.write_u64(n as u64);
-        let mut i: i64 = 0i64;
-        while i < n { self.borrow(i).hash(state); i = i + 1i64; }
+        let mut i: usize = 0;
+        while i < n { self.borrow(i).hash(state); i = i + 1; }
     }
 }
 
@@ -608,7 +608,7 @@ impl<T> Drop for Vec<T> {
         unsafe {
             let p: *mut T = self.ptr;
             if p != 0 as *mut T {
-                let mut i: i64 = 0;
+                let mut i: usize = 0;
                 while i < self.len {
                     let _x: T = p[i];   // move-and-drop on scope exit
                     i = i + 1;
@@ -701,25 +701,25 @@ fn vec_push_all<J: Iterator<Item = T>, T>(v: &mut Vec<T>, it: J) {
 }
 
 /// Creates an empty `Vec<T>` with room for at least `n` elements.
-pub fn vec_with_capacity<T>(n: i64) -> Vec<T> {
-    let cap: i64 = if n < 1 { 1 } else { n };
+pub fn vec_with_capacity<T>(n: usize) -> Vec<T> {
+    let cap: usize = if n < 1 { 1 } else { n };
     let raw: *mut u8 = alloc(cap * sizeof::<T>());
     return Vec { ptr: raw as *mut T, len: 0, cap: cap };
 }
 
 impl<T> Vec<T> {
     /// Creates an empty vector with room for at least `n` elements (Rust's `Vec::with_capacity`).
-    pub fn with_capacity(n: i64) -> Vec<T> { return vec_with_capacity::<T>(n); }
+    pub fn with_capacity(n: usize) -> Vec<T> { return vec_with_capacity::<T>(n); }
 
     /// The number of elements the buffer holds without reallocating.
-    pub fn capacity(&self) -> i64 { return self.cap; }
+    pub fn capacity(&self) -> usize { return self.cap; }
 
     /// Grows the buffer to hold at least `self.len + extra` elements.
-    pub fn reserve(&mut self, extra: i64) {
+    pub fn reserve(&mut self, extra: usize) {
         unsafe {
-            let need: i64 = self.len + extra;
+            let need: usize = self.len + extra;
             if need <= self.cap { return; }
-            let mut c: i64 = self.cap;
+            let mut c: usize = self.cap;
             while c < need { c = c * 2; }
             let raw: *mut u8 = realloc_buf(self.ptr as *mut u8, c * sizeof::<T>());
             self.ptr = raw as *mut T;
@@ -728,12 +728,12 @@ impl<T> Vec<T> {
     }
 
     /// Inserts `val` at `index`, shifting later elements right. Panics if `index > len`.
-    pub fn insert(&mut self, index: i64, val: T) {
-        if index < 0 || index > self.len { panic("Vec::insert: index out of bounds"); }
+    pub fn insert(&mut self, index: usize, val: T) {
+        if index > self.len { panic("Vec::insert: index out of bounds"); }
         self.reserve(1);
         unsafe {
             let p: *mut T = self.ptr;
-            let mut j: i64 = self.len;
+            let mut j: usize = self.len;
             while j > index { p[j] = p[j - 1]; j = j - 1; }
             p[index] = val;
             self.len = self.len + 1;
@@ -742,8 +742,8 @@ impl<T> Vec<T> {
 
     /// Removes the element at `index` and returns it, moving the last element into its
     /// place (O(1); order is not preserved). Panics if out of bounds.
-    pub fn swap_remove(&mut self, index: i64) -> T {
-        if index < 0 || index >= self.len { panic("Vec::swap_remove: index out of bounds"); }
+    pub fn swap_remove(&mut self, index: usize) -> T {
+        if index >= self.len { panic("Vec::swap_remove: index out of bounds"); }
         unsafe {
             let p: *mut T = self.ptr;
             let v: T = p[index];
@@ -754,16 +754,16 @@ impl<T> Vec<T> {
     }
 
     /// Shortens the vector to `n` elements, dropping the rest. No effect if `n >= len`.
-    pub fn truncate(&mut self, n: i64) {
+    pub fn truncate(&mut self, n: usize) {
         // Rust's order: the length shrinks first, then the tail is dropped
         // front to back (`drop_in_place` over the slice), as `clear` does.
-        let start: i64 = if n < 0 { 0 } else { n };
+        let start: usize = n;
         if start >= self.len { return; }
-        let old: i64 = self.len;
+        let old: usize = self.len;
         self.len = start;
         unsafe {
             let p: *mut T = self.ptr;
-            let mut i: i64 = start;
+            let mut i: usize = start;
             while i < old {
                 let _x: T = p[i];   // dropped at the end of this iteration
                 i = i + 1;
@@ -777,7 +777,7 @@ impl<T> Vec<T> {
         unsafe {
             let p: *mut T = self.ptr;
             let q: *mut T = other.ptr;
-            let mut i: i64 = 0;
+            let mut i: usize = 0;
             while i < other.len { p[self.len + i] = q[i]; i = i + 1; }
             self.len = self.len + other.len;
             other.len = 0;
@@ -785,13 +785,13 @@ impl<T> Vec<T> {
     }
 
     /// Splits off the elements `[at, len)` into a new vector. Panics if `at > len`.
-    pub fn split_off(&mut self, at: i64) -> Vec<T> {
-        if at < 0 || at > self.len { panic("Vec::split_off: index out of bounds"); }
+    pub fn split_off(&mut self, at: usize) -> Vec<T> {
+        if at > self.len { panic("Vec::split_off: index out of bounds"); }
         let mut out: Vec<T> = vec_with_capacity::<T>(self.len - at);
         unsafe {
             let p: *mut T = self.ptr;
             let q: *mut T = out.ptr;
-            let mut i: i64 = at;
+            let mut i: usize = at;
             while i < self.len { q[i - at] = p[i]; i = i + 1; }
             out.len = self.len - at;
             self.len = at;
@@ -803,9 +803,9 @@ impl<T> Vec<T> {
     pub fn retain<F: FnMut(&T) -> bool>(&mut self, mut keep: F) {
         unsafe {
             let p: *mut T = self.ptr;
-            let n: i64 = self.len;
-            let mut w: i64 = 0;
-            let mut i: i64 = 0;
+            let n: usize = self.len;
+            let mut w: usize = 0;
+            let mut i: usize = 0;
             while i < n {
                 if keep(&p[i]) {
                     if w != i { p[w] = p[i]; }
@@ -821,22 +821,22 @@ impl<T> Vec<T> {
 
     /// Stable sort by the comparator `cmp` (Rust's `sort_by`; a merge sort, O(n log n)).
     pub fn sort_by<F: FnMut(&T, &T) -> Ordering>(&mut self, mut cmp: F) {
-        let n: i64 = self.len;
+        let n: usize = self.len;
         if n < 2 { return; }
         unsafe {
             let a: *mut T = self.ptr;
             let tmp: *mut T = alloc(n * sizeof::<T>()) as *mut T;
             let mut src: *mut T = a;
             let mut dst: *mut T = tmp;
-            let mut width: i64 = 1;
+            let mut width: usize = 1;
             while width < n {
-                let mut lo: i64 = 0;
+                let mut lo: usize = 0;
                 while lo < n {
-                    let mid: i64 = if lo + width < n { lo + width } else { n };
-                    let hi: i64 = if lo + 2 * width < n { lo + 2 * width } else { n };
-                    let mut i: i64 = lo;
-                    let mut j: i64 = mid;
-                    let mut k: i64 = lo;
+                    let mid: usize = if lo + width < n { lo + width } else { n };
+                    let hi: usize = if lo + 2 * width < n { lo + 2 * width } else { n };
+                    let mut i: usize = lo;
+                    let mut j: usize = mid;
+                    let mut k: usize = lo;
                     while i < mid && j < hi {
                         let right_first: bool = match cmp(&src[j], &src[i]) { Ordering::Less => true, _ => false };
                         if right_first { dst[k] = src[j]; j = j + 1; } else { dst[k] = src[i]; i = i + 1; }
@@ -850,7 +850,7 @@ impl<T> Vec<T> {
                 width = width * 2;
             }
             if src != a {
-                let mut m: i64 = 0;
+                let mut m: usize = 0;
                 while m < n { a[m] = src[m]; m = m + 1; }
             }
             dealloc(tmp as *mut u8);
@@ -859,22 +859,22 @@ impl<T> Vec<T> {
 
     /// Stable sort by a key (Rust's `sort_by_key`).
     pub fn sort_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, mut key: F) {
-        let n: i64 = self.len;
+        let n: usize = self.len;
         if n < 2 { return; }
         unsafe {
             let a: *mut T = self.ptr;
             let tmp: *mut T = alloc(n * sizeof::<T>()) as *mut T;
             let mut src: *mut T = a;
             let mut dst: *mut T = tmp;
-            let mut width: i64 = 1;
+            let mut width: usize = 1;
             while width < n {
-                let mut lo: i64 = 0;
+                let mut lo: usize = 0;
                 while lo < n {
-                    let mid: i64 = if lo + width < n { lo + width } else { n };
-                    let hi: i64 = if lo + 2 * width < n { lo + 2 * width } else { n };
-                    let mut i: i64 = lo;
-                    let mut j: i64 = mid;
-                    let mut k: i64 = lo;
+                    let mid: usize = if lo + width < n { lo + width } else { n };
+                    let hi: usize = if lo + 2 * width < n { lo + 2 * width } else { n };
+                    let mut i: usize = lo;
+                    let mut j: usize = mid;
+                    let mut k: usize = lo;
                     while i < mid && j < hi {
                         let kj: K = key(&src[j]);
                         let ki: K = key(&src[i]);
@@ -890,7 +890,7 @@ impl<T> Vec<T> {
                 width = width * 2;
             }
             if src != a {
-                let mut m: i64 = 0;
+                let mut m: usize = 0;
                 while m < n { a[m] = src[m]; m = m + 1; }
             }
             dealloc(tmp as *mut u8);
@@ -904,13 +904,13 @@ impl<T: Ord> Vec<T> {
     /// Ascending sort (Rust's `sort_unstable`; this one is stable, which is allowed).
     pub fn sort_unstable(&mut self) { self.sort(); }
     /// Binary search in a sorted vector: `Ok(index)` of a match, else `Err(insertion point)`.
-    pub fn binary_search(&self, x: &T) -> Result<i64, i64> {
-        let mut lo: i64 = 0;
-        let mut hi: i64 = self.len;
+    pub fn binary_search(&self, x: &T) -> Result<usize, usize> {
+        let mut lo: usize = 0;
+        let mut hi: usize = self.len;
         unsafe {
             let p: *mut T = self.ptr;
             while lo < hi {
-                let mid: i64 = lo + (hi - lo) / 2;
+                let mid: usize = lo + (hi - lo) / 2;
                 match p[mid].cmp(x) {
                     Ordering::Less => { lo = mid + 1; }
                     Ordering::Greater => { hi = mid; }
@@ -927,10 +927,10 @@ impl<T: PartialEq> Vec<T> {
     pub fn dedup(&mut self) {
         unsafe {
             let p: *mut T = self.ptr;
-            let n: i64 = self.len;
+            let n: usize = self.len;
             if n < 2 { return; }
-            let mut w: i64 = 1;
-            let mut i: i64 = 1;
+            let mut w: usize = 1;
+            let mut i: usize = 1;
             while i < n {
                 if p[i].eq(&p[w - 1]) {
                     let _x: T = p[i];      // dropped here
@@ -948,11 +948,11 @@ impl<T: PartialEq> Vec<T> {
 impl<T: Clone> Vec<T> {
     /// Appends a clone of every element of `s` (Rust's `extend_from_slice`).
     pub fn extend_from_slice(&mut self, s: &[T]) {
-        let mut i: i64 = 0;
+        let mut i: usize = 0;
         while i < s.len() { self.push(s[i].clone()); i = i + 1; }
     }
     /// Resizes to `n`: truncates, or appends clones of `val` (Rust's `resize`).
-    pub fn resize(&mut self, n: i64, val: T) {
+    pub fn resize(&mut self, n: usize, val: T) {
         if n <= self.len { self.truncate(n); return; }
         while self.len < n { self.push(val.clone()); }
     }
@@ -974,7 +974,7 @@ pub trait SliceToVec<T> {
 
 impl<T: Clone> SliceToVec<T> for [T] {
     fn to_vec(&self) -> Vec<T> {
-        let mut out: Vec<T> = vec_with_capacity::<T>(self.len() as i64);
+        let mut out: Vec<T> = vec_with_capacity::<T>(self.len());
         out.extend_from_slice(self);
         return out;
     }

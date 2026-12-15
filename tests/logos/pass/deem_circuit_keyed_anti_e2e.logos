@@ -1,0 +1,162 @@
+// A KEYED ANTI AND LEFT JOIN (ADR 0033 D1): an equi `on` indexes both sides, so
+// a tick touches the left rows of its delta's keys.
+//
+// anti   left rows with no right row under the key
+// antir  the same with a residual: a right row counts only when y.c > 0, so the
+//        index finds candidates and the whole `on` still decides
+// left   every match, or the left row alone
+// lefta  a left join whose left is itself a join
+//
+// ── THE ANSWERS, BY HAND (anti, antir; rows are x.b) ──────────────────────
+// t1 xs {(1,10) (2,20)}            anti {10,20}  antir {10,20}
+// t2 ys {(1,5)}                    anti {20}     antir {20}
+// t3 ys {(2,-1)}                   anti {}       antir {20}    (c = -1 does not count)
+// t4 xs {(2,20)} again: weight 2   anti {}       antir {20:2}
+// t5 ys -(1,5)                     anti {10}     antir {10, 20:2}
+// t6 xs -(2,20)                    anti {10}     antir {10, 20}
+// Then 200 pseudo-random ticks on both sides, each against the batch fn.
+//
+// EXIT CODES: 10+t hand anti, 30+t hand antir, 50-53 random anti/antir/left/lefta,
+// 60-63 a batch fn refused.
+package test;
+
+use logos.std.wql.wql;
+use logos.std.wql.el;
+use logos.std.fmt;
+use logos.lang.result;
+use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+
+struct X { pub a: i64, pub b: i64 }
+struct Y { pub a: i64, pub c: i64 }
+
+pub deem anti(xs: &[X], ys: &[Y]) { from xs x anti join ys y on x.a == y.a select (x.b) }
+pub deem antir(xs: &[X], ys: &[Y]) { from xs x anti join ys y on x.a == y.a && y.c > 0i64 select (x.b) }
+pub deem left(xs: &[X], ys: &[Y]) { from xs x left join ys y on x.a == y.a select (x.b) }
+pub deem lefta(xs: &[X], ys: &[Y], zs: &[Y]) { from xs x join zs z on x.a == z.a left join ys y on x.a == y.a select (x.b + z.c) }
+
+struct Cs { a: AntiCircuit, r: AntirCircuit, l: LeftCircuit, j: LeftaCircuit }
+
+fn tick(c: &mut Cs, x: &Vec<(i64, i64, i64)>, y: &Vec<(i64, i64, i64)>, z: &Vec<(i64, i64, i64)>) -> bool {
+    let mut da: AntiDeltaIn = AntiDeltaIn::new();
+    let mut dr: AntirDeltaIn = AntirDeltaIn::new();
+    let mut dl: LeftDeltaIn = LeftDeltaIn::new();
+    let mut dj: LeftaDeltaIn = LeftaDeltaIn::new();
+    let mut i: usize = 0;
+    while i < x.len() {
+        let e: &(i64, i64, i64) = x.borrow(i);
+        let r: X = X { a: e.0, b: e.1 };
+        da.xs.insert(anti_row_xs(&r), e.2); dr.xs.insert(antir_row_xs(&r), e.2);
+        dl.xs.insert(left_row_xs(&r), e.2); dj.xs.insert(lefta_row_xs(&r), e.2);
+        i = i + 1;
+    }
+    i = 0;
+    while i < y.len() {
+        let e: &(i64, i64, i64) = y.borrow(i);
+        let r: Y = Y { a: e.0, c: e.1 };
+        da.ys.insert(anti_row_ys(&r), e.2); dr.ys.insert(antir_row_ys(&r), e.2);
+        dl.ys.insert(left_row_ys(&r), e.2); dj.ys.insert(lefta_row_ys(&r), e.2);
+        i = i + 1;
+    }
+    i = 0;
+    while i < z.len() {
+        let e: &(i64, i64, i64) = z.borrow(i);
+        dj.zs.insert(lefta_row_zs(&Y { a: e.0, c: e.1 }), e.2);
+        i = i + 1;
+    }
+    let a: bool = match c.a.step(&da) { Result::Ok(_o) => true, Result::Err(_e) => false };
+    let b: bool = match c.r.step(&dr) { Result::Ok(_o) => true, Result::Err(_e) => false };
+    let d: bool = match c.l.step(&dl) { Result::Ok(_o) => true, Result::Err(_e) => false };
+    let e: bool = match c.j.step(&dj) { Result::Ok(_o) => true, Result::Err(_e) => false };
+    return a && b && d && e;
+}
+fn bag(v: &Vec<i64>) -> ZSet<i64> {
+    let mut z: ZSet<i64> = ZSet::new();
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v.get(i), 1i64); i = i + 1; }
+    return z;
+}
+fn hand(p: &[(i64, i64)]) -> ZSet<i64> {
+    let mut z: ZSet<i64> = ZSet::new();
+    let mut i: usize = 0;
+    while i < p.len() { z.insert(p[i].0, p[i].1); i = i + 1; }
+    return z;
+}
+fn one(a: i64, b: i64, w: i64) -> Vec<(i64, i64, i64)> { let mut v: Vec<(i64, i64, i64)> = Vec::new(); v.push((a, b, w)); return v; }
+fn none() -> Vec<(i64, i64, i64)> { return Vec::new(); }
+
+// adds w copies of (a, b) to a model bag; false when a retract finds no copy
+fn mx(v: &mut Vec<X>, a: i64, b: i64, w: i64) -> bool {
+    if w > 0i64 { v.push(X { a: a, b: b }); return true; }
+    let mut i: usize = 0;
+    while i < v.len() {
+        if v.borrow(i).a == a && v.borrow(i).b == b { let _ = v.remove(i); return true; }
+        i = i + 1;
+    }
+    return false;
+}
+fn my(v: &mut Vec<Y>, a: i64, c: i64, w: i64) -> bool {
+    if w > 0i64 { v.push(Y { a: a, c: c }); return true; }
+    let mut i: usize = 0;
+    while i < v.len() {
+        if v.borrow(i).a == a && v.borrow(i).c == c { let _ = v.remove(i); return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn main() -> i32 {
+    let mut c: Cs = Cs { a: AntiCircuit::new(), r: AntirCircuit::new(), l: LeftCircuit::new(), j: LeftaCircuit::new() };
+    let mut x1: Vec<(i64, i64, i64)> = one(1i64, 10i64, 1i64); x1.push((2i64, 20i64, 1i64));
+    if !tick(&mut c, &x1, &none(), &none()) { return 1i32; }
+    if !c.a.snapshot().eq_zset(&hand(&[(10i64, 1i64), (20i64, 1i64)])) { return 11i32; }
+    if !c.r.snapshot().eq_zset(&hand(&[(10i64, 1i64), (20i64, 1i64)])) { return 31i32; }
+    if !tick(&mut c, &none(), &one(1i64, 5i64, 1i64), &none()) { return 2i32; }
+    if !c.a.snapshot().eq_zset(&hand(&[(20i64, 1i64)])) { return 12i32; }
+    if !c.r.snapshot().eq_zset(&hand(&[(20i64, 1i64)])) { return 32i32; }
+    if !tick(&mut c, &none(), &one(2i64, -1i64, 1i64), &none()) { return 3i32; }
+    if !c.a.snapshot().eq_zset(&hand(&[])) { return 13i32; }
+    if !c.r.snapshot().eq_zset(&hand(&[(20i64, 1i64)])) { return 33i32; }
+    if !tick(&mut c, &one(2i64, 20i64, 1i64), &none(), &none()) { return 4i32; }
+    if !c.a.snapshot().eq_zset(&hand(&[])) { return 14i32; }
+    if !c.r.snapshot().eq_zset(&hand(&[(20i64, 2i64)])) { return 34i32; }
+    if !tick(&mut c, &none(), &one(1i64, 5i64, -1i64), &none()) { return 5i32; }
+    if !c.a.snapshot().eq_zset(&hand(&[(10i64, 1i64)])) { return 15i32; }
+    if !c.r.snapshot().eq_zset(&hand(&[(10i64, 1i64), (20i64, 2i64)])) { return 35i32; }
+    if !tick(&mut c, &one(2i64, 20i64, -1i64), &none(), &none()) { return 6i32; }
+    if !c.a.snapshot().eq_zset(&hand(&[(10i64, 1i64)])) { return 16i32; }
+    if !c.r.snapshot().eq_zset(&hand(&[(10i64, 1i64), (20i64, 1i64)])) { return 36i32; }
+
+    // the model holds what the hand ticks left
+    let mut mxs: Vec<X> = Vec::new();
+    mxs.push(X { a: 1i64, b: 10i64 }); mxs.push(X { a: 2i64, b: 20i64 });
+    let mut mys: Vec<Y> = Vec::new();
+    mys.push(Y { a: 2i64, c: -1i64 });
+    let mut mzs: Vec<Y> = Vec::new();
+    let mut s: i64 = 12345i64;
+    let mut t: i64 = 0i64;
+    while t < 200i64 {
+        s = (s * 1103515245i64 + 12345i64) % 2147483648i64;
+        let k: i64 = (s / 7i64) % 6i64;
+        let v: i64 = (s / 64i64) % 5i64 - 1i64;
+        let w: i64 = if (s / 1024i64) % 3i64 == 0i64 { -1i64 } else { 1i64 };
+        let sd: i64 = (s / 4096i64) % 3i64;
+        let d: Vec<(i64, i64, i64)> = one(k, v, w);
+        let ok: bool = if sd == 0i64 { mx(&mut mxs, k, v, w) } else if sd == 1i64 { my(&mut mys, k, v, w) } else { my(&mut mzs, k, v, w) };
+        if ok {
+            let fine: bool = if sd == 0i64 { tick(&mut c, &d, &none(), &none()) } else if sd == 1i64 { tick(&mut c, &none(), &d, &none()) } else { tick(&mut c, &none(), &none(), &d) };
+            if !fine { println!("tick {} refused", t); return 7i32; }
+            let ba: Vec<i64> = match anti(mxs.as_slice(), mys.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 60i32; } };
+            let br: Vec<i64> = match antir(mxs.as_slice(), mys.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 61i32; } };
+            let bl: Vec<i64> = match left(mxs.as_slice(), mys.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 62i32; } };
+            let bj: Vec<i64> = match lefta(mxs.as_slice(), mys.as_slice(), mzs.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 63i32; } };
+            if !c.a.snapshot().eq_zset(&bag(&ba)) { println!("anti: tick {}", t); return 50i32; }
+            if !c.r.snapshot().eq_zset(&bag(&br)) { println!("antir: tick {}", t); return 51i32; }
+            if !c.l.snapshot().eq_zset(&bag(&bl)) { println!("left: tick {}", t); return 52i32; }
+            if !c.j.snapshot().eq_zset(&bag(&bj)) { println!("lefta: tick {}", t); return 53i32; }
+        }
+        t = t + 1i64;
+    }
+    println!("keyed anti ok");
+    return 0i32;
+}

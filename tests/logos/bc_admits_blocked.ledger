@@ -147,7 +147,6 @@
 
 copy-modulo-regions lifereg.NEW-L5 tests/imported/admit/lifetimes/copy-modulo-regions  # BUCKET-3 DIVERGENCE-A16 2026-09-07 — docs/DIVERGENCES.md A16 structural auto-Copy: Foo{f:&i64} is Copy at EVERY region
 do-not-ignore-lifetime-bounds-in-copy nllmoves.NEW-S7-1 tests/imported/admit/nll/do-not-ignore-lifetime-bounds-in-copy  # BUCKET-3 DIVERGENCE-A16 2026-09-07 — same clause; impl Copy for Foo<'static> restricts nothing here
-issue-64173-unused-lifetimes lifereg.L4 tests/imported/admit/lifetimes/issue-64173-unused-lifetimes  # BUCKET-4 HOLE 2026-09-07 — needs a const-expression array length ([(); size_of::<&Self>()]); backlog const_expr_array_len_absent. E0392 wall re-measured: still 5 fixtures
 multiple-sources-for-outlives-requirement--c24b lifereg.N1 tests/imported/admit/regions/multiple-sources-for-outlives-requirement--c24b  # BUCKET-4 HOLE 2026-09-07 — needs an explicit LIFETIME turbofish arg; backlog lt_turbofish_absent (an invariance probe IS admitted — a row waits behind it)
 multiple-sources-for-outlives-requirement--t24 lifereg.N1 tests/imported/admit/regions/multiple-sources-for-outlives-requirement--t24  # BUCKET-4 HOLE 2026-09-07 — same missing feature, same backlog entry
 regions-in-enums-anon lifereg.R17 tests/imported/admit/regions/regions-in-enums-anon  # OWNER-CORPUS 2026-09-07 — port is FAITHFUL; wall re-measured 195 bare-& sites in 124 files (was 134/101), pinned by pass/bc_enumpldlt_placeholder_payload_lifetime E1
@@ -189,4 +188,8 @@ issue-75904-move-closure-loop nllmoves.C tests/imported/admit/moves/issue-75904-
 # the nested-enum-pattern hole is closed by that; both are recorded where they
 # can be seen (unrowed_backlog `e0713_mutref_past_destructor_needs_a_new_carrier`
 # and `enum_payload_nested_pattern_absent`). 9 -> 8.
-# TOTAL 8
+#: issue-64173-unused-lifetimes leaves — E0392 landed (squeue
+# unused_generic_param_admitted) and refuses it as upstream does; it is
+# tests/imported/fail/lifetimes/ now. The const-expression array length its
+# upstream also needs stays in unrowed_backlog const_expr_array_len_absent. 8 -> 7.
+# TOTAL 7

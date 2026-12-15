@@ -74,8 +74,8 @@ impl IoRing {
     pub static fn new(entries: i32) -> Result<IoRing, IoUringError> {
         unsafe {
             let sz:   i32     = logos_io_uring_sizeof();
-            let ring: *mut u8 = alloc(sz as i64);
-            zero_bytes(ring, sz as i64);
+            let ring: *mut u8 = alloc(sz as usize);
+            zero_bytes(ring, sz as usize);
             let rc: i32 = logos_io_uring_init(entries, ring);
             if rc < 0 {
                 dealloc(ring);

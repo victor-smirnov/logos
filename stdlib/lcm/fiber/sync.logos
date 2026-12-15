@@ -9,6 +9,7 @@
 
 package logos.lcm.fiber;
 
+use logos.lang.marker;
 use logos.lang.mem;
 
 extern fn logos_fiber_switch(from: *mut FiberCtx, to: *const FiberCtx);
@@ -89,13 +90,15 @@ pub struct Chan<T> {
     send_fiber: i64,      // *mut Fiber of suspended sender, or 0
     send_val:   i64,      // *mut T on heap (pending send value), or 0
     recv_fiber: i64,      // *mut Fiber of suspended receiver, or 0
+    /// Mentions the parameters no other field reaches (E0392; their variance).
+    _t: PhantomData<T>,
 }
 
 /// Creates a heap-allocated channel holding up to `cap` items; free with `chan_free`.
 pub fn chan_new<T>(cap: i64) -> *mut Chan<T> {
-    let sz: i64 = sizeof::<T>();
+    let sz: i64 = sizeof::<T>() as i64;
     let ch: *mut Chan<T> = alloc(sizeof::<Chan<T>>()) as *mut Chan<T>;
-    let buf: *mut u8 = alloc(cap * sz);
+    let buf: *mut u8 = alloc((cap * sz) as usize);
     unsafe {
         ch.buf        = buf;
         ch.head       = 0;

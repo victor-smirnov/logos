@@ -11,7 +11,7 @@ impl Box2 {
     fn zone_i(self: &mut Box2) -> i64 { return zone_of(self) as i64; }   // cascade
 }
 unsafe fn make<'a>(p: *mut Box2, z: *mut u8) -> &'a mut Box2 { return zone_mut_ref::<Box2>(p, z); }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p: *mut Box2 = malloc(8i64) as *mut Box2;
     (*p).v = 42i64;
     let r: &mut Box2 = zone_mut_ref::<Box2>(p, 12345i64 as *mut u8);
@@ -32,4 +32,4 @@ unsafe fn main() -> i32 {
     if s.v != 11i64 { return 7; }
     if (zone_of(s) as i64) != 777i64 { return 8; }
     return 0;
-}
+} }

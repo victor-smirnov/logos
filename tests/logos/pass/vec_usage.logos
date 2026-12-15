@@ -3,27 +3,27 @@ package vec_usage;
 
 struct Vec<T> {
     data: [T; 64],
-    len: i64,
+    len: usize,
 }
 
 impl<T: Copy> Vec<T> {
     unsafe fn push(&mut self, val: T) {
-        self.data[self.len as u64] = val;
+        self.data[self.len] = val;
         self.len = self.len + 1;
     }
-    unsafe fn get(&mut self, i: i64) -> T {
-        return self.data[i as u64];
+    unsafe fn get(&mut self, i: usize) -> T {
+        return self.data[i];
     }
-    unsafe fn len(&mut self) -> i64 {
+    unsafe fn len(&mut self) -> usize {
         return self.len;
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut v: Vec<i32> = Vec { data: [0; 64], len: 0 };
     v.push(10);
     v.push(20);
     v.push(12);
     let sum: i32 = v.get(0) + v.get(1) + v.get(2);
     return sum;  // 42
-}
+} }

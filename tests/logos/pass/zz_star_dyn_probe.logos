@@ -31,7 +31,7 @@ unsafe fn holder_hi(h: *mut Holder) -> i32 {
     return h.g.hi();
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut h: Hello = Hello { v: 7 };
     let hp: *mut Hello = &mut h as *mut Hello;
     let dh: *mut dyn Greet = hp as *mut dyn Greet;
@@ -54,4 +54,4 @@ unsafe fn main() -> i32 {
     if holder_hi(hp) != 50 { return 6; }
 
     return 0;
-}
+} }

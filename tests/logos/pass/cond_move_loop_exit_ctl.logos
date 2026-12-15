@@ -38,9 +38,9 @@ fn ctlUncondConsume() {
     pr("u=%ld ", consume(a));
     pr("b=%ld ", b.n);
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     ps("Z+ "); ctlNoMove(true);  ps("\n");
     ps("Z- "); ctlNoMove(false); ps("\n");
     ps("U "); ctlUncondConsume(); ps("\n");
     return 0;
-}
+} }

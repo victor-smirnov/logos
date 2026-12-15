@@ -148,21 +148,21 @@ fn rows_of(z: &ZSet<(i64, i64, i64, i64)>) -> Vec<(i64, i64, i64, i64)> {
 // The row for `key`, or `(-1, 0, 0, 0)` when the key has no live group, so a
 // group that vanished and a group that answered wrongly are different failures.
 fn find_key(v: &Vec<(i64, i64, i64, i64)>, k: i64) -> (i64, i64, i64, i64) {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < v.len() {
         if v.get(i).0 == k { return v.get(i); }
-        i = i + 1i64;
+        i = i + 1;
     }
     return (0i64 - 1i64, 0i64, 0i64, 0i64);
 }
 
 // A delta that creates exactly `g`.
 fn d_new(d: &ZSet<(i64, i64, i64, i64)>, g: (i64, i64, i64, i64)) -> bool {
-    return d.len() == 1i64 && d.weight(&g) == 1i64;
+    return d.len() == 1 && d.weight(&g) == 1i64;
 }
 // A delta that replaces group row `o` by `n`.
 fn d_move(d: &ZSet<(i64, i64, i64, i64)>, o: (i64, i64, i64, i64), n: (i64, i64, i64, i64)) -> bool {
-    return d.len() == 2i64 && d.weight(&o) == 0i64 - 1i64 && d.weight(&n) == 1i64;
+    return d.len() == 2 && d.weight(&o) == 0i64 - 1i64 && d.weight(&n) == 1i64;
 }
 
 fn same(a: &ZSet<(i64, i64, i64, i64)>, b: &ZSet<(i64, i64, i64, i64)>) -> bool {
@@ -199,7 +199,7 @@ fn check_layout() -> i32 {
     return 0i32;
 }
 
-struct Tally { pub chk: i64, pub rows: i64 }
+struct Tally { pub chk: i64, pub rows: usize }
 
 fn bad(t: &mut Tally, c: bool) -> bool { t.chk = t.chk + 1i64; return c; }
 fn arm_ok(t: &mut Tally) { t.chk = t.chk + 1i64; }
@@ -207,7 +207,7 @@ fn arm_ok(t: &mut Tally) { t.chk = t.chk + 1i64; }
 fn main() -> i32 {
     let lay: i32 = check_layout();
     if lay != 0i32 { return lay; }
-    let mut t: Tally = Tally { chk: 0i64, rows: 0i64 };
+    let mut t: Tally = Tally { chk: 0i64, rows: 0 };
     let r: i32 = assertions(&mut t);
     if r > TOP_CODE() {
         println!("EXIT-CODE OVERRUN: an assertion returned {} > TOP_CODE {}", r, TOP_CODE());
@@ -226,14 +226,14 @@ fn assertions(t: &mut Tally) -> i32 {
     let d0a: Delta<(i64, i64, i64, i64)> = match tick_a(&mut h, 1i64, 10i64, 1i64) {
         Result::Ok(d) => { d } Result::Err(_e) => { return 1i32; }
     };
-    if bad(t, d0a.len() != 0i64) { return 10i32; }
+    if bad(t, d0a.len() != 0) { return 10i32; }
     let d0b: Delta<(i64, i64, i64, i64)> = match tick_b(&mut h, 1i64, 100i64, 1i64) {
         Result::Ok(d) => { d } Result::Err(_e) => { return 1i32; }
     };
     if bad(t, !d_new(&d0b, (1i64, 1i64, 100i64, 10i64))) { return 11i32; }
     let s0: Vec<(i64, i64, i64, i64)> = rows_of(h.snapshot());
     t.rows = t.rows + s0.len();
-    if bad(t, s0.len() != 1i64) { return 12i32; }
+    if bad(t, s0.len() != 1) { return 12i32; }
     let g0: (i64, i64, i64, i64) = find_key(&s0, 1i64);
     if bad(t, g0.1 != 1i64 || g0.2 != 100i64 || g0.3 != 10i64) { return 13i32; }
 
@@ -257,7 +257,7 @@ fn assertions(t: &mut Tally) -> i32 {
     if bad(t, !d_move(&d1b, (1i64, 2i64, 200i64, 10i64), (1i64, 4i64, 402i64, 10i64))) { return 15i32; }
     let s1: Vec<(i64, i64, i64, i64)> = rows_of(h.snapshot());
     t.rows = t.rows + s1.len();
-    if bad(t, s1.len() != 1i64) { return 16i32; }
+    if bad(t, s1.len() != 1) { return 16i32; }
     let g1: (i64, i64, i64, i64) = find_key(&s1, 1i64);
     if bad(t, g1.1 != 4i64  ) { return 17i32; }   // the double-count assertion
     if bad(t, g1.2 != 402i64) { return 18i32; }   // and its independent witness
@@ -274,10 +274,10 @@ fn assertions(t: &mut Tally) -> i32 {
     let d2: Delta<(i64, i64, i64, i64)> = match tick_a(&mut h, 9i64, 1i64, 1i64) {
         Result::Ok(d) => { d } Result::Err(_e) => { return 3i32; }
     };
-    if bad(t, d2.len() != 0i64) { return 20i32; }
+    if bad(t, d2.len() != 0) { return 20i32; }
     let s2: Vec<(i64, i64, i64, i64)> = rows_of(h.snapshot());
     t.rows = t.rows + s2.len();
-    if bad(t, s2.len() != 1i64) { return 21i32; }
+    if bad(t, s2.len() != 1) { return 21i32; }
     if bad(t, find_key(&s2, 9i64).0 != (0i64 - 1i64)) { return 22i32; }
     let g2: (i64, i64, i64, i64) = find_key(&s2, 1i64);
     if bad(t, g2.1 != 4i64) { return 23i32; }
@@ -289,7 +289,7 @@ fn assertions(t: &mut Tally) -> i32 {
     if bad(t, !d_new(&d3, (9i64, 1i64, 7i64, 1i64))) { return 24i32; }
     let s3: Vec<(i64, i64, i64, i64)> = rows_of(h.snapshot());
     t.rows = t.rows + s3.len();
-    if bad(t, s3.len() != 2i64) { return 25i32; }
+    if bad(t, s3.len() != 2) { return 25i32; }
     let g3a: (i64, i64, i64, i64) = find_key(&s3, 1i64);
     if bad(t, g3a.1 != 4i64 || g3a.2 != 402i64 || g3a.3 != 10i64) { return 26i32; }
     let g3b: (i64, i64, i64, i64) = find_key(&s3, 9i64);
@@ -317,7 +317,7 @@ fn assertions(t: &mut Tally) -> i32 {
     if bad(t, !d_move(&d4b, (1i64, 2i64, 201i64, 10i64), (1i64, 1i64, 100i64, 10i64))) { return 33i32; }
     let s4: Vec<(i64, i64, i64, i64)> = rows_of(h.snapshot());
     t.rows = t.rows + s4.len();
-    if bad(t, s4.len() != 2i64) { return 34i32; }
+    if bad(t, s4.len() != 2) { return 34i32; }
     let g4: (i64, i64, i64, i64) = find_key(&s4, 1i64);
     if bad(t, g4.1 != 1i64  ) { return 35i32; }
     if bad(t, g4.2 != 100i64) { return 36i32; }
@@ -490,7 +490,7 @@ fn assertions(t: &mut Tally) -> i32 {
     let post_rows: Vec<(i64, i64, i64, i64)> = rows_of(h.snapshot());
     t.rows = t.rows + post_rows.len();
     if bad(t, post_rows.len() != pre_rows.len()) { return 78i32; }
-    let mut z: i64 = 0i64;
+    let mut z: usize = 0;
     while z < pre_rows.len() {
         let pre: (i64, i64, i64, i64) = pre_rows.get(z);
         let post: (i64, i64, i64, i64) = find_key(&post_rows, pre.0);
@@ -498,7 +498,7 @@ fn assertions(t: &mut Tally) -> i32 {
         if bad(t, post.1 != pre.1) { return 80i32; }   // count
         if bad(t, post.2 != pre.2) { return 81i32; }   // sum
         if bad(t, post.3 != pre.3) { return 82i32; }   // min
-        z = z + 1i64;
+        z = z + 1;
     }
 
     return 0i32;

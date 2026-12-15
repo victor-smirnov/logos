@@ -1,0 +1,18 @@
+// A C-variadic fn-pointer type (`unsafe extern "C" fn(*const u8, ...) -> i32`): an extern
+// variadic item coerces to it; called as a parameter, a struct field and a local,
+// with extra arguments past the fixed one, as rustc 1.98.1 --edition 2024 prints.
+package c_variadic_fn_pointer;
+use logos.std.fmt;
+extern fn printf(fmt: *const u8, ...) -> i32;
+struct Cb { f: unsafe extern "C" fn(*const u8, ...) -> i32 }
+fn apply(f: unsafe extern "C" fn(*const u8, ...) -> i32) -> i32 {
+    unsafe { return f("%d %ld %f\n\0".as_ptr(), 7i32, 8i64, 2.5f64); }
+}
+fn main() {
+    let a = apply(printf);
+    let c = Cb { f: printf };
+    let b = unsafe { (c.f)("%s\n\0".as_ptr(), "hi\0".as_ptr()) };
+    let g: unsafe extern "C" fn(*const u8, ...) -> i32 = printf;
+    let n = unsafe { g("no args\n\0".as_ptr()) };
+    println!("{} {} {}", a, b, n);
+}

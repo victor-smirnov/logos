@@ -1,0 +1,4 @@
+// A `for` binding named like a const: rustc E0005 in a `for` loop binding.
+package const_shadow_for_binding_fail;
+const ZERO: i32 = 0;
+fn main() -> i32 { for ZERO in 0..3 {} return 0; }

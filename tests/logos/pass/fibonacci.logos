@@ -11,6 +11,6 @@ fn fib(n: i32) -> i32 {
     return fib(n - 1) + fib(n - 2);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     return fib(10);
-}
+} }

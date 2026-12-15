@@ -8,8 +8,8 @@ impl Combine for Pt {
     }
 }
 fn merge<T: Combine>(a: T, b: T) -> i32 { return a.combine(b); }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: Pt = Pt { x: 10, y: 10 };
     let b: Pt = Pt { x: 11, y: 11 };
     return merge::<Pt>(a, b);
-}
+} }

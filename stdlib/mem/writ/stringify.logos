@@ -34,9 +34,9 @@ const STRINGIFY_MAX_DEPTH: i64 = 4096i64;
 // (< 0x20) → \uXXXX (lowercase hex). Keeps output valid + byte-identical to C++.
 unsafe fn quote_into(out: &mut String, s: &str) {
     out.push_u8(34u8);                                     // "
-    let n: i64 = s.len();
+    let n: usize = s.len();
     let p: *const u8 = s.as_ptr();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < n {
         let b: u8 = p[i];
         if      b == 34u8 { out.push_u8(92u8); out.push_u8(34u8); }
@@ -53,7 +53,7 @@ unsafe fn quote_into(out: &mut String, s: &str) {
             out.push_u8(if lo < 10u8 { 48u8 + lo } else { 87u8 + lo });
         }
         else { out.push_u8(b); }
-        i = i + 1i64;
+        i = i + 1;
     }
     out.push_u8(34u8);
 }

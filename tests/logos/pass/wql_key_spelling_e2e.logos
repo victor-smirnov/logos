@@ -117,12 +117,12 @@ pub deem qm(as_: &[A], bs: &[B], cs: &[C], lim: Score) {
 // pair, so what is left is `prev > cur` — a stable sort. Every carried nest must
 // agree with it, which is the whole content of the licence.
 fn oracle(as_: &[A], bs: &[B], cs: &[C], ks: &mut Vec<i64>, out: &mut Vec<i64>, which: i64) {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < as_.len() {
-        let mut j: i64 = 0i64;
+        let mut j: usize = 0;
         while j < bs.len() {
             if as_[i].k == bs[j].k {
-                let mut n: i64 = 0i64;
+                let mut n: usize = 0;
                 while n < cs.len() {
                     if bs[j].m == cs[n].m {
                         if which == 0i64 { ks.push(as_[i].s); }
@@ -130,75 +130,75 @@ fn oracle(as_: &[A], bs: &[B], cs: &[C], ks: &mut Vec<i64>, out: &mut Vec<i64>, 
                         else { ks.push(as_[i].e); }
                         out.push(as_[i].v * 1000i64 + cs[n].w);
                     }
-                    n = n + 1i64;
+                    n = n + 1;
                 }
             }
-            j = j + 1i64;
+            j = j + 1;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     ssort(ks, out);
 }
 
 fn ssort(ks: &mut Vec<i64>, vs: &mut Vec<i64>) {
-    let mut a: i64 = 1i64;
+    let mut a: usize = 1;
     while a < ks.len() {
         let kv: i64 = ks.get(a);
         let vv: i64 = vs.get(a);
-        let mut b: i64 = a;
-        while b > 0i64 && ks.get(b - 1i64) > kv {
-            ks.set(b, ks.get(b - 1i64));
-            vs.set(b, vs.get(b - 1i64));
-            b = b - 1i64;
+        let mut b: usize = a;
+        while b > 0 && ks.get(b - 1) > kv {
+            ks.set(b, ks.get(b - 1));
+            vs.set(b, vs.get(b - 1));
+            b = b - 1;
         }
         ks.set(b, kv);
         vs.set(b, vv);
-        a = a + 1i64;
+        a = a + 1;
     }
 }
 
 // The f64-keyed oracle (claim 3): same join, stable sort by the `Weight` field.
 fn oracle_f(as_: &[A], bs: &[B], cs: &[C], ks: &mut Vec<f64>, out: &mut Vec<i64>) {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < as_.len() {
-        let mut j: i64 = 0i64;
+        let mut j: usize = 0;
         while j < bs.len() {
             if as_[i].k == bs[j].k {
-                let mut n: i64 = 0i64;
+                let mut n: usize = 0;
                 while n < cs.len() {
                     if bs[j].m == cs[n].m {
                         ks.push(as_[i].f);
                         out.push(as_[i].v * 1000i64 + cs[n].w);
                     }
-                    n = n + 1i64;
+                    n = n + 1;
                 }
             }
-            j = j + 1i64;
+            j = j + 1;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
-    let mut a: i64 = 1i64;
+    let mut a: usize = 1;
     while a < ks.len() {
         let kv: f64 = ks.get(a);
         let vv: i64 = out.get(a);
-        let mut b: i64 = a;
-        while b > 0i64 && ks.get(b - 1i64) > kv {
-            ks.set(b, ks.get(b - 1i64));
-            out.set(b, out.get(b - 1i64));
-            b = b - 1i64;
+        let mut b: usize = a;
+        while b > 0 && ks.get(b - 1) > kv {
+            ks.set(b, ks.get(b - 1));
+            out.set(b, out.get(b - 1));
+            b = b - 1;
         }
         ks.set(b, kv);
         out.set(b, vv);
-        a = a + 1i64;
+        a = a + 1;
     }
 }
 
 fn same(got: &Vec<i64>, want: &Vec<i64>) -> bool {
     if got.len() != want.len() { return false; }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < got.len() {
         if got.get(i) != want.get(i) { return false; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
@@ -218,7 +218,7 @@ fn main() -> i32 {
     let mut ki: Vec<i64> = Vec::new();
     let mut wi: Vec<i64> = Vec::new();
     oracle(&as_[..], &bs[..], &cs[..], &mut ki, &mut wi, 0i64);
-    if wi.len() != 10i64 { return 1i32; }
+    if wi.len() != 10 { return 1i32; }
 
     // ── 1. THE DIRECT ALIAS KEEPS ITS LICENCE ────────────────────────────────
     // Four candidates, and every one of them forced in turn agrees with the oracle.
@@ -312,29 +312,29 @@ fn main() -> i32 {
     // b(k=1,m=8)->c(m=8) twice; v=3 the same shape.
     let mut km: Vec<i64> = Vec::new();
     let mut wm: Vec<i64> = Vec::new();
-    let mut i2: i64 = 0i64;
-    while i2 < 4i64 {
+    let mut i2: usize = 0;
+    while i2 < 4 {
         if as_[i2].g > 2i64 {
-            let mut j2: i64 = 0i64;
-            while j2 < 3i64 {
+            let mut j2: usize = 0;
+            while j2 < 3 {
                 if as_[i2].k == bs[j2].k {
-                    let mut n3: i64 = 0i64;
-                    while n3 < 3i64 {
+                    let mut n3: usize = 0;
+                    while n3 < 3 {
                         if bs[j2].m == cs[n3].m {
                             km.push(as_[i2].s);
                             wm.push(as_[i2].v * 1000i64 + cs[n3].w);
                         }
-                        n3 = n3 + 1i64;
+                        n3 = n3 + 1;
                     }
                 }
-                j2 = j2 + 1i64;
+                j2 = j2 + 1;
             }
         }
-        i2 = i2 + 1i64;
+        i2 = i2 + 1;
     }
     ssort(&mut km, &mut wm);
     if !same(&gm, &wm) { return 71i32; }
-    if gm.len() == 0i64 { return 72i32; }
+    if gm.len() == 0 { return 72i32; }
 
     return 0i32;
 }

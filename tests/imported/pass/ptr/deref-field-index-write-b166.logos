@@ -8,7 +8,7 @@ struct Outer { inner: Inner }
 fn main() -> i32 {
     let mut o: Outer = Outer { inner: Inner { a: [1i64,2i64,3i64] } };
     let p: &mut Outer = &mut o;
-    (*p).inner.a[1i64] = 50i64;
-    if o.inner.a[1i64] != 50i64 { return 1i32; }
+    (*p).inner.a[1] = 50i64;
+    if o.inner.a[1] != 50i64 { return 1i32; }
     return 0i32;
 }

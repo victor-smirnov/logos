@@ -54,19 +54,19 @@ fn main() -> i32 {
 
     let p: Vec<i64> = match ports(&cfg)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if p.len() != 1i64 { return 2i32; }
-    if p.get(0i64) != 5432i64 { return 3i32; }
+    if p.len() != 1 { return 2i32; }
+    if p.get(0) != 5432i64 { return 3i32; }
 
     let r: Vec<i64> = match all_replicas(&cfg)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 4i32; } };
-    if r.len() != 2i64 { return 5i32; }
+    if r.len() != 2 { return 5i32; }
 
     // f64 leaf: vi carries the IEEE bits (kind "f64") — exact, and
     // recoverable via f64_from_bits after the query.
     let l: Vec<i64> = match loads(&cfg)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 6i32; } };
-    if l.len() != 1i64 { return 7i32; }
-    let lf: f64 = f64_from_bits(l.get(0i64) as u64);
+    if l.len() != 1 { return 7i32; }
+    let lf: f64 = f64_from_bits(l.get(0) as u64);
     if !(lf > 0.74f64 && lf < 0.76f64) { return 8i32; }
 
     // ── the materializer's OWN rows, read directly ──
@@ -79,14 +79,14 @@ fn main() -> i32 {
     // themselves are still pinned, and by position, which the query text was not.
     let rows: Vec<WritEdgeRow> = __gs_edges_Cfg(&cfg);
     let mut nport: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < rows.len() {
         let row: WritEdgeRow = rows.get(i);
         if str_eq(row.1, "port") {
             nport = nport + 1i64;
             if row.6 != 5432i64 { return 12i32; }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     if nport != 1i64 { return 11i32; }
 
@@ -132,23 +132,23 @@ fn main() -> i32 {
     let exp: Vec<WritEdgeRow> = expect_rows(&cfg);
     if rows.len() != exp.len() { return 20i32; }
     let mut used: Vec<i64> = vec_new::<i64>();
-    let mut z: i64 = 0i64;
-    while z < rows.len() { used.push(0i64); z = z + 1i64; }
-    let mut e: i64 = 0i64;
+    let mut z: usize = 0;
+    while z < rows.len() { used.push(0i64); z = z + 1; }
+    let mut e: usize = 0;
     while e < exp.len() {
         let want: WritEdgeRow = exp.get(e);
         let mut hit: bool = false;
-        let mut a: i64 = 0i64;
+        let mut a: usize = 0;
         while a < rows.len() {
             if used.get(a) == 0i64 && row_eq(rows.get(a), want) {
                 used.set(a, 1i64);
                 hit = true;
                 break;
             }
-            a = a + 1i64;
+            a = a + 1;
         }
         if !hit { return 21i32 + (e as i32); }
-        e = e + 1i64;
+        e = e + 1;
     }
     return 0i32;
 }
@@ -184,7 +184,7 @@ fn expect_rows(c: &Cfg) -> Vec<WritEdgeRow> {
     e.push((idd, "load", -1i64, (&c.db.load as *const f64) as i64, "f64", 0i64,
             4604930618986332160i64, ""));
     e.push((idc, "replicas", -1i64, vid, "arr", 0i64, 0i64, ""));
-    e.push((vid, "", 0i64, (&s[0i64] as *const i64) as i64, "i64", 0i64, 9001i64, ""));
-    e.push((vid, "", 1i64, (&s[1i64] as *const i64) as i64, "i64", 0i64, 9002i64, ""));
+    e.push((vid, "", 0i64, (&s[0] as *const i64) as i64, "i64", 0i64, 9001i64, ""));
+    e.push((vid, "", 1i64, (&s[1] as *const i64) as i64, "i64", 0i64, 9002i64, ""));
     return e;
 }

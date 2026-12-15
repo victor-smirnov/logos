@@ -6,7 +6,7 @@ use logos.lang.rc;
 
 struct Point { x: i32, y: i32 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(4096);
     let h: &Writ = rc.deref();
     let hp: *mut Writ = h as *const Writ as *mut Writ;
@@ -16,4 +16,4 @@ unsafe fn main() -> i32 {
     let held: Held<Point> = hold_raw::<Point>(&rc, p as *const Point);
     let r: &Point = held.get();
     return r.x + r.y;   // 42
-}
+} }

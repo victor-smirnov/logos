@@ -40,18 +40,18 @@ pub enum ZError {
 /// The batch is checked whole before the first write, so a refusal applies
 /// nothing.
 pub fn zset_apply<M: ZStore>(m: &mut M, batch: &Vec<(Vec<u8>, i64)>) -> Result<(), ZError> {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < batch.len() {
-        if batch[i].0.len() > STR_KEY_RESERVE { return Result::Err(ZError::RowTooLong); }
-        if i > 0i64 && bytes_cmp(batch[i - 1i64].0.as_slice(), batch[i].0.as_slice()) >= 0i32 { return Result::Err(ZError::Unsorted); }
-        i = i + 1i64;
+        if batch[i].0.len() > STR_KEY_RESERVE as usize { return Result::Err(ZError::RowTooLong); }
+        if i > 0 && bytes_cmp(batch[i - 1].0.as_slice(), batch[i].0.as_slice()) >= 0i32 { return Result::Err(ZError::Unsorted); }
+        i = i + 1;
     }
-    i = 0i64;
+    i = 0;
     while i < batch.len() {
         let k: &[u8] = batch[i].0.as_slice();
         let w: i64 = m.z_weight(k) + batch[i].1;
         m.z_set(k, w);
-        i = i + 1i64;
+        i = i + 1;
     }
     return Result::Ok(());
 }
@@ -60,8 +60,8 @@ pub fn zset_apply<M: ZStore>(m: &mut M, batch: &Vec<(Vec<u8>, i64)>) -> Result<(
 /// (their weights add; a sum of zero drops the row from the batch) and applies.
 pub fn zset_apply_rows<T: RowKey, M: ZStore>(m: &mut M, rows: &Vec<(T, i64)>) -> Result<(), ZError> {
     let mut enc: Vec<(Vec<u8>, i64)> = Vec::new();
-    let mut i: i64 = 0i64;
-    while i < rows.len() { enc.push((row_bytes::<T>(&rows[i].0), rows[i].1)); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < rows.len() { enc.push((row_bytes::<T>(&rows[i].0), rows[i].1)); i = i + 1; }
     let batch: Vec<(Vec<u8>, i64)> = rows_sorted(&enc);
     return zset_apply::<M>(m, &batch);
 }
@@ -71,8 +71,8 @@ pub fn zset_rows<T: RowKey, M: ZStore>(m: &M) -> Vec<(T, i64)> {
     let mut raw: Vec<(Vec<u8>, i64)> = Vec::new();
     m.z_entries(&mut raw);
     let mut out: Vec<(T, i64)> = Vec::new();
-    let mut i: i64 = 0i64;
-    while i < raw.len() { out.push((row_of::<T>(raw[i].0.as_slice()), raw[i].1)); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < raw.len() { out.push((row_of::<T>(raw[i].0.as_slice()), raw[i].1)); i = i + 1; }
     return out;
 }
 

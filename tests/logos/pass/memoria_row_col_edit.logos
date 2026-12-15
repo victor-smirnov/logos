@@ -1,0 +1,239 @@
+// row_col_edit — ADR 0027 S11(c): one column of a stored row set or made
+// absent. The edit is built outside the container (the other columns
+// deep-copied into a fresh arena, then the new value) and installed through
+// the table's checked put. Checks, on a clustered table over an unbounded i64
+// map (rows of 40 bytes and of 20000) and on a heap table over a bounded map:
+//   * an int column set on every row, a string column grown and shrunk, a
+//     nullable column cleared to a present null: the edited column reads back,
+//     every other column is unchanged;
+//   * refused, the row left as it was: a value outside the column's type, a
+//     non-nullable column cleared, a column the table never allocated, a key or
+//     OID with no row;
+//   * an array value from another arena, deep-copied into a column added by
+//     `add_column`;
+//   * a column set to the value it holds leaves the container unchanged block
+//     for block: the edited row has the same bytes and lands where it lay;
+//   * the heap table's next OID is not moved by edits.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.rowtable;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.writ.table;
+use logos.lang.writ.objdata;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.row;
+use logos.lang.writ.wstring;
+use logos.lang.writ.array;
+use logos.mem.sync;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.option;
+use logos.lang.result;
+use logos.mem.collections.vec;
+use logos.std.io;
+use logos.std.fmt;
+
+container Orders { kind ordered_map; entry { key: i64, val: WritObjectData } value unbounded; measure max(key); }
+container People { kind ordered_map; entry { key: u64, val: WritObjectData } measure max(key); }
+
+type OrdersH = <typeof(Orders) as CtrFamily>::Handle;
+type PeopleH = <typeof(People) as CtrFamily>::Handle;
+
+fn ms_of(s: &Rc<dyn Snapshot>) -> &MemorySnapshot { return memory_snapshot_of(&**s); }
+
+fn ser(v: WAny) -> WritObjectData {
+    return match wod_serialize(v) {
+        Result::Ok(d) => d,
+        Result::Err(_) => { panic("row_col_edit: serialize") }
+    };
+}
+
+// The row of key k: id (col 0) = k, name (col 1) = "n<k>" padded to `pad`
+// bytes, qty (col 2) = k * 7 - 3 unless k % 5 == 0 (absent).
+fn order_row(k: i64, pad: usize) -> WritObjectData {
+    let w: Writ = writ_new(4096i64 + pad as i64);
+    let mut b: WRowBuilder = w.row_builder(3i64);
+    b.set(0i64, k);
+    let mut n: String = String::new();
+    n.push_str("n");
+    n.push_i64(k);
+    while n.len() < pad { n.push_str("x"); }
+    b.set(1i64, n.as_str());
+    if k % 5i64 != 0i64 { b.set(2i64, k * 7i64 - 3i64); }
+    let r: &mut WRow = w.row_finish(&b);
+    return ser(WAny::from(&*r));
+}
+
+fn order_ok(r: &RowBuf, k: i64, pad: usize) -> bool {
+    if r.get(0i64).as_i64() != k { return false; }
+    let s: &str = r.get(1i64).as_wstr();
+    if s.len() < pad { return false; }
+    let mut n: String = String::new();
+    n.push_str("n");
+    n.push_i64(k);
+    if !s.starts_with(n.as_str()) { return false; }
+    if k % 5i64 == 0i64 { return !r.contains(2i64); }
+    return r.contains(2i64) && r.get(2i64).as_i64() == k * 7i64 - 3i64;
+}
+
+fn got(o: Option<RowBuf>) -> RowBuf {
+    return match o {
+        Option::Some(r) => r,
+        Option::None => { panic("row_col_edit: row missing") }
+    };
+}
+
+fn order_meta() -> TableMetadata {
+    let mut t: TableMetadata = TableMetadata::new(TableKind::Clustered);
+    let _ = t.add_column("id", ColType::Int, false);
+    let _ = t.add_column("name", ColType::String, false);
+    let _ = t.add_column("qty", ColType::Int, true);
+    return t;
+}
+
+fn refused<T>(r: Result<T, TableError>) -> bool {
+    return match r { Result::Ok(_) => false, Result::Err(_) => true };
+}
+
+fn pad_of(k: i64) -> usize { return if k % 9i64 == 0i64 { 20000 } else { 40 }; }
+
+fn name_of(k: i64, pad: usize) -> String {
+    let mut n: String = String::new();
+    n.push_str("n");
+    n.push_i64(k);
+    while n.len() < pad { n.push_str("y"); }
+    return n;
+}
+
+fn clustered(st: &mut Arc<MemoryStore>) -> i32 {
+    let s: Rc<dyn Snapshot> = store_fork_rc(st);
+    let mut t: ClusteredTable<i64, OrdersH> = match clustered_new::<i64, OrdersH>(create_ctr::<typeof(Orders)>(&s, 1u64), &order_meta()) {
+        Result::Ok(t) => t,
+        Result::Err(_) => { return 10i32; }
+    };
+    let mut k: i64 = 0i64;
+    while k < 200i64 { if refused(t.insert(k, &order_row(k, pad_of(k)))) { return 11i32; } k = k + 1i64; }
+    let w: Writ = writ_new(1i64 << 16i64);
+    // an int column on every row
+    k = 0i64;
+    while k < 200i64 { if refused(t.set_col(k, 2i64, w.int(k * 1000i64 + 1i64))) { return 12i32; } k = k + 1i64; }
+    k = 0i64;
+    while k < 200i64 {
+        let r: RowBuf = got(t.get(k));
+        if r.get(0i64).as_i64() != k || r.get(2i64).as_i64() != k * 1000i64 + 1i64 { return 13i32; }
+        if r.get(1).as_wstr().len() < pad_of(k) { return 14i32; }
+        k = k + 1i64;
+    }
+    // a string column grown, then shrunk
+    k = 0i64;
+    while k < 200i64 { if refused(t.set_col(k, 1i64, WAny::from(w.wstring(name_of(k, pad_of(k) + 3000).as_str())))) { return 15i32; } k = k + 3i64; }
+    k = 0i64;
+    while k < 200i64 {
+        let r: RowBuf = got(t.get(k));
+        let want: usize = if k % 3i64 == 0i64 { pad_of(k) + 3000 } else { pad_of(k) };
+        if r.get(1).as_wstr().len() < want || r.get(2).as_i64() != k * 1000i64 + 1i64 || r.get(0).as_i64() != k { return 16i32; }
+        k = k + 1i64;
+    }
+    k = 0i64;
+    while k < 200i64 { if refused(t.set_col(k, 1i64, WAny::from(w.wstring(name_of(k, 3).as_str())))) { return 17i32; } k = k + 3i64; }
+    k = 0i64;
+    while k < 200i64 {
+        let r: RowBuf = got(t.get(k));
+        if k % 3i64 == 0i64 && !str_eq(r.get(1i64).as_wstr(), name_of(k, 3).as_str()) { return 18i32; }
+        k = k + 1i64;
+    }
+    // a nullable column cleared
+    if refused(t.clear_col(7i64, 2i64)) { return 19i32; }
+    { let r: RowBuf = got(t.get(7i64)); if !r.contains(2i64) || !r.get(2i64).is_null() || r.get(0i64).as_i64() != 7i64 { return 20i32; } }
+    // refusals, the row unchanged
+    if !refused(t.set_col(8i64, 2i64, WAny::from(w.wstring("not an int")))) { return 21i32; }
+    if !refused(t.clear_col(8i64, 1i64)) { return 22i32; }
+    if !refused(t.set_col(8i64, 9i64, w.int(1i64))) { return 23i32; }
+    if !refused(t.set_col(500i64, 2i64, w.int(1i64))) { return 24i32; }
+    if !refused(t.clear_col(500i64, 2i64)) { return 25i32; }
+    { let r: RowBuf = got(t.get(8)); if r.get(2).as_i64() != 8001i64 || r.get(1).as_wstr().len() < 40 { return 26i32; } }
+    if t.len() != 200u64 { return 27i32; }
+    // an array from another arena, in a column added later
+    let tags: i64 = match t.add_column("tags", ColType::Array, true) { Result::Ok(c) => c, Result::Err(_) => { return 28i32; } };
+    {
+        let w2: Writ = writ_new(4096i64);
+        let a: &mut WArray<WAny> = w2.array(3i64);
+        a.push(11i64); a.push(22i64); a.push(33i64);
+        if refused(t.set_col(45i64, tags, WAny::from(&*a))) { return 29i32; }
+    }
+    {
+        let r: RowBuf = got(t.get(45i64));
+        let ar: &WArray<WAny> = r.get(tags).as_array();
+        if ar.len() != 3i64 || ar.get(0i64).as_i64() != 11i64 || ar.get(2i64).as_i64() != 33i64 { return 30i32; }
+        if r.get(2i64).as_i64() != 45001i64 { return 31i32; }
+    }
+    // the same value again: the same bytes, where they lay
+    let d0: String = ms_of(&s).dump_ctr(1u64);
+    k = 0i64;
+    while k < 200i64 { if k != 7i64 { if refused(t.set_col(k, 2i64, w.int(k * 1000i64 + 1i64))) { return 32i32; } } k = k + 1i64; }
+    if !str_eq(ms_of(&s).dump_ctr(1u64).as_str(), d0.as_str()) { return 33i32; }
+    return 0i32;
+}
+
+fn heap_meta() -> TableMetadata {
+    let mut t: TableMetadata = TableMetadata::new(TableKind::Heap);
+    let _ = t.add_column("id", ColType::Int, false);
+    let _ = t.add_column("name", ColType::String, false);
+    let _ = t.add_column("qty", ColType::Int, true);
+    return t;
+}
+
+fn heap(st: &mut Arc<MemoryStore>) -> i32 {
+    let s: Rc<dyn Snapshot> = store_fork_rc(st);
+    let mut h: HeapTable<PeopleH> = match heap_new::<PeopleH>(create_ctr::<typeof(People)>(&s, 2u64), &heap_meta()) {
+        Result::Ok(t) => t,
+        Result::Err(_) => { return 40i32; }
+    };
+    let mut i: i64 = 1i64;
+    while i <= 300i64 { if refused(h.insert(&order_row(i, 8))) { return 41i32; } i = i + 1i64; }
+    let w: Writ = writ_new(4096i64);
+    let mut o: u64 = 1u64;
+    while o <= 300u64 { if refused(h.set_col(o, 2i64, w.int(-(o as i64)))) { return 42i32; } o = o + 1u64; }
+    o = 1u64;
+    while o <= 300u64 {
+        let r: RowBuf = got(h.get(o));
+        if r.get(2i64).as_i64() != -(o as i64) || r.get(0i64).as_i64() != (o as i64) { return 43i32; }
+        o = o + 1u64;
+    }
+    if refused(h.clear_col(10u64, 2i64)) { return 44i32; }
+    if !got(h.get(10u64)).get(2i64).is_null() { return 45i32; }
+    if !refused(h.set_col(301u64, 2i64, w.int(1i64))) { return 46i32; }
+    if !refused(h.set_col(11u64, 0i64, WAny::from(true))) { return 47i32; }
+    if got(h.get(11u64)).get(0i64).as_i64() != 11i64 { return 48i32; }
+    // edits do not move the next OID
+    match h.insert(&order_row(301i64, 8)) {
+        Result::Ok(n) => { if n != 301u64 { return 49i32; } }
+        Result::Err(_) => { return 50i32; }
+    }
+    return 0i32;
+}
+
+fn run_all() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let a: i32 = clustered(&mut st);
+    if a != 0i32 { return a; }
+    let b: i32 = heap(&mut st);
+    if b != 0i32 { return b; }
+    println("clustered: int set, string grown and shrunk, nullable cleared, refusals leave the row, an array deep-copied into an added column, the same value lands on the same bytes");
+    println("heap: int set and cleared, refusals, the next OID not moved");
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL row_col_edit: diagnostic code ");
+    msg.push_i64(code as i64);
+    println(msg.as_str());
+    return 1i32;
+}

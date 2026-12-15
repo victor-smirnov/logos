@@ -19,7 +19,7 @@ pub struct K<'a> { pub f: &'a str }
 
 pub fn set2<'a>(k: &mut K<'a>, s: &'a str) { k.f = s; }
 
-pub fn wire(owner: &String) -> i64 {
+pub fn wire(owner: &String) -> usize {
     let mut k: K<'_> = K { f: "" };
     {
         set2(&mut k, owner.as_str());
@@ -29,7 +29,7 @@ pub fn wire(owner: &String) -> i64 {
 
 fn main() -> i32 {
     let s: String = String::from("hello");
-    let n: i64 = wire(&s);
+    let n: usize = wire(&s);
     let mut k2: K<'_> = K { f: "" };
     {
         set2(&mut k2, "hi");
@@ -37,6 +37,6 @@ fn main() -> i32 {
     // Real values, not `>= 0`: `wire` stores `owner.as_str()` of "hello"
     // (5) and `set2(&mut k2, "hi")` stores a 2-byte literal. The tautological
     // form was forced by #80 and is no longer needed.
-    if n == 5i64 && k2.f.len() == 2i64 { return 0i32; }
+    if n == 5 && k2.f.len() == 2 { return 0i32; }
     return 1i32;
 }

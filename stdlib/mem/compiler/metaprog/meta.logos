@@ -56,10 +56,10 @@ pub fn name_eq(a: &str, b: &str) -> bool {
     let na = a.len();
     let nb = b.len();
     if na != nb { return false; }
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < na {
         if a[i] != b[i] { return false; }
-        i = i + (1 as i64);
+        i = i + 1;
     }
     return true;
 }
@@ -113,11 +113,11 @@ pub fn head<T...>() -> Type {
 /// Applies `f` to each pack member and returns the mapped `[Type; sizeof...(T)]` array.
 pub fn transform<T...>(f: fn(Type) -> Type) -> [Type; sizeof...(T)] {
     let mut arr: [Type; sizeof...(T)] = type_refs_of::<T...>();
-    let n: i64 = sizeof...(T) as i64;
-    let mut i: i64 = 0;
+    let n: usize = sizeof...(T);
+    let mut i: usize = 0;
     while i < n {
         arr[i] = f(arr[i]);
-        i = i + (1 as i64);
+        i = i + 1;
     }
     return arr;
 }
@@ -133,15 +133,15 @@ pub fn transform<T...>(f: fn(Type) -> Type) -> [Type; sizeof...(T)] {
 /// `out` must have room for `sizeof...(T)` elements; slots past the returned count are untouched.
 pub unsafe fn filter<T...>(pred: fn(Type) -> bool, out: *mut Type) -> i64 {
     let src = type_refs_of::<T...>();
-    let n: i64 = sizeof...(T) as i64;
+    let n: usize = sizeof...(T);
     let mut k: i64 = 0;
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < n {
         if pred(src[i]) {
             unsafe { out[k] = src[i]; }
             k = k + (1 as i64);
         }
-        i = i + (1 as i64);
+        i = i + 1;
     }
     return k;
 }
@@ -149,12 +149,12 @@ pub unsafe fn filter<T...>(pred: fn(Type) -> bool, out: *mut Type) -> i64 {
 /// Left-folds `f` over the pack's `Type`s starting from `init`.
 pub fn fold_to_type<T...>(init: Type, f: fn(Type, Type) -> Type) -> Type {
     let arr = type_refs_of::<T...>();
-    let n: i64 = sizeof...(T) as i64;
+    let n: usize = sizeof...(T);
     let mut acc: Type = init;
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < n {
         acc = f(acc, arr[i]);
-        i = i + (1 as i64);
+        i = i + 1;
     }
     return acc;
 }
@@ -226,12 +226,12 @@ pub fn is_array(t: Type) -> bool { return t.kind == (21 as u32); }
 /// Counts pack members for which `pred` returns `true`.
 pub fn count_if<T...>(pred: fn(Type) -> bool) -> i64 {
     let arr = type_refs_of::<T...>();
-    let n: i64 = sizeof...(T) as i64;
+    let n: usize = sizeof...(T);
     let mut c: i64 = 0;
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < n {
         if pred(arr[i]) { c = c + (1 as i64); }
-        i = i + (1 as i64);
+        i = i + 1;
     }
     return c;
 }
@@ -239,11 +239,11 @@ pub fn count_if<T...>(pred: fn(Type) -> bool) -> i64 {
 /// Returns `true` iff every pack member satisfies `pred` (vacuously `true` on an empty pack).
 pub fn all<T...>(pred: fn(Type) -> bool) -> bool {
     let arr = type_refs_of::<T...>();
-    let n: i64 = sizeof...(T) as i64;
-    let mut i: i64 = 0;
+    let n: usize = sizeof...(T);
+    let mut i: usize = 0;
     while i < n {
         if !pred(arr[i]) { return false; }
-        i = i + (1 as i64);
+        i = i + 1;
     }
     return true;
 }
@@ -251,11 +251,11 @@ pub fn all<T...>(pred: fn(Type) -> bool) -> bool {
 /// Returns `true` iff any pack member satisfies `pred` (`false` on an empty pack).
 pub fn any<T...>(pred: fn(Type) -> bool) -> bool {
     let arr = type_refs_of::<T...>();
-    let n: i64 = sizeof...(T) as i64;
-    let mut i: i64 = 0;
+    let n: usize = sizeof...(T);
+    let mut i: usize = 0;
     while i < n {
         if pred(arr[i]) { return true; }
-        i = i + (1 as i64);
+        i = i + 1;
     }
     return false;
 }
@@ -263,12 +263,12 @@ pub fn any<T...>(pred: fn(Type) -> bool) -> bool {
 /// Returns the sum of `proj(t)` over the pack — handy for total size, alignment, etc.
 pub fn sum_by<T...>(proj: fn(Type) -> i64) -> i64 {
     let arr = type_refs_of::<T...>();
-    let n: i64 = sizeof...(T) as i64;
+    let n: usize = sizeof...(T);
     let mut s: i64 = 0;
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < n {
         s = s + proj(arr[i]);
-        i = i + (1 as i64);
+        i = i + 1;
     }
     return s;
 }
@@ -278,12 +278,12 @@ pub fn sum_by<T...>(proj: fn(Type) -> i64) -> i64 {
 /// common cases (counts, sums, max, layout offsets) directly.
 pub fn fold_i64<T...>(init: i64, step: fn(i64, Type) -> i64) -> i64 {
     let arr = type_refs_of::<T...>();
-    let n: i64 = sizeof...(T) as i64;
+    let n: usize = sizeof...(T);
     let mut acc: i64 = init;
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < n {
         acc = step(acc, arr[i]);
-        i = i + (1 as i64);
+        i = i + 1;
     }
     return acc;
 }
@@ -291,14 +291,14 @@ pub fn fold_i64<T...>(init: i64, step: fn(i64, Type) -> i64) -> i64 {
 /// Returns the largest `proj(t)` over the pack (`i64::MIN` on an empty pack).
 pub fn max_by<T...>(proj: fn(Type) -> i64) -> i64 {
     let arr = type_refs_of::<T...>();
-    let n: i64 = sizeof...(T) as i64;
-    if n == (0 as i64) { return -9223372036854775808 as i64; }
+    let n: usize = sizeof...(T);
+    if n == 0 { return -9223372036854775808 as i64; }
     let mut best: i64 = proj(arr[0]);
-    let mut i: i64 = 1;
+    let mut i: usize = 1;
     while i < n {
         let v: i64 = proj(arr[i]);
         if v > best { best = v; }
-        i = i + (1 as i64);
+        i = i + 1;
     }
     return best;
 }
@@ -306,14 +306,14 @@ pub fn max_by<T...>(proj: fn(Type) -> i64) -> i64 {
 /// Returns the smallest `proj(t)` over the pack (`i64::MAX` on an empty pack).
 pub fn min_by<T...>(proj: fn(Type) -> i64) -> i64 {
     let arr = type_refs_of::<T...>();
-    let n: i64 = sizeof...(T) as i64;
-    if n == (0 as i64) { return 9223372036854775807 as i64; }
+    let n: usize = sizeof...(T);
+    if n == 0 { return 9223372036854775807 as i64; }
     let mut best: i64 = proj(arr[0]);
-    let mut i: i64 = 1;
+    let mut i: usize = 1;
     while i < n {
         let v: i64 = proj(arr[i]);
         if v < best { best = v; }
-        i = i + (1 as i64);
+        i = i + 1;
     }
     return best;
 }
@@ -321,11 +321,11 @@ pub fn min_by<T...>(proj: fn(Type) -> i64) -> i64 {
 /// Returns the index of the first pack member satisfying `pred`, or `-1` if none.
 pub fn find_index<T...>(pred: fn(Type) -> bool) -> i64 {
     let arr = type_refs_of::<T...>();
-    let n: i64 = sizeof...(T) as i64;
-    let mut i: i64 = 0;
+    let n: usize = sizeof...(T);
+    let mut i: usize = 0;
     while i < n {
-        if pred(arr[i]) { return i; }
-        i = i + (1 as i64);
+        if pred(arr[i]) { return i as i64; }
+        i = i + 1;
     }
     return -1 as i64;
 }
@@ -334,34 +334,34 @@ pub fn find_index<T...>(pred: fn(Type) -> bool) -> i64 {
 /// Ties resolve to the lowest index.
 pub fn argmax_by<T...>(proj: fn(Type) -> i64) -> i64 {
     let arr = type_refs_of::<T...>();
-    let n: i64 = sizeof...(T) as i64;
-    if n == (0 as i64) { return -1 as i64; }
-    let mut best: i64 = 0;
+    let n: usize = sizeof...(T);
+    if n == 0 { return -1 as i64; }
+    let mut best: usize = 0;
     let mut best_v: i64 = proj(arr[0]);
-    let mut i: i64 = 1;
+    let mut i: usize = 1;
     while i < n {
         let v: i64 = proj(arr[i]);
         if v > best_v { best_v = v; best = i; }
-        i = i + (1 as i64);
+        i = i + 1;
     }
-    return best;
+    return best as i64;
 }
 
 /// Returns the index of the pack member minimising `proj`, or `-1` on an empty pack.
 /// Ties resolve to the lowest index.
 pub fn argmin_by<T...>(proj: fn(Type) -> i64) -> i64 {
     let arr = type_refs_of::<T...>();
-    let n: i64 = sizeof...(T) as i64;
-    if n == (0 as i64) { return -1 as i64; }
-    let mut best: i64 = 0;
+    let n: usize = sizeof...(T);
+    if n == 0 { return -1 as i64; }
+    let mut best: usize = 0;
     let mut best_v: i64 = proj(arr[0]);
-    let mut i: i64 = 1;
+    let mut i: usize = 1;
     while i < n {
         let v: i64 = proj(arr[i]);
         if v < best_v { best_v = v; best = i; }
-        i = i + (1 as i64);
+        i = i + 1;
     }
-    return best;
+    return best as i64;
 }
 
 // ── Structural schema hash ────────────────────────────────────────────────

@@ -7,7 +7,7 @@
 // by design and are untouched.
 // EXCLUSIVITY IS UNCHANGED: fail/bc_matchexpr_arms_alias_write_fail.
 package bc_matchexpr_arms_alternatives_admit;
-fn total(x: &mut [i64]) -> i64 { return x[0i64]; }
+fn total(x: &mut [i64]) -> i64 { return x[0]; }
 fn main() -> i32 {
     let mut a: [i64; 3] = [1i64, 2i64, 3i64];
     let w: &mut [i64] = match true { true => &mut a, false => &mut a };

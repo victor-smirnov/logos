@@ -9,10 +9,10 @@ use logos.mem.string;
 
 fn main() -> i64 {
     let p: (String, i64) = (String::from("xy"), 3);
-    match p { (a, b) => { if a.len() + b != 5 { return 1; } } }
+    match p { (a, b) => { if a.len() as i64 + b != 5 { return 1; } } }
 
     // by-value, two struct elements + a tail scalar
     let q: (String, String, i64) = (String::from("ab"), String::from("cde"), 4);
-    match q { (x, y, n) => { if x.len() + y.len() + n != 9 { return 2; } } }
+    match q { (x, y, n) => { if (x.len() + y.len()) as i64 + n != 9 { return 2; } } }
     return 0;
 }

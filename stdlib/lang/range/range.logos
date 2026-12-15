@@ -103,6 +103,19 @@ impl Step for i128 {
     fn step_backward(self: i128) -> i128  { return self - (1 as i128); }
     fn step_lt(self: i128, other: i128) -> bool { return self < other; }
 }
+impl Step for char {
+    fn step_forward(self: char)  -> char {
+        let mut c: u32 = self as u32 + 1u32;
+        if c == 0xD800u32 { c = 0xE000u32; }
+        return unsafe { char::from_u32_unchecked(c) };
+    }
+    fn step_backward(self: char) -> char {
+        let mut c: u32 = self as u32 - 1u32;
+        if c == 0xDFFFu32 { c = 0xD7FFu32; }
+        return unsafe { char::from_u32_unchecked(c) };
+    }
+    fn step_lt(self: char, other: char) -> bool { return (self as u32) < (other as u32); }
+}
 impl Step for u128 {
     fn step_forward(self: u128)  -> u128  { return self + (1 as u128); }
     fn step_backward(self: u128) -> u128  { return self - (1 as u128); }
@@ -117,37 +130,45 @@ impl Step for u128 {
 // code can also use the concrete `RangeI32`/`RangeI64` (below) for
 // for-loop interop; the generic shape covers iterators over u32 /
 // u64 / char / user types that impl Step.
-/// Iterates the half-open range `[current, end)` for any `T: Step + Copy`.
+/// Iterates the half-open range `[start, end)` for any `T: Step + Copy`.
 pub struct RangeOf<T: Step + Copy> {
     /// Next value to yield.
-    pub current: T,
+    pub start: T,
     /// Exclusive upper bound.
     pub end:     T,
 }
 
 /// Creates the half-open range `[start, end)`.
 pub fn range_of<T: Step + Copy>(start: T, end: T) -> RangeOf<T> {
-    return RangeOf { current: start, end: end };
+    return RangeOf { start: start, end: end };
 }
 
 impl<T: Step + Copy> Iterator for RangeOf<T> {
     type Item = T;
     fn next(self: &mut RangeOf<T>) -> Option<T> {
-        if self.current.step_lt(self.end) {
-            let v: T = self.current;
-            self.current = self.current.step_forward();
+        if self.start.step_lt(self.end) {
+            let v: T = self.start;
+            self.start = self.start.step_forward();
             return Option::Some(v);
         }
         return Option::None;
     }
 }
 
+impl<T: Step + Copy> DoubleEndedIterator for RangeOf<T> {
+    fn next_back(self: &mut RangeOf<T>) -> Option<T> {
+        if !self.start.step_lt(self.end) { return Option::None; }
+        self.end = self.end.step_backward();
+        return Option::Some(self.end);
+    }
+}
+
 // §6.12: generic inclusive range `[start, end]` — yields `end`
 // as the last value, then stops.
-/// Iterates the inclusive range `[current, end]` for any `T: Step + Copy`.
+/// Iterates the inclusive range `[start, end]` for any `T: Step + Copy`.
 pub struct RangeOfIncl<T: Step + Copy> {
     /// Next value to yield.
-    pub current: T,
+    pub start: T,
     /// Inclusive upper bound.
     pub end:     T,
     /// Set once the final value has been yielded.
@@ -156,20 +177,24 @@ pub struct RangeOfIncl<T: Step + Copy> {
 
 /// Creates the inclusive range `[start, end]`; empty when `end` precedes `start`.
 pub fn range_incl_of<T: Step + Copy>(start: T, end: T) -> RangeOfIncl<T> {
-    return RangeOfIncl { current: start, end: end, done: false };
+    return RangeOfIncl { start: start, end: end, done: false };
 }
 
 impl<T: Step + Copy> RangeOf<T> {
-    /// Returns `true` if `item` lies in `[current, end)` (Rust's `Range::contains`).
+    /// Returns `true` if `item` lies in `[start, end)` (Rust's `Range::contains`).
     pub fn contains(&self, item: &T) -> bool {
-        return !(*item).step_lt(self.current) && (*item).step_lt(self.end);
+        return !(*item).step_lt(self.start) && (*item).step_lt(self.end);
     }
 }
 
 impl<T: Step + Copy> RangeOfIncl<T> {
-    /// Returns `true` if `item` lies in `[current, end]` (Rust's `RangeInclusive::contains`).
+    /// The lower bound (Rust's `RangeInclusive::start`).
+    pub fn start(&self) -> &T { return &self.start; }
+    /// The upper bound (Rust's `RangeInclusive::end`).
+    pub fn end(&self) -> &T { return &self.end; }
+    /// Returns `true` if `item` lies in `[start, end]` (Rust's `RangeInclusive::contains`).
     pub fn contains(&self, item: &T) -> bool {
-        return !(*item).step_lt(self.current) && !self.end.step_lt(*item);
+        return !(*item).step_lt(self.start) && !self.end.step_lt(*item);
     }
 }
 
@@ -177,11 +202,11 @@ impl<T: Step + Copy> Iterator for RangeOfIncl<T> {
     type Item = T;
     fn next(self: &mut RangeOfIncl<T>) -> Option<T> {
         if self.done { return Option::None; }
-        let v: T = self.current;
-        if self.current.step_lt(self.end) {
-            self.current = self.current.step_forward();
+        let v: T = self.start;
+        if self.start.step_lt(self.end) {
+            self.start = self.start.step_forward();
         } else {
-            if self.end.step_lt(self.current) { return Option::None; }
+            if self.end.step_lt(self.start) { return Option::None; }
             self.done = true;
         }
         return Option::Some(v);
@@ -191,22 +216,22 @@ impl<T: Step + Copy> Iterator for RangeOfIncl<T> {
 // §6.12: generic `RangeOfFrom<T>` — unbounded `[start, …)`. Never
 // returns None — callers must impose their own termination
 // (`.take(n)` etc.).
-/// Iterates unboundedly from `current`; `next()` never returns `None`.
+/// Iterates unboundedly from `start`; `next()` never returns `None`.
 pub struct RangeOfFrom<T: Step + Copy> {
     /// Next value to yield.
-    pub current: T,
+    pub start: T,
 }
 
 /// Creates the unbounded range `[start, ..)`; terminate externally (e.g. `.take(n)`).
 pub fn range_from_of<T: Step + Copy>(start: T) -> RangeOfFrom<T> {
-    return RangeOfFrom { current: start };
+    return RangeOfFrom { start: start };
 }
 
 impl<T: Step + Copy> Iterator for RangeOfFrom<T> {
     type Item = T;
     fn next(self: &mut RangeOfFrom<T>) -> Option<T> {
-        let v: T = self.current;
-        self.current = self.current.step_forward();
+        let v: T = self.start;
+        self.start = self.start.step_forward();
         return Option::Some(v);
     }
 }
@@ -289,9 +314,9 @@ impl DoubleEndedIterator for RangeI32 {
 }
 
 impl ExactSizeIterator for RangeI32 {
-    fn len(&self) -> i64 {
-        if self.current >= self.end { return 0 as i64; }
-        return (self.end - self.current) as i64;
+    fn len(&self) -> usize {
+        if self.current >= self.end { return 0; }
+        return (self.end - self.current) as usize;
     }
 }
 
@@ -370,9 +395,9 @@ impl DoubleEndedIterator for RangeI64 {
 }
 
 impl ExactSizeIterator for RangeI64 {
-    fn len(&self) -> i64 {
-        if self.current >= self.end { return 0 as i64; }
-        return self.end - self.current;
+    fn len(&self) -> usize {
+        if self.current >= self.end { return 0; }
+        return (self.end - self.current) as usize;
     }
 }
 

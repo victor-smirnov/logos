@@ -6,8 +6,8 @@ use logos.mem.string;
 use logos.lang.str;
 use logos.std.io;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let s: String = format::<i32, &str, bool, i32>("{} {} {} {}", 0 - 1, "hi", true, 0);
     println_string(&s);
     return 42;
-}
+} }

@@ -17,9 +17,9 @@ impl Dot for Vec2 {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: Vec2 = Vec2 { x: 5, y: 2 };
     let b: Vec2 = a.scale(3);    // {15, 6}
     let c: Vec2 = Vec2 { x: 2, y: 2 };
     return b.dot(c);              // 15*2 + 6*2 = 30 + 12 = 42
-}
+} }

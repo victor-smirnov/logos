@@ -36,13 +36,13 @@ fn main() -> i32 {
         W { s: "", i: 0i64, n: 0i64, id: 7i64 },        // ""
     ];
     let a: Vec<String> = cut(&ws[..]).unwrap();
-    if a.len() != 7i64 { return 1i32; }
-    if !str_eq(a.borrow(0i64).as_str(), "ell") || !str_eq(a.borrow(1i64).as_str(), "") || !str_eq(a.borrow(2i64).as_str(), "") { return 2i32; }
-    if !str_eq(a.borrow(3i64).as_str(), "") || !str_eq(a.borrow(4i64).as_str(), "llo") || !str_eq(a.borrow(5i64).as_str(), "help") { return 3i32; }
+    if a.len() != 7 { return 1i32; }
+    if !str_eq(a.borrow(0).as_str(), "ell") || !str_eq(a.borrow(1).as_str(), "") || !str_eq(a.borrow(2).as_str(), "") { return 2i32; }
+    if !str_eq(a.borrow(3).as_str(), "") || !str_eq(a.borrow(4).as_str(), "llo") || !str_eq(a.borrow(5).as_str(), "help") { return 3i32; }
     let ns: [N; 2] = [ N { a: -12i64, b: 7i32 }, N { a: 30i64, b: -4i32 } ];
     let b: Vec<String> = nums(&ns[..]).unwrap();
-    if b.len() != 2i64 || !str_eq(b.borrow(0i64).as_str(), "-12/7") || !str_eq(b.borrow(1i64).as_str(), "30/-4") { return 4i32; }
+    if b.len() != 2 || !str_eq(b.borrow(0).as_str(), "-12/7") || !str_eq(b.borrow(1).as_str(), "30/-4") { return 4i32; }
     let c: Vec<i64> = pre(&ws[..]).unwrap();
-    if c.len() != 6i64 || c.get(0i64) != 1i64 || c.get(5i64) != 6i64 { return 5i32; }
+    if c.len() != 6 || c.get(0) != 1i64 || c.get(5) != 6i64 { return 5i32; }
     return 0i32;
 }

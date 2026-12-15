@@ -91,8 +91,8 @@ impl<T: ?Sized> Rc<T> {
     }
 
     /// The number of live strong (`Rc`) handles to the allocation (Rust's `Rc::strong_count`).
-    pub fn strong_count(this: &Rc<T>) -> i64 {
-        unsafe { return this.inner.strong as i64; }
+    pub fn strong_count(this: &Rc<T>) -> usize {
+        unsafe { return this.inner.strong as usize; }
     }
 
     /// `true` if both handles point at the same allocation (Rust's `Rc::ptr_eq`).
@@ -131,8 +131,8 @@ impl<T: ?Sized> Rc<T> {
     }
 
     /// The number of live `Weak` handles, excluding the implicit weak (Rust's `Rc::weak_count`).
-    pub fn weak_count(this: &Rc<T>) -> i64 {
-        unsafe { return (this.inner.weak - 1) as i64; }
+    pub fn weak_count(this: &Rc<T>) -> usize {
+        unsafe { return (this.inner.weak - 1) as usize; }
     }
 
     /// Decrements the strong count; at the last strong reference runs `T`'s destructor,
@@ -223,10 +223,10 @@ impl<T> Weak<T> {
 
 impl<T: ?Sized> Weak<T> {
     /// The number of strong handles to the allocation (0 for `Weak::new`).
-    pub fn strong_count(&self) -> i64 {
+    pub fn strong_count(&self) -> usize {
         unsafe {
             if (self.inner as *mut u8) == (0 as *mut u8) { return 0; }
-            return self.inner.strong as i64;
+            return self.inner.strong as usize;
         }
     }
 

@@ -24,7 +24,7 @@ fn main() -> i32 {
 
     let array = [true, false];
     let mut hits = 0i32;
-    for i in 0i64..1i64 {
+    for i in 0..1 {
         if array[i] { hits += 1i32; }
     }
     assert_eq!(hits, 1i32);

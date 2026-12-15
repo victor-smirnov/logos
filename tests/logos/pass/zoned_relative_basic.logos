@@ -9,9 +9,9 @@ extern fn malloc(size: i64) -> *mut u8;
 
 #[zoned] struct Node { next: *mut i64, tag: i64 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mem: *mut u8 = malloc(64i64);
-    let target: *mut i64 = mem.byte_add(24i64) as *mut i64;  *target = 777i64;
+    let target: *mut i64 = mem.byte_add(24) as *mut i64;  *target = 777i64;
     let nd: *mut Node = malloc(16i64) as *mut Node;          // #[zoned] → heap, not stack
     nd.next = target;                                         // lower: store self-relative offset
     let back: *mut i64 = nd.next;                             // materialize: absolute ptr
@@ -21,4 +21,4 @@ unsafe fn main() -> i32 {
     nd.next = 0i64 as *mut i64;                               // null sentinel
     if (nd.next as i64) != 0i64 { return 3; }                 // null round-trips (offset 0)
     return 0;
-}
+} }

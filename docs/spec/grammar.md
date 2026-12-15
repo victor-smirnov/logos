@@ -186,7 +186,7 @@ A trait_bound is an IDENT optionally with generic args 'Name&lt;bound_arg_list&g
 
 ### `grammar.trait.bound-arg-assoc-eq` — Associated-type equality in bound args
 
-bound_arg_list mixes positional type/lifetime args and associated-type equality clauses; bound_arg ::= IDENT '=' type_ref (ASSOC_EQ_BIND) | type_or_lt_arg.
+bound_arg_list mixes positional type/lifetime args and associated-type equality clauses; bound_arg ::= IDENT '=' type_ref (ASSOC_EQ_BIND) | IDENT '&lt;' type_arg_list '&gt;' '=' type_ref (ASSOC_EQ_BIND with TYPE_PARAMS: a generic associated type's binding, `Batch<'a> = &'a [T]`) | IDENT ':' trait_bound ('+' trait_bound)* (ASSOC_BOUND) | type_or_lt_arg.
 
 *Source:* `tools/peg_gen_cpp/grammars/logos.peg#L3126-L3133`
 

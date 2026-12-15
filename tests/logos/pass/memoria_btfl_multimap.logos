@@ -22,7 +22,7 @@
 //
 // Sections (error-code decades):
 //   10..19  empty tree
-//   20..39  config A: small nodes (512/320) — many leaf+branch splits,
+//   20..39  config A: small nodes (768/432) — many leaf+branch splits,
 //           full model equivalence after every mutation; final level ≥ 2
 //   40..59  config B: default nodes (4096) with occasional LONG value runs
 //           (up to 40) — full equivalence after every mutation
@@ -73,62 +73,62 @@ fn model_new() -> Model {
 }
 
 fn model_find(md: &Model, k: u64) -> i64 {
-    let n: i64 = md.mk.len();
-    let mut i: i64 = 0i64;
+    let n: usize = md.mk.len();
+    let mut i: usize = 0;
     while i < n {
         if md.mk.get(i) == k {
-            return i;
+            return i as i64;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return -1i64;
 }
 
 fn model_insert(md: &mut Model, k: u64, vals: &Vec<u64>) {
-    let n: i64 = md.mk.len();
-    let m: i64 = vals.len();
-    let mut pos: i64 = 0i64;
+    let n: usize = md.mk.len();
+    let m: usize = vals.len();
+    let mut pos: usize = 0;
     while pos < n && md.mk.get(pos) < k {
-        pos = pos + 1i64;
+        pos = pos + 1;
     }
     let cut: u64 = md.moff.get(pos);
     let mut nk: Vec<u64> = vec_new::<u64>();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < pos {
         nk.push(md.mk.get(i));
-        i = i + 1i64;
+        i = i + 1;
     }
     nk.push(k);
     while i < n {
         nk.push(md.mk.get(i));
-        i = i + 1i64;
+        i = i + 1;
     }
     let mut nv: Vec<u64> = vec_new::<u64>();
-    let mut j: i64 = 0i64;
-    while j < cut as i64 {
+    let mut j: usize = 0;
+    while j < cut as usize {
         nv.push(md.mv.get(j));
-        j = j + 1i64;
+        j = j + 1;
     }
-    let mut q: i64 = 0i64;
+    let mut q: usize = 0;
     while q < m {
         nv.push(vals.get(q));
-        q = q + 1i64;
+        q = q + 1;
     }
     while j < md.mv.len() {
         nv.push(md.mv.get(j));
-        j = j + 1i64;
+        j = j + 1;
     }
     // new offsets: [moff[0..=pos], moff[pos]+m, moff[pos+1]+m, .., moff[n]+m]
     let mut no: Vec<u64> = vec_new::<u64>();
-    let mut w: i64 = 0i64;
+    let mut w: usize = 0;
     while w <= pos {
         no.push(md.moff.get(w));
-        w = w + 1i64;
+        w = w + 1;
     }
     no.push(md.moff.get(pos) + (m as u64));
     while w <= n {
         no.push(md.moff.get(w) + (m as u64));
-        w = w + 1i64;
+        w = w + 1;
     }
     md.mk = nk;
     md.mv = nv;
@@ -138,7 +138,7 @@ fn model_insert(md: &mut Model, k: u64, vals: &Vec<u64>) {
 // ── the equivalence + laws check ────────────────────────────────────────────
 
 fn check_full(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32 {
-    let n: i64 = md.mk.len();
+    let n: usize = md.mk.len();
     let t0: u64 = btfl_count::<2, CowProfile>(t, 0u64);
     let t1: u64 = btfl_count::<2, CowProfile>(t, 1u64);
     if t0 != n as u64 {
@@ -150,7 +150,7 @@ fn check_full(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32
     if !btfl_check::<2, CowProfile>(snap, t) {
         return 3i32;
     }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < n {
         let k: u64 = md.mk.get(i);
         // find → exact value list
@@ -159,13 +159,13 @@ fn check_full(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32
             return 4i32;
         }
         let lo: u64 = md.moff.get(i);
-        let hi: u64 = md.moff.get(i + 1i64);
+        let hi: u64 = md.moff.get(i + 1);
         if got.len() as u64 != hi - lo {
             return 5i32;
         }
         let mut j: u64 = 0u64;
         while j < hi - lo {
-            if got.get(j as i64) != md.mv.get((lo + j) as i64) {
+            if got.get(j as usize) != md.mv.get((lo + j) as usize) {
                 return 6i32;
             }
             j = j + 1u64;
@@ -196,7 +196,7 @@ fn check_full(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32
         if btfl_leaf_key_sympos::<2, CowProfile>(sk.leaf, sk.kidx) != sel.idx {
             return 13i32;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     // sampled value-stream laws
     if t1 > 0u64 {
@@ -210,9 +210,9 @@ fn check_full(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32
                 v = t1 - 1u64;
             }
             // owner key j: moff[j] ≤ v < moff[j+1]
-            let mut j2: i64 = 0i64;
-            while md.moff.get(j2 + 1i64) <= v {
-                j2 = j2 + 1i64;
+            let mut j2: usize = 0;
+            while md.moff.get(j2 + 1) <= v {
+                j2 = j2 + 1;
             }
             let sel1: BtflLoc = btfl_select::<2, CowProfile>(snap, t, 1u64, v);
             if !sel1.found {
@@ -227,7 +227,7 @@ fn check_full(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32
             s = s + 1i64;
         }
         // key symbol access inverse at a sampled key
-        let mid: i64 = n / 2i64;
+        let mid: usize = n / 2;
         if btfl_access::<2, CowProfile>(snap, t, (mid as u64) + md.moff.get(mid)) != 0u64 {
             return 17i32;
         }
@@ -321,19 +321,19 @@ fn drive(snap: &mut MemorySnapshot, t: &mut Btfl<2, CowProfile>, md: &mut Model,
 
 fn p6b_stage_from_model(md: &Model) -> BtflStage {
     let mut st: BtflStage = btfl_stage_new();
-    let n: i64 = md.mk.len();
-    let mut i: i64 = 0i64;
+    let n: usize = md.mk.len();
+    let mut i: usize = 0;
     while i < n {
         let a: u64 = md.moff.get(i);
-        let b: u64 = md.moff.get(i + 1i64);
+        let b: u64 = md.moff.get(i + 1);
         let mut vals: Vec<u64> = vec_new::<u64>();
         let mut j: u64 = a;
         while j < b {
-            vals.push(md.mv.get(j as i64));
+            vals.push(md.mv.get(j as usize));
             j = j + 1u64;
         }
         st.push_entry(md.mk.get(i), &vals);
-        i = i + 1i64;
+        i = i + 1;
     }
     return st;
 }
@@ -420,15 +420,15 @@ fn check_bulk_build(rng: &mut Lcg, entries: u64, maxvals: u64,
     }
 
     let mut ts: Btfl<2, CowProfile> = btfl_create::<2, CowProfile>(&mut snap, leaf_bytes, branch_bytes);
-    let ni: i64 = md.mk.len();
-    let mut q: i64 = 0i64;
+    let ni: usize = md.mk.len();
+    let mut q: usize = 0;
     while q < ni {
         let a: u64 = md.moff.get(q);
-        let b: u64 = md.moff.get(q + 1i64);
+        let b: u64 = md.moff.get(q + 1);
         let mut vals: Vec<u64> = vec_new::<u64>();
         let mut w: u64 = a;
         while w < b {
-            vals.push(md.mv.get(w as i64));
+            vals.push(md.mv.get(w as usize));
             w = w + 1u64;
         }
         if !mm_insert(&mut snap, &mut ts, md.mk.get(q), &vals) {
@@ -436,7 +436,7 @@ fn check_bulk_build(rng: &mut Lcg, entries: u64, maxvals: u64,
             btfl_drop::<2, CowProfile>(&snap, &ts);
             return 904i32;
         }
-        q = q + 1i64;
+        q = q + 1;
     }
     if !btfl_check::<2, CowProfile>(&snap, &ts) {
         btfl_drop::<2, CowProfile>(&snap, &tb);
@@ -508,7 +508,7 @@ fn run_all() -> i32 {
 
     // ── 20..39: config A — small nodes, per-mutation equivalence ──
     {
-        let mut t: Btfl<2, CowProfile> = btfl_create::<2, CowProfile>(&mut snap, 768u32, 320u32);
+        let mut t: Btfl<2, CowProfile> = btfl_create::<2, CowProfile>(&mut snap, 768u32, 432u32);
         let mut md: Model = model_new();
         let mut lcg: Lcg = Lcg { s: 0xB7F1u64 };
         let c: i32 = drive(&mut snap, &mut t, &mut md, &mut lcg,
@@ -541,7 +541,7 @@ fn run_all() -> i32 {
 
     // ── 60..79: config C — volume run across ≥ 3 levels ──
     {
-        let mut t: Btfl<2, CowProfile> = btfl_create::<2, CowProfile>(&mut snap, 768u32, 320u32);
+        let mut t: Btfl<2, CowProfile> = btfl_create::<2, CowProfile>(&mut snap, 768u32, 432u32);
         let mut md: Model = model_new();
         let mut lcg: Lcg = Lcg { s: 42u64 };
         let c: i32 = drive(&mut snap, &mut t, &mut md, &mut lcg,
@@ -593,7 +593,7 @@ fn run_all() -> i32 {
         if r1 != 0i32 {
             return r1;
         }
-        let r2: i32 = check_bulk_build(&mut brng, 120u64, 6u64, 768u32, 320u32);
+        let r2: i32 = check_bulk_build(&mut brng, 120u64, 6u64, 768u32, 432u32);
         if r2 != 0i32 {
             return r2;
         }

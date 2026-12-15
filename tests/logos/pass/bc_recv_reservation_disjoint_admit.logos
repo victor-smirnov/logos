@@ -10,21 +10,21 @@
 //   * `app(v.bm(0), w.pushret(2))` — a DISJOINT receiver. The reservation is on
 //     `v`; `w` is a different root and must be untouched.
 package bc_recv_reservation_disjoint_admit;
-struct V { a: [i64; 4], n: u64 }
+struct V { a: [i64; 4], n: usize }
 impl V {
-    fn len(&self) -> u64 { return self.n; }
-    fn get(&self, i: u64) -> i64 { return self.a[i]; }
-    fn bm(&mut self, i: u64) -> &mut i64 { return &mut self.a[i]; }
-    fn push(&mut self, x: i64) { self.a[self.n] = x; self.n = self.n + 1u64; }
-    fn pushret(&mut self, x: i64) -> i64 { self.a[self.n] = x; self.n = self.n + 1u64; return 5i64; }
+    fn len(&self) -> usize { return self.n; }
+    fn get(&self, i: usize) -> i64 { return self.a[i]; }
+    fn bm(&mut self, i: usize) -> &mut i64 { return &mut self.a[i]; }
+    fn push(&mut self, x: i64) { self.a[self.n] = x; self.n = self.n + 1; }
+    fn pushret(&mut self, x: i64) -> i64 { self.a[self.n] = x; self.n = self.n + 1; return 5i64; }
 }
 fn app(p: &mut i64, x: i64) -> i64 { *p = x; return x; }
 fn two(a: i64, b: i64) -> i64 { return a + b; }
 fn main() -> i32 {
-    let mut v: V = V { a: [0i64, 0i64, 0i64, 0i64], n: 0u64 };
-    let mut w: V = V { a: [0i64, 0i64, 0i64, 0i64], n: 0u64 };
+    let mut v: V = V { a: [0i64, 0i64, 0i64, 0i64], n: 0 };
+    let mut w: V = V { a: [0i64, 0i64, 0i64, 0i64], n: 0 };
     v.push(v.len() as i64);
     let t: i64 = two(v.pushret(1i64), v.pushret(2i64));
-    let u: i64 = app(v.bm(0u64), w.pushret(3i64));
-    return (t + u + v.get(1u64) + w.get(0u64)) as i32;
+    let u: i64 = app(v.bm(0), w.pushret(3i64));
+    return (t + u + v.get(1) + w.get(0)) as i32;
 }

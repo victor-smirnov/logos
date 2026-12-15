@@ -1,0 +1,1 @@
+macro 'inner!' inside another macro's expansion is not supported

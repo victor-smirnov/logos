@@ -140,7 +140,7 @@ fn main() -> i64 {
     // the box's heap pointer, len = N.
     {
         let b: Box<[i64]> = box_new::<[i64; 3]>([4i64, 5i64, 6i64]) as Box<[i64]>;
-        if b.len() != 3i64 { return 14; }                      // len = N
+        if b.len() != 3 { return 14; }                      // len = N
         if b[0] != 4i64 { return 15; }                         // data half usable
         if b[2] != 6i64 { return 16; }
     }
@@ -214,7 +214,7 @@ fn main() -> i64 {
         let arr: [i64; 4] = [3i64, 4i64, 5i64, 6i64];
         let ap: *const [i64; 4] = &arr as *const [i64; 4];
         let sp: *const [i64] = ap as *const [i64];             // thin array ptr → slice
-        unsafe { if (*sp).len() != 4i64 { return 26; } }       // len = N
+        unsafe { if (*sp).len() != 4 { return 26; } }       // len = N
     }
 
     // @rule coerce.cast.identity-noop

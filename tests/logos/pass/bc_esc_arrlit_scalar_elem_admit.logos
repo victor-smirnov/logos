@@ -3,7 +3,7 @@
 // Twin: src/compiler/probes/2026-09-17d-arrlit/rust/L3_*.rs
 package bc_esc_arrlit_scalar_elem_admit;
 fn first(x: [i64; 2]) -> i64 {
-    return x[0u64];
+    return x[0];
 }
 fn main() -> i32 {
     let v: i64 = first([5i64, 6i64]);

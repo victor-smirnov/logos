@@ -34,17 +34,17 @@ fn parse_external_dep(d_av: WAny) -> Result<ExternalDep, ManifestError> {
     let branch_s:  String = read_str_opt(d_av, "branch");
     let sha_s:     String = read_str_opt(d_av, "sha");
 
-    let has_path: bool = path_s.len()    > 0 as i64;
-    let has_proj: bool = project_s.len() > 0 as i64;
+    let has_path: bool = path_s.len()    > 0;
+    let has_proj: bool = project_s.len() > 0;
     if has_path && has_proj {
         return Result::Err(err_msg("manifest: deps[] entry has both 'path' and 'project' -- pick one"));
     }
     if has_path == false && has_proj == false {
         return Result::Err(err_msg("manifest: deps[] entry has neither 'path' nor 'project'"));
     }
-    let has_tag:    bool = tag_s.len()    > 0 as i64;
-    let has_branch: bool = branch_s.len() > 0 as i64;
-    let has_sha:    bool = sha_s.len()    > 0 as i64;
+    let has_tag:    bool = tag_s.len()    > 0;
+    let has_branch: bool = branch_s.len() > 0;
+    let has_sha:    bool = sha_s.len()    > 0;
     let mut nv: i32 = 0 as i32;
     if has_tag    { nv = nv + 1 as i32; }
     if has_branch { nv = nv + 1 as i32; }
@@ -57,7 +57,7 @@ fn parse_external_dep(d_av: WAny) -> Result<ExternalDep, ManifestError> {
     }
 
     let mods: Vec<String> = read_str_array(d_av, "modules");
-    if mods.length() == 0 as i64 {
+    if mods.length() == 0 {
         return Result::Err(err_msg("manifest: deps[].modules is empty -- list at least one lib target name"));
     }
     return Result::Ok(ExternalDep {
@@ -172,7 +172,7 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, ManifestError> {
         targets.push(synth);
     }
 
-    if targets.length() == 0 as i64 {
+    if targets.length() == 0 {
         return Result::Err(err_msg("manifest: no targets"));
     }
 
@@ -213,7 +213,7 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, ManifestError> {
             }
             let proj_s: String = read_str_opt(r_av, "project");
             let path_s: String = read_str_opt(r_av, "path");
-            if proj_s.len() == 0 as i64 || path_s.len() == 0 as i64 {
+            if proj_s.len() == 0 || path_s.len() == 0 {
                 return Result::Err(err_msg("manifest: replace[] entry needs both 'project' and 'path'"));
             }
             replace.push(ReplaceEntry { project: proj_s, path: path_s });

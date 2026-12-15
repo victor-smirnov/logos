@@ -37,7 +37,7 @@ fn main() -> i64 {
     // and an interior `"` is allowed because the closing needs the `#`.
     {
         let raw: &str = r#"a"b\nc"#;          // a " b \ n c  -> 6 raw bytes
-        if raw.len() != 6i64 { return 1; }
+        if raw.len() != 6 { return 1; }
         if byte_at(raw, 0i64) != 97u8 { return 2; }   // a
         if byte_at(raw, 1i64) != 34u8 { return 3; }   // "  (interior quote kept)
         if byte_at(raw, 2i64) != 98u8 { return 4; }   // b
@@ -55,7 +55,7 @@ fn main() -> i64 {
     {
         let s: &str = "n\nt\tr\rb\\z\0q\"a\'h\x41";
         // bytes: n LF t TAB r CR b \ z NUL q " a ' h A
-        if s.len() != 16i64 { return 8; }
+        if s.len() != 16 { return 8; }
         if byte_at(s, 1i64) != 10u8 { return 9; }    // \n -> LF
         if byte_at(s, 3i64) != 9u8 { return 10; }    // \t -> TAB
         if byte_at(s, 5i64) != 13u8 { return 11; }   // \r -> CR
@@ -65,11 +65,11 @@ fn main() -> i64 {
         if byte_at(s, 13i64) != 39u8 { return 15; }  // \' -> apostrophe
         if byte_at(s, 15i64) != 65u8 { return 16; }  // \x41 -> 'A'
         // \u{} decodes to UTF-8: 1 byte for U+0041, 3 bytes for U+2764 (heart).
-        if "\u{41}".len() != 1i64 { return 17; }
-        if "\u{2764}".len() != 3i64 { return 18; }
+        if "\u{41}".len() != 1 { return 17; }
+        if "\u{2764}".len() != 3 { return 18; }
         // unknown escape \q keeps the backslash literally.
         let u: &str = "\q";
-        if u.len() != 2i64 { return 19; }
+        if u.len() != 2 { return 19; }
         if byte_at(u, 0i64) != 92u8 { return 20; }   // backslash kept
         if byte_at(u, 1i64) != 113u8 { return 21; }  // q kept
     }
@@ -170,8 +170,8 @@ fn main() -> i64 {
     // STRING (escapes), RAW_STRING (no escapes, may hold `"` when hash-delimited)
     // and BYTE_STRING `b"..."` ([u8;N]) are all recognized literal tokens.
     {
-        if "ab".len() != 2i64 { return 42; }              // STRING
-        if r#"a"b"#.len() != 3i64 { return 43; }          // raw with interior quote
+        if "ab".len() != 2 { return 42; }              // STRING
+        if r#"a"b"#.len() != 3 { return 43; }          // raw with interior quote
         let bs: [u8; 3] = b"a\n\x41";                      // byte string, escapes decode
         if bs[0] != 97u8 { return 44; }
         if bs[1] != 10u8 { return 45; }

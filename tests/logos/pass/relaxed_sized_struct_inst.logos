@@ -10,11 +10,11 @@ struct Holder<T: ?Sized> {
     p: *const T,
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let buf: [u8; 3] = [1, 2, 3];
     // Generic instantiation with bare `[u8]` — unsized turbofish slot is
     // open because `T` has `?Sized`. *const T canonicalises to *const [u8]
     // = fat-ptr Slice<u8> after substitution.
     let _h: Holder<[u8]> = Holder { p: &buf as *const [u8] };
     return 0;
-}
+} }

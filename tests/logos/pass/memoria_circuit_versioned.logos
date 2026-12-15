@@ -99,22 +99,22 @@ fn mdelta(now: &HashMap<i64, i64>, before: &HashMap<i64, i64>) -> ZSet<(i64, i64
 
 fn zi(v: &Vec<i64>) -> ZSet<i64> {
     let mut z: ZSet<i64> = ZSet::new();
-    let mut i: i64 = 0i64;
-    while i < v.len() { z.insert(v[i], 1i64); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v[i], 1i64); i = i + 1; }
     return z;
 }
 fn zt(v: &Vec<(i64, i64)>) -> ZSet<(i64, i64)> {
     let mut z: ZSet<(i64, i64)> = ZSet::new();
-    let mut i: i64 = 0i64;
-    while i < v.len() { z.insert(v[i], 1i64); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v[i], 1i64); i = i + 1; }
     return z;
 }
 
-fn kv(s: &Arc<dyn Snapshot>, id: u64) -> <typeof(Kv) as CtrFamily>::Handle { return open_ctr::<typeof(Kv)>(s, id); }
+fn kv(s: &Rc<dyn Snapshot>, id: u64) -> <typeof(Kv) as CtrFamily>::Handle { return open_ctr::<typeof(Kv)>(s, id); }
 
 // The one-shot queries over a snapshot's containers.
 struct Want { g: ZSet<i64>, p: ZSet<i64>, x: ZSet<(i64, i64)> }
-fn want(s: &Arc<dyn Snapshot>) -> Want {
+fn want(s: &Rc<dyn Snapshot>) -> Want {
     let rs = kv(s, RS); let ss = kv(s, SS); let es = kv(s, ES); let ts = kv(s, TS);
     let wg: ZSet<i64> = match g(&rs, &ss) { Result::Ok(v) => zi(&v), Result::Err(_) => { panic("versioned: g") } };
     let wp: ZSet<i64> = match p(&es) { Result::Ok(v) => zi(&v), Result::Err(_) => { panic("versioned: p") } };
@@ -127,7 +127,7 @@ fn circuits_new() -> Circuits { return Circuits { cg: GCircuit::new(), cp: PCirc
 fn equal(c: &Circuits, w: &Want) -> bool { return c.cg.snapshot().eq_zset(&w.g) && c.cp.snapshot().eq_zset(&w.p) && c.cx.snapshot().eq_zset(&w.x); }
 
 // The circuits' input: each source's change from `base` to the snapshot `s`.
-fn deltas(s: &Arc<dyn Snapshot>, base: &Arc<dyn Snapshot>) -> (GDeltaIn, PDeltaIn, XDeltaIn) {
+fn deltas(s: &Rc<dyn Snapshot>, base: &Rc<dyn Snapshot>) -> (GDeltaIn, PDeltaIn, XDeltaIn) {
     let mut dg: GDeltaIn = GDeltaIn::new();
     dg.rs = kv(s, RS).delta_since(base);
     dg.ss = kv(s, SS).delta_since(base);
@@ -138,7 +138,7 @@ fn deltas(s: &Arc<dyn Snapshot>, base: &Arc<dyn Snapshot>) -> (GDeltaIn, PDeltaI
     return (dg, dp, dx);
 }
 
-fn step_in<C: StoredCircuit>(s: &Arc<dyn Snapshot>, first: bool, id: u64, c: &mut C, d: &C::Tick) -> bool {
+fn step_in<C: StoredCircuit>(s: &Rc<dyn Snapshot>, first: bool, id: u64, c: &mut C, d: &C::Tick) -> bool {
     if first {
         let mut z = create_ctr::<typeof(ZRows)>(s, id);
         return match circuit_tick::<C, _>(c, d, &mut z) { Result::Ok(_) => true, Result::Err(_) => false };
@@ -147,7 +147,7 @@ fn step_in<C: StoredCircuit>(s: &Arc<dyn Snapshot>, first: bool, id: u64, c: &mu
     return match circuit_tick::<C, _>(c, d, &mut z) { Result::Ok(_) => true, Result::Err(_) => false };
 }
 // One stored step of the three circuits on the writable snapshot `s`.
-fn step_all(s: &Arc<dyn Snapshot>, base: &Arc<dyn Snapshot>, first: bool, c: &mut Circuits) -> bool {
+fn step_all(s: &Rc<dyn Snapshot>, base: &Rc<dyn Snapshot>, first: bool, c: &mut Circuits) -> bool {
     let d: (GDeltaIn, PDeltaIn, XDeltaIn) = deltas(s, base);
     let a: bool = step_in::<GCircuit>(s, first, 11u64, &mut c.cg, &d.0);
     let b: bool = step_in::<PCircuit>(s, first, 12u64, &mut c.cp, &d.1);
@@ -155,14 +155,14 @@ fn step_all(s: &Arc<dyn Snapshot>, base: &Arc<dyn Snapshot>, first: bool, c: &mu
     return a && b && e;
 }
 // A plain step (nothing stored), for a read-only snapshot.
-fn step_plain(s: &Arc<dyn Snapshot>, base: &Arc<dyn Snapshot>, c: &mut Circuits) -> bool {
+fn step_plain(s: &Rc<dyn Snapshot>, base: &Rc<dyn Snapshot>, c: &mut Circuits) -> bool {
     let d: (GDeltaIn, PDeltaIn, XDeltaIn) = deltas(s, base);
     let a: bool = match c.cg.step(&d.0) { Result::Ok(_) => true, Result::Err(_) => false };
     let b: bool = match c.cp.step(&d.1) { Result::Ok(_) => true, Result::Err(_) => false };
     let e: bool = match c.cx.step(&d.2) { Result::Ok(_) => true, Result::Err(_) => false };
     return a && b && e;
 }
-fn open_all(s: &Arc<dyn Snapshot>) -> Option<Circuits> {
+fn open_all(s: &Rc<dyn Snapshot>) -> Option<Circuits> {
     let mut c: Circuits = circuits_new();
     let za = open_ctr::<typeof(ZRows)>(s, 11u64);
     let zb = open_ctr::<typeof(ZRows)>(s, 12u64);
@@ -174,13 +174,13 @@ fn open_all(s: &Arc<dyn Snapshot>) -> Option<Circuits> {
     return Option::None;
 }
 
-fn find(st: &mut Arc<MemoryStore>, id: u64) -> Arc<dyn Snapshot> {
+fn find(st: &mut Arc<MemoryStore>, id: u64) -> Rc<dyn Snapshot> {
     return match store_find(st, id) { Option::Some(s) => s, Option::None => { panic("versioned: no snapshot") } };
 }
 
 fn run(name: &str, mut st: Arc<MemoryStore>) {
     // the empty snapshot every source starts from
-    let e0: Arc<dyn Snapshot> = store_fork_arc(&mut st);
+    let e0: Rc<dyn Snapshot> = store_fork_rc(&mut st);
     let empty: u64 = e0.snapshot_id();
     e0.commit();
     let mut rng: Lcg = Lcg { s: 4321u64 };
@@ -195,8 +195,8 @@ fn run(name: &str, mut st: Arc<MemoryStore>) {
     let mut tok: bool = true;
     let mut i: i64 = 0i64;
     while i < TICKS {
-        let s: Arc<dyn Snapshot> = store_fork_arc(&mut st);
-        let base: Arc<dyn Snapshot> = find(&mut st, prev);
+        let s: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+        let base: Rc<dyn Snapshot> = find(&mut st, prev);
         {
             let br: HashMap<i64, i64> = copy_map(&mr); let bs: HashMap<i64, i64> = copy_map(&ms);
             let be: HashMap<i64, i64> = copy_map(&me); let bt: HashMap<i64, i64> = copy_map(&mt);
@@ -221,8 +221,8 @@ fn run(name: &str, mut st: Arc<MemoryStore>) {
     println!("{} deltas {}", name, dok);
     println!("{} ticks {}", name, tok);
 
-    let c10: Arc<dyn Snapshot> = find(&mut st, at_check);
-    let head: Arc<dyn Snapshot> = find(&mut st, prev);
+    let c10: Rc<dyn Snapshot> = find(&mut st, at_check);
+    let head: Rc<dyn Snapshot> = find(&mut st, prev);
     let w10: Want = want(&c10);
     let wh: Want = want(&head);
 
@@ -235,13 +235,13 @@ fn run(name: &str, mut st: Arc<MemoryStore>) {
     println!("{} catch-up {}", name, ok);
 
     // scratch: new circuits, one step of the diff from the empty snapshot
-    let e: Arc<dyn Snapshot> = find(&mut st, empty);
+    let e: Rc<dyn Snapshot> = find(&mut st, empty);
     let mut k0: Circuits = circuits_new();
     ok = step_plain(&head, &e, &mut k0) && equal(&k0, &wh);
     println!("{} scratch {}", name, ok);
 
     // fork: the tick-10 snapshot forked, its own changes, its circuits stepped there
-    let f: Arc<dyn Snapshot> = match store_fork_from(&mut st, at_check) { Option::Some(s) => s, Option::None => { panic("versioned: no fork") } };
+    let f: Rc<dyn Snapshot> = match store_fork_from(&mut st, at_check) { Option::Some(s) => s, Option::None => { panic("versioned: no fork") } };
     let fid: u64 = f.snapshot_id();
     let mut fok: bool = match open_all(&c10) {
         Option::Some(mut k) => {
@@ -257,7 +257,7 @@ fn run(name: &str, mut st: Arc<MemoryStore>) {
         Option::None => false
     };
     f.commit();
-    let fh: Arc<dyn Snapshot> = find(&mut st, fid);
+    let fh: Rc<dyn Snapshot> = find(&mut st, fid);
     fok = fok && match open_all(&fh) { Option::Some(k) => equal(&k, &want(&fh)), Option::None => false };
     let still: Want = want(&head);
     println!("{} fork {} {}", name, fok, still.g.eq_zset(&wh.g) && still.p.eq_zset(&wh.p) && still.x.eq_zset(&wh.x));

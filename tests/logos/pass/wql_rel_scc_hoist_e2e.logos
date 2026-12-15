@@ -28,9 +28,9 @@ fn main() -> i32 {
     let mut i: i64 = 0i64;
     while i < n { es.push(Edge { src: i, dst: i + 1i64 }); i = i + 1i64; }
     let out: Vec<i64> = reach_from(es.as_slice(), 0i64).unwrap();
-    if out.len() != n + 1i64 { return 1i32; }
+    if out.len() != (n + 1i64) as usize { return 1i32; }
     // from n-2: exactly n-2, n-1, n
     let tail: Vec<i64> = reach_from(es.as_slice(), n - 2i64).unwrap();
-    if tail.len() != 3i64 { return 2i32; }
+    if tail.len() != 3 { return 2i32; }
     return 0i32;
 }

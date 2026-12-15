@@ -30,12 +30,12 @@ fn main() -> i32 {
     es.push(E { a: h, b: m });
     es.push(E { a: 3u64, b: 4u64 });
     let r: Vec<(u64, i64, u64, u64)> = q(es.as_slice()).unwrap();
-    if r.len() != 2i64 { return 1i32; }
-    if r.get(0i64).0 != h || r.get(0i64).1 != 1i64 || r.get(0i64).2 != m { return 2i32; }
-    if r.get(1i64).0 != m || r.get(1i64).1 != 2i64 || r.get(1i64).2 != 1u64 || r.get(1i64).3 != h { return 3i32; }
+    if r.len() != 2 { return 1i32; }
+    if r.get(0).0 != h || r.get(0).1 != 1i64 || r.get(0).2 != m { return 2i32; }
+    if r.get(1).0 != m || r.get(1).1 != 2i64 || r.get(1).2 != 1u64 || r.get(1).3 != h { return 3i32; }
     let s: Vec<u64> = sinks(es.as_slice()).unwrap();
-    if s.len() != 2i64 || s.get(0i64) != 1u64 || s.get(1i64) != 4u64 { return 4i32; }
+    if s.len() != 2 || s.get(0) != 1u64 || s.get(1) != 4u64 { return 4i32; }
     let b: Vec<u64> = bothq(es.as_slice()).unwrap();
-    if b.len() != 2i64 || b.get(0i64) != h || b.get(1i64) != m { return 5i32; }
+    if b.len() != 2 || b.get(0) != h || b.get(1) != m { return 5i32; }
     return 0i32;
 }

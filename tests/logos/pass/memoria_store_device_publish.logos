@@ -28,7 +28,7 @@ container Ledger {
 const LEDGER: u64 = 1u64;
 const N: u64 = 2000u64;
 
-fn need(o: Option<Arc<dyn Snapshot>>) -> Arc<dyn Snapshot> {
+fn need(o: Option<Rc<dyn Snapshot>>) -> Rc<dyn Snapshot> {
     match o {
         Option::Some(s) => { return s; }
         Option::None => { panic("device publish: a required snapshot is absent"); }
@@ -36,7 +36,7 @@ fn need(o: Option<Arc<dyn Snapshot>>) -> Arc<dyn Snapshot> {
 }
 
 // sum over the first N keys k = 3i of (i + 1) * value(k), plus the size
-fn digest(s: &Arc<dyn Snapshot>) -> u64 {
+fn digest(s: &Rc<dyn Snapshot>) -> u64 {
     let l = open_ctr::<typeof(Ledger)>(s, LEDGER);
     let mut h: u64 = l.size();
     let mut i: u64 = 0u64;
@@ -58,7 +58,7 @@ fn main() -> i32 {
     let mut s1_id: u64 = 0u64;
     let mut x_id: u64 = 0u64;
     {
-        let s1: Arc<dyn Snapshot> = store_fork_arc(&mut st);
+        let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
         {
             let mut l = create_ctr::<typeof(Ledger)>(&s1, LEDGER);
             let mut i: u64 = 0u64;
@@ -67,7 +67,7 @@ fn main() -> i32 {
         s1.commit();
         s1_id = s1.snapshot_id();
         // X: a side branch rewriting every value, so its tree is its own
-        let x: Arc<dyn Snapshot> = need(store_fork_from(&mut st, s1_id));
+        let x: Rc<dyn Snapshot> = need(store_fork_from(&mut st, s1_id));
         x.set_as_branch("tmp");
         {
             let mut l = open_ctr::<typeof(Ledger)>(&x, LEDGER);
@@ -85,12 +85,12 @@ fn main() -> i32 {
     // none of it is published
     store_remove_branch(&mut st, "tmp");
     {
-        let x: Arc<dyn Snapshot> = need(store_find(&mut st, x_id));
+        let x: Rc<dyn Snapshot> = need(store_find(&mut st, x_id));
         x.remove();
     }
     println!("removed {}", store_find(&mut st, x_id).is_none());
     {
-        let s3: Arc<dyn Snapshot> = need(store_fork_from(&mut st, s1_id));
+        let s3: Rc<dyn Snapshot> = need(store_fork_from(&mut st, s1_id));
         {
             let mut l = open_ctr::<typeof(Ledger)>(&s3, LEDGER);
             let mut i: u64 = 0u64;
@@ -106,8 +106,8 @@ fn main() -> i32 {
     };
     let mut x_again: u64 = 0u64;
     {
-        let m: Arc<dyn Snapshot> = need(store_master(&mut st2));
-        let x: Arc<dyn Snapshot> = need(store_find(&mut st2, x_id));
+        let m: Rc<dyn Snapshot> = need(store_master(&mut st2));
+        let x: Rc<dyn Snapshot> = need(store_find(&mut st2, x_id));
         x_again = digest(&x);
         println!("reopened {} {} {}", m.snapshot_id() == s1_id, digest(&m) == expect(5u64, N),
                  x_again == expect(9u64, N));
@@ -115,7 +115,7 @@ fn main() -> i32 {
 
     // the reopened store writes, publishes into the other slot, and reopens
     {
-        let s4: Arc<dyn Snapshot> = store_fork_arc(&mut st2);
+        let s4: Rc<dyn Snapshot> = store_fork_rc(&mut st2);
         {
             let mut l = open_ctr::<typeof(Ledger)>(&s4, LEDGER);
             let mut i: u64 = 0u64;
@@ -129,8 +129,8 @@ fn main() -> i32 {
         Option::None => { panic("device publish: the second publication is lost"); }
     };
     {
-        let m: Arc<dyn Snapshot> = need(store_master(&mut st3));
-        let x: Arc<dyn Snapshot> = need(store_find(&mut st3, x_id));
+        let m: Rc<dyn Snapshot> = need(store_master(&mut st3));
+        let x: Rc<dyn Snapshot> = need(store_find(&mut st3, x_id));
         println!("reopened again {} {}", digest(&m) == expect(11u64, N), digest(&x) == expect(9u64, N));
     }
 

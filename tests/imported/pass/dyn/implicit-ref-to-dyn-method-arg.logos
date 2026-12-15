@@ -17,7 +17,7 @@ fn main() -> i32 {
     let mut items: Vec<&dyn Describe> = vec_new::<&dyn Describe>();
     items.push(&q);          // &Sq  → &dyn Describe (direct impl)
     items.push(&42i64);      // &i64 → &dyn Describe (blanket impl), literal borrow
-    if items.get(0i64).d() != 7i64 { return 1i32; }
-    if items.get(1i64).d() != 42i64 { return 2i32; }
+    if items.get(0).d() != 7i64 { return 1i32; }
+    if items.get(1).d() != 42i64 { return 2i32; }
     return 0i32;
 }

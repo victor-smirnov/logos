@@ -166,11 +166,10 @@ pub fn derive_shape_of(view: &OView, item: WAny) -> DeriveShape {
         let mut vars: Vec<WAny> = vec_new::<WAny>();
         let vl: WAny = view.tiny_map_get(item, 2 as u8);
         if !vl.is_null() { ds_collect(view, view.tiny_map_get(vl, 2 as u8), 81 as u64, &mut vars); }
-        let nv: u64 = vars.len() as u64;
         let mut allv: Vec<Ident> = vec_new::<Ident>();
-        let mut i: u64 = 0 as u64;
-        while i < nv {
-            let v: WAny = vars[i as i64];
+        let mut i: usize = 0;
+        while i < vars.len() {
+            let v: WAny = vars[i];
             let vname: Ident = ds_ident(view.ast_node_name(v));
             allv.push(vname);
             // Payload: ITEMS(2) = { ITEMS(2): [type_ref …] } (tuple) or
@@ -184,7 +183,7 @@ pub fn derive_shape_of(view: &OView, item: WAny) -> DeriveShape {
                     else { ds_collect(view, view.tiny_map_get(pl, 2 as u8), 51 as u64, &mut flds); }
                 }
                 let mut fs: Vec<Ident> = vec_new::<Ident>();
-                let mut j: i64 = 0;
+                let mut j: usize = 0;
                 while j < flds.len() {
                     fs.push(ds_ident(view.ast_field_name(flds[j])));
                     j = j + 1;
@@ -209,7 +208,7 @@ pub fn derive_shape_of(view: &OView, item: WAny) -> DeriveShape {
                 sh.tup_a.push(a);
                 sh.tup_b.push(b);
             }
-            i = i + (1 as u64);
+            i = i + 1;
         }
         sh.en_v.push(allv);
         return sh;
@@ -228,7 +227,7 @@ pub fn derive_shape_of(view: &OView, item: WAny) -> DeriveShape {
         sh.tn_b.push(b);
     } else {
         let mut fs: Vec<Ident> = vec_new::<Ident>();
-        let mut j: i64 = 0;
+        let mut j: usize = 0;
         while j < flds.len() {
             fs.push(ds_ident(view.ast_field_name(flds[j])));
             j = j + 1;

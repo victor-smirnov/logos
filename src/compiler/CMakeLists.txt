@@ -79,7 +79,6 @@ set_source_files_properties(${WQL_PARSER_CPP} ${EL_PARSER_CPP} PROPERTIES
 add_executable(logosc
     main.cpp
     borrow_check.cpp
-    region_infer.cpp
     mlir_gen.cpp
     mlir_gen_types.cpp
     mlir_gen_fn.cpp

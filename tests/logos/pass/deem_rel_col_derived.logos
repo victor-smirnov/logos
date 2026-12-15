@@ -44,8 +44,8 @@ pub struct Shelf { pub xs: Vec<(Sku, i64)> }
 
 pub fn shelf_rows(s: &Shelf) -> Vec<(Sku, i64)> {
     let mut out: Vec<(Sku, i64)> = vec_new::<(Sku, i64)>();
-    let mut i: i64 = 0i64;
-    while i < s.xs.len() { out.push(s.xs.get(i)); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < s.xs.len() { out.push(s.xs.get(i)); i = i + 1; }
     return out;
 }
 
@@ -61,7 +61,7 @@ fn main() -> i32 {
 
     let r: Vec<i64> = match heavy(&sh)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if r.len() != 1i64 { return 2i32; }
-    if r.get(0i64) != 5i64 { return 3i32; }
+    if r.len() != 1 { return 2i32; }
+    if r.get(0) != 5i64 { return 3i32; }
     return 0i32;
 }

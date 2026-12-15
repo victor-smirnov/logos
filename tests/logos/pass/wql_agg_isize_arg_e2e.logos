@@ -72,18 +72,18 @@ fn main() -> i32 {
 
     let a1: Vec<i64> = match min_isize(&ext[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 10i32; } };
-    if a1.len() != 1i64                          { return 11i32; }
-    if a1.get(0i64) != -9223372036854775808i64   { return 12i32; }
+    if a1.len() != 1                          { return 11i32; }
+    if a1.get(0) != -9223372036854775808i64   { return 12i32; }
 
     let a2: Vec<i64> = match max_isize(&ext[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 13i32; } };
-    if a2.len() != 1i64                          { return 14i32; }
-    if a2.get(0i64) != 9223372036854775807i64    { return 15i32; }
+    if a2.len() != 1                          { return 14i32; }
+    if a2.get(0) != 9223372036854775807i64    { return 15i32; }
 
     let a3: Vec<i64> = match sum_isize(&ext[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 16i32; } };
-    if a3.len() != 1i64        { return 17i32; }
-    if a3.get(0i64) != -1i64   { return 18i32; }
+    if a3.len() != 1        { return 17i32; }
+    if a3.get(0) != -1i64   { return 18i32; }
 
     // ══ B. ORDINARY VALUES, INCLUDING A NEGATIVE ONE. -3 is the arm that would
     // survive a zero-extending normalization only by accident; it is here so
@@ -94,18 +94,18 @@ fn main() -> i32 {
 
     let b1: Vec<i64> = match min_isize(&ord[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 20i32; } };
-    if b1.len() != 1i64        { return 21i32; }
-    if b1.get(0i64) != -3i64   { return 22i32; }
+    if b1.len() != 1        { return 21i32; }
+    if b1.get(0) != -3i64   { return 22i32; }
 
     let b2: Vec<i64> = match max_isize(&ord[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 23i32; } };
-    if b2.len() != 1i64        { return 24i32; }
-    if b2.get(0i64) != 100i64  { return 25i32; }
+    if b2.len() != 1        { return 24i32; }
+    if b2.get(0) != 100i64  { return 25i32; }
 
     let b3: Vec<i64> = match sum_isize(&ord[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 26i32; } };
-    if b3.len() != 1i64        { return 27i32; }
-    if b3.get(0i64) != 102i64  { return 28i32; }
+    if b3.len() != 1        { return 27i32; }
+    if b3.get(0) != 102i64  { return 28i32; }
 
     // ══ C. THE OVERFLOW IS AN Err, NOT A TRAP AND NOT A WRAP. `sum`'s i64
     // accumulator is `el_add(…)?` (A13's runtime adaptation: the language traps,
@@ -123,13 +123,13 @@ fn main() -> i32 {
 
     let c1: Vec<i64> = match max_isize(&ovf[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 31i32; } };
-    if c1.len() != 1i64                          { return 32i32; }
-    if c1.get(0i64) != 9223372036854775807i64    { return 33i32; }
+    if c1.len() != 1                          { return 32i32; }
+    if c1.get(0) != 9223372036854775807i64    { return 33i32; }
 
     let c2: Vec<i64> = match min_isize(&ovf[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 34i32; } };
-    if c2.len() != 1i64      { return 35i32; }
-    if c2.get(0i64) != 1i64  { return 36i32; }
+    if c2.len() != 1      { return 35i32; }
+    if c2.get(0) != 1i64  { return 36i32; }
 
     return 0i32;
 }

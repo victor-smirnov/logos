@@ -17,7 +17,7 @@ fn main() -> i32 {
             let s: D = D { v: 2i64, c: p };
             if s.v == 2i64 { continue; }
         }
-        if s.len() != 30i64 { return 9i32; }
+        if s.len() != 30 { return 9i32; }
     }
     if rd(p) != 22i64 { return 1i32; }
     return 0i32;

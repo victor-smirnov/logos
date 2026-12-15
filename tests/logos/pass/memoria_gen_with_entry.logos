@@ -68,7 +68,7 @@ fn set_hello(cur: Option<&[u8]>) -> Option<&str> {
 fn run_all() -> i32 {
     // ── FSE: counter map, every mutation through with_entry ──
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     let mut m = create_ctr::<typeof(WeFse)>(&snap, 1u64);
     let n: u64 = 20000u64;
     // two bump passes over n keys: first inserts (None→Some 1), second
@@ -124,8 +124,8 @@ fn run_all() -> i32 {
     if v.size() != 500u64 { return 6i32; }
     {
         let got: &[u8] = v.get_or(3u64);
-        if got.len() != 28i64 { return 7i32; }   // "replaced-with-a-longer-value"
-        if got[0i64] != 114u8 { return 8i32; }   // 'r'
+        if got.len() != 28 { return 7i32; }   // "replaced-with-a-longer-value"
+        if got[0] != 114u8 { return 8i32; }   // 'r'
     }
     return 0i32;
 }

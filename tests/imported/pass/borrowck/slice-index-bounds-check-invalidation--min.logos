@@ -11,6 +11,6 @@
 package slice_index_bounds_check_invalidation_min;
 fn main() -> i32 {
     let mut arr: [i64; 3] = [1i64, 2i64, 3i64];
-    let z: i64 = arr[{ arr = [4i64, 5i64, 6i64]; 1u64 }];
+    let z: i64 = arr[{ arr = [4i64, 5i64, 6i64]; 1 }];
     return 0i32;
 }

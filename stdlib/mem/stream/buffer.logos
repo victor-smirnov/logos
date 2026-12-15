@@ -106,7 +106,7 @@ impl<R> Buffer<R> {
     // without re-spelling the 18 emitted sites that READ it (`rexpr_walk`: 17
     // limit guards `__out.len() < (N)` and one `distinct` rescan, which is the
     // tree's only `__out.get(`). ⚠ NOT a convenience: the same emitted quote
-    // FRAGMENTS are shared with the fixpoint/DRed plane, where `__out` is a
+    // FRAGMENTS are shared with the fixpoint plane, where `__out` is a
     // `&mut Vec<R>` ALIAS onto `__rout`/`__nd_<m>` (381 bindings, unmoved by
     // (b′)). A fragment that read `__out.as_slice().len()` would work over both
     // — and would also break two pinned literals (`order_desc_pair_gate.sh`,
@@ -114,14 +114,14 @@ impl<R> Buffer<R> {
     // nothing. Naming the two methods here keeps ONE spelling valid over BOTH
     // landing types, which is what makes the fragments shareable at all.
     //
-    // `i64` and not `u64`: these mirror `Vec::len`/`Vec::get` exactly, because
+    // `usize` and not `u64`: these mirror `Vec::len`/`Vec::get` exactly, because
     // the whole point is that the emitted text does not know which of the two
     // types it is standing on. `SizedStream::size` (u64) is the STREAM's length
     // and stays what it was.
 
     /// The number of rows in the landing — `Vec::len`'s spelling, so an emitted
     /// fragment reads a `Buffer` landing and a `&mut Vec` alias identically.
-    pub fn len(&self) -> i64 {
+    pub fn len(&self) -> usize {
         return self.rows.len();
     }
 
@@ -143,7 +143,7 @@ impl<R> Buffer<R> {
     /// pulls (`next`, `prev`, and both after a `seek_nth`) — the position lives in a
     /// field, so the packet is derived, never a second slicing rule per door.
     fn packet(&self) -> &[R] {
-        return slice_get_range::<R>(self.rows.as_slice(), self.at as i64, self.rows.len());
+        return slice_get_range::<R>(self.rows.as_slice(), self.at as usize, self.rows.len());
     }
 
     /// Pulls the single packet — THE INHERENT DOOR, the one the query plane calls.
@@ -183,8 +183,9 @@ impl<R> Buffer<R> {
 // one `Some(empty)` before `None` — §1 says an empty batch is a legal tick, and
 // making the empty case yield nothing at all would make "no rows" indistinguishable
 // from a stream that never ran.
-impl<R> BatchStream<RowsBatch<R>> for Buffer<R> {
-    fn next(&mut self) -> Option<RowsBatch<R>> { return self.next_batch(); }
+impl<R> BatchStream for Buffer<R> {
+    type Batch<'a> = &'a [R] where Self: 'a;
+    fn next(&mut self) -> Option<&'_ [R]> { return self.next_batch(); }
 }
 
 // The batches are `RowsBatch<R>` = `&[R]` — row-major (ADR 0025 §2). The marker is
@@ -221,8 +222,8 @@ impl<R> SizedStream for Buffer<R> {
 /// `prev` UN-CONSUMES the single packet: after `next()` handed it out, `prev()` hands
 /// out the same packet and leaves the stream at the start, so a further `prev()` is
 /// `None`. Exactly the mirror of `next`, on a stream whose whole content is one batch.
-impl<R> Bidirectional<RowsBatch<R>> for Buffer<R> {
-    fn prev(&mut self) -> Option<RowsBatch<R>> {
+impl<R> Bidirectional for Buffer<R> {
+    fn prev(&mut self) -> Option<&'_ [R]> {
         if !self.sent { return Option::None; }
         self.sent = false;
         return Option::Some(self.packet());
@@ -232,7 +233,7 @@ impl<R> Bidirectional<RowsBatch<R>> for Buffer<R> {
 /// One packet means one position: `seek_nth(n)` makes the packet the SUFFIX from row
 /// `n` and un-sends it, so the next `next()` yields `rows[n..]`. `n` past the end is
 /// the empty suffix — one legal empty tick, then `None` — never a panic (§3).
-impl<R> RandomAccess<RowsBatch<R>> for Buffer<R> {
+impl<R> RandomAccess for Buffer<R> {
     fn seek_nth(&mut self, n: u64) {
         let len: u64 = self.rows.len() as u64;
         self.at = if n > len { len } else { n };

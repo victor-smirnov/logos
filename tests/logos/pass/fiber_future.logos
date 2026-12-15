@@ -24,7 +24,7 @@ fn consumer(arg: i64) {
     unsafe { dealloc(slot as *mut u8); }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let s: *mut Scheduler = sched_new();
     sched_set_current(s);
 
@@ -36,4 +36,4 @@ unsafe fn main() -> i32 {
 
     if result == 42 { return 42; }
     return result;
-}
+} }

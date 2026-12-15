@@ -27,11 +27,11 @@ container LawProbe {
 
 const P: u64 = 1u64;
 
-pub struct MemSnap { s: Arc<dyn Snapshot>, lossy: bool }
-pub struct MemWs { s: Arc<dyn Snapshot>, base: u64, lossy: bool }
+pub struct MemSnap { s: Rc<dyn Snapshot>, lossy: bool }
+pub struct MemWs { s: Rc<dyn Snapshot>, base: u64, lossy: bool }
 pub struct MemModel { st: Arc<MemoryStore>, lossy: bool }
 
-fn probe_rows(s: &Arc<dyn Snapshot>) -> Vec<(u64, u64)> {
+fn probe_rows(s: &Rc<dyn Snapshot>) -> Vec<(u64, u64)> {
     let mut out: Vec<(u64, u64)> = Vec::new();
     let l = open_ctr::<typeof(LawProbe)>(s, P);
     let mut cu = l.seek(0u64);
@@ -59,16 +59,16 @@ impl VersionStore for MemModel {
     type Snap = MemSnap;
     type Ws = MemWs;
     fn root(self: &mut MemModel) -> MemSnap {
-        let s: Arc<dyn Snapshot> = store_fork_arc(&mut self.st);
+        let s: Rc<dyn Snapshot> = store_fork_rc(&mut self.st);
         { let _ = create_ctr::<typeof(LawProbe)>(&s, P); }
         s.commit();
         return MemSnap { s: s, lossy: self.lossy };
     }
     fn fork(self: &mut MemModel, base: &MemSnap) -> MemWs {
         let id: u64 = base.s.snapshot_id();
-        let s: Arc<dyn Snapshot> = match store_fork_from(&mut self.st, id) {
+        let s: Rc<dyn Snapshot> = match store_fork_from(&mut self.st, id) {
             Option::Some(f) => { f }
-            Option::None => { assert(false, "law probe: the base is not a committed snapshot"); store_fork_arc(&mut self.st) }
+            Option::None => { assert(false, "law probe: the base is not a committed snapshot"); store_fork_rc(&mut self.st) }
         };
         return MemWs { s: s, base: id, lossy: self.lossy };
     }
@@ -89,13 +89,13 @@ impl MapDelta for MemSnap {
         let hs = open_ctr::<typeof(LawProbe)>(&self.s, P);
         let d: BtDelta<u64, u64> = hs.delta_from(&hb);
         let mut out: Vec<(u64, u64, i64)> = Vec::new();
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i < d.keys.len() {
             // the planted violation: a replaced value (-old +new on one key) is dropped
-            let replaced: bool = (i + 1i64 < d.keys.len() && d.keys.get(i + 1i64) == d.keys.get(i))
-                || (i > 0i64 && d.keys.get(i - 1i64) == d.keys.get(i));
+            let replaced: bool = (i + 1 < d.keys.len() && d.keys.get(i + 1) == d.keys.get(i))
+                || (i > 0 && d.keys.get(i - 1) == d.keys.get(i));
             if !(self.lossy && replaced) { out.push((d.keys.get(i), d.vals.get(i), d.weights.get(i))); }
-            i = i + 1i64;
+            i = i + 1;
         }
         return out;
     }

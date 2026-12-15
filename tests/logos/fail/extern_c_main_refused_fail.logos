@@ -1,0 +1,5 @@
+// `main` is a Rust-ABI fn: `extern "C" fn main` is rustc's E0580 (the ABI was parsed and dropped).
+package extern_c_main_refused_fail;
+extern "C" fn main() -> i32 {
+    return 0;
+}

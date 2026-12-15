@@ -7,7 +7,7 @@ use logos.std.compiler.metaprog;
 
 pub struct Box { pub x: i32, pub y: i32, }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let ti: Type = quote_ty! { i32 };
     if !ti.is_integer() { return 71; }
     if  ti.is_struct()  { return 72; }
@@ -27,4 +27,4 @@ unsafe fn main() -> i32 {
     if to.kind != tb.kind { return 78; }
 
     return 0;
-}
+} }

@@ -42,10 +42,10 @@ fn cellQ(c: bool) {
     pr("k=%ld ", k.n);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     ps("L+ "); cellL(true);  ps("\n");
     ps("L- "); cellL(false); ps("\n");
     ps("Q+ "); cellQ(true);  ps("\n");
     ps("Q- "); cellQ(false); ps("\n");
     return 0;
-}
+} }

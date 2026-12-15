@@ -11,10 +11,10 @@ unsafe fn inc(c: *mut Counter, by: i32) {
     c.n = c.n + by;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut c: Counter = Counter::create();
     inc(&mut c, 10);
     inc(&mut c, 15);
     inc(&mut c, 17);
     return c.value();  // 42
-}
+} }

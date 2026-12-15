@@ -152,7 +152,7 @@ fn main() -> i64 {
 // Byte-slice equality helper (avoids any stdlib String dependency).
 fn eq_bytes(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() { return false; }
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < a.len() {
         if a[i] != b[i] { return false; }
         i = i + 1;

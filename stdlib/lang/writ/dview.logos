@@ -135,7 +135,7 @@ impl DView {
     /// Materializes a `str` over the view's bytes; borrows the same bytes the view does
     /// (valid for the view's lifetime). No tag check.
     pub fn as_str(&self) -> &str {
-        return unsafe { str_from_raw(self.obj, self.len as i64) };
+        return unsafe { str_from_raw(self.obj, self.len as usize) };
     }
 
     /// Returns the full tag word (code-space selector + code).

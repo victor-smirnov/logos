@@ -7,6 +7,6 @@ fn pow<T: Copy + Mul<Output = T> + From<u8>>(base: T, n: i32) -> T {
     return base * pow::<T>(base, n - 1);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     return pow::<i32>(2, 6);   // 64
-}
+} }

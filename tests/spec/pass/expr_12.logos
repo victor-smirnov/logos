@@ -100,9 +100,9 @@ fn main() -> i64 {
     {
         let mut arr: [i64; 3] = [1i64, 2i64, 3i64];
         let ar: &mut [i64; 3] = &mut arr;   // whole-array ref (typed [i64;3])
-        (*ar)[1u64] = 20i64;
-        if (*ar).len() != 3i64 { return 38; }   // whole array, not a single elem
-        if arr[1u64] != 20i64 { return 11; }    // `ar`'s last use is above (E0503 otherwise)
+        (*ar)[1] = 20i64;
+        if (*ar).len() != 3 { return 38; }   // whole array, not a single elem
+        if arr[1] != 20i64 { return 11; }    // `ar`'s last use is above (E0503 otherwise)
     }
 
     // @rule expr.addr-of.mut-deref-reborrow
@@ -211,8 +211,8 @@ fn main() -> i64 {
     // not fire on the caller's storage after ownership transfers to the callee.
     {
         let s: String = String::from("xyz");
-        let n: i64 = take_string(s);   // s moved into callee
-        if n != 3i64 { return 27; }
+        let n: usize = take_string(s);   // s moved into callee
+        if n != 3 { return 27; }
         // s is moved-from here; no double-drop occurs (program runs to 0).
     }
 
@@ -281,11 +281,11 @@ fn main() -> i64 {
 
 fn sum_slice(xs: &[i64]) -> i64 {
     let mut acc: i64 = 0i64;
-    let mut i: i64 = 0i64;
-    while i < xs.len() { acc = acc + xs[i as u64]; i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < xs.len() { acc = acc + xs[i]; i = i + 1; }
     return acc;
 }
 
-fn take_string(s: String) -> i64 {
+fn take_string(s: String) -> usize {
     return s.len();
 }

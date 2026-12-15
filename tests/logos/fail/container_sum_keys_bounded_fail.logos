@@ -1,0 +1,10 @@
+// ADR 0027 S14 — SUM keys (`measure sum(key)`) land on the unbounded (BTFL) maps first; a bounded map refuses them.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container Ages { kind ordered_map; entry { key: u64, val: u64 } measure sum(key); }
+
+fn main() -> i32 {
+    return 0i32;
+}

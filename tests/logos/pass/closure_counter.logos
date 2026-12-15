@@ -13,11 +13,11 @@ fn count_evens(limit: i32) -> i32 {
     return count;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // 0..20 has 10 even numbers (0,2,4,6,8,10,12,14,16,18)
     let evens: i32 = count_evens(20);  // 10
     // 0..4 has 2 even numbers (0,2)
     let small: i32 = count_evens(4);   // 2
     // 10 * 4 + 2 = 42
     return evens * 4 + small;
-}
+} }

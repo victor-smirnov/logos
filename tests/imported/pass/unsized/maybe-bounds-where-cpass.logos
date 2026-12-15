@@ -18,8 +18,8 @@ package imported_maybe_bounds_where_cpass;
 // the in-bracket form is more idiomatic. Equivalent semantics.
 struct S<T: ?Sized> { p: *const T }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let buf: [u8; 3] = [1u8, 2u8, 3u8];
     let _s: S<[u8]> = S { p: &buf as *const [u8] };
     return 0;
-}
+} }

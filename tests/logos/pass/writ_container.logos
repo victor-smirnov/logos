@@ -33,8 +33,8 @@ fn main() -> i32 {
 
         // typed array placement: 4 contiguous i64
         let arr: *mut i64 = writ_alloc_n::<i64>(&mut hh, 4);
-        let mut i: i64 = 0;
-        while i < 4 { *arr.add(i) = (i + 1) * 10; i = i + 1; }
+        let mut i: usize = 0;
+        while i < 4 { *arr.add(i) = (i as i64 + 1) * 10; i = i + 1; }
         let mut sum: i64 = 0;
         i = 0;
         while i < 4 { sum = sum + *arr.add(i); i = i + 1; }

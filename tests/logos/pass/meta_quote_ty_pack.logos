@@ -20,7 +20,7 @@ unsafe fn triple_via_pack<A, B, C>() -> Type {
     return quote_ty! { Triple<$ts...> };
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p = pair_via_pack::<i32, bool>();
     let direct_p = type_of::<Pair<i32, bool>>();
     if p.uid != direct_p.uid { return 1; }
@@ -30,4 +30,4 @@ unsafe fn main() -> i32 {
     if t.uid != direct_t.uid { return 2; }
 
     return 0;
-}
+} }

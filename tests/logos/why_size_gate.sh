@@ -72,11 +72,11 @@ fn main() -> i32 {
     let p4: Q4Plan = q4_prepare(&as_[..], &bs[..]);
     let mut n: i64 = 0i64;
     /*ASK*/
-    n = n + q0_run(&p0, &as_[..]).unwrap().len();
-    n = n + q1_run(&p1, &as_[..], &ws[..]).unwrap().len();
-    n = n + q2_run(&p2, &as_[..], &bs[..]).unwrap().len();
-    n = n + q3_run(&p3, &as_[..], &bs[..]).unwrap().len();
-    n = n + q4_run(&p4, &as_[..], &bs[..]).unwrap().len();
+    n = n + q0_run(&p0, &as_[..]).unwrap().len() as i64;
+    n = n + q1_run(&p1, &as_[..], &ws[..]).unwrap().len() as i64;
+    n = n + q2_run(&p2, &as_[..], &bs[..]).unwrap().len() as i64;
+    n = n + q3_run(&p3, &as_[..], &bs[..]).unwrap().len() as i64;
+    n = n + q4_run(&p4, &as_[..], &bs[..]).unwrap().len() as i64;
     if n < 0i64 { return 1i32; }
     return 0i32;
 }
@@ -85,7 +85,7 @@ PROBE
 # ⚠ THE TWO PROGRAMS DIFFER IN ONE EXPRESSION AND NOTHING ELSE. Both construct all
 # five plans and run all five queries, so every difference the measurement reports is
 # the justification and not the query.
-sed 's|/\*ASK\*/|n = n + p0.explain().len() + p1.explain().len() + p2.explain().len() + p3.explain().len() + p4.explain().len();|' \
+sed 's|/\*ASK\*/|n = n + p0.explain().len() as i64 + p1.explain().len() as i64 + p2.explain().len() as i64 + p3.explain().len() as i64 + p4.explain().len() as i64;|' \
     "$TMPD/base.logos" > "$TMPD/ask.logos"
 sed 's|/\*ASK\*/|n = n + p0.ground() as i64 + p1.ground() as i64 + p2.ground() as i64 + p3.ground() as i64 + p4.ground() as i64;|' \
     "$TMPD/base.logos" > "$TMPD/noask.logos"

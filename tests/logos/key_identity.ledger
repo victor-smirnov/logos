@@ -238,8 +238,12 @@
 #     HONEST LIMIT and calls it an open set; this is the first MEASUREMENT of
 #     how big it is in the negated half alone. It is recorded, not fixed: the
 #     fix is a hand-kept list of names, which is the drift this class is made of.
-#SCAN borrow_check.cpp 4 2e6b2e47
 #SCAN borrow_flow_summary.inc 1 b14a7b80
+#, ADR 0029 S6: closure_kind_ RETIRED, both rows (sema_collect.cpp D, sema_expr.cpp B#90 2):
+# the signature-keyed Fn-family map is deleted; an explicit bare `|T| -> R` type argument takes the
+# argument closure's type (finish_generic_call), an erased slot meets any Fn bound. #90 closes.
+#, ADR 0028 S7: borrow_check.cpp RETIRED from the roster (4 -> gone) and its
+# D row `fnfam_tvs_` with it: the old checker that held all five sites is deleted.
 # 2026-09-27, ADR 0030 L0 slice 2a: UnsafeCell / PhantomPinned / Box / Rc / Arc / the atomic Ordering
 # are asked by lang identity (type_is_lang_item[_exact]); the bare-name tests leave: emit_module.cpp 6 -> 3
 # (UnsafeCell ×3).
@@ -258,7 +262,13 @@
 # 2026-09-28: 21 -> 25, roster a27cbce6 -> c98f1afc — a format-family call with NO format string is
 # expanded by the pass too: `println` / `eprintln` / `writeln` (a newline) and `panic` ("explicit
 # panic") are the built-in macros' own names, the same vocabulary as the comparisons above.
-#SCAN hir_lower.cpp 25 c98f1afc
+#: 25 -> 27, roster c98f1afc -> e0063b0f — `assert` joins the built-in macro
+# names the pass expands (rustc's `if !(c) { panic!(…) }`); the same vocabulary as above,
+# and the expansion's CALLEE still asks that logos.std.fmt's `assert!` is in scope.
+#: 27 -> 28, roster e0063b0f -> 9fa76b51 — `asm` joins the built-in macro names
+# the pass expands (rustc's asm!, to the inline_asm lang item's call); the same vocabulary
+# as above: a MACRO name, dispatched before any macro resolution.
+#SCAN hir_lower.cpp 28 9fa76b51
 #SCAN main.cpp 4 04f2bc11
 #SCAN mlir_gen_debug.cpp 2 c5f7c386
 #SCAN mlir_gen_dyn.cpp 1 fad58de7
@@ -421,8 +431,15 @@
 #, ADR 0030 S9b row 2: sema_collect.cpp 37 -> 36, roster 98c3f805 -> 70bff282 — collect_fn's
 #   G156-5b Drop-collision check compared `trait_name == "Drop"`; it asks lang_item("drop") (name AND package)
 #   now, and the clash test compares the two methods' traits by identity (trait_name + trait_package).
-#SCAN sema_collect.cpp 36 70bff282
-#SCAN sema_decl.cpp 2 ce09ff69
+#: 36 -> 38, roster 70bff282 -> 8ae213bc — the attribute names `link_name` / `export_name`
+#   (read beside `no_mangle` in the same annotation loop) and the extern-block item qualifier `safe`
+#   (a contextual keyword the grammar captures as REL_KW). Attribute and keyword SPELLINGS, not
+#   entity names: no user item is looked up by them.
+#: +1 `nm == "target_feature"` — an ATTRIBUTE name in the fn-attribute loop, beside `no_mangle`.
+#: +1 `tname == "Self"` in read_concrete_where_ — the `Self` keyword as a where subject (not a concrete type).
+#SCAN sema_collect.cpp 40 b6ba753f
+#: +1 `nm != "_"` — the wildcard pattern name in the E0415 parameter-list check, not an entity name.
+#SCAN sema_decl.cpp 3 2def26da
 # sema_expr.cpp 162 -> 160, 2026-09-10h. The Deref/DerefMut bound-autoderef
 # fallback (`lower_method_call`) is the LAST lang-item trait decision in this
 # file that was keyed on a bare spelling, and it was one decision policed
@@ -495,7 +512,8 @@
 #, prelude variants pinned to their lang item: 133 -> 129, roster 7a6475a2 -> c6294ece —
 #   `prelude_variant_enum_`'s four comparisons moved into sema_impl.hpp (below) so the pattern routes
 #   read the same table; no comparison added or dropped.
-#SCAN sema_expr.cpp 129 c6294ece
+#: +1 `nm != "_"` — the wildcard pattern name in the closure E0415 check, not an entity name.
+#SCAN sema_expr.cpp 130 d38420b8
 # sema_impl.hpp 29 -> 32, 2026-09-07s. THREE new comparisons of a trait name
 # against a literal, all inside `typevar_only_fn_once` / `callable_is_fn_once`,
 # the predicate that answers "is this callable consumed by its call?":
@@ -545,7 +563,13 @@
 # names, the one place they are spelled. Its answer is a lang name, and every route pins
 # that name to its lang item (`prelude_pin_`), so a homonym `enum Option` in scope cannot
 # capture `Some` (Rust: a local `Option` shadows the type name only).
-#SCAN sema_impl.hpp 40 1882801e
+#: +1 `name == "target_feature"` — an attribute name in attr_builtin_targets, beside `no_mangle`.
+#: +13 Rust hint / lint ATTRIBUTE names in attr_builtin_targets (inline, cold, track_caller,
+#   no_builtins, allow, warn, deny, forbid, expect, deprecated, doc, must_use, used) — attribute names, beside `no_mangle`.
+#: +1 `n == "non_exhaustive"` in parse_struct_attr_flags — an ATTRIBUTE name, like its neighbours.
+#: +1 `name == "deem_source"` in attr_builtin_targets — an ATTRIBUTE name (read by sema's
+#   deem_source_override_; it was reported as an unknown attribute once that became an error).
+#SCAN sema_impl.hpp 56 2987741f
 # 2026-09-06d, -4 (15 -> 11), roster fa9e12e1 -> 1ff7800a: four `nm == "_"`
 # discard-name tests vanished with mark_match_scrutinee_moved's AST re-derivation
 # (the move question is now read off the LIR pattern by `pattern_moves_out`, whose
@@ -623,9 +647,9 @@
 # synthesized payload route and the K4 prologue (`synth_refutable_inner`, `emit_nested_pat_destructure`,
 # `emit_nested_variant_lets`) went, and with them their wildcard-keyword tests (`n != "_"` before
 # defining a synth's names). Nothing replaced them: the tester binds those sub-patterns.
-#SCAN sema_stmt.cpp 20 01487839
+# (`if let` match guards): sema_stmt.cpp 20 -> 22, roster 01487839 -> 5059542b — lower_guard_let_commit_ reads the `Some` / `None` discriminants off the variants of the LANG enum lang_enum_("Option") returned (v.name over that enum's own variant list), as get_annotation does in sema_expr.cpp; no name is resolved in scope.
+#SCAN sema_stmt.cpp 22 5059542b
 borrow_bir.inc	const_packs_	D	1	v.var_name()
-borrow_check.cpp	fnfam_tvs_	D	1	std::string(t.type_var_name())
 mlir_gen_dyn.cpp	all_struct_defs_	O	1	std::string(TypeRef(cur_t).struct_name())
 mlir_gen_dyn.cpp	struct_types_	B#98	1	concrete_struct_name(tv)
 mlir_gen_dyn.cpp	struct_types_	O	1	std::string(TypeRef(cur_t).struct_name())
@@ -660,17 +684,19 @@ mono.cpp	poisoned_fns_	Q	1	sym::link_name(m, out_.pkg_module_ids)
 # 2026-10-06, ADR 0030 S10 row 4 (C-CLO): the WRITE side retired too — the table had no
 # reader left (the auto-trait engine asks the type since S2), so the map is deleted.
 sema_auto_trait.cpp	current_type_bounds_	D	1	std::string(tv.type_var_name())
-sema_collect.cpp	closure_kind_	D	1	type_str(c)
 sema.cpp	current_type_bounds_	D	2	std::string(TypeRef(base).type_var_name())
 sema.cpp	current_type_bounds_	D	2	std::string(TypeRef(x).type_var_name())
+#, associated-type bounds at a call (check_type_bounds): an argument that is the
+#   calling scope's own type parameter is answered by that scope's bounds on it — a type-parameter name.
+sema_collect.cpp	current_type_bounds_	D	1	std::string(TypeRef(concrete).type_var_name())
 # 2026-10-15, where-equation on a projection base (normalize_assoc_eq): the READ of the entry
 #   resolve_type writes under type_str(result) — the same projection spelling, same cell D.
 sema.cpp	current_type_bounds_	D	1	type_str(base)
 sema.cpp	current_type_bounds_	D	1	type_str(result)
 sema.cpp	current_type_bounds_	D	1	type_str(x)
-sema_expr.cpp	closure_kind_	B#90	2	type_str(ctype)
 sema_expr.cpp	current_type_bounds_	D	2	std::string(TypeRef(actual).type_var_name())
 sema_expr.cpp	current_type_bounds_	D	1	std::string(TypeRef(t).type_var_name())
+sema_expr.cpp	current_type_bounds_	D	1	std::string(TypeRef(tv).type_var_name())
 # 2026-10-09: expect_type asks whether a projection's base is one of THIS fn's own type
 # parameters (an opaque `T::Item`, rustc E0308) — a type-parameter name in the signature scope.
 sema_expr.cpp	current_type_params_	D	1	std::string(TypeRef(TypeRef(expected).assoc_base()).type_var_name())
@@ -718,11 +744,15 @@ sema_impl.hpp	current_type_bounds_	D	1	std::string(TypeRef(tv).type_var_name())
 #   `generic_consts_.count(kn)` — generic_consts_ is keyed by the bare const name already (the
 #   const-lowering path `generic_consts_.find(name)` in the same file reads it the same way); a
 #   generic const is not promoted, so a homonym can only send `&K` down the old (frame) path.
-#ARGSCAN count 11 f4ae94e0
-#ARGSCAN enum_lit 3 d49e815d
+#: +1 `s.count(tparams[i].name)` in subst_trait_param_defaults_ — a TRAIT PARAMETER's name in a
+# substitution keyed by parameter names (not an entity name).
+#ARGSCAN count 12 78ef1b43
+# (`if let` match guards): enum_lit 3 -> 4 (`None`) — lower_guard_let_commit_ builds the guard's binding storage as the LANG `Option` (lang_enum_("Option"), the `#[lang]` key; its package from the lang item), as get_annotation does: no entity name is resolved in scope.
+#ARGSCAN enum_lit 4 88d38868
 # 2026-10-06 (ADR 0030 S10 row 2): enum_lit_data 3 -> 2: sema's name-based `?` lowering (the two
 #   `Err(..)` literals of its Result arms) is gone; `e?` is the HIR's match over Try::branch.
-#ARGSCAN enum_lit_data 2 1ee7c452
+# (`if let` match guards): enum_lit_data 2 -> 3 (`Some(b)`) — lower_guard_let_commit_ builds the guard's binding storage as the LANG `Option` (lang_enum_("Option"), the `#[lang]` key; its package from the lang item), as get_annotation does: no entity name is resolved in scope.
+#ARGSCAN enum_lit_data 3 d49e815d
 # 2026-10-06: erase() 9 -> 10, roster ab9caa8e -> 623da684 (ADR 0030 S9a): BoundNamesScope restores
 #   current_type_bounds_ by the type-PARAMETER name it saved (a parameter list's own scope), as the
 #   where-scope save/restore beside it does; no entity is resolved by it.
@@ -749,19 +779,23 @@ sema_impl.hpp	current_type_bounds_	D	1	std::string(TypeRef(tv).type_var_name())
 # `current_type_params_.find("Self")` reads the owner of a method being registered (the
 # method index's OwnerId) — the same keyword lookup as the three above; `Self` cannot
 # collide across packages.
-#ARGSCAN find 14 de4c478a
+#: +3 `find("Self")` (bind_trait_param_defaults_, subst_trait_param_defaults_, collect_impl's
+# omitted-parameter defaults) — the `Self` keyword in the type-parameter scope, not an entity name.
+#ARGSCAN find 17 3228cfd9
 # 2026-09-27, ADR 0030 L0 slice 2b: 3 -> 1, roster d49e815d -> 054b4f3e. The two synthesized
 # `Option<…>` sites (get_annotation, the writ access) ask the lang item (lang_enum_, below); the
 # one left is the bare `None` of an expression — NAME RESOLUTION, which a user homonym may shadow.
 #ARGSCAN find_enum_by_name 1 054b4f3e
 # 2026-09-27, ADR 0030 L0 slice 2b: lang_enum_("Option") ×2 — the argument is a LANG NAME, the key
 # of lang_items_ (the `#[lang = "Option"]` the stdlib declares), not an entity spelling.
-#ARGSCAN lang_enum_ 2 1ee7c452
+# (`if let` match guards): lang_enum_ 2 -> 3 — lower_guard_let_commit_ builds the guard's binding storage as the LANG `Option` (lang_enum_("Option"), the `#[lang]` key; its package from the lang item), as get_annotation does: no entity name is resolved in scope.
+#ARGSCAN lang_enum_ 3 d49e815d
 # 2026-10-06 (ADR 0030 S10 row 3): find_struct_by_name 2 -> 0, make_generic_struct 1 -> 0,
 #   make_synth_generic_struct 15 -> 14: sema's comprehension lowering (its `Vec` / `HashMap` probes and
 #   collection types) is gone; a comprehension is the HIR's block over `for` with vec_new / hashmap_new.
 #ARGSCAN has_any_ 3 87d658f1
-#ARGSCAN make_generic_enum 3 d49e815d
+# (`if let` match guards): make_generic_enum 3 -> 4 (`Option<T>`) — lower_guard_let_commit_ builds the guard's binding storage as the LANG `Option` (lang_enum_("Option"), the `#[lang]` key; its package from the lang item), as get_annotation does: no entity name is resolved in scope.
+#ARGSCAN make_generic_enum 4 88d38868
 # 2026-09-28, ADR 0030 S3.4b: 2 -> 1, roster 63094128 -> f40e89e1 — the match EXPRESSION's copy of the Writ
 # hoist (`.root()` typed `make_synth_datatype("AnyVal")`) is gone: one lowering (lower_match_core) keeps the
 # statement copy, the root helper's return type with that fallback.
@@ -849,6 +883,8 @@ sema_expr.cpp	current_type_bounds_	D	1	type_str(base)
 # (`Box<T::Item>` -> `Box<dyn X>` under `T::Item: X`), each keyed by its own spelling in the signature's
 # type-parameter namespace, as the two rows above.
 sema_expr.cpp	current_type_bounds_	D	1	is_tv ? std::string(TypeRef(pointee).type_var_name()) : type_str(pointee)
+sema_expr.cpp	current_type_bounds_	D	1	TypeRef(call_expected).struct_name().to_string()
+sema_expr.cpp	current_type_bounds_	D	1	type_str(proj)
 # 2026-09-29, ADR 0030 S7.1 (C-LIT): integer inference variables are keyed by their own minted name `?lK`
 # (mint_lit_var_, a program-wide counter) — no entity, no package; the same shape as the `?iN` rows.
 sema_expr.cpp	lit_more_values_	D	1	std::string(TypeRef(var).type_var_name())

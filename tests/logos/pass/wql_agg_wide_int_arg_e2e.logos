@@ -93,8 +93,8 @@ fn main() -> i32 {
                        Rec { k: 0i64, v: 4611686018427387904u64 }];
     let ra: Vec<u64> = match totals(&a[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 10i32; } };
-    if ra.len() != 1i64                        { return 11i32; }
-    if ra.get(0i64) != 9223372036854775808u64  { return 12i32; }
+    if ra.len() != 1                        { return 11i32; }
+    if ra.get(0) != 9223372036854775808u64  { return 12i32; }
 
     // ══ B. 5 + 2^63 + (2^64−1) EXCEEDS u64 → Err ════════════════════════════
     //     The i64 predicate does not fire on these payloads at all.
@@ -109,8 +109,8 @@ fn main() -> i32 {
                        Rec { k: 0i64, v: 9223372036854775806u64 }];
     let rc: Vec<u64> = match totals(&c[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 14i32; } };
-    if rc.len() != 1i64                         { return 15i32; }
-    if rc.get(0i64) != 18446744073709551614u64  { return 16i32; }
+    if rc.len() != 1                         { return 15i32; }
+    if rc.get(0) != 18446744073709551614u64  { return 16i32; }
     let d: [Rec; 2] = [Rec { k: 0i64, v: 9223372036854775808u64 },
                        Rec { k: 0i64, v: 9223372036854775808u64 }];
     match totals(&d[..]) {
@@ -122,8 +122,8 @@ fn main() -> i32 {
                          URec { k: 0i64, v: 4611686018427387904usize }];
     let ru: Vec<u64> = match utotals(&u1[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 20i32; } };
-    if ru.len() != 1i64                        { return 21i32; }
-    if ru.get(0i64) != 9223372036854775808u64  { return 22i32; }
+    if ru.len() != 1                        { return 21i32; }
+    if ru.get(0) != 9223372036854775808u64  { return 22i32; }
     let u2: [URec; 3] = [URec { k: 0i64, v: 5usize },
                          URec { k: 0i64, v: 9223372036854775808usize },
                          URec { k: 0i64, v: 18446744073709551615usize }];
@@ -136,8 +136,8 @@ fn main() -> i32 {
     let i1: [IRec; 1] = [IRec { k: 0i64, v: 9223372036854775807i64 }];
     let ri: Vec<i64> = match itotals(&i1[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 30i32; } };
-    if ri.len() != 1i64                        { return 31i32; }
-    if ri.get(0i64) != 9223372036854775807i64  { return 32i32; }
+    if ri.len() != 1                        { return 31i32; }
+    if ri.get(0) != 9223372036854775807i64  { return 32i32; }
     let i2: [IRec; 2] = [IRec { k: 0i64, v: 9223372036854775807i64 },
                          IRec { k: 0i64, v: 1i64 }];
     match itotals(&i2[..]) {
@@ -151,9 +151,9 @@ fn main() -> i32 {
                          IRec { k: 0i64, v: 9223372036854775807i64 }];
     let re: Vec<(i64, i64, i64)> = match iextremes(&i4[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 35i32; } };
-    if re.len() != 1i64                            { return 36i32; }
-    if re.get(0i64).1 != -9223372036854775808i64   { return 37i32; }
-    if re.get(0i64).2 != 9223372036854775807i64    { return 38i32; }
+    if re.len() != 1                            { return 36i32; }
+    if re.get(0).1 != -9223372036854775808i64   { return 37i32; }
+    if re.get(0).2 != 9223372036854775807i64    { return 38i32; }
 
     // ══ 40s. THE INCREMENTAL CIRCUIT OF THE SAME QUERY ══════════════════════
     //     Two ticks of one row each, so the fold crosses the tick boundary
@@ -165,19 +165,19 @@ fn main() -> i32 {
     e2.src.insert(totals_row_src(&Rec { k: 0i64, v: 4611686018427387905u64 }), 1i64);
     match h.step(&e1) { Result::Ok(_o) => { } Result::Err(_e) => { return 40i32; } }
     match h.step(&e2) { Result::Ok(_o) => { } Result::Err(_e) => { return 41i32; } }
-    if h.snapshot().len() != 1i64                                 { return 43i32; }
+    if h.snapshot().len() != 1                                 { return 43i32; }
     if h.snapshot().weight(&9223372036854775809u64) != 1i64       { return 44i32; }
     // …and the tick that leaves u64 RETURNS the error, at the tick that did it,
     // with the pre-step total still out
     let mut e3: TotalsDeltaIn = TotalsDeltaIn::new();
     e3.src.insert(totals_row_src(&Rec { k: 0i64, v: 18446744073709551615u64 }), 1i64);
     match h.step(&e3) { Result::Ok(_o) => { return 45i32; } Result::Err(_e) => { } }
-    if h.snapshot().len() != 1i64 || h.snapshot().weight(&9223372036854775809u64) != 1i64 { return 46i32; }
+    if h.snapshot().len() != 1 || h.snapshot().weight(&9223372036854775809u64) != 1i64 { return 46i32; }
     // a retraction takes the first row's copy away: 2^62 + 1 is left
     let mut e4: TotalsDeltaIn = TotalsDeltaIn::new();
     e4.src.insert(totals_row_src(&Rec { k: 0i64, v: 4611686018427387904u64 }), -1i64);
     match h.step(&e4) { Result::Ok(_o) => { } Result::Err(_e) => { return 47i32; } }
-    if h.snapshot().len() != 1i64 || h.snapshot().weight(&4611686018427387905u64) != 1i64 { return 48i32; }
+    if h.snapshot().len() != 1 || h.snapshot().weight(&4611686018427387905u64) != 1i64 { return 48i32; }
 
     return 0i32;
 }

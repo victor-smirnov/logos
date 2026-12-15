@@ -28,12 +28,12 @@ fn main() -> i32 {
     let c: Counter = Counter { cur: 0i32, max: 5i32 };
     let v: Vec<i32> = c.collect::<Vec<i32>>();
     unsafe {
-        if v.len != 5i64 { return 1i32; }
+        if v.len != 5 { return 1i32; }
         let mut sum: i32 = 0i32;
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i < v.len {
             sum = sum + v.ptr[i];
-            i = i + 1i64;
+            i = i + 1;
         }
         if sum != 10i32 { return 2i32; }
     }

@@ -71,81 +71,81 @@ fn main() -> i32 {
 
     // ── q3: independent nested-loop ORACLE over the same data ──────────────
     let mut want: Vec<i64> = Vec::new();
-    let mut i: i64 = 0i64;
-    while i < 4i64 {
-        let mut j: i64 = 0i64;
-        while j < 4i64 {
+    let mut i: usize = 0;
+    while i < 4 {
+        let mut j: usize = 0;
+        while j < 4 {
             if as_[i].k == bs[j].k {
-                let mut n: i64 = 0i64;
-                while n < 4i64 {
+                let mut n: usize = 0;
+                while n < 4 {
                     if bs[j].m == cs[n].m {
                         want.push(as_[i].v * 100i64 + bs[j].m * 10i64 + cs[n].w);
                     }
-                    n = n + 1i64;
+                    n = n + 1;
                 }
             }
-            j = j + 1i64;
+            j = j + 1;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 
     let got: Vec<i64> = q3(&as_[..], &bs[..], &cs[..]).unwrap();
     if got.len() != want.len() { return 1i32; }
-    if got.len() != 8i64      { return 2i32; }   // 2x2 fan-out, hard count
-    let mut p: i64 = 0i64;
+    if got.len() != 8      { return 2i32; }   // 2x2 fan-out, hard count
+    let mut p: usize = 0;
     while p < got.len() {
         if got.get(p) != want.get(p) { return 3i32; }
-        p = p + 1i64;
+        p = p + 1;
     }
 
     // ── anti + residual ────────────────────────────────────────────────────
     let mut want2: Vec<i64> = Vec::new();
-    i = 0i64;
-    while i < 4i64 {
+    i = 0;
+    while i < 4 {
         let mut hit: bool = false;
-        let mut j: i64 = 0i64;
-        while j < 4i64 {
+        let mut j: usize = 0;
+        while j < 4 {
             if as_[i].k == bs[j].k && bs[j].m > 5i64 { hit = true; }
-            j = j + 1i64;
+            j = j + 1;
         }
         if !hit { want2.push(as_[i].v); }
-        i = i + 1i64;
+        i = i + 1;
     }
     let g2: Vec<i64> = anti_res(&as_[..], &bs[..]).unwrap();
     if g2.len() != want2.len() { return 4i32; }
-    if g2.len() != 2i64        { return 5i32; }
-    p = 0i64;
+    if g2.len() != 2        { return 5i32; }
+    p = 0;
     while p < g2.len() {
         if g2.get(p) != want2.get(p) { return 6i32; }
-        p = p + 1i64;
+        p = p + 1;
     }
 
     // ── mixed hash step + f64 nested-loop step ─────────────────────────────
     let mut want3: Vec<i64> = Vec::new();
-    i = 0i64;
-    while i < 4i64 {
-        let mut j: i64 = 0i64;
-        while j < 4i64 {
+    i = 0;
+    while i < 4 {
+        let mut j: usize = 0;
+        while j < 4 {
             if as_[i].k == bs[j].k {
-                let mut n: i64 = 0i64;
-                while n < 3i64 {
+                let mut n: usize = 0;
+                while n < 3 {
                     if bs[j].r == fs[n].r {
                         want3.push(as_[i].v * 1000i64 + bs[j].m * 10i64 + fs[n].z);
                     }
-                    n = n + 1i64;
+                    n = n + 1;
                 }
             }
-            j = j + 1i64;
+            j = j + 1;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     let g3: Vec<i64> = mixed(&as_[..], &bs[..], &fs[..]).unwrap();
     if g3.len() != want3.len() { return 7i32; }
-    if g3.len() != 8i64        { return 8i32; }
-    p = 0i64;
+    if g3.len() != 8        { return 8i32; }
+    p = 0;
     while p < g3.len() {
         if g3.get(p) != want3.get(p) { return 9i32; }
-        p = p + 1i64;
+        p = p + 1;
     }
 
     // ── first + join + desc order → max of {15,16,25,26,35} = 35 ───────────

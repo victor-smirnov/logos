@@ -33,7 +33,7 @@ fn qual_call_gen_hook(target_offset: u32) -> () {
         pub fn qual_probe() -> i64 {
             if !logos.lang.str::str_eq("ab", "ab") { return 1i64; }
             let v: Vec<i64> = logos.mem.collections.vec::vec_new::<i64>();
-            if v.len() != 0i64 { return 2i64; }
+            if v.len() != 0 { return 2i64; }
             return 7i64;
         }
     };

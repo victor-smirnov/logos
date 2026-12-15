@@ -4,7 +4,7 @@ package hello;
 
 use logos.std.io;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     println("Hello from Logos!");
     return 0;
-}
+} }

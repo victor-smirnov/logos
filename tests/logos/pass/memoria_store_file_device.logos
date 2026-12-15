@@ -47,7 +47,7 @@ const N: u64 = 400u64;
 const SEG: u64 = 65536u64;
 const CACHE: u64 = 4096u64;
 
-fn need(o: Option<Arc<dyn Snapshot>>) -> Arc<dyn Snapshot> {
+fn need(o: Option<Rc<dyn Snapshot>>) -> Rc<dyn Snapshot> {
     match o {
         Option::Some(s) => { return s; }
         Option::None => { panic("file device: a required snapshot is absent"); }
@@ -71,7 +71,7 @@ fn restore(dev: Box<dyn BlockDevice>) -> Arc<MemoryStore> {
 }
 
 // sum over the first N keys k = 3i of (i + 1) * value(k), plus the size
-fn digest(s: &Arc<dyn Snapshot>) -> u64 {
+fn digest(s: &Rc<dyn Snapshot>) -> u64 {
     let l = open_ctr::<typeof(Ledger)>(s, LEDGER);
     let mut h: u64 = l.size();
     let mut i: u64 = 0u64;
@@ -90,7 +90,7 @@ fn expect(off: u64, size: u64) -> u64 {
 // cp1: 3i -> i+5 for i < N.  cp2: 3i -> i+7 for i < N, 3i+1 -> i for i < 3N.
 // cp3: 3i -> i+13 and 3i+1 -> i for i < 3N, over either. cp 0 writes cp3's
 // keys with value 0: a placeholder the transaction overwrites in its own blocks.
-fn write_cp(s: &Arc<dyn Snapshot>, cp: u64) {
+fn write_cp(s: &Rc<dyn Snapshot>, cp: u64) {
     let mut l = if cp == 1u64 { create_ctr::<typeof(Ledger)>(s, LEDGER) } else { open_ctr::<typeof(Ledger)>(s, LEDGER) };
     let mut i: u64 = 0u64;
     while i < 3u64 * N {
@@ -104,7 +104,7 @@ fn write_cp(s: &Arc<dyn Snapshot>, cp: u64) {
 
 // Commit a child of master as checkpoint `cp`, labelled "cp<cp>".
 fn commit_cp(st: &mut Arc<MemoryStore>, cp: u64) {
-    let s: Arc<dyn Snapshot> = store_fork_arc(st);
+    let s: Rc<dyn Snapshot> = store_fork_rc(st);
     write_cp(&s, cp);
     s.commit();
     store_set_label(st, s.snapshot_id(), format!("cp{}", cp).as_str());
@@ -113,7 +113,7 @@ fn commit_cp(st: &mut Arc<MemoryStore>, cp: u64) {
 // The checkpoint master holds, and whether its contents match its formula
 // and every counter matches a full recount (ADR 0040 C4).
 fn found(st: &mut Arc<MemoryStore>) {
-    let m: Arc<dyn Snapshot> = need(store_master(st));
+    let m: Rc<dyn Snapshot> = need(store_master(st));
     let lbl: String = store_label(&*st, m.snapshot_id());
     let d: u64 = digest(&m);
     let ok: bool = (lbl.as_str() == "cp1" && d == expect(5u64, N))
@@ -137,7 +137,7 @@ fn check(path: &str) {
     // after a recovered cp2 its cold parent cp1 goes: a cold truncation
     let up: u64 = store_snapshot_parent(&st, store_branch_head(&st, "master"));
     if up != 0u64 && !store_truncate(&mut st, up) { println!("truncate cp1 false"); }
-    let t: Arc<dyn Snapshot> = store_fork_arc(&mut st);
+    let t: Rc<dyn Snapshot> = store_fork_rc(&mut st);
     write_cp(&t, 0u64);
     // t's blocks are free in this image; it then rewrites them in place, and
     // the publication that commits t must write them again
@@ -174,14 +174,14 @@ impl BlockDevice for CrashDevice {
     // lose mode: the file, overlaid by the writes not flushed yet, in order
     fn read(self: &mut CrashDevice, pos: u64, dst: *mut u8, len: u64) -> bool {
         if !self.inner.read(pos, dst, len) { return false; }
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i < self.pend.len() {
             let p: u64 = self.pend.get(i);
-            let e: u64 = p + self.pend.get(i + 1i64);
+            let e: u64 = p + self.pend.get(i + 1);
             let a: u64 = if p > pos { p } else { pos };
             let b: u64 = if e < pos + len { e } else { pos + len };
-            if a < b { unsafe { copy_bytes((dst as u64 + (a - pos)) as *mut u8, (self.pend.get(i + 2i64) + (a - p)) as *const u8, (b - a) as i64); } }
-            i = i + 3i64;
+            if a < b { unsafe { copy_bytes((dst as u64 + (a - pos)) as *mut u8, (self.pend.get(i + 2) + (a - p)) as *const u8, (b - a) as usize); } }
+            i = i + 3;
         }
         return true;
     }
@@ -190,8 +190,8 @@ impl BlockDevice for CrashDevice {
         println!("op {} write {} {}", self.n, pos, len);
         if self.lose {
             if self.n == self.at { crash_now(); }
-            let c: *mut u8 = alloc(len as i64);
-            unsafe { copy_bytes(c, src, len as i64); }
+            let c: *mut u8 = alloc(len as usize);
+            unsafe { copy_bytes(c, src, len as usize); }
             self.pend.push(pos);
             self.pend.push(len);
             self.pend.push(c as u64);
@@ -204,12 +204,12 @@ impl BlockDevice for CrashDevice {
         self.n = self.n + 1u64;
         println!("op {} barrier", self.n);
         if self.n == self.at { crash_now(); }
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i < self.pend.len() {
-            let c: *mut u8 = self.pend.get(i + 2i64) as *mut u8;
-            if !self.inner.write(self.pend.get(i), c as *const u8, self.pend.get(i + 1i64)) { return false; }
+            let c: *mut u8 = self.pend.get(i + 2) as *mut u8;
+            if !self.inner.write(self.pend.get(i), c as *const u8, self.pend.get(i + 1)) { return false; }
             dealloc(c);
-            i = i + 3i64;
+            i = i + 3;
         }
         self.pend.clear();
         return self.inner.barrier();
@@ -256,7 +256,7 @@ fn main() -> i32 {
         // (cp1, cp3), one 4096-byte directory block each; the store has more.
         let mut st: Arc<MemoryStore> = restore(open_dev(path.as_str()));
         store_set_cache(&mut st, 0u64);
-        let _m: Arc<dyn Snapshot> = need(store_master(&mut st));
+        let _m: Rc<dyn Snapshot> = need(store_master(&mut st));
         println!("bounded {} {}", store_cache_bytes(&st) == 2u64 * 4096u64, store_device_blocks(&st) > 2u64);
     }
     {
@@ -268,11 +268,11 @@ fn main() -> i32 {
         store_set_cache(&mut st, 0u64);
         let before: u64 = store_device_blocks(&st);
         {
-            let c: Arc<dyn Snapshot> = store_fork_arc(&mut st);
+            let c: Rc<dyn Snapshot> = store_fork_rc(&mut st);
             { let mut l = open_ctr::<typeof(Ledger)>(&c, LEDGER); l.insert(1u64, 7u64); }
-            let _m: Arc<dyn Snapshot> = need(store_master(&mut st));
+            let _m: Rc<dyn Snapshot> = need(store_master(&mut st));
         }
-        let m: Arc<dyn Snapshot> = need(store_master(&mut st));
+        let m: Rc<dyn Snapshot> = need(store_master(&mut st));
         println!("shared {} {}", store_device_blocks(&st) == before, digest(&m) == expect(13u64, 6u64 * N));
     }
     let blank: String = format!("memoria_store_file_device.{}.blank", pid());

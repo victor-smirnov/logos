@@ -34,12 +34,12 @@ fn main() -> i32 {
     if t.1 != 8i64 { return 4i32; }
 
     let mut a: [i64; 4] = [1i64, 2i64, 3i64, 4i64];
-    a[1i64] += 100i64;
-    if a[1i64] != 102i64 { return 5i32; }
+    a[1] += 100i64;
+    if a[1] != 102i64 { return 5i32; }
 
     let mut g: G = G { row: [5i64, 6i64, 7i64] };
-    g.row[0i64] += 50i64;
-    if g.row[0i64] != 55i64 { return 6i32; }
+    g.row[0] += 50i64;
+    if g.row[0] != 55i64 { return 6i32; }
 
     // bare deref (deref_write path)
     let mut n: i64 = 3i64;

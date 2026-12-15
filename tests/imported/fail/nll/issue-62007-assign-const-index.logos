@@ -7,8 +7,8 @@ fn main() -> i32 {
   let mut a: L = L { value: 1i64 };
   let mut b: L = L { value: 2i64 };
   let mut list: [&mut L; 2] = [&mut a, &mut b];
-  let r: &mut i64 = &mut list[0i64].value;
-  list[0i64] = &mut b;
+  let r: &mut i64 = &mut list[0].value;
+  list[0] = &mut b;
   *r = 9i64;
   return 0i32;
 }

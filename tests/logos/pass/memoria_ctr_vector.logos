@@ -48,19 +48,19 @@ impl Lcg {
 
 // Vec has no positional insert — shift-right by hand (the model is O(n²)
 // over the run; fine at this scale).
-fn model_insert_at(m: &mut Vec<u64>, pos: i64, v: u64) {
+fn model_insert_at(m: &mut Vec<u64>, pos: usize, v: u64) {
     m.push(0u64);
-    let mut i: i64 = m.len() - 1i64;
+    let mut i: usize = m.len() - 1;
     while i > pos {
-        m.set(i, m.get(i - 1i64));
-        i = i - 1i64;
+        m.set(i, m.get(i - 1));
+        i = i - 1;
     }
     m.set(pos, v);
 }
 
 fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
 
     // ── 10..19: empty + trivial appends (default nodes) ─────────────────────
     {
@@ -103,10 +103,10 @@ fn run_all() -> i32 {
             // Mix appends (2/3) with random-position inserts (1/3): front,
             // middle and tail all get traffic across splits.
             let mode: u64 = lcg.next() % 3u64;
-            if mode == 0u64 && model.len() > 0i64 {
+            if mode == 0u64 && model.len() > 0 {
                 let pos: u64 = lcg.next() % ((model.len() as u64) + 1u64);
                 va.insert_at(pos, val);
-                model_insert_at(&mut model, pos as i64, val);
+                model_insert_at(&mut model, pos as usize, val);
             } else {
                 va.append(val);
                 model.push(val);
@@ -119,7 +119,7 @@ fn run_all() -> i32 {
             }
             // Periodic FULL equivalence — every element via BOTH read paths.
             if r % 100i64 == 99i64 {
-                let mut i: i64 = 0i64;
+                let mut i: usize = 0;
                 while i < model.len() {
                     if va.get(i as u64) != model.get(i) {
                         return 23i32;
@@ -131,7 +131,7 @@ fn run_all() -> i32 {
                     if c.value() != model.get(i) {
                         return 25i32;
                     }
-                    i = i + 1i64;
+                    i = i + 1;
                 }
                 if va.seek(model.len() as u64).valid() {
                     return 26i32;
@@ -144,13 +144,13 @@ fn run_all() -> i32 {
         }
 
         // ── 40..49: set-in-place over the final state ───────────────────────
-        let n: i64 = model.len();
+        let n: usize = model.len();
         let mut k: i64 = 0i64;
         while k < 200i64 {
             let pos: u64 = lcg.next() % (n as u64);
             let nv: u64 = lcg.next();
             va.set(pos, nv);
-            model.set(pos as i64, nv);
+            model.set(pos as usize, nv);
             if va.get(pos) != nv {
                 return 41i32;
             }
@@ -160,12 +160,12 @@ fn run_all() -> i32 {
             return 42i32;
         }
         // spot re-verify after the write burst
-        let mut i2: i64 = 0i64;
+        let mut i2: usize = 0;
         while i2 < n {
             if va.get(i2 as u64) != model.get(i2) {
                 return 43i32;
             }
-            i2 = i2 + 37i64;
+            i2 = i2 + 37;
         }
     }
 
@@ -216,7 +216,7 @@ fn run_all() -> i32 {
             while i < bn {
                 let v: u64 = lcg.next();
                 buf.push(v);
-                model_insert_at(&mut model, (pos + i) as i64, v);
+                model_insert_at(&mut model, (pos + i) as usize, v);
                 i = i + 1u64;
             }
             vb.insert(pos, &buf);
@@ -234,7 +234,7 @@ fn run_all() -> i32 {
             }
             let mut q: u64 = lo;
             while q < hi {
-                if vb.get(q) != model.get(q as i64) {
+                if vb.get(q) != model.get(q as usize) {
                     return 56i32;
                 }
                 q = q + 1u64;
@@ -243,7 +243,7 @@ fn run_all() -> i32 {
         }
         // full equivalence at the end — every element via BOTH read paths
         {
-            let mut i: i64 = 0i64;
+            let mut i: usize = 0;
             while i < model.len() {
                 if vb.get(i as u64) != model.get(i) {
                     return 57i32;
@@ -252,7 +252,7 @@ fn run_all() -> i32 {
                 if !c.valid() || c.value() != model.get(i) {
                     return 58i32;
                 }
-                i = i + 1i64;
+                i = i + 1;
             }
         }
 
@@ -263,10 +263,10 @@ fn run_all() -> i32 {
             buf.push(0xBBu64);
             vb.insert(0u64, &buf);
             vb.insert(0u64, &buf);
-            model_insert_at(&mut model, 0i64, 0xBBu64);
-            model_insert_at(&mut model, 0i64, 0xAAu64);
-            model_insert_at(&mut model, 0i64, 0xBBu64);
-            model_insert_at(&mut model, 0i64, 0xAAu64);
+            model_insert_at(&mut model, 0, 0xBBu64);
+            model_insert_at(&mut model, 0, 0xAAu64);
+            model_insert_at(&mut model, 0, 0xBBu64);
+            model_insert_at(&mut model, 0, 0xAAu64);
             if vb.size() != model.len() as u64 {
                 return 60i32;
             }
@@ -297,20 +297,20 @@ fn run_all() -> i32 {
         let mut lcg: Lcg = Lcg { s: 0xDE1E7Eu64 };
         let mut r: i64 = 0i64;
         while r < 1200i64 {
-            let grow: bool = model.len() == 0i64 || lcg.next() % 3u64 != 0u64;
+            let grow: bool = model.len() == 0 || lcg.next() % 3u64 != 0u64;
             if grow {
                 let v: u64 = lcg.next();
                 let pos: u64 = lcg.next() % ((model.len() as u64) + 1u64);
                 vr.insert_at(pos, v);
-                model_insert_at(&mut model, pos as i64, v);
+                model_insert_at(&mut model, pos as usize, v);
             } else {
                 let pos: u64 = lcg.next() % (model.len() as u64);
                 vr.remove_at(pos);
                 // model shift-left
-                let mut i: i64 = pos as i64;
-                while i + 1i64 < model.len() {
-                    model.set(i, model.get(i + 1i64));
-                    i = i + 1i64;
+                let mut i: usize = pos as usize;
+                while i + 1 < model.len() {
+                    model.set(i, model.get(i + 1));
+                    i = i + 1;
                 }
                 model.pop();
             }
@@ -321,12 +321,12 @@ fn run_all() -> i32 {
                 return 71i32;   // a branch count row disagrees post-merge
             }
             if r % 150i64 == 149i64 {
-                let mut i: i64 = 0i64;
+                let mut i: usize = 0;
                 while i < model.len() {
                     if vr.get(i as u64) != model.get(i) {
                         return 72i32;
                     }
-                    i = i + 1i64;
+                    i = i + 1;
                 }
             }
             r = r + 1i64;

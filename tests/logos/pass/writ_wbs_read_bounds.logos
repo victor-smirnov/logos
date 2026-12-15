@@ -33,7 +33,7 @@ unsafe fn roundtrip(h: &Writ, text: &str) -> bool {
     return writ_equal(v1, v2);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(65536);
     let h: &Writ = rc.deref();
 
@@ -89,4 +89,4 @@ unsafe fn main() -> i32 {
     if !roundtrip(h, "{\"k\": [true, null, \"s\"], \"n\": {\"d\": 1}}") { return 17; }
 
     return 0;
-}
+} }

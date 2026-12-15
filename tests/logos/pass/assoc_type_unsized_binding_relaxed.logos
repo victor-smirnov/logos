@@ -1,0 +1,11 @@
+// `type X: ?Sized;` takes a bare `dyn Shape`; a `type Y;` takes `&dyn Shape` (a sized reference).
+package assoc_type_unsized_binding_relaxed;
+use logos.std.fmt;
+trait Shape { fn area(&self) -> i32; }
+struct S {}
+trait Foo { type X: ?Sized; }
+impl Foo for S { type X = dyn Shape; }
+trait Bar { type Y; }
+impl Bar for S { type Y = &dyn Shape; }
+impl Shape for S { fn area(&self) -> i32 { return 6; } }
+fn main() -> i32 { let s = S {}; let r: <S as Bar>::Y = &s; println!("{}", r.area()); return 0; }

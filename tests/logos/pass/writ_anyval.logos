@@ -32,7 +32,7 @@ fn main() -> i32 {
         let mut hh: Writ = writ_new(32i64);    // small segments → forces growth
         // a tagged Pair object in the arena
         let pobj: *mut u8 = writ_alloc_bytes(&mut hh, 8i64 + 16i64);  // 8B tag room + Pair
-        let pair_at: *mut u8 = pobj.byte_add(8i64);
+        let pair_at: *mut u8 = pobj.byte_add(8);
         write_tag(pair_at, type_code_of::<Pair>());
         let p: *mut Pair = pair_at as *mut Pair;  p.a = 30i64;  p.b = 12i64;
         // an at-rest WAny SLOT placed in a LATER segment (force a new one first)

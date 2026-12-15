@@ -1,0 +1,11 @@
+// `S::FIVE` in a pattern, where S has an associated const FIVE, is a constant pattern
+// (rustc). It was read as a variant of an enum S. Stdout from rustc 1.98.1.
+package assoc_const_path_pattern;
+use logos.std.fmt;
+struct S;
+impl S {
+    const FIVE: i32 = 5;
+    const SEVEN: i32 = 7;
+}
+fn k(x: i32) -> i32 { match x { S::FIVE => 1, S::SEVEN => 2, _ => 3 } }
+fn main() { println!("{} {} {}", k(5), k(7), k(9)); }

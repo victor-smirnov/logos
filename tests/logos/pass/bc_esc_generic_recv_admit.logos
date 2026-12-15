@@ -35,7 +35,7 @@ use logos.mem.string;
 pub trait Tr {
     fn thru(&self, s: &str) -> &str;
     fn pick(&self, probe: &str) -> &str;
-    fn keep(&self, s: String) -> i64;
+    fn keep(&self, s: String) -> usize;
     fn n(&self) -> i64;
     fn stash<'a>(&self, s: &'a str, out: &mut &'a str);
 }
@@ -45,7 +45,7 @@ pub struct K { pub z: i64, pub s: &'static str }
 impl Tr for K {
     fn thru(&self, s: &str) -> &str { return self.s; }   // `return s` is E0621-class under elision rule 3 (#461)
     fn pick(&self, probe: &str) -> &str { return self.s; }
-    fn keep(&self, s: String) -> i64 { return s.len(); }
+    fn keep(&self, s: String) -> usize { return s.len(); }
     fn n(&self) -> i64 { return self.z; }
     fn stash<'a>(&self, s: &'a str, out: &mut &'a str) { *out = s; }
 }
@@ -58,7 +58,7 @@ pub fn self_sourced<T: Tr>(t: &T) -> &str {
     return t.pick(o.as_str());
 }
 
-pub fn owned_arg<T: Tr>(t: &T) -> i64 {
+pub fn owned_arg<T: Tr>(t: &T) -> usize {
     let o: String = String::from("hello");
     return t.keep(o);
 }
@@ -68,7 +68,7 @@ pub fn recv_outlives<T: Tr>(t: &T) -> &str { return t.pick("probe"); }
 
 pub fn scalar<T: Tr>(t: &T) -> i64 {
     let o: String = String::from("hello");
-    return t.n() + o.len();
+    return t.n() + o.len() as i64;
 }
 
 
@@ -80,10 +80,10 @@ pub fn outparam_ok<'a, T: Tr>(t: &T, p: &'a str) -> &'a str {
 
 fn main() -> i32 {
     let k: K = K { z: 1i64, s: "abcd" };
-    if self_sourced::<K>(&k).len()  != 4i64 { return 1i32; }
-    if owned_arg::<K>(&k)           != 5i64 { return 2i32; }
-    if recv_outlives::<K>(&k).len() != 4i64 { return 3i32; }
+    if self_sourced::<K>(&k).len()  != 4 { return 1i32; }
+    if owned_arg::<K>(&k)           != 5 { return 2i32; }
+    if recv_outlives::<K>(&k).len() != 4 { return 3i32; }
     if scalar::<K>(&k)              != 6i64 { return 5i32; }
-    if outparam_ok::<K>(&k, "pq").len() != 2i64 { return 7i32; }
+    if outparam_ok::<K>(&k, "pq").len() != 2 { return 7i32; }
     return 0i32;
 }

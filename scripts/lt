@@ -28,7 +28,8 @@ tests/groups.rules (committed) and may overlap; levels never do.
                                        a NEW L0 red (not red at an earlier head) stops
                                        the sample; pre-existing reds are listed and the
                                        exit code stays red (--keep-going: never stop)
-  lt run --group G... [--except G...]  run groups (or --all [--except G...])
+  lt run --group G... [--except G...]  run groups (or --all [--except G...]); G may be an
+                                       @scope (a union of groups, tests/groups.rules)
   lt run --failed                      rerun what failed in the last run
   lt run --same-as RUN                 rerun exactly the tests of run RUN (before/after)
   lt run NAME... | -k REGEX            run named tests / a name regex
@@ -142,7 +143,11 @@ def load_rules():
         if len(parts) != 2:
             sys.exit(f"lt: {RULES}:{ln}: expected `group<TAB>pattern`")
         grp, pat = parts[0].strip(), parts[1].strip()
-        if pat.startswith("="):
+        if grp.startswith("@"):
+            # a SCOPE: a named union of groups, expanded by `--group`/`--except`
+            # only; it is no group itself, so it never widens a task's L1
+            rules.append((grp, "scope", pat.split()))
+        elif pat.startswith("="):
             rules.append((grp, "exact", pat[1:]))
         elif pat.startswith("label:"):
             rules.append((grp, "label", pat[6:]))
@@ -715,7 +720,10 @@ def cmd_run(con, build, args):
     names = set()
     if args.all:
         names = set(everything)
-    for g in args.group or []:
+    scopes = {g: p for g, kind, p in load_rules() if kind == "scope"}
+    picked = [x for s in args.group or [] for x in scopes.get(s, [s])]
+    minus = [x[1:] for x in picked if x.startswith("-")]   # `-G` in a scope: subtract G
+    for g in [x for x in picked if not x.startswith("-")]:
         mem = {r[0] for r in con.execute("SELECT test FROM groups WHERE grp=?", (g,))}
         if not mem:
             sys.exit(f"lt: no such group (or empty): {g}")
@@ -728,7 +736,7 @@ def cmd_run(con, build, args):
     if args.ungrouped:
         grouped = {r[0] for r in con.execute("SELECT DISTINCT test FROM groups")}
         names |= everything - grouped
-    for g in args.except_ or []:
+    for g in minus + [x for s in args.except_ or [] for x in scopes.get(s, [s])]:
         names -= {r[0] for r in con.execute("SELECT test FROM groups WHERE grp=?", (g,))}
     if not names:
         sys.exit("lt run: nothing selected (see `lt --help`)")
@@ -851,7 +859,7 @@ def main():
     r.add_argument("--force", action="store_true", help="on a series branch: allow --all / --level 2")
     r.add_argument("--keep-going", action="store_true", help="with --plus: run the sample even if L0 is red")
     r.add_argument("--env", action="append", metavar="K=V",
-                   help="extra environment for every test (e.g. LOGOS_DL_SHADOW=bc); repeatable")
+                   help="extra environment for every test (e.g. LOGOS_BC_SLOW=50); repeatable")
     r.add_argument("--group", nargs="+"); r.add_argument("--except", dest="except_", nargs="+")
     r.add_argument("--all", action="store_true"); r.add_argument("--failed", action="store_true")
     r.add_argument("--ungrouped", action="store_true")

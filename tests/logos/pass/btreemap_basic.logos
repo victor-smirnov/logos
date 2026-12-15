@@ -17,7 +17,7 @@ fn main() -> i32 {
         m.insert(50, 500);
         m.insert(20, 200);
         m.insert(40, 400);
-        if m.len() != 5 as i64 { return 2; }
+        if m.len() != 5 { return 2; }
 
         // ── get ────────────────────────────────────────────────────────────
         let p10: *const i32 = m.get(&10);
@@ -40,12 +40,12 @@ fn main() -> i32 {
         let p10b: *const i32 = m.get(&10);
         if p10b == 0 as *const i32 { return 10; }
         if *p10b != 999 { return 11; }
-        if m.len() != 5 as i64 { return 12; }
+        if m.len() != 5 { return 12; }
 
         // ── remove ─────────────────────────────────────────────────────────
         if m.remove(&30).is_none() { return 13; }
         if m.remove(&30).is_some() { return 14; }
-        if m.len() != 4 as i64 { return 15; }
+        if m.len() != 4 { return 15; }
         if m.contains_key(&30) { return 16; }
 
         // ── iteration in sorted key order ───────────────────────────────────
@@ -64,7 +64,7 @@ fn main() -> i32 {
             m.insert(i, i * 10);
             i = i - 1;
         }
-        if m.len() != 30 as i64 { return 26; }
+        if m.len() != 30 { return 26; }
         // verify sorted order via iteration
         let mut prev: i32 = -1;
         let mut it2 = m.iter();

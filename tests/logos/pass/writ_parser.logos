@@ -23,18 +23,18 @@ fn main() -> i32 {
     // map — verify via lookups
     let md: WAny = parse(&h, "{\"n\": 42, \"arr\": [7, 8], \"s\": \"x\", \"b\": true}");
     let m: &WMap<WString, WAny> = unsafe { &*(md.resolve() as *const WMap<WString, WAny>) };
-    if m.len() != 4i64 { return 2; }
+    if m.len() != 4 { return 2; }
     if m.get("n").as_i56() != 42i64 { return 3; }
     if m.get("b").as_bool() != true { return 4; }
     if !str_eq(h.wstring_of(m.get("s")).as_str(), "x") { return 5; }
     let arr: &WArray<WAny> = unsafe { &*(m.get("arr").resolve() as *const WArray<WAny>) };
-    if arr.len() != 2i64 || arr.get(0i64).as_i56() != 7i64 || arr.get(1i64).as_i56() != 8i64 { return 6; }
+    if arr.len() != 2 || arr.get(0i64).as_i56() != 7i64 || arr.get(1i64).as_i56() != 8i64 { return 6; }
 
     // full chain: text → doc → HBS bytes → doc → text  (array, deterministic)
     let d2: WAny = parse(&h, src);
     let bytes: Vec<u8> = wbs_write(d2);
     let h2: Writ = writ_new(4096i64);
-    let back: WAny = wbs_read(&h2, bytes.as_slice().as_ptr(), bytes.len());
+    let back: WAny = wbs_read(&h2, bytes.as_slice().as_ptr(), bytes.len() as i64);
     if !str_eq(stringify(back).as_str(), src) { return 7; }
     return 0;
 }

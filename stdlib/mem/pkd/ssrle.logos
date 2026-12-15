@@ -144,14 +144,14 @@ pub fn ssrle_make_run(bps: u32, symbols: &Vec<u64>, run_length: u64) -> SsrleRun
     let sym_mask: u64 = ssrle_make_mask(bps as u64);
     let mut cnt: u64 = 0u64;
     let mut pattern: u64 = 0u64;
-    let n: i64 = symbols.length();
-    let mut i: i64 = 0i64;
+    let n: usize = symbols.length();
+    let mut i: usize = 0;
     while i < n {
         if cnt < max_len {
             pattern = pattern | ((symbols.get(i) & sym_mask) << (cnt * (bps as u64)));
         }
         cnt = cnt + 1u64;
-        i = i + 1i64;
+        i = i + 1;
     }
     return ssrle_run_new(bps, cnt as u32, pattern, run_length);
 }
@@ -261,7 +261,7 @@ pub fn ssrle_encode_run(bps: u32, run: &SsrleRun, target: &mut Vec<u16>, at: u64
     let mut code_word: u64 = ssrle_encode_word(bps, run, unit_size);
     let mut c: u64 = 0u64;
     while c < unit_size {
-        target.set((at + c) as i64, (code_word & 0xFFFFu64) as u16);
+        target.set((at + c) as usize, (code_word & 0xFFFFu64) as u16);
         code_word = code_word >> UNIT_BITS;
         c = c + 1u64;
     }
@@ -276,12 +276,12 @@ pub fn ssrle_decode_run(bps: u32, units: &Vec<u16>, at: u64, out: &mut SsrleRun)
 /// The slice-core decoder — the SAME mechanism over any u16 storage (the
 /// packed SYMBOLS slot reads through this; the Vec form above delegates).
 pub fn ssrle_decode_run_units(bps: u32, units: &[u16], at: u64, out: &mut SsrleRun) -> u64 {
-    let unit0: u64 = units[at as i64] as u64;
+    let unit0: u64 = units[at as usize] as u64;
     let unit_size: u64 = (unit0 & ssrle_make_mask(CODE_WORD_SIZE_BITS)) + 1u64;
     let mut code_word: u64 = 0u64;
     let mut c: u64 = 0u64;
     while c < unit_size {
-        code_word = code_word | ((units[(at + c) as i64] as u64) << (c * UNIT_BITS));
+        code_word = code_word | ((units[(at + c) as usize] as u64) << (c * UNIT_BITS));
         c = c + 1u64;
     }
     let lb: u64 = ssrle_len_bits(bps);
@@ -317,8 +317,8 @@ fn write_segments_step(
     tgt_idx: &mut u64,
     next_limit: &mut u64,
 ) {
-    let n: i64 = source.length();
-    let mut c: i64 = 0i64;
+    let n: usize = source.length();
+    let mut c: usize = 0;
     while c < n {
         let run: SsrleRun = source.get(c);
         if run.is_valid() {
@@ -347,7 +347,7 @@ fn write_segments_step(
             ssrle_encode_run(bps, &run, target, *tgt_idx, units);
             *tgt_idx = *tgt_idx + units;
         }
-        c = c + 1i64;
+        c = c + 1;
     }
 }
 
@@ -365,11 +365,11 @@ pub fn ssrle_write_segments(bps: u32, source: &Vec<SsrleRun>, target: &mut Vec<u
 
 /// Zero-fill target[start..) — zeros decode as null runs = EOS (C++ :709).
 pub fn ssrle_finish_segment(target: &mut Vec<u16>, start: u64) {
-    let n: i64 = target.length();
-    let mut c: i64 = start as i64;
+    let n: usize = target.length();
+    let mut c: usize = start as usize;
     while c < n {
         target.set(c, 0u16);
-        c = c + 1i64;
+        c = c + 1;
     }
 }
 
@@ -377,8 +377,8 @@ pub fn ssrle_finish_segment(target: &mut Vec<u16>, start: u64) {
 // segment overflow the run is RETRIED against the next segment (`c` is not
 // advanced) — mirrors the writer emitting padding then the run.
 fn compute_size_step(bps: u32, source: &Vec<SsrleRun>, tgt_idx: &mut u64, next_limit: &mut u64) {
-    let n: i64 = source.length();
-    let mut c: i64 = 0i64;
+    let n: usize = source.length();
+    let mut c: usize = 0;
     while c < n {
         let run: SsrleRun = source.get(c);
         if run.is_valid() {
@@ -388,10 +388,10 @@ fn compute_size_step(bps: u32, source: &Vec<SsrleRun>, tgt_idx: &mut u64, next_l
                 *next_limit = *next_limit + SEGMENT_SIZE_UNITS;
             } else {
                 *tgt_idx = *tgt_idx + units;
-                c = c + 1i64;
+                c = c + 1;
             }
         } else {
-            c = c + 1i64;
+            c = c + 1;
         }
     }
 }
@@ -452,12 +452,12 @@ pub fn ssrle_decode_runs_units(bps: u32, units: &[u16], limit: u64) -> Vec<Ssrle
 /// Total logical symbols across `runs` (C++ count_symbols_in :1338).
 pub fn ssrle_count_symbols(runs: &Vec<SsrleRun>) -> u64 {
     let mut size: u64 = 0u64;
-    let n: i64 = runs.length();
-    let mut c: i64 = 0i64;
+    let n: usize = runs.length();
+    let mut c: usize = 0;
     while c < n {
         let run: SsrleRun = runs.get(c);
         size = size + run.full_run_length();
-        c = c + 1i64;
+        c = c + 1;
     }
     return size;
 }
@@ -943,20 +943,20 @@ pub fn ssrle_run_merge(bps: u32, a: &mut SsrleRun, run: &SsrleRun) -> bool {
 /// Merged-away runs are NULLED IN PLACE, not removed — the writer and the
 /// materializer skip them.
 pub fn ssrle_compactify(bps: u32, runs: &mut Vec<SsrleRun>) {
-    let n: i64 = runs.length();
-    if n <= 1i64 {
+    let n: usize = runs.length();
+    if n <= 1 {
         return;
     }
-    let mut c: i64 = 0i64;
-    while c < n - 1i64 {
+    let mut c: usize = 0;
+    while c < n - 1 {
         let mut acc: SsrleRun = runs.get(c);
-        let mut d: i64 = c + 1i64;
+        let mut d: usize = c + 1;
         let mut going: bool = true;
         while going && d < n {
             let cand: SsrleRun = runs.get(d);
             if ssrle_run_merge(bps, &mut acc, &cand) {
                 runs.set(d, ssrle_make_null());
-                d = d + 1i64;
+                d = d + 1;
             } else {
                 going = false;
             }
@@ -971,15 +971,15 @@ pub fn ssrle_compactify(bps: u32, runs: &mut Vec<SsrleRun>) {
 /// Locate the run holding logical position `pos` (C++ find_in_syms :1533).
 /// pos == total size ⇒ run_idx == runs.length() ("past the end").
 pub struct SsrleFindRun {
-    pub run_idx: i64,
+    pub run_idx: usize,
     pub local_offset: u64,
     pub offset: u64,
 }
 
 pub fn ssrle_find_run(runs: &Vec<SsrleRun>, pos: u64) -> SsrleFindRun {
-    let n: i64 = runs.length();
+    let n: usize = runs.length();
     let mut offset: u64 = 0u64;
-    let mut c: i64 = 0i64;
+    let mut c: usize = 0;
     let mut going: bool = true;
     while going && c < n {
         let run: SsrleRun = runs.get(c);
@@ -988,7 +988,7 @@ pub fn ssrle_find_run(runs: &Vec<SsrleRun>, pos: u64) -> SsrleFindRun {
             going = false;
         } else {
             offset = offset + len;
-            c = c + 1i64;
+            c = c + 1;
         }
     }
     return SsrleFindRun {
@@ -1000,11 +1000,11 @@ pub fn ssrle_find_run(runs: &Vec<SsrleRun>, pos: u64) -> SsrleFindRun {
 
 /// dst ← dst ++ src.
 pub fn ssrle_runs_append(dst: &mut Vec<SsrleRun>, src: &Vec<SsrleRun>) {
-    let n: i64 = src.length();
-    let mut c: i64 = 0i64;
+    let n: usize = src.length();
+    let mut c: usize = 0;
     while c < n {
         dst.push(src.get(c));
-        c = c + 1i64;
+        c = c + 1;
     }
 }
 
@@ -1017,23 +1017,23 @@ pub fn ssrle_seq_split(
     left: &mut Vec<SsrleRun>,
     right: &mut Vec<SsrleRun>,
 ) {
-    let n: i64 = runs.length();
+    let n: usize = runs.length();
     let res: SsrleFindRun = ssrle_find_run(runs, pos);
     if res.run_idx >= n {
         ssrle_runs_append(left, runs);
         return;
     }
-    let mut c: i64 = 0i64;
+    let mut c: usize = 0;
     while c < res.run_idx {
         left.push(runs.get(c));
-        c = c + 1i64;
+        c = c + 1;
     }
     let target: SsrleRun = runs.get(res.run_idx);
     ssrle_run_split_to(bps, &target, res.local_offset, left, right);
-    c = res.run_idx + 1i64;
+    c = res.run_idx + 1;
     while c < n {
         right.push(runs.get(c));
-        c = c + 1i64;
+        c = c + 1;
     }
 }
 
@@ -1082,10 +1082,10 @@ pub fn ssrle_seq_remove(bps: u32, runs: &Vec<SsrleRun>, start: u64, end: u64) ->
 /// reference-model arithmetic (SymbolsRunTools::get_rank_eq, index-free).
 /// pos == total size counts every occurrence.
 pub fn ssrle_rank_eq(bps: u32, runs: &Vec<SsrleRun>, pos: u64, sym: u64) -> u64 {
-    let n: i64 = runs.length();
+    let n: usize = runs.length();
     let mut offset: u64 = 0u64;
     let mut rank: u64 = 0u64;
-    let mut c: i64 = 0i64;
+    let mut c: usize = 0;
     let mut going: bool = true;
     while going && c < n {
         let run: SsrleRun = runs.get(c);
@@ -1093,7 +1093,7 @@ pub fn ssrle_rank_eq(bps: u32, runs: &Vec<SsrleRun>, pos: u64, sym: u64) -> u64 
         if offset + len <= pos {
             rank = rank + run.full_rank_eq(bps, sym);
             offset = offset + len;
-            c = c + 1i64;
+            c = c + 1;
         } else {
             rank = rank + run.rank_eq(bps, pos - offset, sym);
             going = false;
@@ -1105,10 +1105,10 @@ pub fn ssrle_rank_eq(bps: u32, runs: &Vec<SsrleRun>, pos: u64, sym: u64) -> u64 
 /// Logical position of the (rank+1)-th `sym` occurrence, or the total size
 /// when there are fewer (SymbolsRunTools::select_fw_fn, index-free).
 pub fn ssrle_select_fw_eq(bps: u32, runs: &Vec<SsrleRun>, rank: u64, sym: u64) -> u64 {
-    let n: i64 = runs.length();
+    let n: usize = runs.length();
     let mut offset: u64 = 0u64;
     let mut total_rank: u64 = 0u64;
-    let mut c: i64 = 0i64;
+    let mut c: usize = 0;
     while c < n {
         let run: SsrleRun = runs.get(c);
         let run_rank: u64 = run.full_rank_eq(bps, sym);
@@ -1117,7 +1117,7 @@ pub fn ssrle_select_fw_eq(bps: u32, runs: &Vec<SsrleRun>, rank: u64, sym: u64) -
         }
         offset = offset + run.full_run_length();
         total_rank = total_rank + run_rank;
-        c = c + 1i64;
+        c = c + 1;
     }
     return offset;
 }
@@ -1130,16 +1130,16 @@ pub fn ssrle_runs_from_symbols(bps: u32, syms: &Vec<u64>) -> Vec<SsrleRun> {
     let cap: u64 = ssrle_max_run_length(bps, 1u32);
     let mask: u64 = ssrle_make_mask(bps as u64);
     let mut out: Vec<SsrleRun> = vec_new::<SsrleRun>();
-    let n: i64 = syms.length();
-    let mut i: i64 = 0i64;
+    let n: usize = syms.length();
+    let mut i: usize = 0;
     while i < n {
         let s: u64 = syms.get(i);
         assert(s <= mask, "ssrle: symbol out of the Bps range");
-        let mut j: i64 = i + 1i64;
+        let mut j: usize = i + 1;
         let mut going: bool = true;
         while going && j < n {
             if syms.get(j) == s && ((j - i) as u64) < cap {
-                j = j + 1i64;
+                j = j + 1;
             } else {
                 going = false;
             }
@@ -1269,7 +1269,7 @@ impl SsrleRun {
     fn pattern_ranks_up_to(&self, bps: u32, idx: u64, sink: &mut Vec<u64>) {
         let mut c: u64 = 0u64;
         while c < idx {
-            let ps: i64 = self.pattern_symbol(bps, c) as i64;
+            let ps: usize = self.pattern_symbol(bps, c) as usize;
             sink.set(ps, sink.get(ps) + 1u64);
             c = c + 1u64;
         }
@@ -1286,7 +1286,7 @@ impl SsrleRun {
         let plen: u64 = self.pattern_length as u64;
         let mut c: u64 = 0u64;
         while c < plen {
-            let ps: i64 = self.pattern_symbol(bps, c) as i64;
+            let ps: usize = self.pattern_symbol(bps, c) as usize;
             sink.set(ps, sink.get(ps) + self.run_length);
             c = c + 1u64;
         }
@@ -1305,7 +1305,7 @@ impl SsrleRun {
         if run_prefix > 0u64 {
             let mut c: u64 = 0u64;
             while c < plen {
-                let ps: i64 = self.pattern_symbol(bps, c) as i64;
+                let ps: usize = self.pattern_symbol(bps, c) as usize;
                 sink.set(ps, sink.get(ps) + run_prefix);
                 c = c + 1u64;
             }
@@ -1319,10 +1319,10 @@ impl SsrleRun {
 /// Matches of (sym, op) in positions [0, pos) — ssrle_rank_eq generalized.
 /// pos == total size counts every match.
 pub fn ssrle_rank_op(bps: u32, runs: &Vec<SsrleRun>, pos: u64, sym: u64, op: u32) -> u64 {
-    let n: i64 = runs.length();
+    let n: usize = runs.length();
     let mut offset: u64 = 0u64;
     let mut rank: u64 = 0u64;
-    let mut c: i64 = 0i64;
+    let mut c: usize = 0;
     let mut going: bool = true;
     while going && c < n {
         let run: SsrleRun = runs.get(c);
@@ -1330,7 +1330,7 @@ pub fn ssrle_rank_op(bps: u32, runs: &Vec<SsrleRun>, pos: u64, sym: u64, op: u32
         if offset + len <= pos {
             rank = rank + run.full_rank_op(bps, sym, op);
             offset = offset + len;
-            c = c + 1i64;
+            c = c + 1;
         } else {
             rank = rank + run.rank_op(bps, pos - offset, sym, op);
             going = false;
@@ -1342,10 +1342,10 @@ pub fn ssrle_rank_op(bps: u32, runs: &Vec<SsrleRun>, pos: u64, sym: u64, op: u32
 /// Logical position of the (rank+1)-th match, or the total size when there
 /// are fewer — ssrle_select_fw_eq generalized.
 pub fn ssrle_select_fw_op(bps: u32, runs: &Vec<SsrleRun>, rank: u64, sym: u64, op: u32) -> u64 {
-    let n: i64 = runs.length();
+    let n: usize = runs.length();
     let mut offset: u64 = 0u64;
     let mut total_rank: u64 = 0u64;
-    let mut c: i64 = 0i64;
+    let mut c: usize = 0;
     while c < n {
         let run: SsrleRun = runs.get(c);
         let run_rank: u64 = run.full_rank_op(bps, sym, op);
@@ -1354,7 +1354,7 @@ pub fn ssrle_select_fw_op(bps: u32, runs: &Vec<SsrleRun>, rank: u64, sym: u64, o
         }
         offset = offset + run.full_run_length();
         total_rank = total_rank + run_rank;
-        c = c + 1i64;
+        c = c + 1;
     }
     return offset;
 }
@@ -1369,9 +1369,9 @@ pub fn ssrle_ranks(bps: u32, runs: &Vec<SsrleRun>, pos: u64, alphabet: u64) -> V
         out.push(0u64);
         a = a + 1u64;
     }
-    let n: i64 = runs.length();
+    let n: usize = runs.length();
     let mut offset: u64 = 0u64;
-    let mut c: i64 = 0i64;
+    let mut c: usize = 0;
     let mut going: bool = true;
     while going && c < n {
         let run: SsrleRun = runs.get(c);
@@ -1379,7 +1379,7 @@ pub fn ssrle_ranks(bps: u32, runs: &Vec<SsrleRun>, pos: u64, alphabet: u64) -> V
         if offset + len <= pos {
             run.full_ranks(bps, &mut out);
             offset = offset + len;
-            c = c + 1i64;
+            c = c + 1;
         } else {
             run.ranks_up_to(bps, pos - offset, &mut out);
             going = false;
@@ -1393,8 +1393,8 @@ pub fn ssrle_ranks(bps: u32, runs: &Vec<SsrleRun>, pos: u64, alphabet: u64) -> V
 /// materializations agree (C++ assert_spans_equal semantics).
 pub fn ssrle_materialize(bps: u32, runs: &Vec<SsrleRun>) -> Vec<u64> {
     let mut out: Vec<u64> = vec_new::<u64>();
-    let n: i64 = runs.length();
-    let mut c: i64 = 0i64;
+    let n: usize = runs.length();
+    let mut c: usize = 0;
     while c < n {
         let run: SsrleRun = runs.get(c);
         if run.is_valid() {
@@ -1409,7 +1409,7 @@ pub fn ssrle_materialize(bps: u32, runs: &Vec<SsrleRun>) -> Vec<u64> {
                 rep = rep + 1u64;
             }
         }
-        c = c + 1i64;
+        c = c + 1;
     }
     return out;
 }

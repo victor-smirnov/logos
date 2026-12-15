@@ -9,11 +9,11 @@ fn main() -> i32 {
     let xs: [i64; 6] = [1i64, 2i64, 3i64, 4i64, 5i64, 6i64];
     let mut acc: i64 = 0i64;
     let mut mx: i64 = 0i64;
-    let mut i: i64 = 0i64;
-    while i < 6i64 {
+    let mut i: usize = 0;
+    while i < 6 {
         if xs[i] % 2i64 == 0i64 { acc = acc + xs[i] * xs[i]; }
         if xs[i] > mx { mx = xs[i]; }
-        i = i + 1i64;
+        i = i + 1;
     }
     if acc != 56i64 { return 1i32; }    // 4 + 16 + 36
     if mx != 6i64 { return 2i32; }

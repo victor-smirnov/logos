@@ -11,7 +11,7 @@ impl<T> Box<T> {
         return self.val;
     }
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let b: Box<i32> = Box::wrap(42);
     return b.unwrap();
-}
+} }

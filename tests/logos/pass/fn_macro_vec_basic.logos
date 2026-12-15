@@ -14,5 +14,5 @@ pub fn vec(elems: Vec<ExprBlob>) -> ExprBlob {
 
 fn main() -> i32 {
     let v: Vec<i32> = vec!(1i32, 2i32, 3i32, 4i32);
-    return v.get(0i64) + v.get(1i64) + v.get(2i64) + v.get(3i64);
+    return v.get(0) + v.get(1) + v.get(2) + v.get(3);
 }

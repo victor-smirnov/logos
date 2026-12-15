@@ -18,7 +18,7 @@
 //
 // Error-code decades mirror btfl_multimap:
 //   10..19  empty container
-//   20..39  config A: small nodes (512/320 via reformat) — many leaf+branch
+//   20..39  config A: small nodes (512/432 via reformat) — many leaf+branch
 //           splits, full equivalence after every mutation; final level ≥ 2
 //   40..59  config B: default nodes (4096), longer value runs
 //   80..89  pipeline smoke (open / a second container id)
@@ -83,21 +83,21 @@ fn model_new() -> Model {
 fn model_remove(md: &mut Model, k: u64) {
     let at: i64 = model_find(md, k);
     assert(at >= 0i64, "model_remove: absent key");
-    let v0: u64 = md.moff.get(at);
-    let v1: u64 = md.moff.get(at + 1i64);
+    let v0: u64 = md.moff.get(at as usize);
+    let v1: u64 = md.moff.get(at as usize + 1);
     let m: u64 = v1 - v0;
     // shift keys left
-    let mut i: i64 = at;
-    while i + 1i64 < md.mk.len() {
-        md.mk.set(i, md.mk.get(i + 1i64));
-        i = i + 1i64;
+    let mut i: usize = at as usize;
+    while i + 1 < md.mk.len() {
+        md.mk.set(i, md.mk.get(i + 1));
+        i = i + 1;
     }
     md.mk.pop();
     // shift values left by m starting at v0
-    i = v0 as i64;
+    i = v0 as usize;
     while (i as u64) + m < md.mv.len() as u64 {
-        md.mv.set(i, md.mv.get(i + m as i64));
-        i = i + 1i64;
+        md.mv.set(i, md.mv.get(i + m as usize));
+        i = i + 1;
     }
     let mut drop: u64 = 0u64;
     while drop < m {
@@ -105,71 +105,71 @@ fn model_remove(md: &mut Model, k: u64) {
         drop = drop + 1u64;
     }
     // offsets: remove entry `at+1`, shift the tail down by m
-    i = at + 1i64;
-    while i + 1i64 < md.moff.len() {
-        md.moff.set(i, md.moff.get(i + 1i64) - m);
-        i = i + 1i64;
+    i = at as usize + 1;
+    while i + 1 < md.moff.len() {
+        md.moff.set(i, md.moff.get(i + 1) - m);
+        i = i + 1;
     }
     md.moff.pop();
 }
 
 fn model_find(md: &Model, k: u64) -> i64 {
-    let n: i64 = md.mk.len();
-    let mut i: i64 = 0i64;
+    let n: usize = md.mk.len();
+    let mut i: usize = 0;
     while i < n {
         if md.mk.get(i) == k {
-            return i;
+            return i as i64;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return -1i64;
 }
 
 fn model_insert(md: &mut Model, k: u64, vals: &Vec<u64>) {
-    let n: i64 = md.mk.len();
-    let m: i64 = vals.len();
-    let mut pos: i64 = 0i64;
+    let n: usize = md.mk.len();
+    let m: usize = vals.len();
+    let mut pos: usize = 0;
     while pos < n && md.mk.get(pos) < k {
-        pos = pos + 1i64;
+        pos = pos + 1;
     }
     let cut: u64 = md.moff.get(pos);
     let mut nk: Vec<u64> = vec_new::<u64>();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < pos {
         nk.push(md.mk.get(i));
-        i = i + 1i64;
+        i = i + 1;
     }
     nk.push(k);
     while i < n {
         nk.push(md.mk.get(i));
-        i = i + 1i64;
+        i = i + 1;
     }
     let mut nv: Vec<u64> = vec_new::<u64>();
-    let mut j: i64 = 0i64;
-    while j < cut as i64 {
+    let mut j: usize = 0;
+    while j < cut as usize {
         nv.push(md.mv.get(j));
-        j = j + 1i64;
+        j = j + 1;
     }
-    let mut q: i64 = 0i64;
+    let mut q: usize = 0;
     while q < m {
         nv.push(vals.get(q));
-        q = q + 1i64;
+        q = q + 1;
     }
     while j < md.mv.len() {
         nv.push(md.mv.get(j));
-        j = j + 1i64;
+        j = j + 1;
     }
     // new offsets: [moff[0..=pos], moff[pos]+m, moff[pos+1]+m, .., moff[n]+m]
     let mut no: Vec<u64> = vec_new::<u64>();
-    let mut w: i64 = 0i64;
+    let mut w: usize = 0;
     while w <= pos {
         no.push(md.moff.get(w));
-        w = w + 1i64;
+        w = w + 1;
     }
     no.push(md.moff.get(pos) + (m as u64));
     while w <= n {
         no.push(md.moff.get(w) + (m as u64));
-        w = w + 1i64;
+        w = w + 1;
     }
     md.mk = nk;
     md.mv = nv;
@@ -182,12 +182,12 @@ fn model_insert(md: &mut Model, k: u64, vals: &Vec<u64>) {
 // The concrete snapshot behind the erased handle — the block plane the btfl
 // read paths resolve ids through (the same dyn_data downcast the generated
 // family uses internally).
-fn ms_of(s: &Arc<dyn Snapshot>) -> &MemorySnapshot {
+fn ms_of(s: &Rc<dyn Snapshot>) -> &MemorySnapshot {
     return memory_snapshot_of(&**s);
 }
 
 fn check_full(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32 {
-    let n: i64 = md.mk.len();
+    let n: usize = md.mk.len();
     let t0: u64 = btfl_count::<2, CowProfile>(t, 0u64);
     let t1: u64 = btfl_count::<2, CowProfile>(t, 1u64);
     if t0 != n as u64 {
@@ -199,7 +199,7 @@ fn check_full(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32
     if !btfl_check::<2, CowProfile>(snap, t) {
         return 3i32;
     }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < n {
         let k: u64 = md.mk.get(i);
         // find → exact value list
@@ -208,13 +208,13 @@ fn check_full(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32
             return 4i32;
         }
         let lo: u64 = md.moff.get(i);
-        let hi: u64 = md.moff.get(i + 1i64);
+        let hi: u64 = md.moff.get(i + 1);
         if got.len() as u64 != hi - lo {
             return 5i32;
         }
         let mut j: u64 = 0u64;
         while j < hi - lo {
-            if got.get(j as i64) != md.mv.get((lo + j) as i64) {
+            if got.get(j as usize) != md.mv.get((lo + j) as usize) {
                 return 6i32;
             }
             j = j + 1u64;
@@ -245,7 +245,7 @@ fn check_full(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32
         if btfl_leaf_key_sympos::<2, CowProfile>(sk.leaf, sk.kidx) != sel.idx {
             return 13i32;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     // sampled value-stream laws
     if t1 > 0u64 {
@@ -259,9 +259,9 @@ fn check_full(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32
                 v = t1 - 1u64;
             }
             // owner key j: moff[j] ≤ v < moff[j+1]
-            let mut j2: i64 = 0i64;
-            while md.moff.get(j2 + 1i64) <= v {
-                j2 = j2 + 1i64;
+            let mut j2: usize = 0;
+            while md.moff.get(j2 + 1) <= v {
+                j2 = j2 + 1;
             }
             let sel1: BtflLoc = btfl_select::<2, CowProfile>(snap, t, 1u64, v);
             if !sel1.found {
@@ -276,7 +276,7 @@ fn check_full(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32
             s = s + 1i64;
         }
         // key symbol access inverse at a sampled key
-        let mid: i64 = n / 2i64;
+        let mid: usize = n / 2;
         if btfl_access::<2, CowProfile>(snap, t, (mid as u64) + md.moff.get(mid)) != 0u64 {
             return 17i32;
         }
@@ -298,7 +298,7 @@ fn check_full(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32
 
 fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let mut snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let mut snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
 
     // ── 10..19: empty container (created through the trait surface) ─────────
     {
@@ -352,7 +352,7 @@ fn run_all() -> i32 {
         if !h0b.find(4u64, &mut got) {
             return 84i32;
         }
-        if got.len() != 2i64 {
+        if got.len() != 2 {
             return 85i32;
         }
         if h0b.access(0u64) != 0u64 {
@@ -374,7 +374,7 @@ fn run_all() -> i32 {
         // default, not a cap — so the same data now yields a shallower tree,
         // and the scenario needs proportionally more of it to still cross two
         // branch levels.
-        ha.reformat(512u32, 320u32);
+        ha.reformat(512u32, 432u32);
         let mut md: Model = model_new();
         let mut lcg: Lcg = Lcg { s: 0xB7F1u64 };
         let mut r: i64 = 0i64;
@@ -470,8 +470,8 @@ fn run_all() -> i32 {
         // `ctr.seek(n)` = the n-th KEY cursor; `key_cur.seek(m)` = the m-th
         // VALUE of that key (the relative seek). The model IS the oracle:
         // sorted keys (mk), flat values in key order (mv), offsets (moff).
-        let nk: i64 = md.mk.len();
-        let mut n: i64 = 0i64;
+        let nk: usize = md.mk.len();
+        let mut n: usize = 0;
         while n < nk {
             let kc = hb.seek(n as u64);
             if !kc.valid() {
@@ -480,7 +480,7 @@ fn run_all() -> i32 {
             if kc.key() != md.mk.get(n) {
                 return 61i32;
             }
-            let vc: u64 = md.moff.get(n + 1i64) - md.moff.get(n);
+            let vc: u64 = md.moff.get(n + 1) - md.moff.get(n);
             if kc.val_count() != vc {
                 return 62i32;
             }
@@ -491,7 +491,7 @@ fn run_all() -> i32 {
                 if !vcur.valid() {
                     return 63i32;
                 }
-                if vcur.value() != md.mv.get((md.moff.get(n) + m) as i64) {
+                if vcur.value() != md.mv.get((md.moff.get(n) + m) as usize) {
                     return 64i32;
                 }
                 m = m + 1u64;
@@ -500,7 +500,7 @@ fn run_all() -> i32 {
             if kc.seek(vc).valid() {
                 return 65i32;
             }
-            n = n + 1i64;
+            n = n + 1;
         }
         // past the last key: invalid, no trap
         if hb.seek(nk as u64).valid() {
@@ -607,18 +607,18 @@ fn run_all() -> i32 {
         }
         // (d) the hierarchical seek still holds over the batched content
         {
-            let nk2: i64 = md.mk.len();
-            let mut n2: i64 = 0i64;
+            let nk2: usize = md.mk.len();
+            let mut n2: usize = 0;
             while n2 < nk2 {
                 let kc = hc.seek(n2 as u64);
                 if !kc.valid() || kc.key() != md.mk.get(n2) {
                     return 78i32;
                 }
-                let vc: u64 = md.moff.get(n2 + 1i64) - md.moff.get(n2);
+                let vc: u64 = md.moff.get(n2 + 1) - md.moff.get(n2);
                 if kc.val_count() != vc {
                     return 79i32;
                 }
-                n2 = n2 + 97i64;
+                n2 = n2 + 97;
             }
         }
         // (e) the METAPROG ADAPTER: application Reading structs through the
@@ -655,7 +655,7 @@ fn run_all() -> i32 {
             if !hc.find(900006u64, &mut got) {
                 return 83i32;
             }
-            if got.len() != 3i64 || got.get(0i64) != 30u64 {
+            if got.len() != 3 || got.get(0) != 30u64 {
                 return 84i32;
             }
             if !hc.check() {
@@ -668,7 +668,7 @@ fn run_all() -> i32 {
             let mut lcg2: Lcg = Lcg { s: 0xE0FFu64 };
             let mut r: i64 = 0i64;
             while r < 200i64 {
-                let at: i64 = (lcg2.next() % (md.mk.len() as u64)) as i64;
+                let at: usize = (lcg2.next() % (md.mk.len() as u64)) as usize;
                 let k: u64 = md.mk.get(at);
                 if !hc.remove(k) {
                     return 86i32;

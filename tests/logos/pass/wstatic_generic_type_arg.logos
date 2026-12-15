@@ -14,7 +14,7 @@ use logos.lang.writ.wstatic;
 
 pub struct Bag<const CFG: WritStatic> { pub x: i32, }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Concrete generic instantiation inside <type:...> — the new path.
     let a: Type = type_of::<Bag<@{"v": <type:Vec<u8>>}>>();
     let b: Type = type_of::<Bag<@{"v": <type:Vec<u8>>}>>();   // same → same uid
@@ -35,4 +35,4 @@ unsafe fn main() -> i32 {
     if f.x != 11 { return 8; }
 
     return 0;
-}
+} }

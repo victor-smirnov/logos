@@ -140,46 +140,46 @@ fn main() -> i32 {
 
     // ── leg 1: the two root ids are EQUAL, and equal to the fold ────────────
     let ia: Vec<i64> = match child_ids(&da) { Result::Ok(v) => { v } Result::Err(_a) => { return 93i32; } };
-    if ia.len() != 1i64 { return 93i32; }
+    if ia.len() != 1 { return 93i32; }
     let ib: Vec<i64> = match child_ids(&db) { Result::Ok(v) => { v } Result::Err(_b) => { return 94i32; } };
-    if ib.len() != 1i64 { return 94i32; }
+    if ib.len() != 1 { return 94i32; }
 
-    if ia.get(0i64) != synth { return 10i32; }
-    if ib.get(0i64) != synth { return 11i32; }
+    if ia.get(0) != synth { return 10i32; }
+    if ib.get(0) != synth { return 11i32; }
     // ⚠ THE DEFECT, stated positively: two documents, one node id.
-    if ia.get(0i64) != ib.get(0i64) { return 12i32; }
+    if ia.get(0) != ib.get(0) { return 12i32; }
 
     // ── leg 2: a cross-document join on `child` answers 1 where 0 is right ──
     let x: Vec<i64> = match cross_child(&da, &db) { Result::Ok(v) => { v } Result::Err(_c) => { return 95i32; } };
-    if x.len() != 1i64 { return 20i32; }        // ⚠ the correct answer is 0
-    if x.get(0i64) != 7i64 { return 21i32; }    // and the row is doc A's root
+    if x.len() != 1 { return 20i32; }        // ⚠ the correct answer is 0
+    if x.get(0) != 7i64 { return 21i32; }    // and the row is doc A's root
 
     // ── leg 5: the control — the join machinery is not matching everything ──
     // `kind` carries no identity, so a match there is legitimate and tells the
     // reader that leg 2's single row is about `child` and not about the join.
     let k: Vec<i64> = match cross_kind(&da, &db) { Result::Ok(v) => { v } Result::Err(_d) => { return 96i32; } };
-    if k.len() != 1i64 { return 50i32; }
-    if k.get(0i64) != 7i64 { return 51i32; }
+    if k.len() != 1 { return 50i32; }
+    if k.get(0) != 7i64 { return 51i32; }
 
     // ── legs 3 and 4: the DYNAMIC engine, same two documents ───────────────
     // Same defect at the other binding time — the vocabulary is one vocabulary,
     // and so is its hole.
     let wa: Vec<DynEdge> = dyn_graph_edge_rows(av, &da);
     let wb: Vec<DynEdge> = dyn_graph_edge_rows(bv, &db);
-    if wa.len() != 1i64 { return 97i32; }
-    if wb.len() != 1i64 { return 98i32; }
+    if wa.len() != 1 { return 97i32; }
+    if wb.len() != 1 { return 98i32; }
 
     let ya: Vec<i64> = match child_ids_dyn(wa.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 97i32; } };
-    if ya.len() != 1i64 { return 97i32; }
-    if ya.get(0i64) != synth { return 30i32; }
+    if ya.len() != 1 { return 97i32; }
+    if ya.get(0) != synth { return 30i32; }
 
     let yb: Vec<i64> = match child_ids_dyn(wb.as_slice()) { Result::Ok(v) => { v } Result::Err(_f) => { return 98i32; } };
-    if yb.len() != 1i64 { return 98i32; }
-    if yb.get(0i64) != synth { return 31i32; }
+    if yb.len() != 1 { return 98i32; }
+    if yb.get(0) != synth { return 31i32; }
 
     let y: Vec<i64> = match cross_child_dyn(wa.as_slice(), wb.as_slice()) { Result::Ok(v) => { v } Result::Err(_g) => { return 99i32; } };
-    if y.len() != 1i64 { return 40i32; }        // ⚠ the correct answer is 0
-    if y.get(0i64) != 7i64 { return 41i32; }
+    if y.len() != 1 { return 40i32; }        // ⚠ the correct answer is 0
+    if y.get(0) != 7i64 { return 41i32; }
 
     return 0i32;
 }

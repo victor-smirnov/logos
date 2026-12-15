@@ -44,13 +44,13 @@ const RS_VARS: i64 = 32i64;   // graph-source scans carry 8 dotted vars each —
 // A row set: named columns (row vars) × rows, cells flattened at stride nvars.
 struct RowSet<'d> {
     vars:  [&'d str; 32],
-    nvars: i64,
+    nvars: usize,
     cells: Vec<RtVal<'d>>,
-    nrows: i64,
+    nrows: usize,
 }
 
 fn rs_new<'a>() -> RowSet<'a> {
-    return RowSet { vars: [""; 32], nvars: 0i64, cells: vec_new::<RtVal>(), nrows: 0i64 };
+    return RowSet { vars: [""; 32], nvars: 0, cells: vec_new::<RtVal>(), nrows: 0 };
 }
 
 // FNV-1a's mixing step. Shared: the walker's synthetic leaf id (ts_edge_row,
@@ -91,7 +91,7 @@ fn h_step(h: u64, b: u64) -> u64 { return wrapping_mul(h ^ b, 1099511628211u64);
 // Re-scan semantics: every scan re-walks the document (virtual EDB, no
 // deltas). Joins restart the walk; recursion reads it as an ordinary source.
 
-const TS_NCOLS: i64 = 8i64;
+const TS_NCOLS: usize = 8;
 
 // Is `v` a container this walker knows how to expand?
 fn ts_is_container(v: WAny) -> bool {
@@ -182,11 +182,11 @@ fn ts_edge_row<'d>(out: &mut RowSet<'d>, parent_word: i64, key: &'d str, idx: i6
         RtVal::I(_) | RtVal::F(_) | RtVal::B(_) | RtVal::Node(_) | RtVal::Null
           | RtVal::Error => { out.cells.push(RtVal::S("")); }
     }
-    out.nrows = out.nrows + 1i64;
+    out.nrows = out.nrows + 1;
 }
 
 // The walk's edge: the parent is a real node, so its handle is the salt.
-fn ts_row(out: &mut RowSet, parent: WAny, key: &str, idx: i64, child: WAny, ord: i64) {
+fn ts_row<'d>(out: &mut RowSet<'d>, parent: WAny, key: &'d str, idx: i64, child: WAny, ord: i64) {
     ts_edge_row(out, parent.raw() as i64, key, idx, child, ord);
 }
 
@@ -253,17 +253,17 @@ fn ts_walk(v: WAny, out: &mut RowSet, seen: &mut HashMap<u64, i64>) {
 
 // The scan entry: dotted column vars (interned into the per-run scratch) +
 // the walk from the bound root.
-fn ts_scan<'d>(var: &'d str, root_w: i64, scratch: &Writ) -> RowSet<'d> {
+fn ts_scan<'d>(scratch: &'d Writ, var: &'d str, root_w: i64) -> RowSet<'d> {
     let mut out: RowSet = rs_new();
     let cols: [&str; 8] = ["parent", "key", "idx", "child", "kind", "tag", "vi", "vs"];
-    let mut c: i64 = 0i64;
+    let mut c: usize = 0;
     while c < TS_NCOLS {
         let mut nm: String = String::new();
         nm.push_str(var);
         nm.push_str(".");
         nm.push_str(cols[c]);
         out.vars[c] = intern_str(scratch, sstr(&nm));
-        c = c + 1i64;
+        c = c + 1;
     }
     out.nvars = TS_NCOLS;
     let root: WAny = unsafe { WAny::ref_to(root_w as *const u8) };
@@ -325,21 +325,21 @@ fn ts_scan<'d>(var: &'d str, root_w: i64, scratch: &Writ) -> RowSet<'d> {
 // `logos_09_rtval_domain` pins the NUMBER of `match`-over-RtVal sites under
 // stdlib/mem/deem (27). A projection written here would have been two more,
 // bought nothing, and moved a measured constant.
-pub fn dyn_graph_edges(root: WAny, scratch: &Writ) -> Vec<WritEdgeRow> {
-    let rs: RowSet = ts_scan("e", root.raw(), scratch);
+pub fn dyn_graph_edges<'d>(root: WAny, scratch: &'d Writ) -> Vec<WritEdgeRow<'d>> {
+    let rs: RowSet<'d> = ts_scan(scratch, "e", root.raw());
     let mut out: Vec<WritEdgeRow> = vec_new::<WritEdgeRow>();
-    let mut r: i64 = 0i64;
+    let mut r: usize = 0;
     while r < rs.nrows {
-        let b: i64 = r * rs.nvars;
+        let b: usize = r * rs.nvars;
         out.push((rt_i(rs.cells.get(b)),
-                  rt_s(rs.cells.get(b + 1i64)),
-                  rt_i(rs.cells.get(b + 2i64)),
-                  rt_i(rs.cells.get(b + 3i64)),
-                  rt_s(rs.cells.get(b + 4i64)),
-                  rt_i(rs.cells.get(b + 5i64)),
-                  rt_i(rs.cells.get(b + 6i64)),
-                  rt_s(rs.cells.get(b + 7i64))));
-        r = r + 1i64;
+                  rt_s(rs.cells.get(b + 1)),
+                  rt_i(rs.cells.get(b + 2)),
+                  rt_i(rs.cells.get(b + 3)),
+                  rt_s(rs.cells.get(b + 4)),
+                  rt_i(rs.cells.get(b + 5)),
+                  rt_i(rs.cells.get(b + 6)),
+                  rt_s(rs.cells.get(b + 7))));
+        r = r + 1;
     }
     return out;
 }
@@ -375,12 +375,12 @@ pub struct DynEdge<'d> {
 pub fn dyn_graph_edge_rows(root: WAny, scratch: &Writ) -> Vec<DynEdge> {
     let t: Vec<WritEdgeRow> = dyn_graph_edges(root, scratch);
     let mut out: Vec<DynEdge> = vec_new::<DynEdge>();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < t.len() {
         let r: WritEdgeRow = t.get(i);
         out.push(DynEdge { parent: r.0, key: r.1, idx: r.2, child: r.3,
                            kind: r.4, tag: r.5, vi: r.6, vs: r.7 });
-        i = i + 1i64;
+        i = i + 1;
     }
     return out;
 }

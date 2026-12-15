@@ -8,7 +8,7 @@ use logos.lang.range;
 use logos.lang.iter;
 use logos.lang.option;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // iter_fold with capturing closure (bias captured by the folder).
     let bias = 1000;
     let s = iter_fold(range_i32(1, 5), 0, |acc: i32, x: i32| -> i32 {
@@ -30,6 +30,6 @@ unsafe fn main() -> i32 {
     if count != 6 { return 3; }
 
     return 42;
-}
+} }
 
 fn add_pair(acc: i32, x: i32) -> i32 { return acc + x; }

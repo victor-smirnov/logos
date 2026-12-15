@@ -83,14 +83,14 @@ use logos.mem.collections.hashmap;
 
 fn main() -> i32 {
     let mut m: HashMap<i64, i64> = hashmap_new::<i64, i64>();
-    unsafe { m.insert(1i64, 2i64); }
-    if m.len() != 1i64 { return 1i32; }
+    unsafe { m.insert(1, 2i64); }
+    if m.len() != 1 { return 1i32; }
 
     // the tuple key exercises `impl<A: Hash, B: Hash> Hash for (A, B)` — a
     // BLANKET bound over the same bare spelling, the second shape measured.
     let mut t: HashMap<(i64, i64), i64> = hashmap_new::<(i64, i64), i64>();
     unsafe { t.insert((3i64, 4i64), 5i64); }
-    if t.len() != 1i64 { return 2i32; }
+    if t.len() != 1 { return 2i32; }
 
     return 0i32;
 }

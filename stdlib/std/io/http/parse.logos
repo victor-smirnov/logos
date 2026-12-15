@@ -184,18 +184,18 @@ pub fn parse_headers(src: *const u8, len: i64, pos: i64, h: &mut Headers) -> i64
             // RFC 7230 §3.2.4: no whitespace between name and ':'.
             // validate_token implicitly rejects empty names and any byte that
             // is not a tchar (SP/HTAB included).
-            if !validate_token(src.byte_add(name_start), name_end - name_start) {
+            if !validate_token(src.byte_add(name_start as usize), name_end - name_start) {
                 return 0 - 1;
             }
             let v0: i64 = trim_ows_left(src, colon + 1, eol);
             let v1: i64 = trim_ows_right(src, v0, eol);
-            if !validate_header_value(src.byte_add(v0), v1 - v0) {
+            if !validate_header_value(src.byte_add(v0 as usize), v1 - v0) {
                 return 0 - 1;
             }
             let name:  String = String::from_bytes(
-                src.byte_add(name_start), name_end - name_start);
+                src.byte_add(name_start as usize), (name_end - name_start) as usize);
             let value: String = String::from_bytes(
-                src.byte_add(v0), v1 - v0);
+                src.byte_add(v0 as usize), (v1 - v0) as usize);
             h.append(s2str(&name), s2str(&value));
             p = eol + 2;
         }
@@ -228,20 +228,20 @@ pub fn body_length(h: &Headers) -> i64 {
     // to the same integer.  Scan all entries, not just the first.
     let mut cl_seen: bool = false;
     let mut cl_val:  i64  = 0 - 1;
-    let total: i64 = (&h.entries).length();
-    let mut ei: i64 = 0;
+    let total: usize = (&h.entries).length();
+    let mut ei: usize = 0;
     unsafe {
         let ep: *mut Vec<Header> =
             &h.entries as *const Vec<Header> as *mut Vec<Header>;
         let bp: *const u8 = (&h.buf).as_ptr();
         let cl_name: &str = "content-length";
-        let cln: i64 = cl_name.len();
+        let cln: i64 = cl_name.len() as i64;
         let clp: *const u8 = cl_name.as_ptr();
         while ei < total {
             let hdr: Header = (*ep).get(ei);
-            let np: *const u8 = bp.byte_add(hdr.name_off as i64);
+            let np: *const u8 = bp.byte_add(hdr.name_off as usize);
             if ascii_ieq(np, hdr.name_len as i64, clp, cln) {
-                let vp: *const u8 = bp.byte_add(hdr.value_off as i64);
+                let vp: *const u8 = bp.byte_add(hdr.value_off as usize);
                 let vn: i64 = hdr.value_len as i64;
                 let v: i64 = parse_decimal(vp, 0, vn);
                 if v < 0 { return 0 - 3; }
@@ -290,9 +290,9 @@ pub fn parse_request_buf(src: *const u8, len: i64) -> Result<Request, HttpError>
     if sp1 < 0 || sp2 < 0 { return Result::Err(HttpError::Parse); }
     if !validate_token(src, sp1) { return Result::Err(HttpError::Parse); }
 
-    let method_str: String = unsafe { String::from_bytes(src, sp1) };
+    let method_str: String = unsafe { String::from_bytes(src, sp1 as usize) };
     let target:     String = unsafe {
-        String::from_bytes(src.byte_add(sp1 + 1), sp2 - sp1 - 1)
+        String::from_bytes(src.byte_add((sp1 + 1) as usize), (sp2 - sp1 - 1) as usize)
     };
 
     let method: Method = method_parse(s2str(&method_str));
@@ -301,7 +301,7 @@ pub fn parse_request_buf(src: *const u8, len: i64) -> Result<Request, HttpError>
         Option::Some(u) => u,
         Option::None    => {
             let tp: *const u8 = (&target).as_ptr();
-            let tn: i64 = (&target).len();
+            let tn: i64 = (&target).len() as i64;
             let mut qpos: i64 = 0 - 1;
             let mut k: i64 = 0;
             unsafe {
@@ -310,11 +310,11 @@ pub fn parse_request_buf(src: *const u8, len: i64) -> Result<Request, HttpError>
                 }
             }
             let path_end: i64 = if qpos < 0 { tn } else { qpos };
-            let path_s:  String = unsafe { String::from_bytes(tp, path_end) };
+            let path_s:  String = unsafe { String::from_bytes(tp, path_end as usize) };
             let mut query_s: String = String::new();
             if qpos >= 0 {
                 query_s = unsafe {
-                    String::from_bytes(tp.byte_add(qpos + 1), tn - qpos - 1)
+                    String::from_bytes(tp.byte_add((qpos + 1) as usize), (tn - qpos - 1) as usize)
                 };
             }
             Url {
@@ -370,8 +370,8 @@ pub fn parse_response_buf(src: *const u8, len: i64) -> Result<Response, HttpErro
 
     let reason_start: i64 = if sp2 < 0 { line_end } else { sp2 + 1 };
     let reason: String = unsafe {
-        String::from_bytes(src.byte_add(reason_start),
-                           line_end - reason_start)
+        String::from_bytes(src.byte_add(reason_start as usize),
+                           (line_end - reason_start) as usize)
     };
 
     let mut resp: Response = Response::new(status as i32);
@@ -412,7 +412,7 @@ pub fn parse_response_buf(src: *const u8, len: i64) -> Result<Response, HttpErro
 // Resolve a URL from an HTTP request target.  Mirrors the fallback logic
 // in parse_request_buf for origin-form ("/path?q") targets.
 fn resolve_request_target(tp: *const u8, tn: i64) -> Url {
-    let target_str: String = unsafe { String::from_bytes(tp, tn) };
+    let target_str: String = unsafe { String::from_bytes(tp, tn as usize) };
     match url_parse(s2str(&target_str)) {
         Option::Some(u) => { return u; }
         Option::None    => {}
@@ -425,11 +425,11 @@ fn resolve_request_target(tp: *const u8, tn: i64) -> Url {
         }
     }
     let path_end: i64 = if qpos < 0 { tn } else { qpos };
-    let path_s:  String = unsafe { String::from_bytes(tp, path_end) };
+    let path_s:  String = unsafe { String::from_bytes(tp, path_end as usize) };
     let mut query_s: String = String::new();
     if qpos >= 0 {
         query_s = unsafe {
-            String::from_bytes(tp.byte_add(qpos + 1), tn - qpos - 1)
+            String::from_bytes(tp.byte_add((qpos + 1) as usize), (tn - qpos - 1) as usize)
         };
     }
     return Url {
@@ -458,10 +458,10 @@ fn parse_header_line(hp: *const u8, hn: i64, out: &mut Headers) -> bool {
     let v0: i64 = trim_ows_left(hp, colon + 1, hn);
     let v1: i64 = trim_ows_right(hp, v0, hn);
     unsafe {
-        if !validate_header_value(hp.byte_add(v0), v1 - v0) { return false; }
+        if !validate_header_value(hp.byte_add(v0 as usize), v1 - v0) { return false; }
     }
-    let name_s: String = unsafe { String::from_bytes(hp, colon) };
-    let value_s: String = unsafe { String::from_bytes(hp.byte_add(v0), v1 - v0) };
+    let name_s: String = unsafe { String::from_bytes(hp, colon as usize) };
+    let value_s: String = unsafe { String::from_bytes(hp.byte_add(v0 as usize), (v1 - v0) as usize) };
     out.append(s2str(&name_s), s2str(&value_s));
     return true;
 }
@@ -499,7 +499,7 @@ pub fn parse_request_stream<R: Read>(br: &mut BufReader<R>)
         Result::Err(e) => { return Result::Err(e); }
     };
     let lp: *const u8 = (&line1).as_ptr();
-    let ln: i64 = (&line1).len() - 2 as i64;
+    let ln: i64 = ((&line1).len() - 2) as i64;
     let mut sp1: i64 = 0 - 1;
     let mut sp2: i64 = 0 - 1;
     let mut i: i64 = 0 as i64;
@@ -523,7 +523,7 @@ pub fn parse_request_stream<R: Read>(br: &mut BufReader<R>)
     if ver_len != 8 as i64 { return Result::Err(HttpError::Parse); }
     let mut ver_minor: i32 = 1 as i32;
     unsafe {
-        let vp: *const u8 = lp.byte_add(sp2 + 1 as i64);
+        let vp: *const u8 = lp.byte_add((sp2 + 1) as usize);
         if vp[0] != 72 as u8 { return Result::Err(HttpError::Parse); } // H
         if vp[1] != 84 as u8 { return Result::Err(HttpError::Parse); } // T
         if vp[2] != 84 as u8 { return Result::Err(HttpError::Parse); } // T
@@ -540,8 +540,8 @@ pub fn parse_request_stream<R: Read>(br: &mut BufReader<R>)
     unsafe {
         if !validate_token(lp, sp1) { return Result::Err(HttpError::Parse); }
     }
-    let method_str: String = unsafe { String::from_bytes(lp, sp1) };
-    let target_ptr: *const u8 = unsafe { lp.byte_add(sp1 + 1 as i64) };
+    let method_str: String = unsafe { String::from_bytes(lp, sp1 as usize) };
+    let target_ptr: *const u8 = unsafe { lp.byte_add((sp1 + 1) as usize) };
     let target_len: i64 = sp2 - sp1 - 1 as i64;
     unsafe {
         if !validate_request_target(target_ptr, target_len) {
@@ -561,10 +561,10 @@ pub fn parse_request_stream<R: Read>(br: &mut BufReader<R>)
             Result::Ok(v)  => v,
             Result::Err(e) => { return Result::Err(e); }
         };
-        let total: i64 = (&line).len();
-        if total == 2 as i64 { break; }                 // empty line = end
+        let total: usize = (&line).len();
+        if total == 2 { break; }                 // empty line = end
         let hp: *const u8 = (&line).as_ptr();
-        if !parse_header_line(hp, total - 2 as i64, &mut req.headers) {
+        if !parse_header_line(hp, (total - 2) as i64, &mut req.headers) {
             return Result::Err(HttpError::Parse);
         }
     }
@@ -595,7 +595,7 @@ pub fn parse_response_stream<R: Read>(br: &mut BufReader<R>)
         Result::Err(e) => { return Result::Err(e); }
     };
     let lp: *const u8 = (&line1).as_ptr();
-    let ln: i64 = (&line1).len() - 2 as i64;
+    let ln: i64 = ((&line1).len() - 2) as i64;
     let mut sp1: i64 = 0 - 1;
     let mut sp2: i64 = 0 - 1;
     let mut i: i64 = 0 as i64;
@@ -613,7 +613,7 @@ pub fn parse_response_stream<R: Read>(br: &mut BufReader<R>)
     if status < 0 { return Result::Err(HttpError::Parse); }
     let reason_start: i64 = if sp2 < 0 { ln } else { sp2 + 1 as i64 };
     let reason: String = unsafe {
-        String::from_bytes(lp.byte_add(reason_start), ln - reason_start)
+        String::from_bytes(lp.byte_add(reason_start as usize), (ln - reason_start) as usize)
     };
 
     let mut resp: Response = Response::new(status as i32);
@@ -625,10 +625,10 @@ pub fn parse_response_stream<R: Read>(br: &mut BufReader<R>)
             Result::Ok(v)  => v,
             Result::Err(e) => { return Result::Err(e); }
         };
-        let total: i64 = (&line).len();
-        if total == 2 as i64 { break; }
+        let total: usize = (&line).len();
+        if total == 2 { break; }
         let hp: *const u8 = (&line).as_ptr();
-        if !parse_header_line(hp, total - 2 as i64, &mut resp.headers) {
+        if !parse_header_line(hp, (total - 2) as i64, &mut resp.headers) {
             return Result::Err(HttpError::Parse);
         }
     }

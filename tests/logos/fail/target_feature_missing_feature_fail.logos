@@ -1,0 +1,8 @@
+// A caller enabling only some of the callee's features calls it unsafely (rustc E0133).
+package target_feature_missing_feature_fail;
+use logos.std.fmt;
+#[target_feature(enable = "sse2,sse3")]
+fn both() -> i32 { return 1; }
+#[target_feature(enable = "sse2")]
+fn only2() -> i32 { return both(); }
+fn main() -> i32 { println!("{}", unsafe { only2() }); return 0; }

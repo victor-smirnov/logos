@@ -23,6 +23,14 @@
 # for `u64` (i64::MIN's bits are the MIDDLE of the range), and paying twice is
 # exactly what two copies of a rule cost.
 #
+# ⚠ ADR 0033 I5: `emit_incremental` is DELETED with the compiled
+# tier. The two callers of the builders today are the batch aggregate
+# (`emit_aggregate`) and a grouping rel body (the stratified aggregate); the
+# DBSP circuit (stdlib/mem/wql/circuit.logos) folds through value maps and the
+# runtime `el_fkey`/`el_fsum_settle`, and spells none of these rules — which is
+# exactly what this gate now also reads, so a copy pasted into the circuit
+# emitter goes red too.
+#
 # So the property is STRUCTURAL — "this rule is written once" — and there is no
 # composer and no stored key to hang it on. It is a fact about one source file,
 # so it is read off that source file, and the gate claims nothing more.
@@ -37,7 +45,10 @@
 set -uo pipefail
 ROOT="${1:?repo root}"
 F="$ROOT/stdlib/mem/wql/rexpr_walk.logos"
-[ -f "$F" ] || { echo "FAIL: $F missing — the gate is blind."; exit 2; }
+C="$ROOT/stdlib/mem/wql/circuit.logos"
+for g in "$F" "$C"; do
+    [ -f "$g" ] || { echo "FAIL: $g missing — the gate is blind."; exit 2; }
+done
 
 rc=0
 
@@ -48,7 +59,7 @@ rc=0
 # `f64_data_key` total order. Two of anything here is a second copy of a rule.
 check_once() {
     local label="$1" pat="$2" want="$3"
-    local n; n=$(grep -cF -- "$pat" "$F")
+    local n; n=$(cat "$F" "$C" | grep -cF -- "$pat")
     if [ "$n" -ne "$want" ]; then
         echo "FAIL: $label — expected $want occurrence(s) of [$pat], found $n."
         echo "      A shared accumulator rule has been copied back into an emitter."
@@ -67,9 +78,8 @@ check_once "max float fold (data-key order)" 'f64_data_key(__v) >'              
 # A single definition site is trivially satisfied by a builder NOBODY CALLS, with
 # the arms re-inlined at both call sites and the shared literals spelled
 # differently. So the exemption is checked in the abuse direction: the seed and
-# fold builders must each be CALLED at least twice — once from the batch emitter
-# and once from the incremental — and the handle-qualified cell name must exist,
-# since it is the incremental's only way in.
+# fold builders must each be CALLED at least twice — once from the batch
+# aggregate and once from the grouping rel body.
 for fn in agg_seed_frag agg_fold_frag; do
     # definition + call sites; the definition is one `fn <name>(` line.
     defs=$(grep -cE "^fn $fn\(" "$F")
@@ -80,20 +90,14 @@ for fn in agg_seed_frag agg_fold_frag; do
         rc=1
     fi
     if [ "$calls" -lt 2 ]; then
-        echo "FAIL: $fn — found $calls call site(s), need >= 2 (batch AND incremental)."
+        echo "FAIL: $fn — found $calls call site(s), need >= 2 (batch aggregate AND grouping rel body)."
         echo "      A builder with one caller is not shared code."
         rc=1
     fi
 done
 
-if ! grep -qE '^fn hga_name\(' "$F"; then
-    echo "FAIL: hga_name missing — the incremental emitter's receiver-qualified"
-    echo "      cell name is how it reaches the shared fragments at all."
-    rc=1
-fi
-
 if [ "$rc" -eq 0 ]; then
-    echo "PASS: 6 distinctive shared-fragment literals pinned at one site (8 of the 14 arms have no count-of-1 literal - their text legitimately recurs in the weighted incremental folds; pinned only via the builders' definition/call counts),"
+    echo "PASS: 6 distinctive shared-fragment literals pinned at one site across the batch and circuit emitters (8 of the 14 arms have no count-of-1 literal; pinned only via the builders' definition/call counts),"
     echo "      and both aggregate emitters route through it."
 fi
 # `rc` is a two-valued FLAG, not a count: it is initialised to 0 and the only

@@ -92,15 +92,15 @@ fn pack_runs_push(bps: u32, out: &mut Vec<SsrleRun>, sym: u64, n: u64) {
     if n == 0u64 {
         return;
     }
-    let ln: i64 = out.length();
-    if ln > 0i64 {
+    let ln: usize = out.length();
+    if ln > 0 {
         // SsrleRun is Copy — take the tail by value so no shared borrow of
         // `out` survives into the set below.
-        let last: SsrleRun = out.get(ln - 1i64);
+        let last: SsrleRun = out.get(ln - 1);
         if last.pattern_length == 1u32 && last.symbol(bps, 0u64) == sym {
             let grown: u64 = last.run_length + n;
             if ssrle_is_fit(bps, 1u64, grown) {
-                out.set(ln - 1i64, ssrle_run_new(bps, 1u32, sym, grown));
+                out.set(ln - 1, ssrle_run_new(bps, 1u32, sym, grown));
                 return;
             }
         }
@@ -124,7 +124,7 @@ pub fn pack_runs_cut(bps: u32, runs: &Vec<SsrleRun>, p0: u64, k: u64) -> Vec<Ssr
         return out;
     }
     let mut pos: u64 = 0u64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     let end: u64 = p0 + k;
     while i < runs.length() && pos < end {
         let r: &SsrleRun = runs.borrow(i);
@@ -139,7 +139,7 @@ pub fn pack_runs_cut(bps: u32, runs: &Vec<SsrleRun>, p0: u64, k: u64) -> Vec<Ssr
             pack_runs_push(bps, &mut out, r.symbol(bps, 0u64), hi - lo);
         }
         pos = rend;
-        i = i + 1i64;
+        i = i + 1;
     }
     assert(pos >= end, "pack_runs_cut: symbol range beyond the staging run list");
     return out;
@@ -148,10 +148,10 @@ pub fn pack_runs_cut(bps: u32, runs: &Vec<SsrleRun>, p0: u64, k: u64) -> Vec<Ssr
 /// Total symbol count of a run list (the staging structure length).
 pub fn pack_runs_len(runs: &Vec<SsrleRun>) -> u64 {
     let mut n: u64 = 0u64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < runs.length() {
         n = n + runs.borrow(i).full_run_length();
-        i = i + 1i64;
+        i = i + 1;
     }
     return n;
 }
@@ -175,10 +175,10 @@ pub fn pack_seq_weight(alphabet: u32, runs: &Vec<SsrleRun>) -> u32 {
 /// the packer adds the profile's header size on top of this.
 pub fn pack_region_weight(ws: &Vec<u32>) -> u32 {
     let mut total: u32 = PkdAlloc::empty_size_for(ws.length() as u32);
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < ws.length() {
         total = total + round_up_bytes(ws.get(i));
-        i = i + 1i64;
+        i = i + 1;
     }
     return total;
 }
@@ -196,10 +196,10 @@ pub fn pack_region_weight(ws: &Vec<u32>) -> u32 {
 /// weight law ever prices is carrying one.
 pub fn pack_node_weight(ws: &Vec<u32>) -> u32 {
     let mut total: u32 = PkdAlloc::empty_size_for(ws.length() as u32 + META_SLOTS);
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < ws.length() {
         total = total + round_up_bytes(ws.get(i));
-        i = i + 1i64;
+        i = i + 1;
     }
     return total;
 }
@@ -263,7 +263,7 @@ fn pk_col_new(d: &PdtDescr, cap_rows: u64, payload: u64) -> *mut u8 {
         pay.push(payload);
     }
     let bytes: u32 = pdtbuf_compute_block_size(d, cap_rows, &pay);
-    let mem: *mut u8 = alloc(bytes as i64);
+    let mem: *mut u8 = alloc(bytes as usize);
     unsafe {
         match pdtbuf_format(mem, bytes, d) {
             Result::Ok(b0) => {
@@ -329,7 +329,7 @@ impl BtssBuf {
             let b: PdtBuf = self.vb();
             let off: u64 = b.row_offset(0u32, 0u32, i);
             let len: u64 = b.row_len(0u32, 0u32, i);
-            return slice_from_raw::<u8>(b.payload(0u32, 0u32).byte_add(off as i64), len as i64);
+            return slice_from_raw::<u8>(b.payload(0u32, 0u32).byte_add(off as usize), len as usize);
         }
     }
 
@@ -556,7 +556,7 @@ fn pk_private<P: StoreProfile>(snap: &P::Store, node: *mut u8, cur: u64, is_bran
         // itself, so a clone asks for the source's COLUMN count (else every
         // CoW generation would grow the node one empty slot).
         let n: *mut u8 = block_alloc(snap, P::block_size(node), P::ncols(node), cur);
-        copy_bytes(P::pkd(n) as *mut u8, sa as *const u8, (*sa).block_size() as i64);
+        copy_bytes(P::pkd(n) as *mut u8, sa as *const u8, (*sa).block_size() as usize);
         P::set_child_slot(n, P::child_slot(node));
         if is_branch {
             // E0716 — see btvec_node_total: bind the view the ColRef borrows.
@@ -630,7 +630,7 @@ fn pk_merged_val_span<P: NodeProfile>(m: &PkMerged, i: u64) -> &[u8] {
         }
         let off: u64 = b.row_offset(0u32, 0u32, r);
         let len: u64 = b.row_len(0u32, 0u32, r);
-        return slice_from_raw::<u8>(b.payload(0u32, 0u32).byte_add(off as i64), len as i64);
+        return slice_from_raw::<u8>(b.payload(0u32, 0u32).byte_add(off as usize), len as usize);
     }
 }
 
@@ -818,7 +818,7 @@ fn pk_pack_branches<P: StoreProfile>(snap: &P::Store, rows: &Vec<PkRow>, snp: u6
         let mut sub: u64 = 0u64;
         let mut i: u64 = 0u64;
         while i < take {
-            let rw: &PkRow = rows.borrow((done + i) as i64);
+            let rw: &PkRow = rows.borrow((done + i) as usize);
             a.put_cell(PKB_SEP, i as u32, rw.sep);
             a.put_cell(PKB_CNT, i as u32, rw.cnt);
             a.put_cell(PKB_CHILD, i as u32, block_cell(snap, rw.ptr));
@@ -826,7 +826,7 @@ fn pk_pack_branches<P: StoreProfile>(snap: &P::Store, rows: &Vec<PkRow>, snp: u6
             i = i + 1u64;
         }
         out.push(PkRow {
-            sep: rows.borrow((done + take - 1u64) as i64).sep,
+            sep: rows.borrow((done + take - 1u64) as usize).sep,
             cnt: sub,
             ptr: cur,
             sepb: vec_new::<u8>(),
@@ -867,8 +867,8 @@ fn pk_key_cell(cell: u64, signed: bool) -> PkKey {
 
 fn pk_key_of_bytes(b: &[u8]) -> PkKey {
     let mut v: Vec<u8> = vec_new::<u8>();
-    let mut i: i64 = 0i64;
-    while i < b.len() { v.push(b[i]); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < b.len() { v.push(b[i]); i = i + 1; }
     return PkKey { cell: 0u64, signed: false, bytes: v, is_bytes: true };
 }
 
@@ -876,7 +876,7 @@ fn pk_key_of_bytes(b: &[u8]) -> PkKey {
 fn pk_col_bytes<'a>(b: &ColRef, i: u64) -> &'a [u8] {
     let off: u64 = b.row_offset(0u32, 0u32, i);
     let len: u64 = b.row_len(0u32, 0u32, i);
-    return unsafe { slice_from_raw::<u8>(b.payload(0u32, 0u32).byte_add(off as i64), len as i64) };
+    return unsafe { slice_from_raw::<u8>(b.payload(0u32, 0u32).byte_add(off as usize), len as usize) };
 }
 
 // lower_bound of `k` over a key/separator column of either kind.
@@ -904,8 +904,8 @@ fn pk_row_of(b: &ColRef, i: u64, cnt: u64, ptr: *mut u8) -> PkRow {
     if b.vle_dim_count() > 0u32 {
         let src: &[u8] = pk_col_bytes(b, i);
         let mut v: Vec<u8> = vec_new::<u8>();
-        let mut j: i64 = 0i64;
-        while j < src.len() { v.push(src[j]); j = j + 1i64; }
+        let mut j: usize = 0;
+        while j < src.len() { v.push(src[j]); j = j + 1; }
         return PkRow { sep: 0u64, cnt: cnt, ptr: ptr, sepb: v };
     }
     return PkRow { sep: b.get(0u32, i), cnt: cnt, ptr: ptr, sepb: vec_new::<u8>() };
@@ -1083,11 +1083,11 @@ fn pk_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, fi
                                              buf, cur, branch_bytes);
     // refresh row ci from the first sub row
     {
-        a.col_mut(PKB_SEP).set(0u32, ci, sub.borrow(0i64).sep);
-        a.col_mut(PKB_CNT).set(0u32, ci, sub.borrow(0i64).cnt);
-        a.col_mut(PKB_CHILD).set(0u32, ci, block_cell(snap, sub.borrow(0i64).ptr));
+        a.col_mut(PKB_SEP).set(0u32, ci, sub.borrow(0).sep);
+        a.col_mut(PKB_CNT).set(0u32, ci, sub.borrow(0).cnt);
+        a.col_mut(PKB_CHILD).set(0u32, ci, block_cell(snap, sub.borrow(0).ptr));
     }
-    if sub.length() > 1i64 {
+    if sub.length() > 1 {
         let extra: u64 = (sub.length() as u64) - 1u64;
         // admission: all three columns priced against the shared region
         let mut fits: bool = false;
@@ -1117,12 +1117,12 @@ fn pk_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, fi
             let mut seps: Vec<u64> = vec_new::<u64>();
             let mut cnts: Vec<u64> = vec_new::<u64>();
             let mut ptrs: Vec<u64> = vec_new::<u64>();
-            let mut q: i64 = 1i64;
+            let mut q: usize = 1;
             while q < sub.length() {
                 seps.push(sub.borrow(q).sep);
                 cnts.push(sub.borrow(q).cnt);
                 ptrs.push(block_cell(snap, sub.borrow(q).ptr));
-                q = q + 1i64;
+                q = q + 1;
             }
             let s4: ColRef = pk_slot(&a, PKB_SEP);
             let us1: PdtUpdate = match s4.prepare_insert(ci + 1u64, extra, PDT_CAP_KEEP) {
@@ -1160,7 +1160,7 @@ fn pk_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, fi
             let mut i: u64 = 0u64;
             while i < n {
                 if i == ci {
-                    let mut q: i64 = 0i64;
+                    let mut q: usize = 0;
                     while q < sub.length() {
                         rows.push(PkRow {
                             sep: sub.borrow(q).sep,
@@ -1168,7 +1168,7 @@ fn pk_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, fi
                             ptr: sub.borrow(q).ptr,
                             sepb: vec_new::<u8>(),
                         });
-                        q = q + 1i64;
+                        q = q + 1;
                     }
                 } else {
                     rows.push(PkRow {
@@ -1297,8 +1297,8 @@ fn pk_leaf_absorb<P: NodeProfile>(dst: *mut u8, src: *mut u8, at_front: bool) {
             while i < sn {
                 let off: u64 = sv.row_offset(0u32, 0u32, i);
                 let len: u64 = sv.row_len(0u32, 0u32, i);
-                vals.push_span(slice_from_raw::<u8>(sv.payload(0u32, 0u32).byte_add(off as i64),
-                                                    len as i64));
+                vals.push_span(slice_from_raw::<u8>(sv.payload(0u32, 0u32).byte_add(off as usize),
+                                                    len as usize));
                 i = i + 1u64;
             }
             let us: PdtUpdate = match da.price_insert_vals(1u32, pos, sn, PDT_CAP_KEEP, &vals) {
@@ -1496,15 +1496,15 @@ fn pk_remove_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, ke
     }
     let old_child: *mut u8 = snap.resolve_at(pk_slot(&a, PKB_CHILD).get(0u32, ci)).ptr();
     let sub: Vec<PkRow> = pk_remove_rec::<P>(snap, old_child, level - 1u32, key, cur);
-    if sub.length() == 0i64 {
+    if sub.length() == 0 {
         pk_branch_remove_row(&mut a, ci);
     } else {
-        pk_set_sep(&mut a, ci, sub.borrow(0i64));
-        a.col_mut(PKB_CNT).set(0u32, ci, sub.borrow(0i64).cnt);
-        a.col_mut(PKB_CHILD).set(0u32, ci, block_cell(snap, sub.borrow(0i64).ptr));
+        pk_set_sep(&mut a, ci, sub.borrow(0));
+        a.col_mut(PKB_CNT).set(0u32, ci, sub.borrow(0).cnt);
+        a.col_mut(PKB_CHILD).set(0u32, ci, block_cell(snap, sub.borrow(0).ptr));
         // the C++ step-4 analog: try to merge the touched child with a
         // neighbor — weight-admitted, path-child-mutating only
-        pk_try_merge::<P>(snap, &mut a, ci, sub.borrow(0i64).ptr, level - 1u32);
+        pk_try_merge::<P>(snap, &mut a, ci, sub.borrow(0).ptr, level - 1u32);
     }
     if work != node {
         block_retire(snap, node, level);
@@ -1555,12 +1555,17 @@ fn btss_remove_key<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32,
     let mut kd: PdtDescr = pk_key_descr();
     let mut vd: PdtDescr = pk_key_descr();
     let mut leaf_bytes: u32 = 0u32;
+    // The removal empties the container iff every branch on the path has one
+    // child and the leaf one key; the client document is then copied out now,
+    // before the walk frees the old root.
+    let mut sole: bool = true;
     unsafe {
         let mut node: *mut u8 = root;
         let mut lvl: u32 = level;
         while lvl > 0u32 {
             let mut a: NodeView = node_view_at(node);
             let sb: ColRef = pk_slot(&a, PKB_SEP);
+            if sb.size() != 1u64 { sole = false; }
             let mut ci: u64 = pk_key_lb(&sb, key);
             if ci >= sb.size() {
                 ci = sb.size() - 1u64;
@@ -1577,20 +1582,24 @@ fn btss_remove_key<P: StoreProfile>(snap: &P::Store, root: *mut u8, level: u32,
         kd = kb.descr();
         vd = pk_slot(&a, 1u32).descr();
         leaf_bytes = P::block_size(node);
+        if kb.size() != 1u64 { sole = false; }
     }
+    let keep: Vec<u8> = if sole { user_meta_take(root) } else { Vec::new() };
     let cur: u64 = snap.snapshot_id();
     let rows: Vec<PkRow> = pk_remove_rec::<P>(snap, root, level, key, cur);
-    if rows.length() == 0i64 {
-        // the container emptied: a fresh empty leaf becomes the root
+    if rows.length() == 0 {
+        assert(sole, "btss remove: the container emptied by a removal that was not its last key");
+        // the container emptied: a fresh empty leaf becomes the root, carrying
+        // the client document
         unsafe {
             let lf: *mut u8 = block_alloc(snap, leaf_bytes, 2u32, cur);
             let mut a: NodeView = node_view_at(lf);
             a.fmt_slot_descr(0u32, &kd);
             a.fmt_slot_descr(1u32, &vd);
-            return BtssRemRet { found: true, root: lf, level: 0u32 };
+            return BtssRemRet { found: true, root: user_meta_restore(snap, lf, &keep), level: 0u32 };
         }
     }
-    let mut nroot: *mut u8 = rows.borrow(0i64).ptr;
+    let mut nroot: *mut u8 = rows.borrow(0).ptr;
     let mut nlvl: u32 = level;
     // root collapse: a one-child branch hands the root to its child
     unsafe {
@@ -1669,24 +1678,24 @@ pub fn btss_batch_insert<P: StoreProfile>(snap: &P::Store, root: *mut u8, level:
     let mut rows: Vec<PkRow> = pk_splice_rec::<P>(snap, root, level, first, signed,
                                                   buf, cur, branch_bytes);
     let mut lvl: u32 = level;
-    if rows.length() > 1i64 {
+    if rows.length() > 1 {
         // The batch grew the tree ABOVE the old root: no node at this level is
         // the root any more, so none may keep the schema document — a stale one
         // would mis-price the weight law (it is not counted). The store
         // republishes the document into the new top (`set_root_meta`), which is
         // also what covers the case where the splice retired the carrier node
         // altogether.
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i < rows.length() {
             meta_clear_if_owned(rows.borrow(i).ptr, cur);
-            i = i + 1i64;
+            i = i + 1;
         }
     }
-    while rows.length() > 1i64 {
+    while rows.length() > 1 {
         let mut up: Vec<PkRow> = vec_new::<PkRow>();
         pk_pack_branches::<P>(snap, &rows, cur, branch_bytes, &mut up);
         rows = up;
         lvl = lvl + 1u32;
     }
-    return BtssBatchRet { ok: true, root: rows.borrow(0i64).ptr, level: lvl };
+    return BtssBatchRet { ok: true, root: rows.borrow(0).ptr, level: lvl };
 }

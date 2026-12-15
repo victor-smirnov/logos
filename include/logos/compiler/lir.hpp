@@ -499,6 +499,8 @@ struct SLet {
     bool             destructure_tmp = false;
     // The written annotation names a lifetime (see stmt_keys::ANNOT_LIFETIME).
     bool             annot_lifetime = false;
+    // An exit's value bound ahead of the scope's drops (see stmt_keys::EXIT_VALUE).
+    bool             exit_value = false;
 };
 
 struct SAssign    { std::string name; lir_view::ExprRef value; };
@@ -616,6 +618,9 @@ struct LParam {
     bool             owning_box_dyn = false;
     uint32_t         slot = 0xFFFFFFFFu;   // Phase-1: dense var slot (sema-assigned)
     TypeRef          decl_type;            // declared type before mono substitution (sparse)
+    int              capture_mode = -1;    // ADR 0029 S3.1: a closure body's capture (0/1/2), else -1
+    int              capture_repr = -1;    // ADR 0029 S3.2: what its env field holds (0/1/2), else -1
+    bool             is_env = false;       // ADR 0029 S3.2 R3: a closure body's env parameter
 };
 
 // EClosure — defined after LParam and LBlock (both needed).
@@ -660,6 +665,10 @@ struct EClosure {
     // bit saying the recorded path is an LCA widening. Parallel to `captures`.
     std::vector<uint8_t>            capture_modes;
     std::vector<uint8_t>            capture_widened;
+    // ADR 0029 S3.2: per-capture env field representation (CAPTURE_FIELD_REPRS).
+    std::vector<uint8_t>            capture_field_reprs;
+    std::vector<uint8_t>            capture_binding_stored;   // CAPTURE_BINDING_STORED
+    std::vector<lir_view::ExprRef>  capture_sources;          // CAPTURE_SOURCES (R0)
     // Per-parameter binding slot, parallel to `params` (CL_PARAM_SLOTS).
     std::vector<uint32_t>           param_slots;
     // When true: non-capturing closure coerced to fn ptr; emitted without env_ptr.
@@ -833,6 +842,11 @@ struct LProgram {
     // pattern free). The borrow checker reads a call's signature from one when
     // mono left the call's instance to codegen.
     std::vector<LFunctionPtr>    method_templates;
+    // ADR 0029 S3.1: one function per closure literal (decl CLOSURE_OF), its
+    // body the literal's block. Not in `functions`: a closure body is reached
+    // through its literal, which is where codegen emits it and where the
+    // borrow checker checks it with its parent.
+    std::vector<LFunctionPtr>    closure_bodies;
     std::vector<lir_view::ImplView> impls;
     std::vector<lir_view::InstAnnotView> inst_annotations; // explicit instantiation declarations (Stage E: decl mirrors)
     std::vector<lir_view::DispatchEntryView> dispatch_entries; // tag-dispatch table entries (Stage E: decl mirrors)
@@ -1255,6 +1269,8 @@ class SemaCache;
 
 struct SemaOptions {
     bool metaprog_mode = false;
+    // `--test`: the program is a test harness build (its `#[test]` fns are run).
+    bool test_harness = false;
     size_t entry_ast_idx = static_cast<size_t>(-1);
     // MC1.2: in metaprog_mode, the bodies of non-handler entry-file fns are
     // normally skipped. Names listed here are treated like handlers for the

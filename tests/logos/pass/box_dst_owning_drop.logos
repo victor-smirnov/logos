@@ -7,7 +7,7 @@ impl Drop for Noisy { fn drop(self: &mut Noisy) { unsafe { self.p[0] = self.p[0]
 
 struct Buf { hdr: i64, tail: [Noisy] }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut count: i64 = 0;
     let cp: *mut i64 = &mut count as *mut i64;
     // layout: hdr(i64,8) at 0; tail[Noisy] at 8, each 8 bytes (a ptr). 2 elems.
@@ -19,4 +19,4 @@ unsafe fn main() -> i32 {
         let bb: Box<Buf> = dst_from_raw_parts::<Buf>(raw as *const u8, 2 as i64) as Box<Buf>;
     }   // drop bb → drop 2 Noisy tail elems (count+=2) + free
     return count as i32;   // 2
-}
+} }

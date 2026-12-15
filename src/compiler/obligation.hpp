@@ -31,6 +31,7 @@ struct AssocItem {
     std::string name;
     TypeRef type;
     std::vector<std::string> params;   // a generic associated type's own type parameters
+    std::vector<std::string> lt_params;   // ... and its own lifetime parameters (`type Batch<'a>`)
 };
 
 struct ImplFact {
@@ -39,6 +40,11 @@ struct ImplFact {
     TypeRef self;                    // pattern over `generics`; a bare generic for a blanket impl
     std::vector<std::string> generics;
     std::string pack;                // the variadic generic (`impl<A...> Tr for (A...)`), or empty
+    // The generics declared `?Sized`; with `sized_known`, the rest are Sized.
+    // Mono's facts (from LIR, which does not carry `?Sized`) leave it unset:
+    // sema already refused the unsized instantiations.
+    std::vector<std::string> unsized_ok;
+    bool sized_known = false;
     std::vector<Bound> bounds;
     // The impl's associated types (`type Item = T;`, `type F<U> = Vec<U>;`), over
     // its generics and the item's own parameters.
@@ -90,6 +96,8 @@ struct Env {
     std::function<std::optional<bool>(TypeRef self, std::string_view trait)> auto_trait;
     // Apply a substitution of an impl's generics (the phase's pool allocates).
     std::function<TypeRef(TypeRef t, const Subst& s)> subst;
+    // Rename lifetimes (a generic associated type's own, to the projection's arguments).
+    std::function<TypeRef(TypeRef t, const std::vector<std::pair<std::string, std::string>>& lts)> rename_lts;
     // Does this type still carry an open inference variable (`?iN`, an
     // unsolved integer literal)? Then the answer waits.
     std::function<bool(TypeRef t)> is_open;
@@ -182,6 +190,7 @@ std::vector<Selection> candidates(const ImplTable& table, const Env& env, std::s
 // nullopt when no impl answers, or two answer differently.
 std::optional<TypeRef> project(const ImplTable& table, const Env& env, std::string_view trait, TypeRef self,
                                const std::vector<TypeRef>& args, std::string_view name,
-                               const std::vector<TypeRef>& item_args = {});
+                               const std::vector<TypeRef>& item_args = {},
+                               const std::vector<std::string>& item_lts = {});
 
 }  // namespace logos::compiler::obl

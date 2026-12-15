@@ -14,8 +14,8 @@ pub trait NoteSource { rel entry(id: i64, note: Option<i64>); }
 struct Notes { pub rows: Vec<(i64, Option<i64>)> }
 pub fn notes_rows(n: &Notes) -> Vec<(i64, Option<i64>)> {
     let mut out: Vec<(i64, Option<i64>)> = vec_new::<(i64, Option<i64>)>();
-    let mut i: i64 = 0i64;
-    while i < n.rows.len() { out.push(n.rows.get(i)); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < n.rows.len() { out.push(n.rows.get(i)); i = i + 1; }
     return out;
 }
 impl NoteSource for Notes { rel entry = notes_rows; }
@@ -23,8 +23,8 @@ impl NoteSource for Notes { rel entry = notes_rows; }
 struct Tags { pub rows: Vec<(i64, Option<i64>)> }
 pub fn tags_rows(t: &Tags) -> Vec<(i64, Option<i64>)> {
     let mut out: Vec<(i64, Option<i64>)> = vec_new::<(i64, Option<i64>)>();
-    let mut i: i64 = 0i64;
-    while i < t.rows.len() { out.push(t.rows.get(i)); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < t.rows.len() { out.push(t.rows.get(i)); i = i + 1; }
     return out;
 }
 impl NoteSource for Tags { rel entry = tags_rows; }
@@ -48,27 +48,27 @@ fn main() -> i32 {
     let t: Tags = Tags { rows: tr };
 
     let a: Vec<(i64, Option<i64>)> = all(&n).unwrap();
-    if a.len() != 5i64 || !some_is(a.get(0i64).1, 7i64) || !is_none(a.get(1i64).1) || !some_is(a.get(4i64).1, 8i64) { return 1i32; }
+    if a.len() != 5 || !some_is(a.get(0).1, 7i64) || !is_none(a.get(1).1) || !some_is(a.get(4).1, 8i64) { return 1i32; }
 
     // groups: Some(7) x2, None x2, Some(8) x1 — in any order
     let p: Vec<(Option<i64>, i64)> = per_note(&n).unwrap();
-    if p.len() != 3i64 { return 2i32; }
-    let mut i: i64 = 0i64;
+    if p.len() != 3 { return 2i32; }
+    let mut i: usize = 0;
     let mut seen: i64 = 0i64;
     while i < p.len() {
         let g: (Option<i64>, i64) = p.get(i);
         if some_is(g.0, 7i64) && g.1 == 2i64 { seen = seen + 1i64; }
         if is_none(g.0) && g.1 == 2i64 { seen = seen + 10i64; }
         if some_is(g.0, 8i64) && g.1 == 1i64 { seen = seen + 100i64; }
-        i = i + 1i64;
+        i = i + 1;
     }
     if seen != 111i64 { return 3i32; }
 
     // None joins None: (2,1), (4,1); Some(8): (5,2); Some(7) and Some(9) have no partner
     let j: Vec<(i64, i64)> = same_note(&n, &t).unwrap();
-    if j.len() != 3i64 { return 4i32; }
-    if j.get(0i64).0 != 2i64 || j.get(0i64).1 != 1i64 { return 5i32; }
-    if j.get(1i64).0 != 4i64 || j.get(1i64).1 != 1i64 { return 6i32; }
-    if j.get(2i64).0 != 5i64 || j.get(2i64).1 != 2i64 { return 7i32; }
+    if j.len() != 3 { return 4i32; }
+    if j.get(0).0 != 2i64 || j.get(0).1 != 1i64 { return 5i32; }
+    if j.get(1).0 != 4i64 || j.get(1).1 != 1i64 { return 6i32; }
+    if j.get(2).0 != 5i64 || j.get(2).1 != 2i64 { return 7i32; }
     return 0i32;
 }

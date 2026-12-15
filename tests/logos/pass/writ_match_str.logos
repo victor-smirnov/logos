@@ -32,11 +32,11 @@ unsafe fn classify(d: &Rc<Writ>) -> i32 {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: Rc<Writ> = mk_str("hello");
     let b: Rc<Writ> = mk_str("world");
     let c: Rc<Writ> = mk_i(42);
     let d: Rc<Writ> = mk_str("other");
     // 1+2+3+0 = 6
     return classify(&a) + classify(&b) + classify(&c) + classify(&d);
-}
+} }

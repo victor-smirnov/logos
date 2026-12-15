@@ -7,7 +7,7 @@ package issue_82032;
 struct Thing { v: Vec<i64> }
 impl Thing {
     fn die_horribly(self: &mut Self) -> i32 {
-        let e: &i64 = &self.v[0u64];
+        let e: &i64 = &self.v[0];
         self.v.push(*e);
         let _q: i64 = *e;
         return 0i32;

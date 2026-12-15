@@ -52,7 +52,7 @@ fn key_of(n: u64, tail: u64) -> String {
 fn run_all() -> i32 {
     let mut rng: Lcg = Lcg { s: 7u64 };
     let mut st: Arc<MemoryStore> = store_new();
-    let s: Arc<dyn Snapshot> = store_fork_arc(&mut st);
+    let s: Rc<dyn Snapshot> = store_fork_rc(&mut st);
 
     // u64 key: entries of the limit, half the limit and a few bytes, random keys
     let mut m = create_ctr::<typeof(Vals)>(&s, 1u64);

@@ -29,10 +29,10 @@ impl Zone for Heap {
 }
 
 // ── Writ zone — self-relative HRel<T> into a never-move arena ─────────────
-struct Arena { base: *mut u8, used: i64 }
-unsafe fn arena_new(cap: i64) -> Arena { return Arena { base: malloc(cap), used: 0i64 }; }
-unsafe fn arena_alloc(a: *mut Arena, bytes: i64) -> *mut u8 {
-    let aligned: i64 = (a.used + 7i64) / 8i64 * 8i64;
+struct Arena { base: *mut u8, used: usize }
+unsafe fn arena_new(cap: i64) -> Arena { return Arena { base: malloc(cap), used: 0 }; }
+unsafe fn arena_alloc(a: *mut Arena, bytes: usize) -> *mut u8 {
+    let aligned: usize = (a.used + 7) / 8 * 8;
     let p: *mut u8 = a.base.byte_add(aligned);   // never moves
     a.used = aligned + bytes;
     return p;
@@ -43,7 +43,7 @@ impl Zone for Writ {
     type Ptr<T> = HRel<T>;
     type Ctx = *mut Arena;
     unsafe fn z_alloc<T>(ctx: *mut Arena, n: i64) -> *mut T {
-        return arena_alloc(ctx, (sizeof::<T>() as i64) * n) as *mut T;
+        return arena_alloc(ctx, sizeof::<T>() * (n as usize)) as *mut T;
     }
 }
 
@@ -83,7 +83,7 @@ fn main() -> i32 {
         if rh != 500i64 { return 1i32; }
         // Writ — ZVec placed IN the arena (in-place), buffer also in arena.
         let mut ar: Arena = arena_new(4096i64);
-        let zslot: *mut ZVec<i64, Writ> = arena_alloc(&mut ar as *mut Arena, 16i64) as *mut ZVec<i64, Writ>;
+        let zslot: *mut ZVec<i64, Writ> = arena_alloc(&mut ar as *mut Arena, 16) as *mut ZVec<i64, Writ>;
         let rz: i64 = run::<Writ>(&mut ar as *mut Arena, zslot);
         if rz != 500i64 { return 2i32; }
         return 0i32;

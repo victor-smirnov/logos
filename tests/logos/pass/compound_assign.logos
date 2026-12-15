@@ -3,7 +3,7 @@ package compound_assign;
 extern fn printf(fmt: *const u8, ...) -> i32;
 fn printi(fmt: &str, v: i32) { unsafe { printf(fmt.as_ptr(), v); } }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut x = 10;
     x += 5;   // 15
     x -= 2;   // 13
@@ -20,4 +20,4 @@ unsafe fn main() -> i32 {
     b >>= 2;  // 0b110 = 6
     printi("%d\n", b);  // 6
     return 0;
-}
+} }

@@ -8,10 +8,10 @@ fn value(d: Dir) -> i32 {
         _          => { return 6; }   // East or West
     }
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: i32 = value(Dir::North);  // 10
     let b: i32 = value(Dir::South);  // 20
     let c: i32 = value(Dir::East);   // 6
     let d: i32 = value(Dir::West);   // 6
     return a + b + c + d;   // 10+20+6+6 = 42
-}
+} }

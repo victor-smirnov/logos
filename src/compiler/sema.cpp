@@ -909,6 +909,7 @@ LogosType::TypeUID compute_type_uid(const TypePoolImpl* impl,
         put_str(buf, t.trait_name);
         for (auto a : t.type_args) put_sub(buf, impl, a);
         if (!t.pkg_name.empty()) put_str(buf, t.pkg_name);   // only when set: every other UID stays
+        if (!t.gat_args.empty()) { put_byte(buf, 0xB1); for (auto g : t.gat_args) put_sub(buf, impl, g); }
         break;
     case K::DstRef:
         put_str(buf, t.pkg_name);
@@ -930,6 +931,7 @@ LogosType::TypeUID compute_type_uid(const TypePoolImpl* impl,
         // `unsafe fn(..)` is another type (rustc); hashed only when set, so a
         // safe fn pointer keeps its UID.
         if (t.mut_ptr) put_byte(buf, 0x55);
+        if (!t.enum_name.empty()) { put_byte(buf, 0x56); put_str(buf, t.enum_name); }   // C-variadic
         break;
     case K::Closure:
         for (auto p : t.closure_params) put_sub(buf, impl, p);
@@ -984,6 +986,8 @@ LogosType::TypeUID compute_type_uid(const TypePoolImpl* impl,
         put_str(buf, t.pkg_name);
         put_str(buf, t.trait_name);
         for (auto a : t.type_args) put_sub(buf, impl, a);
+        // `dyn P<Out = T>`'s bindings (none: the UID is unchanged).
+        if (!t.gat_args.empty()) { put_byte(buf, 0xB1); for (auto g : t.gat_args) put_sub(buf, impl, g); }
         break;
     case K::TaggedPtr:
         put_str(buf, t.trait_name);
@@ -1134,7 +1138,8 @@ bool builder_equals_typeref(const LogosTypeBuilder& t, TypeRef r) noexcept {
     case K::UnsizedDyn:
         return t.trait_name == r.trait_name() && t.pkg_name == r.pkg_name() &&
                t.lifetime == r.lifetime() &&   // THE REGION SLOT (`+ 'a`, 2026-09-02y)
-               vec_ptr_eq(t.type_args, r.type_args());
+               vec_ptr_eq(t.type_args, r.type_args()) &&
+               vec_ptr_eq(t.gat_args, r.gat_args());   // `dyn P<Out = T>`'s bindings
     case K::DstRef:
         return t.struct_name == r.struct_name() &&
                t.pkg_name == r.pkg_name() &&
@@ -1145,6 +1150,7 @@ bool builder_equals_typeref(const LogosTypeBuilder& t, TypeRef r) noexcept {
     case K::FnPtr:
         // T2-23: extern-ABI tag participates in FnPtr identity.
         return t.struct_name == r.struct_name() &&
+               t.enum_name == std::string_view(r.enum_name()) &&
                vec_ptr_eq(t.closure_params, r.closure_params()) &&
                t.closure_ret == r.closure_ret();
     case K::Closure:
@@ -1171,7 +1177,8 @@ bool builder_equals_typeref(const LogosTypeBuilder& t, TypeRef r) noexcept {
         return t.const_val == r.const_val() &&  // owning kind (Borrow/Box/Rc/Arc)
                t.trait_name == r.trait_name() &&
                t.lifetime == r.lifetime() &&   // THE REGION SLOT (2026-08-31m)
-               vec_ptr_eq(t.type_args, r.type_args());
+               vec_ptr_eq(t.type_args, r.type_args()) &&
+               vec_ptr_eq(t.gat_args, r.gat_args());   // `dyn P<Out = T>`'s bindings
     case K::TaggedPtr:
         return t.trait_name == r.trait_name() &&
                t.lifetime == r.lifetime();     // THE REGION SLOT (2026-08-31m)
@@ -1378,6 +1385,9 @@ writ::StringView ostr_via_mirror(const TypeRef& self,
 writ::StringView TypeRef::lifetime()        const noexcept { return ostr_via_mirror(*this, sema_schema::LIFETIME);        }
 writ::StringView TypeRef::struct_name()     const noexcept { return ostr_via_mirror(*this, sema_schema::STRUCT_NAME);     }
 writ::StringView TypeRef::enum_name()       const noexcept { return ostr_via_mirror(*this, sema_schema::ENUM_NAME);       }
+bool TypeRef::c_variadic() const noexcept {
+    return kind() == LogosType::Kind::FnPtr && std::string_view(enum_name()) == C_VARIADIC_MARK;
+}
 writ::StringView TypeRef::pkg_name()        const noexcept { return ostr_via_mirror(*this, sema_schema::PKG_NAME);        }
 writ::StringView TypeRef::trait_name()      const noexcept { return ostr_via_mirror(*this, sema_schema::TRAIT_NAME);      }
 writ::StringView TypeRef::type_var_name()   const noexcept { return ostr_via_mirror(*this, sema_schema::TYPE_VAR_NAME);   }
@@ -2504,6 +2514,10 @@ bool types_compatible(TypeRef from, TypeRef to) noexcept {
     if (from.kind() == LogosType::Kind::FnItem &&
         to.kind() == LogosType::Kind::FnPtr) {
         if (from.mut_ptr() && !to.mut_ptr()) return false;
+        // A C-variadic item (`extern fn printf(fmt, ...)`) is a C-variadic pointer
+        // only: the `...` is part of the signature both ways.
+        if ((std::string_view(from.enum_name()) == TypeRef::C_VARIADIC_MARK) != to.c_variadic())
+            return false;
         auto fp = from.closure_params();
         auto tp = to.closure_params();
         if (fp.size() != tp.size()) return false;
@@ -3011,9 +3025,9 @@ std::string type_str(TypeRef t, bool source_form) {
         // Since a literal's type is its own type, `|| -> i64 vs || -> i64` is a
         // real message about two different types — the class c3ca80270 has a
         // commit about, and the reason that commit exists.
-        // ⚠ SOURCE FORM ONLY. The canonical `type_str` is the KEY of
-        // `closure_kind_` (a union over same-signature literals): putting the
-        // identity in the canonical form would silently re-key that map.
+        // ⚠ SOURCE FORM ONLY. The canonical `type_str` is a symbol / instance
+        // KEY (ADR 0029 D6: the mangler keys a closure by its signature), so
+        // the identity stays out of it.
         if (source_form && TypeRef(t).closure_literal_id()) {
             // AND ITS FAMILY, because that is what a mismatch against a written
             // `dyn Fn*` is ABOUT: rustc says "this closure only implements
@@ -3042,6 +3056,7 @@ std::string type_str(TypeRef t, bool source_form) {
             if (i) r += ", ";
             r += type_str(TypeRef(t).closure_params()[i], source_form);
         }
+        if (TypeRef(t).c_variadic()) r += ", ...";
         r += ") -> ";
         r += type_str(TypeRef(t).closure_ret(), source_form);
         return r; }
@@ -3067,6 +3082,7 @@ std::string type_str(TypeRef t, bool source_form) {
             if (i) r += ", ";
             r += type_str(TypeRef(t).closure_params()[i], source_form);
         }
+        if (std::string_view(TypeRef(t).enum_name()) == TypeRef::C_VARIADIC_MARK) r += ", ...";
         r += ") -> ";
         r += type_str(TypeRef(t).closure_ret(), source_form);
         return r; }
@@ -3103,11 +3119,21 @@ std::string type_str(TypeRef t, bool source_form) {
         std::string r = (TypeRef(t).raw_fat() ? (TypeRef(t).mut_ptr() ? "*mut dyn " : "*const dyn ") : TypeRef(t).mut_borrowed_trait_object() ? "&mut dyn " : "&dyn ")
                         + std::string(TypeRef(t).trait_name());
         auto ta = TypeRef(t).type_args();
-        if (!ta.empty()) {
+        auto gb = TypeRef(t).gat_args();   // `dyn P<Out = T>`: names in assoc_type_name
+        if (!ta.empty() || !gb.empty()) {
             r += "<";
             for (size_t i = 0; i < ta.size(); ++i) {
                 if (i) r += ", ";
                 r += type_str(ta[i], source_form);
+            }
+            std::string names(TypeRef(t).assoc_type_name());
+            size_t pos = 0;
+            for (size_t i = 0; i < gb.size(); ++i) {
+                size_t c = names.find(',', pos);
+                std::string nm = names.substr(pos, c == std::string::npos ? std::string::npos : c - pos);
+                pos = c == std::string::npos ? names.size() : c + 1;
+                if (i || !ta.empty()) r += ", ";
+                r += nm + " = " + type_str(gb[i], source_form);
             }
             r += ">";
         }
@@ -5249,7 +5275,7 @@ bool SemaChecker::known_lang_item(std::string_view lang) noexcept {
         "eq", "partial_eq", "partial_ord", "ord", "try", "from_residual",
         "add", "sub", "mul", "div", "rem", "neg", "not", "bitand", "bitor", "bitxor", "shl", "shr",
         // types
-        "owned_box", "pin", "rc", "arc", "unsafe_cell", "phantom_pinned", "atomic_ordering",
+        "owned_box", "pin", "rc", "arc", "unsafe_cell", "phantom_pinned", "phantom_data", "atomic_ordering",
         "Option", "Result", "control_flow",
         // the names the HIR's built-in macro expansions spell (hygiene: a user
         // homonym in scope does not capture them)
@@ -5260,6 +5286,8 @@ bool SemaChecker::known_lang_item(std::string_view lang) noexcept {
         // literal, a box move-out, a template literal)
         "str_from_raw", "str_eq", "str_cmp", "cstr_from_lit", "box_take", "dealloc",
         "template_of_at", "writ_build_from_template",
+        // what `asm!` expands to (codegen emits the inline assembly)
+        "inline_asm",
     };
     for (auto n : kNames) if (n == lang) return true;
     return false;
@@ -6043,36 +6071,34 @@ SemaChecker::AbiLayout SemaChecker::sema_abi_layout(TypeRef t,
         // `{8,8}`, which is how every `Option<_>` was 16 bytes.
         std::vector<lay::VariantDesc> vds;
         vds.reserve(esi->variants.size());
-        lay::L payload{0, 1};
+        std::optional<lay::L> backing = esi->backing_type
+            ? lay::backing_layout(TypeRef(esi->backing_type).kind())
+            : std::nullopt;
+        lay::EnumPayload pl(backing);
         for (auto& v : esi->variants) {
-            lay::Agg pv;
+            pl.begin_variant();
             lay::VariantDesc vd;
             vd.disc = v.value;
             TypeRef sole{nullptr};
             for (auto& pt0 : v.payload_types) {
                 if (TypeRef(pt0).kind() == K::Void) continue;   // `()` — no field
                 TypeRef pt = sub.empty() ? TypeRef(pt0) : subst_type_sema(pt0, sub);
-                pv.push(sema_abi_layout(pt, seen));
+                pl.push(sema_abi_layout(pt, seen));
                 ++vd.n_payload;
                 sole = pt;
             }
             if (vd.n_payload == 1) vd.arm = sema_niche_arm(sole, seen);
             vds.push_back(vd);
-            auto pl = pv.finish();
-            if (pl.size  > payload.size)  payload.size  = pl.size;
-            if (pl.align > payload.align) payload.align = pl.align;
+            pl.end_variant();
         }
-        // ONE call, four facts. The C-like / niche / tagged branch is the law's,
+        // ONE call, five facts. The C-like / niche / tagged branch is the law's,
         // not sema's — the same call mono and mlir-gen make, so "sema has the
         // backing-type branch and mono does not" is no longer a sentence that
         // can be true.
         auto ans = lay::enum_layout(
             lay::any_payload(vds),
             lay::classify_niche(esi->zoned2, vds).packed,
-            payload,
-            esi->backing_type
-                ? lay::backing_layout(TypeRef(esi->backing_type).kind())
-                : std::nullopt);
+            pl.payload(), pl.prefixed(), backing);
         lay::record("sema_abi_layout",
                     lay::type_key(tv.pkg_name(), sema_enum_key(tv)), ans);
         return { ans.layout.size, ans.layout.align };
@@ -6117,6 +6143,25 @@ void SemaChecker::finalize_relaxed_bounds(TypeParam& tp) {
         it = tp.bounds.erase(it);
     }
 }
+
+// The lifetimes of a `for<'a, 'b>` binder in OWNER's HRTB_BINDERS slot (a
+// trait bound's, or a where-predicate's binding the subject and its bounds).
+// Items may be raw LIFETIME terminals (strings) or LIFETIME_PARAM maps.
+void SemaChecker::read_hrtb_binders_(TinyMapView owner, std::vector<std::string>& out) {
+    if (!owner.has_key(la::HRTB_BINDERS)) return;
+    auto hav = owner.get(la::HRTB_BINDERS.code);
+    if (hav.is_null()) return;
+    auto wmap = map_of(hav);
+    if (!wmap.has_key(la::ITEMS)) return;
+    auto hitems = arr_of(wmap.get(la::ITEMS.code));
+    for (uint64_t i = 0; i < hitems.size(); ++i) {
+        auto av = hitems.get(i);
+        if (av.is_null()) continue;
+        if (av.is_value()) out.push_back(std::string(str_of(av)));
+        else if (auto m = map_of(av); m.has_key(la::NAME)) out.push_back(std::string(str_of(m.get(la::NAME.code))));
+    }
+}
+
 
 void SemaChecker::read_trait_bound_args(TinyMapView bnode, TraitBound& tb) {
     // B-mv-03: capture the trait IDENTITY here, in the DECLARING scope. Every
@@ -6205,29 +6250,7 @@ void SemaChecker::read_trait_bound_args(TinyMapView bnode, TraitBound& tb) {
     }
 
     // B63 limit-1: capture `for<'a, 'b>` binders from HRTB_BINDERS slot.
-    // Items may be raw LIFETIME terminals (strings) or LIFETIME_PARAM maps
-    // depending on grammar action shape — accept both defensively.
-    if (bnode.has_key(la::HRTB_BINDERS)) {
-        auto hav = bnode.get(la::HRTB_BINDERS.code);
-        if (!hav.is_null()) {
-            auto wmap = map_of(hav);
-            if (wmap.has_key(la::ITEMS)) {
-                auto hitems = arr_of(wmap.get(la::ITEMS.code));
-                for (uint64_t i = 0; i < hitems.size(); ++i) {
-                    auto av = hitems.get(i);
-                    if (av.is_null()) continue;
-                    if (av.is_value()) {
-                        tb.hrtb_binders.push_back(std::string(str_of(av)));
-                    } else {
-                        auto m = map_of(av);
-                        if (m.has_key(la::NAME))
-                            tb.hrtb_binders.push_back(
-                                std::string(str_of(m.get(la::NAME.code))));
-                    }
-                }
-            }
-        }
-    }
+    read_hrtb_binders_(bnode, tb.hrtb_binders);
 
     if (!bnode.has_key(la::TYPE_PARAMS)) return;
     auto tpav = bnode.get(la::TYPE_PARAMS.code);
@@ -6240,10 +6263,37 @@ void SemaChecker::read_trait_bound_args(TinyMapView bnode, TraitBound& tb) {
         int32_t ic = code_of(item);
         if (ic == la::ASSOC_EQ_BIND) {
             std::string aname(str_of(item.get(la::NAME.code)));
+            // `Batch<'a> = &'a [T]`: lifetime arguments only, regions erased
+            // here as in any type sema reads; a type argument is not bound.
+            if (item.has_key(la::TYPE_PARAMS) && !item.get(la::TYPE_PARAMS.code).is_null()) {
+                auto ga = map_of(item.get(la::TYPE_PARAMS.code));
+                auto gitems = arr_of(ga.get(la::ITEMS.code));
+                for (uint64_t g = 0; ga.has_key(la::ITEMS) && g < gitems.size(); ++g)
+                    if (code_of(map_of(gitems.get(g))) != la::LIFETIME_PARAM) {
+                        error(std::format("the binding `{}<..> = ..` of a generic associated type with type "
+                                          "arguments is not supported (only lifetime arguments)", aname));
+                        return;
+                    }
+            }
             TypeRef rhs = nullptr;
             if (item.has_key(la::TYPE))
                 rhs = resolve_type(map_of(item.get(la::TYPE.code)));
             tb.assoc_eqs.emplace_back(std::move(aname), rhs);
+        } else if (ic == la::ASSOC_BOUND) {
+            std::vector<TraitBound> inner;
+            if (item.has_key(la::ITEMS)) {
+                auto bs = arr_of(item.get(la::ITEMS.code));
+                for (uint64_t b = 0; b < bs.size(); ++b) {
+                    auto bn = map_of(bs.get(b));
+                    if (code_of(bn) != la::TRAIT_BOUND) continue;
+                    TraitBound ib;
+                    ib.trait_name = trait_slot_name_(bn);
+                    read_trait_bound_args(bn, ib);
+                    resolve_bound_trait_(ib);
+                    inner.push_back(std::move(ib));
+                }
+            }
+            tb.assoc_bounds.emplace_back(std::string(str_of(item.get(la::NAME.code))), std::move(inner));
         } else if (ic == la::LIFETIME_PARAM) {
             // L1: lifetime arg at trait-bound TYPE_PARAMS position
             // (e.g. `Foo<'a>` bound). Logos doesn't track regions
@@ -6264,6 +6314,19 @@ void SemaChecker::read_trait_bound_args(TinyMapView bnode, TraitBound& tb) {
             unsized_ok_ = was_ok;
         }
     }
+    // A trailing trait TYPE PARAMETER given as a binding by its name: Logos's
+    // ops traits take `Output` as a parameter (`Index<Idx, Output>`) where
+    // Rust's declare an associated type, so Rust's `T: Index<i64, Output = i64>`
+    // is `T: Index<i64, i64>` (the impl side: collect_impl).
+    if (auto* tq = find_trait_iter_scoped(tb.trait_name))
+        while (tb.type_args.size() < tq->type_params.size()) {
+            const std::string& pn = tq->type_params[tb.type_args.size()].name;
+            auto it = std::find_if(tb.assoc_eqs.begin(), tb.assoc_eqs.end(),
+                                   [&](const auto& e) { return e.first == pn && e.second; });
+            if (it == tb.assoc_eqs.end()) break;
+            tb.type_args.push_back(it->second);
+            tb.assoc_eqs.erase(it);
+        }
 }
 
 std::optional<int64_t> SemaChecker::sema_assoc_const_value(TypeRef ct, const std::string& const_name) {
@@ -6539,6 +6602,14 @@ SemaChecker::ArrayLen SemaChecker::resolve_array_len(TinyMapView len) {
             r.value = static_cast<uint64_t>(v.value().i);
             return r;
         }
+        // A local binding is a run-time value: rustc E0435. It was carried
+        // symbolically and aborted the backend ("never bound to a value").
+        if (is_local_binding_(sv)) {
+            error(std::format("attempt to use a non-constant value in a constant (E0435): array length `{}` "
+                              "is a local binding; use a `const`", sv));
+            r.ok = false;
+            return r;
+        }
         // A const-generic parameter that is not in scope at THIS point.
         // That happens for real — a struct's own const params are not
         // reliably visible while its fields are resolved — so the name is
@@ -6552,6 +6623,40 @@ SemaChecker::ArrayLen SemaChecker::resolve_array_len(TinyMapView len) {
     return r;
 }
 
+// Rust: lifetime parameters are declared before type and const ones.
+// Reported once per list (a list is read more than once).
+void SemaChecker::check_generic_param_order_(TinyMapView tplist, ArrayView tpitems) {
+    bool seen_non_lt = false;
+    for (uint64_t k = 0; k < tpitems.size(); ++k) {
+        int32_t c = code_of(map_of(tpitems.get(k)));
+        if (c == la::TYPE_PARAM || c == la::CONST_PARAM) seen_non_lt = true;
+        else if (c == la::LIFETIME_PARAM && seen_non_lt) {
+            if (reported_dup_bindings_.insert(std::format("ltorder:{}:{}", reinterpret_cast<uintptr_t>(holder_),
+                                                          tplist.offset().value())).second)
+                error("lifetime parameters must be declared prior to type and const parameters");
+            return;
+        }
+    }
+}
+
+// A bound that omits a defaulted trait parameter has its default, read with
+// `Self` the bounded parameter (Rust: `T: PartialEq` is `T: PartialEq<T>`).
+void SemaChecker::fill_bound_trait_defaults_(std::vector<TypeParam>& tps) {
+    for (auto& tp : tps)
+        for (auto& b : tp.bounds) {
+            // A pack (`A...: PartialEq`) is bounded element by element; its
+            // `Self` is no one type, so the bound stays as written.
+            if (tp.is_variadic) break;
+            if (b.is_fn_family || b.is_relaxed) continue;
+            const SemaTraitInfo* ti = find_trait_iter_scoped(b.trait_name);
+            if (!ti || b.type_args.size() >= ti->type_params.size()) continue;
+            SemaSubst self_s;
+            self_s["Self"] = make_typevar(tp.name);
+            while (b.type_args.size() < ti->type_params.size() && ti->type_params[b.type_args.size()].default_type)
+                b.type_args.push_back(subst_type_sema(ti->type_params[b.type_args.size()].default_type, self_s));
+        }
+}
+
 std::vector<TypeParam> SemaChecker::read_type_params_from(TinyMapView node, int32_t field_code) {
     std::vector<TypeParam> result;
     AnyVal tpav = node.get(field_code);
@@ -6559,6 +6664,7 @@ std::vector<TypeParam> SemaChecker::read_type_params_from(TinyMapView node, int3
     auto tplist = map_of(tpav);
     if (!tplist.has_key(la::ITEMS)) return result;
     auto tpitems = arr_of(tplist.get(la::ITEMS.code));
+    check_generic_param_order_(tplist, tpitems);
     // Pre-pass: add all type param names as typevars so bounds referencing sibling params resolve.
     // CONST params pre-register too (as ConstVars) — a sibling's trait bound
     // may carry one as a const-generic ARGUMENT (`B: BtBranch<K, N>` with
@@ -6603,6 +6709,17 @@ std::vector<TypeParam> SemaChecker::read_type_params_from(TinyMapView node, int3
                 AnyVal av = tpnode.get(la::IS_VARIADIC.code);
                 tp.is_variadic = !av.is_null() && av.is_value() && av.as_value<uint8_t>() != 0;
             }
+            // `const N: usize = 3`: the default is the const value, an IntLit
+            // type argument (as a written `Arr<3>` is), filled where the
+            // argument is left out.
+            if (tpnode.has_key(la::VALUE) && tpnode.get(la::VALUE.code).is_pointer()) {
+                if (auto r = ctfe_eval_const(map_of(tpnode.get(la::VALUE.code)), holder_)) {
+                    LogosTypeBuilder dt; dt.kind = LogosType::Kind::IntLit; dt.const_val = r.value().i;
+                    tp.default_type = pool_->alloc(std::move(dt));
+                } else {
+                    error(std::format("const parameter '{}': default is not a constant: {}", tp.name, r.error().msg));
+                }
+            }
             result.push_back(std::move(tp));
             continue;
         }
@@ -6643,6 +6760,7 @@ std::vector<TypeParam> SemaChecker::read_type_params_from(TinyMapView node, int3
     // Remove temp typevars added in pre-pass (push_type_params will re-add them properly).
     for (auto& name : temp_params)
         current_type_params_.erase(name);
+    fill_bound_trait_defaults_(result);
     return result;
 }
 
@@ -6690,12 +6808,13 @@ void SemaChecker::fold_where_bounds(TinyMapView node, std::vector<TypeParam>& re
                 // A clause may project another parameter bounded in a later
                 // clause or in the list (`where I: Iterator, F: Fn(I::Item)`).
                 BoundNamesScope bound_names(*this);
-                for (auto& tp : result) bound_names.add(tp.name, tp.bounds);
+                for (auto& tp : result) bound_names.add(tp.spelling.empty() ? tp.name : tp.spelling, tp.bounds);
                 for (uint64_t i = 0; i < witems.size(); ++i) {
                     auto c = map_of(witems.get(i));
                     if (code_of(c) == la::TYPE_PARAM && c.has_key(la::NAME))
                         bound_names.add(std::string(str_of(c.get(la::NAME.code))), c);
                 }
+                std::vector<TinyMapView> proj_clauses;   // folded once every clause's bounds are in
                 for (uint64_t i = 0; i < witems.size(); ++i) {
                     auto constraint = map_of(witems.get(i));
                     if (code_of(constraint) != la::TYPE_PARAM) continue;
@@ -6715,8 +6834,10 @@ void SemaChecker::fold_where_bounds(TinyMapView node, std::vector<TypeParam>& re
                         // concrete-subject obligation). Full projection-bound
                         // checking is a separate feature.
                         if (code_of(map_of(constraint.get(la::TYPE.code))) ==
-                                la::ASSOC_TYPE_REF)
+                                la::ASSOC_TYPE_REF) {
+                            proj_clauses.push_back(constraint);
                             continue;
+                        }
                         auto refty = resolve_type(map_of(constraint.get(la::TYPE.code)));
                         if (!refty) continue;
                         bool is_mut = TypeRef(refty).kind() == LogosType::Kind::MutRef;
@@ -6750,7 +6871,7 @@ void SemaChecker::fold_where_bounds(TinyMapView node, std::vector<TypeParam>& re
                         }
                         continue;
                     }
-                    auto tname = std::string(str_of(constraint.get(la::NAME.code)));
+                    auto tname = dm_alias_of_(str_of(constraint.get(la::NAME.code)));
                     // Find the type param in result and add bounds.
                     TypeParam* tp_ptr = nullptr;
                     for (auto& tp : result)
@@ -6779,6 +6900,7 @@ void SemaChecker::fold_where_bounds(TinyMapView node, std::vector<TypeParam>& re
                                 TraitBound tb;
                                 tb.trait_name = trait_slot_name_(bnode);
                                 read_trait_bound_args(bnode, tb);
+                                read_hrtb_binders_(constraint, tb.hrtb_binders);   // `for<'a> T: Tr<'a>`
                                 tp_ptr->bounds.push_back(std::move(tb));
                             } else if (code_of(bnode) == la::LIFETIME_PARAM) {
                                 // `where T: 'a` — the SECOND discard site.
@@ -6788,9 +6910,60 @@ void SemaChecker::fold_where_bounds(TinyMapView node, std::vector<TypeParam>& re
                         }
                     }
                 }
+                for (auto& c : proj_clauses)
+                    fold_projection_where_(map_of(c.get(la::TYPE.code)), c, result);
             }
         }
     }
+}
+
+// `where T::A: B` (or `<T as Tr>::A: B`) on a parameter of this list: the
+// bounds join T's bound on the trait that declares A, as `T: Tr<A: B>` would
+// write them. Read off the AST (the projection does not resolve before the
+// list's bounds are in scope); any other subject stays as it was.
+void SemaChecker::fold_projection_where_(TinyMapView proj, TinyMapView constraint,
+                                         std::vector<TypeParam>& result) {
+    if (!proj.has_key(la::RECEIVER) || !proj.has_key(la::FIELD)) return;
+    // A generic associated type's projection with only lifetime arguments
+    // (`for<'a> S::Batch<'a>: Rows`) bounds the type as sema sees it, regions
+    // erased; type arguments are not folded.
+    if (proj.has_key(la::TYPE_PARAMS) && !proj.get(la::TYPE_PARAMS.code).is_null()) {
+        auto pa = map_of(proj.get(la::TYPE_PARAMS.code));
+        if (!pa.has_key(la::ITEMS)) return;
+        auto items = arr_of(pa.get(la::ITEMS.code));
+        for (uint64_t i = 0; i < items.size(); ++i)
+            if (code_of(map_of(items.get(i))) != la::LIFETIME_PARAM) return;
+    }
+    auto recv = map_of(proj.get(la::RECEIVER.code));
+    if (!recv.has_key(la::NAME) || recv.has_key(la::TYPE_PARAMS)) return;
+    const std::string base = dm_alias_of_(str_of(recv.get(la::NAME.code)));
+    const std::string assoc(str_of(proj.get(la::FIELD.code)));
+    const std::string qual = proj.has_key(la::NAME) ? std::string(str_of(proj.get(la::NAME.code))) : std::string();
+    TypeParam* tp = nullptr;
+    for (auto& t : result) if (t.name == base) { tp = &t; break; }
+    if (!tp || !constraint.has_key(la::ITEMS)) return;
+    TraitBound* owner = nullptr;
+    for (auto& b : tp->bounds) {
+        if (!qual.empty() && b.trait_name != qual) continue;
+        auto* ti = find_trait_iter_scoped(b.trait_name);
+        if (!ti) continue;
+        for (auto& at : ti->assoc_types)
+            if (at.name == assoc && at.type_params.empty()) { owner = &b; break; }
+        if (owner) break;
+    }
+    if (!owner) return;
+    std::vector<TraitBound> inner;
+    auto bs = arr_of(constraint.get(la::ITEMS.code));
+    for (uint64_t b = 0; b < bs.size(); ++b) {
+        auto bn = map_of(bs.get(b));
+        if (code_of(bn) != la::TRAIT_BOUND) continue;
+        TraitBound ib;
+        ib.trait_name = trait_slot_name_(bn);
+        read_trait_bound_args(bn, ib);
+        resolve_bound_trait_(ib);
+        inner.push_back(std::move(ib));
+    }
+    owner->assoc_bounds.emplace_back(assoc, std::move(inner));
 }
 
 std::vector<TypeParam> SemaChecker::read_type_params(TinyMapView node) {
@@ -6807,17 +6980,25 @@ std::vector<TypeParam> SemaChecker::read_type_params(TinyMapView node) {
     // type_param_list => { ITEMS: $... }
     auto tplist = map_of(tpav);
     auto tpitems = arr_of(tplist.get(la::ITEMS.code));
+    check_generic_param_order_(tplist, tpitems);
     // Pre-pass: add all type param names as typevars so bounds referencing sibling params resolve.
     // CONST params pre-register too (as ConstVars) — a sibling's trait bound
     // may carry one as a const-generic ARGUMENT (`B: BtBranch<K, N>` with
     // `const N: u32` declared in the same list); without the pre-pass that
     // bound resolved before N existed and died as "unknown type 'N'".
     std::vector<std::string> temp_params;
+    std::vector<std::pair<std::string, TypeRef>> aliased_saved;   // spelling -> the binding it hid
     for (uint64_t i = 0; i < tpitems.size(); ++i) {
         auto tpnode = map_of(tpitems.get(i));
         int32_t tpc = code_of(tpnode);
         if (tpc == la::TYPE_PARAM || tpc == la::CONST_PARAM) {
             auto name = std::string(str_of(tpnode.get(la::NAME.code)));
+            if (tpc == la::TYPE_PARAM && dm_tparam_alias_.count(name)) {
+                auto it = current_type_params_.find(name);
+                aliased_saved.emplace_back(name, it == current_type_params_.end() ? TypeRef() : it->second);
+                current_type_params_[name] = make_typevar(dm_alias_of_(name));
+                continue;
+            }
             if (!current_type_params_.count(name)) {
                 if (tpc == la::CONST_PARAM) {
                     LogosTypeBuilder c; c.kind = LogosType::Kind::ConstVar;
@@ -6843,12 +7024,24 @@ std::vector<TypeParam> SemaChecker::read_type_params(TinyMapView node) {
                 AnyVal av = tpnode.get(la::IS_VARIADIC.code);
                 tp.is_variadic = !av.is_null() && av.is_value() && av.as_value<uint8_t>() != 0;
             }
+            // `const N: usize = 3`: the default is the const value, an IntLit
+            // type argument (as a written `Arr<3>` is), filled where the
+            // argument is left out.
+            if (tpnode.has_key(la::VALUE) && tpnode.get(la::VALUE.code).is_pointer()) {
+                if (auto r = ctfe_eval_const(map_of(tpnode.get(la::VALUE.code)), holder_)) {
+                    LogosTypeBuilder dt; dt.kind = LogosType::Kind::IntLit; dt.const_val = r.value().i;
+                    tp.default_type = pool_->alloc(std::move(dt));
+                } else {
+                    error(std::format("const parameter '{}': default is not a constant: {}", tp.name, r.error().msg));
+                }
+            }
             result.push_back(std::move(tp));
             continue;
         }
         if (code_of(tpnode) != la::TYPE_PARAM) continue;
         TypeParam tp;
         tp.name = std::string(str_of(tpnode.get(la::NAME.code)));
+        if (dm_tparam_alias_.count(tp.name)) { tp.spelling = tp.name; tp.name = dm_alias_of_(tp.spelling); }
         // Check variadic flag (T...)
         if (tpnode.has_key(la::IS_VARIADIC)) {
             AnyVal av = tpnode.get(la::IS_VARIADIC.code);
@@ -6898,10 +7091,15 @@ std::vector<TypeParam> SemaChecker::read_type_params(TinyMapView node) {
     fold_where_bounds(node, result);
     for (auto& name : temp_params)
         current_type_params_.erase(name);
+    for (auto& [name, prev] : aliased_saved) {
+        if (prev) current_type_params_[name] = prev;
+        else current_type_params_.erase(name);
+    }
     // Phase 1: finalize relaxed bounds (`?Sized`) after all bounds —
     // including those from `where` clauses — have been merged. This is
     // the canonical post-parse point for type-param invariants.
     for (auto& tp : result) finalize_relaxed_bounds(tp);
+    fill_bound_trait_defaults_(result);
     return result;
 }
 
@@ -7166,9 +7364,9 @@ TypeRef SemaChecker::subst_type_sema(TypeRef t, const SemaSubst& s,
         // Phase 1B-4: same canonicalisation for UnsizedDyn → TraitObject.
         if (inner && inner.kind() == LogosType::Kind::UnsizedDyn) {
             std::vector<TypeRef> args_vec = inner.type_args();
-            return make_raw_fat(make_trait_object(inner.trait_name(), std::move(args_vec),
+            return make_raw_fat(dyn_binds_(make_trait_object(inner.trait_name(), std::move(args_vec),
                                                   TraitOwningKind::Borrow, false, false, {},
-                                                  inner.pkg_name()), t.mut_ptr());
+                                                  inner.pkg_name()), inner), t.mut_ptr());
         }
         // Phase 1B-14/15: `*const DstStruct` / `*mut DstStruct` → DstRef —
         // UNLESS the DST is #[self_describing], in which case a raw pointer
@@ -7216,9 +7414,9 @@ TypeRef SemaChecker::subst_type_sema(TypeRef t, const SemaSubst& s,
         // Phase 1B-4: same canonicalisation for UnsizedDyn → TraitObject.
         if (inner && inner.kind() == LogosType::Kind::UnsizedDyn) {
             std::vector<TypeRef> args_vec = inner.type_args();
-            return dyn_mut_(make_trait_object(inner.trait_name(), std::move(args_vec),
+            return dyn_mut_(dyn_binds_(make_trait_object(inner.trait_name(), std::move(args_vec),
                                               TraitOwningKind::Borrow, false, false,
-                                              regslot_s_ ? lt : std::string{}, inner.pkg_name()),
+                                              regslot_s_ ? lt : std::string{}, inner.pkg_name()), inner),
                             t.kind() == LogosType::Kind::MutRef);
         }
         // Phase 1B-14/15: `&DstStruct` / `&mut DstStruct` → DstRef.
@@ -7263,9 +7461,9 @@ TypeRef SemaChecker::subst_type_sema(TypeRef t, const SemaSubst& s,
             if (ti.kind() == LogosType::Kind::UnsizedDyn ||
                 (ti.kind() == LogosType::Kind::TraitObject && !ti.owning_trait_object())) {
                 std::vector<TypeRef> targs = ti.type_args();
-                return make_trait_object(ti.trait_name(), std::move(targs), TraitOwningKind::Box,
+                return dyn_binds_(make_trait_object(ti.trait_name(), std::move(targs), TraitOwningKind::Box,
                                          ti.trait_requires_send(), ti.trait_requires_sync(),
-                                         std::string(ti.lifetime()), ti.pkg_name());
+                                         std::string(ti.lifetime()), ti.pkg_name()), ti);
             }
         }
         LogosTypeBuilder nt;
@@ -7348,7 +7546,7 @@ TypeRef SemaChecker::subst_type_sema(TypeRef t, const SemaSubst& s,
         return make_unsized_slice_type(elem);
     }
     case LogosType::Kind::UnsizedDyn: {
-        if (t.type_args().empty()) return t;
+        if (t.type_args().empty() && t.gat_args().empty()) return t;
         std::vector<TypeRef> new_args;
         bool changed = false;
         for (auto a : t.type_args()) {
@@ -7356,10 +7554,14 @@ TypeRef SemaChecker::subst_type_sema(TypeRef t, const SemaSubst& s,
             changed |= (na != a);
             new_args.push_back(na);
         }
+        std::vector<TypeRef> new_binds;
+        for (auto g : t.gat_args()) { auto ng = subst_type_sema(g, s, ls); changed |= (ng != g); new_binds.push_back(ng); }
         if (!changed) return t;
-        return make_unsized_dyn_type(t.trait_name(), std::move(new_args),
+        TypeRef ud = make_unsized_dyn_type(t.trait_name(), std::move(new_args),
                                      t.trait_requires_send(), t.trait_requires_sync(),
                                      std::string(t.lifetime()), t.pkg_name());
+        if (!new_binds.empty()) { auto b = TypeRef(ud).to_builder(); b.gat_args = std::move(new_binds); b.assoc_type_name = std::string(t.assoc_type_name()); ud = pool_->alloc(std::move(b)); }
+        return ud;
     }
     case LogosType::Kind::DstRef: {
         // Phase 1B-15: substitute type-args.
@@ -7380,7 +7582,7 @@ TypeRef SemaChecker::subst_type_sema(TypeRef t, const SemaSubst& s,
         return t.raw_fat() ? make_raw_fat(rd, t.mut_ptr()) : rd;   // ADR 0028: keep raw
     }
     case LogosType::Kind::TraitObject: {
-        if (t.type_args().empty() && t.lifetime().empty()) return t;
+        if (t.type_args().empty() && t.lifetime().empty() && t.gat_args().empty()) return t;
         std::vector<TypeRef> new_args;
         bool changed = false;
         for (auto a : t.type_args()) {
@@ -7391,12 +7593,15 @@ TypeRef SemaChecker::subst_type_sema(TypeRef t, const SemaSubst& s,
         std::string olt{t.lifetime()};   // THE REGION SLOT (2026-08-31m)
         if (!olt.empty()) { auto it = ls.find(olt); if (it != ls.end()) olt = it->second; }
         changed |= (olt != t.lifetime());
+        std::vector<TypeRef> new_binds;   // `dyn P<Out = T>`'s bindings substitute too
+        for (auto g : t.gat_args()) { auto ng = subst_type_sema(g, s, ls); changed |= (ng != g); new_binds.push_back(ng); }
         if (!changed) return t;
         TypeRef ro = make_trait_object(t.trait_name(), std::move(new_args),
                                        /*owning=*/t.trait_owning_kind(),
                                        /*req_send=*/t.trait_requires_send(),
                                        /*req_sync=*/t.trait_requires_sync(),
                                        olt, t.pkg_name());
+        if (!new_binds.empty()) { auto b = TypeRef(ro).to_builder(); b.gat_args = std::move(new_binds); b.assoc_type_name = std::string(t.assoc_type_name()); ro = pool_->alloc(std::move(b)); }
         return t.raw_fat() ? make_raw_fat(ro, t.mut_ptr()) : dyn_mut_(ro, t.mut_borrowed_trait_object());   // ADR 0028: keep raw; #741: keep `&mut`
     }
     case LogosType::Kind::Closure:
@@ -7561,15 +7766,10 @@ TypeRef SemaChecker::subst_type_sema(TypeRef t, const SemaSubst& s,
             if (TypeRef fixed = const_cast<SemaChecker*>(this)->param_assoc_eq_(
                     subbed_base, strip_trait_targ_suffix(std::string(t.trait_name())), t.assoc_type_name()))
                 return fixed;
-        {
-            TypeRef pbase = concrete ? concrete : subbed_base;
-            std::string bare_tn = strip_trait_targ_suffix(std::string(t.trait_name()));
-            std::string tid = t.pkg_name().empty() ? bare_tn : std::string(t.pkg_name()) + "::" + bare_tn;
-            if (pbase && (concrete || TypeRef(pbase).kind() == LogosType::Kind::TypeVar))
-                if (TypeRef r = const_cast<SemaChecker*>(this)->project_assoc_(tid, pbase, subbed_targs,
-                                                                             t.assoc_type_name(), subbed_gat_args))
-                    return subst_type_sema(r, {});
-        }
+        // `<dyn P<Out = T>>::Out`: the object's binding.
+        if (TypeRef db = const_cast<SemaChecker*>(this)->dyn_bound_assoc_(concrete ? concrete : subbed_base,
+                                                                          t.assoc_type_name()))
+            return db;
         // B88: substitute GAT lifetime args.
         std::vector<std::string> subbed_lt_args;
         bool lt_changed = false;
@@ -7577,6 +7777,18 @@ TypeRef SemaChecker::subst_type_sema(TypeRef t, const SemaSubst& s,
             auto it = ls.find(lt);
             if (it != ls.end()) { subbed_lt_args.push_back(it->second); lt_changed = true; }
             else                  subbed_lt_args.push_back(lt);
+        }
+        {
+            TypeRef pbase = concrete ? concrete : subbed_base;
+            std::string bare_tn = strip_trait_targ_suffix(std::string(t.trait_name()));
+            std::string tid = t.pkg_name().empty() ? bare_tn : std::string(t.pkg_name()) + "::" + bare_tn;
+            // The item's own lifetime parameters become the projection's arguments
+            // (`Self::Batch<'_>` at `type Batch<'a> = &'a [T]` is `&'_ [T]`).
+            if (pbase && (concrete || TypeRef(pbase).kind() == LogosType::Kind::TypeVar))
+                if (TypeRef r = const_cast<SemaChecker*>(this)->project_assoc_(tid, pbase, subbed_targs,
+                                                                             t.assoc_type_name(), subbed_gat_args,
+                                                                             subbed_lt_args))
+                    return subst_type_sema(r, {});
         }
         if (subbed_base != t.assoc_base() || gat_changed || lt_changed || targs_changed) {
             LogosTypeBuilder nt = t.to_builder();
@@ -8086,6 +8298,8 @@ TypeRef SemaChecker::resolve_type_assoc_ref(TinyMapView node) {
             }
         }
     }
+    // `<dyn P<Out = T>>::Out`: the object's binding.
+    if (TypeRef db = dyn_bound_assoc_(base_type, assoc)) return db;
     // ADR 0030 S9 row 5: a projection over a CONCRETE base is normalized now,
     // by the impl C-OBL selects for the base and the trait's arguments (two
     // `Trait<T>` impls of one type declare the item separately).
@@ -8098,7 +8312,7 @@ TypeRef SemaChecker::resolve_type_assoc_ref(TinyMapView node) {
         // normalizes too when one impl's pattern answers it (C-OBL).
         const SemaTraitInfo* pti = resolve_trait(trait_for_assoc);
         if (pti)
-            if (TypeRef r = project_assoc_(defs_.path(pti->def), base_type, trait_args_for_assoc, assoc)) return r;
+            if (TypeRef r = project_assoc_(defs_.path(pti->def), base_type, trait_args_for_assoc, assoc, {}, gat_lt_args)) return r;
     }
     LogosTypeBuilder t;
     t.kind            = LogosType::Kind::AssocType;
@@ -8415,10 +8629,10 @@ TypeRef SemaChecker::resolve_type_generic_inst(TinyMapView node) {
                     TypeRef ti(inner);
                     // type_args() is a fresh vector per call — materialise once.
                     std::vector<TypeRef> targs = ti.type_args();
-                    return make_trait_object(ti.trait_name(), std::move(targs), sp_kind,
+                    return dyn_binds_(make_trait_object(ti.trait_name(), std::move(targs), sp_kind,
                                              /*req_send=*/ti.trait_requires_send(),
                                              /*req_sync=*/ti.trait_requires_sync(),
-                                             std::string(ti.lifetime()), ti.pkg_name());
+                                             std::string(ti.lifetime()), ti.pkg_name()), ti);
                 }
                 // `Box<[T]>` (and Rc/Arc<[T]>) — heap unsized slice. Collapse to
                 // an OWNING fat slice {data,len}: same layout as `&[T]`, move-only,
@@ -8927,6 +9141,9 @@ TypeRef SemaChecker::resolve_type(TinyMapView node) {
                 pn0 = map_of(pn0.get(la::TYPE.code));
             int32_t pc = code_of(pn0);
             ref_pointee_unsized = (pc == la::UNSIZED_SLICE_TYPE || pc == la::DYN_TYPE);
+            // `&(i32, [i32])`: a tuple behind a reference may end in an unsized
+            // field (Rust's DST tail); the flag is the immediate tuple's alone.
+            if (pc == la::TUPLE_TYPE) tuple_dst_tail_ok_ = true;
             // §6 Wave 9 — `&str` parses as REF_TYPE wrapping TYPE_REF{name="str"}.
             // Without the unsized-ok flag, `str` resolves to Sized Slice<u8>,
             // and the outer Ref then wraps it: `Ref<Slice<u8>>` = `&&[u8]`.
@@ -8974,9 +9191,9 @@ TypeRef SemaChecker::resolve_type(TinyMapView node) {
             std::vector<TypeRef> args_vec = inner.type_args();
             logos::probe::census(lt.empty() ? "regslot.ref.dyn.elided"
                                             : "regslot.ref.dyn.written");
-            return make_trait_object(inner.trait_name(), std::move(args_vec),
+            return dyn_binds_(make_trait_object(inner.trait_name(), std::move(args_vec),
                                      TraitOwningKind::Borrow, false, false,
-                                     regslot_ ? lt : std::string{}, inner.pkg_name());
+                                     regslot_ ? lt : std::string{}, inner.pkg_name()), inner);
         }
         // Phase 1B-14: `&DstStruct` → Kind::DstRef (fat pointer to the
         // custom-DST struct). is_dst is on SemaStructInfo, looked up
@@ -9010,6 +9227,9 @@ TypeRef SemaChecker::resolve_type(TinyMapView node) {
                 pn0 = map_of(pn0.get(la::TYPE.code));
             int32_t pc = code_of(pn0);
             ref_pointee_unsized = (pc == la::UNSIZED_SLICE_TYPE || pc == la::DYN_TYPE);
+            // `&(i32, [i32])`: a tuple behind a reference may end in an unsized
+            // field (Rust's DST tail); the flag is the immediate tuple's alone.
+            if (pc == la::TUPLE_TYPE) tuple_dst_tail_ok_ = true;
         }
         bool was_ok = unsized_ok_;
         if (ref_pointee_unsized) unsized_ok_ = true;
@@ -9034,9 +9254,9 @@ TypeRef SemaChecker::resolve_type(TinyMapView node) {
             std::vector<TypeRef> args_vec = inner.type_args();
             logos::probe::census(lt.empty() ? "regslot.mutref.dyn.elided"
                                             : "regslot.mutref.dyn.written");
-            return dyn_mut_(make_trait_object(inner.trait_name(), std::move(args_vec),
+            return dyn_mut_(dyn_binds_(make_trait_object(inner.trait_name(), std::move(args_vec),
                                               TraitOwningKind::Borrow, false, false,
-                                              regslot_m_ ? lt : std::string{}, inner.pkg_name()), true);
+                                              regslot_m_ ? lt : std::string{}, inner.pkg_name()), inner), true);
         }
         // Phase 1B-14/15: `&mut DstStruct` → Kind::DstRef. Includes
         // post-substitution DST (generic `?Sized` instantiation).
@@ -9144,9 +9364,15 @@ TypeRef SemaChecker::resolve_type(TinyMapView node) {
             return void_t();  // () = unit/void type
         std::vector<TypeRef> elems;
         auto items = arr_of(node.get(la::ITEMS.code));
+        const bool dst_tail = tuple_dst_tail_ok_;
+        tuple_dst_tail_ok_ = false;
         if (items.size() == 0) return void_t();
-        for (uint64_t i = 0; i < items.size(); ++i)
+        for (uint64_t i = 0; i < items.size(); ++i) {
+            const bool was_ok = unsized_ok_;
+            if (dst_tail && i + 1 == items.size()) unsized_ok_ = true;   // the DST tail
             elems.push_back(resolve_type(map_of(items.get(i))));
+            unsized_ok_ = was_ok;
+        }
         return make_tuple_type(std::move(elems));
     }
 
@@ -9277,6 +9503,7 @@ TypeRef SemaChecker::resolve_type(TinyMapView node) {
         // set we'll fold into TraitObject's const_val (Send / Sync bits); the
         // lifetime bound is recorded for future §2.1 region_infer wiring.
         std::vector<TypeRef> args;
+        std::vector<std::pair<std::string, TypeRef>> dyn_binds;   // `dyn P<Out = i64>`
         bool req_send = false, req_sync = false;
         std::string plus_lt;
         if (node.has_key(la::ITEMS)) {
@@ -9305,6 +9532,16 @@ TypeRef SemaChecker::resolve_type(TinyMapView node) {
                                           "trait object: `dyn {} + {}` (E0225)", tname, bname));
                     continue;
                 }
+                if (ic == la::ASSOC_EQ_BIND) {
+                    dyn_binds.emplace_back(std::string(str_of(item.get(la::NAME.code))),
+                                           item.has_key(la::TYPE) ? resolve_type(map_of(item.get(la::TYPE.code))) : TypeRef{});
+                    continue;
+                }
+                if (ic == la::ASSOC_BOUND) {
+                    error(std::format("associated type bounds are not allowed in `dyn` types (E0229): `dyn {}<{}: ..>`",
+                                      tname, str_of(item.get(la::NAME.code))));
+                    continue;
+                }
                 if (ic == la::AUTO_LIFE_BOUND.code) {
                     // E0226: a trait object takes ONE explicit lifetime bound.
                     // `dyn Is<'a> + 'b + 'c` used to keep the last one silently.
@@ -9325,8 +9562,41 @@ TypeRef SemaChecker::resolve_type(TinyMapView node) {
         // context, behaviour is unchanged (legacy: bare `dyn Trait` and
         // `&dyn Trait` both produce TraitObject; downstream sema rejects
         // bare-by-value when it matters).
+        // The bindings in the trait's associated-type order (gat_args): with any
+        // given, every one must be (rustc E0191), and each must name one (E0220).
+        std::vector<TypeRef> binds;
+        std::string bind_names;   // `Out,Len` — for type_str (not part of the identity)
+        if (!dyn_binds.empty()) {
+            const SemaTraitInfo* bti = resolve_trait(tpkg.empty() ? tname : tpkg + "::" + tname);
+            if (!bti) bti = find_trait_iter_scoped(tname);
+            if (bti) {
+                for (auto& [bn, bt] : dyn_binds) {
+                    bool known = false;
+                    for (auto& at : bti->assoc_types) known = known || at.name == bn;
+                    if (!known) error(std::format("associated type `{}` not found for `{}` (E0220)", bn, tname));
+                }
+                for (auto& at : bti->assoc_types) {
+                    TypeRef got = nullptr;
+                    for (auto& [bn, bt] : dyn_binds) if (bn == at.name) got = bt;
+                    if (!got) {
+                        error(std::format("the value of the associated type `{}` in `{}` must be specified (E0191)",
+                                          at.name, tname));
+                        got = error_t();
+                    }
+                    binds.push_back(got);
+                    bind_names += (bind_names.empty() ? "" : ",") + at.name;
+                }
+            }
+        }
+        auto with_binds = [&](TypeRef o) {
+            if (binds.empty() || !o) return o;
+            auto b = TypeRef(o).to_builder();
+            b.gat_args = binds;
+            b.assoc_type_name = bind_names;
+            return pool_->alloc(std::move(b));
+        };
         if (unsized_ok_)
-            return make_unsized_dyn_type(tname, std::move(args), req_send, req_sync, plus_lt, tpkg);
+            return with_binds(make_unsized_dyn_type(tname, std::move(args), req_send, req_sync, plus_lt, tpkg));
         // P2-15: forming a `&dyn Trait` fat trait object requires Trait to be
         // object-safe (dyn-compatible). A non-object-safe method has no vtable
         // slot → dispatch would crash; reject at the type-resolution point.
@@ -9345,10 +9615,10 @@ TypeRef SemaChecker::resolve_type(TinyMapView node) {
         logos::probe::census(dlt.empty() ? "regslot.dyntype.elided"
                                          : "regslot.dyntype.written");
         if (dlt.empty()) dlt = plus_lt;
-        return dyn_mut_(make_trait_object(tname, std::move(args),
+        return dyn_mut_(with_binds(make_trait_object(tname, std::move(args),
                                           TraitOwningKind::Borrow,
                                           req_send, req_sync,
-                                          logos::probe::arm_regslot() ? dlt : std::string{}, tpkg),
+                                          logos::probe::arm_regslot() ? dlt : std::string{}, tpkg)),
                         node.has_key(la::IS_MUT) && !node.get(la::IS_MUT.code).is_null() &&
                             node.get(la::IS_MUT.code).as_value<int32_t>() != 0);
     }
@@ -9455,11 +9725,10 @@ TypeRef SemaChecker::resolve_type(TinyMapView node) {
             // the cconv is the default and no MLIR cconv attr is needed; a
             // non-SysV ABI would require cross-target codegen, so it's
             // rejected here rather than silently mis-lowered.
-            if (raw != "C" && raw != "C-unwind" && raw != "system"
-                && raw != "Rust") {
+            if (!known_abi_(raw)) {
                 error(std::format("unsupported ABI string \"{}\" on fn-pointer "
-                    "type — expected \"C\", \"C-unwind\", \"system\", or "
-                    "\"Rust\"", raw));
+                    "type — expected \"C\", \"C-unwind\", \"system\", "
+                    "\"system-unwind\", or \"Rust\"", raw));
             }
             if (raw != "Rust") t.struct_name = std::string(raw);
         }
@@ -9474,6 +9743,14 @@ TypeRef SemaChecker::resolve_type(TinyMapView node) {
         t.closure_ret = node.has_key(la::RET_TYPE)
             ? resolve_type(map_of(node.get(la::RET_TYPE.code)))
             : void_t();
+        if (node.has_key(la::IS_VARIADIC)) {
+            // C-variadic: the C ABIs only (rustc: "C-variadic function must have
+            // a compatible calling convention").
+            if (!c_variadic_abi_(t.struct_name))
+                error(std::format("C-variadic fn-pointer type needs the \"C\" or \"C-unwind\" ABI, "
+                                  "not \"{}\"", t.struct_name.empty() ? "Rust" : t.struct_name));
+            t.enum_name = std::string(TypeRef::C_VARIADIC_MARK);
+        }
         // A `for<'r>` binder is this type's OWN region, not the enclosing scope's 'r: renamed apart. PROBES.md 2026-09-14k.
         if (node.has_key(la::HRTB_BINDERS)) {
             SemaLifetimeSubst hb_;
@@ -12147,6 +12424,16 @@ Variance variance_in_type(TypeRef t,
             if (!target_is_lifetime && std::string(t.type_var_name()) == target)
                 return ambient;
             return Variance::BiVar;
+        case K::AssocType: {
+            // `X::IntoIter` names a type `X` alone does not order: invariant in
+            // its base and in a GAT's arguments (rustc's projection rule).
+            Variance v = variance_in_type(t.assoc_base(), target, target_is_lifetime, table,
+                                          variance_compose(ambient, Variance::Inv));
+            for (auto a : t.gat_args())
+                v = variance_meet(v, variance_in_type(a, target, target_is_lifetime, table,
+                                                       variance_compose(ambient, Variance::Inv)));
+            return v;
+        }
         case K::Ref: {
             Variance v = Variance::BiVar;
             if (target_is_lifetime && std::string(t.lifetime()) == target)
@@ -12178,6 +12465,7 @@ Variance variance_in_type(TypeRef t,
             return v;
         }
         case K::Array:
+        case K::UnsizedSlice:   // a DST struct's `[T]` tail
             return variance_in_type(t.elem(), target, target_is_lifetime, table, ambient);
         case K::Slice: {
             // THE REGION SLOT (2026-08-31m). `&'a [T]` / `&'a str` canonicalise
@@ -12224,6 +12512,13 @@ Variance variance_in_type(TypeRef t,
             // can mutate the interior; a covariant relationship between
             // `UnsafeCell<&'long X>` and `UnsafeCell<&'short X>` would
             // be unsound). Recognised by qualified name.
+            // `PhantomData<X>` varies as a field of type X would (Rust's).
+            if (t.kind() == K::Struct && type_is_lang_item_exact(t, "phantom_data")) {
+                Variance v = Variance::BiVar;
+                for (auto a : t.type_args())
+                    v = variance_meet(v, variance_in_type(a, target, target_is_lifetime, table, ambient));
+                return v;
+            }
             if (t.kind() == K::Struct && type_is_lang_item_exact(t, "unsafe_cell")) {
                 Variance v = Variance::BiVar;
                 for (auto a : t.type_args())
@@ -12271,7 +12566,8 @@ Variance variance_in_type(TypeRef t,
                                                    target_is_lifetime, table, ambient));
             return v;
         }
-        case K::TraitObject: {
+        case K::TraitObject:
+        case K::UnsizedDyn: {   // a DST struct's `dyn Trait` tail reads as the object
             // `dyn Trait<T...> + 'a`: lifetime bound Co (ref-like — the
             // erased object's storage must outlive `'a`), each type
             // argument Invariant (Rust spec — without per-trait declared
@@ -12354,10 +12650,8 @@ void SemaChecker::compute_variances() {
         seed(qkey(si.package, d), si.type_params, si.lifetime_params);
     for (auto& [d, si] : datatypes_)
         seed(qkey(si.package, d), si.type_params, si.lifetime_params);
-    // ⚠ Enums seeded by the BARE name, as before: the enum subtype keys are
-    // built that way (changing them is its own measurement).
     for (auto& [d, ei] : enums_)
-        seed(defs_[d].name, ei.type_params, ei.lifetime_params);
+        seed(qkey(ei.package, d), ei.type_params, ei.lifetime_params);
 
     bool changed = true;
     int rounds = 0;
@@ -12408,7 +12702,7 @@ void SemaChecker::compute_variances() {
                        });
         }
         for (auto& [k, ei] : enums_) {
-            update_def(defs_[k].name, ei.type_params, ei.lifetime_params,
+            update_def(qkey(ei.package, k), ei.type_params, ei.lifetime_params,
                        [&]() {
                            std::vector<TypeRef> ts;
                            for (auto& v : ei.variants)
@@ -12417,6 +12711,45 @@ void SemaChecker::compute_variances() {
                        });
         }
     }
+    // E0392: a parameter no field reaches is BIVARIANT — the type says nothing
+    // about it, so any argument substitutes for any other (`Foo<&'short T>` for
+    // `Foo<&'static T>`). rustc refuses it at the declaration; a const generic
+    // is exempt, and so is the marker that exists to mention one; so is a
+    // variadic pack (a type-level list, which Rust has no counterpart of).
+    auto e0392 = [&](const std::string& key, DefId d, const std::vector<TypeParam>& tps,
+                     const std::vector<std::string>& lts) {
+        auto pos = decl_pos_.find(d);
+        if (pos == decl_pos_.end()) return;   // not declared in a source this run compiles
+        auto& vm = variance_table_[key];
+        auto report = [&](std::string msg) {
+            std::string saved_file = file_, saved_ctx = ctx_;
+            uint32_t saved_line = node_line_; uint64_t saved_span = node_span_;
+            file_ = pos->second.first; node_line_ = pos->second.second; node_span_ = 0;
+            ctx_ = std::format("{} {}", defs_[d].kind == DefKind::Enum ? "enum" : "struct", defs_[d].name);
+            error(std::move(msg));
+            file_ = saved_file; ctx_ = saved_ctx; node_line_ = saved_line; node_span_ = saved_span;
+        };
+        for (size_t i = 0; i < tps.size(); ++i)
+            if (!tps[i].is_const && !tps[i].is_variadic && vm["#" + std::to_string(i)] == Variance::BiVar)
+                report(std::format("type parameter `{}` is never used (E0392): use it in a field, or "
+                                   "mention it through `PhantomData<{}>`", tps[i].name, tps[i].name));
+        for (size_t i = 0; i < lts.size(); ++i)
+            if (vm["@" + std::to_string(i)] == Variance::BiVar)
+                report(std::format("lifetime parameter `{}` is never used (E0392): use it in a field, or "
+                                   "mention it through `PhantomData<&{} ()>`", lts[i], lts[i]));
+    };
+    const LangItem* phantom = lang_item("phantom_data");
+    for (auto& [k, si] : structs_)
+        // A specialization BASE (`struct WMap<K, V> {}`) has no fields of its
+        // own: each `struct WMap<WString, V> { .. }` lays one instantiation out.
+        // A `#[rel_ptr]` type's parameter is its POINTEE: the language reads
+        // the 8-byte offset as a `*T` (ref-repr §6), and the layout admits no
+        // marker field.
+        if (!(phantom && phantom->package == si.package && phantom->name == defs_[k].name) &&
+            !struct_has_specs(defs_[k].name) && !si.rel_ptr)
+            e0392(qkey(si.package, k), k, si.type_params, si.lifetime_params);
+    for (auto& [k, ei] : enums_)
+        e0392(qkey(ei.package, k), k, ei.type_params, ei.lifetime_params);
     // ── THE FIXPOINT'S OWN ANSWER, READABLE (LOGOS_CENSUS) ────────────────
     // The variance of a LIFETIME binder is what PROBES.md 2026-08-31k read
     // indirectly off the meet's behaviour (h1 Inv / h3 Co / h4 Co). Emitting
@@ -12454,6 +12787,7 @@ lir::LProgram sema_lower(const std::vector<logos::writ::Writ>& asts,
     }();
     SemaChecker checker;
     checker.set_metaprog_options(opts.metaprog_mode, opts.entry_ast_idx);
+    checker.set_test_harness(opts.test_harness);
     checker.set_metaprog_keep_fns(opts.metaprog_keep_fns);
     checker.set_cache(opts.cache);
     checker.set_delta_start_idx(opts.delta_start_idx);

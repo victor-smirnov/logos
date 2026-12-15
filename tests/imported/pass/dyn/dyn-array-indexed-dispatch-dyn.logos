@@ -17,10 +17,10 @@ fn main() -> i32 {
     let b = Rect { w: 2i64, h: 5i64 };
     let arr: [&dyn Shape; 2] = [&a as &dyn Shape, &b as &dyn Shape];
     let mut total: i64 = 0i64;
-    let mut i: i64 = 0i64;
-    while i < 2i64 {
+    let mut i: usize = 0;
+    while i < 2 {
         total = total + arr[i].area();
-        i = i + 1i64;
+        i = i + 1;
     }
     if total == 19i64 { return 0i32; }
     return 1i32;

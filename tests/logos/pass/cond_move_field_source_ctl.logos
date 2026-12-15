@@ -64,7 +64,7 @@ fn field_ifexpr(c: bool) -> i64 {
     return k.n;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     ps("fif+   "); pr("r=%ld ", field_if(true));        ps("\n");
     ps("fif-   "); pr("r=%ld ", field_if(false));       ps("\n");
     ps("sib+   "); pr("r=%ld ", field_sibling(true));   ps("\n");
@@ -80,4 +80,4 @@ unsafe fn main() -> i32 {
     ps("fex+   "); pr("r=%ld ", field_ifexpr(true));    ps("\n");
     ps("fex-   "); pr("r=%ld ", field_ifexpr(false));   ps("\n");
     return 0;
-}
+} }

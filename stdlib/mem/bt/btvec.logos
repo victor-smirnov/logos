@@ -22,6 +22,7 @@
 //             tree_release walks it with no global convention)
 package logos.mem.bt.btvec;
 
+use logos.lang.marker;
 use logos.mem.bt.node;       // NodeProfile — the node-form seam
 use logos.mem.bt.btss;       // the shared single-stream column mechanics
 use logos.mem.bt.map;            // trait Snapshot — `snapshot_id` is its method
@@ -86,6 +87,15 @@ pub struct Btvec<P: NodeProfile> {
     pub level: u32,
     pub leaf_bytes: u32,
     pub branch_bytes: u32,
+    /// Mentions the parameters no other field reaches (E0392; their variance).
+    pub _t: PhantomData<P>,
+}
+
+/// The vector handle over an existing root (a container's directory entry).
+pub fn btvec_at<P: NodeProfile>(root: *mut u8, level: u32, leaf_bytes: u32,
+                                 branch_bytes: u32) -> Btvec<P> {
+    return Btvec::<P> { root: root, level: level, leaf_bytes: leaf_bytes,
+                        branch_bytes: branch_bytes, _t: PhantomData {} };
 }
 
 /// Creates an empty vector (a single empty leaf).
@@ -95,6 +105,7 @@ pub fn btvec_create<P: StoreProfile>(snap: &P::Store, leaf_bytes: u32, branch_by
         level: 0u32,
         leaf_bytes: leaf_bytes,
         branch_bytes: branch_bytes,
+        _t: PhantomData {},
     };
 }
 
@@ -440,7 +451,7 @@ pub fn btvec_buf_new(cap_rows: u64) -> BtvecBuf {
     }
     let zero: Vec<u64> = pdt_payload_zero(&d);
     let bytes: u32 = pdtbuf_compute_block_size(&d, cap, &zero);
-    let mem: *mut u8 = alloc(bytes as i64);
+    let mem: *mut u8 = alloc(bytes as usize);
     unsafe {
         match pdtbuf_format(mem, bytes, &d) {
             Result::Ok(b0) => {
@@ -497,7 +508,7 @@ impl BtvecBuf {
             let ncap: u64 = self.cap_rows * 2u64;
             let zero: Vec<u64> = pdt_payload_zero(&d);
             let bytes: u32 = pdtbuf_compute_block_size(&d, ncap, &zero);
-            let nmem: *mut u8 = alloc(bytes as i64);
+            let nmem: *mut u8 = alloc(bytes as usize);
             let n: u64 = self.b().size();
             match pdtbuf_format(nmem, bytes, &d) {
                 Result::Ok(b) => {
@@ -686,7 +697,7 @@ fn bv_pack_branches<P: StoreProfile>(snap: &P::Store, rows: &Vec<BvRow>, snp: u6
             let mut sub: u64 = 0u64;
             let mut i: u64 = 0u64;
             while i < take {
-                let rw: &BvRow = rows.borrow((done + i) as i64);
+                let rw: &BvRow = rows.borrow((done + i) as usize);
                 a.put_cell(BV_CNT, i as u32, rw.cnt);
                 a.put_cell(BV_CHILD, i as u32, block_cell(snap, rw.ptr));
                 sub = sub + rw.cnt;
@@ -754,10 +765,10 @@ fn bv_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, po
     let child: *mut u8 = bv_own_child::<P>(snap, &mut a, ci, level - 1u32, snp);
     let sub: Vec<BvRow> = bv_splice_rec::<P>(snap, child, level - 1u32, rem, buf,
                                              snp, leaf_bytes, branch_bytes);
-    if sub.length() == 1i64 {
+    if sub.length() == 1 {
         // No structural growth below: refresh the child row in place.
-        a.col_mut(BV_CNT).set(0u32, ci, sub.borrow(0i64).cnt);
-        a.col_mut(BV_CHILD).set(0u32, ci, block_cell(snap, sub.borrow(0i64).ptr));
+        a.col_mut(BV_CNT).set(0u32, ci, sub.borrow(0).cnt);
+        a.col_mut(BV_CHILD).set(0u32, ci, block_cell(snap, sub.borrow(0).ptr));
         let mut one: Vec<BvRow> = vec_new::<BvRow>();
         one.push(BvRow { cnt: btvec_node_total::<P>(node), ptr: node });
         return one;
@@ -790,18 +801,18 @@ fn bv_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, po
         // slots — the VecCtr re-adopt discipline).
         let mut cells_c: Vec<u64> = vec_new::<u64>();
         let mut cells_p: Vec<u64> = vec_new::<u64>();
-        let mut q: i64 = 1i64;
+        let mut q: usize = 1;
         while q < sub.length() {
             cells_c.push(sub.borrow(q).cnt);
             cells_p.push(block_cell(snap, sub.borrow(q).ptr));
-            q = q + 1i64;
+            q = q + 1;
         }
         assert(a.col_mut(BV_CNT).insert_cells(ci + 1u64, &cells_c),
                "btvec splice: priced cnt insert failed at commit");
         assert(a.col_mut(BV_CHILD).insert_cells(ci + 1u64, &cells_p),
                "btvec splice: priced child insert failed at commit");
-        a.col_mut(BV_CNT).set(0u32, ci, sub.borrow(0i64).cnt);
-        a.col_mut(BV_CHILD).set(0u32, ci, block_cell(snap, sub.borrow(0i64).ptr));
+        a.col_mut(BV_CNT).set(0u32, ci, sub.borrow(0).cnt);
+        a.col_mut(BV_CHILD).set(0u32, ci, block_cell(snap, sub.borrow(0).ptr));
         let mut one: Vec<BvRow> = vec_new::<BvRow>();
         one.push(BvRow { cnt: btvec_node_total::<P>(node), ptr: node });
         return one;
@@ -815,10 +826,10 @@ fn bv_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, po
         let mut i: u64 = 0u64;
         while i < n {
             if i == ci {
-                let mut j: i64 = 0i64;
+                let mut j: usize = 0;
                 while j < sub.length() {
                     rows.push(BvRow { cnt: sub.borrow(j).cnt, ptr: sub.borrow(j).ptr });
-                    j = j + 1i64;
+                    j = j + 1;
                 }
             } else {
                 rows.push(BvRow { cnt: cb.get(0u32, i),
@@ -848,13 +859,13 @@ pub fn btvec_insert_buf<P: StoreProfile>(snap: &P::Store, t: &mut Btvec<P>,
     let mut rows: Vec<BvRow> = bv_splice_rec::<P>(snap, t.root, t.level, pos, buf,
                                                   snp, t.leaf_bytes, t.branch_bytes);
     let mut lvl: u32 = t.level;
-    while rows.length() > 1i64 {
+    while rows.length() > 1 {
         let mut up: Vec<BvRow> = vec_new::<BvRow>();
         bv_pack_branches::<P>(snap, &rows, snp, t.branch_bytes, &mut up);
         rows = up;
         lvl = lvl + 1u32;
     }
-    t.root = rows.borrow(0i64).ptr;
+    t.root = rows.borrow(0).ptr;
     t.level = lvl;
 }
 
@@ -1004,9 +1015,12 @@ pub fn btvec_remove_at<P: StoreProfile>(snap: &P::Store, t: &mut Btvec<P>, pos: 
     let sz: u64 = btvec_size::<P>(t);
     assert(pos < sz, "btvec_remove_at: position beyond the vector");
     t.root = bv_own(snap, t.root, t.level, snap.snapshot_id());
+    // the last element: the client document is copied out before the walk
+    // frees the root, and the fresh leaf takes it back
+    let keep: Vec<u8> = if sz == 1u64 { user_meta_take(t.root) } else { Vec::new() };
     let r: u64 = bv_remove_rec::<P>(snap, t.root, t.level, pos);
     if r == 0xFFFFFFFFFFFFFFFFu64 {
-        t.root = bv_leaf_new::<P>(snap, snap.snapshot_id(), t.leaf_bytes);
+        t.root = user_meta_restore(snap, bv_leaf_new::<P>(snap, snap.snapshot_id(), t.leaf_bytes), &keep);
         t.level = 0u32;
         return;
     }

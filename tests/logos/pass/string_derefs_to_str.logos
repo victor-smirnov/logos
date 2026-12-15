@@ -4,7 +4,7 @@ package string_derefs_to_str;
 use logos.std.fmt;
 use logos.mem.string;
 use logos.mem.collections.vec;
-fn n(s: &str) -> i64 { s.len() }
+fn n(s: &str) -> usize { s.len() }
 fn main() {
     let s = String::from(" ab cd ");
     let v: Vec<&str> = s.trim().split(' ').collect();

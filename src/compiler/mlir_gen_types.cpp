@@ -566,7 +566,7 @@ bool MLIRGenImpl::struct_is_unsized(lir_view::StructView sv,
 // moment every registry is complete.
 MLIRGenImpl::Layout MLIRGenImpl::enum_def_layout(const std::string& ename,
                                                  TypeRef t) {
-    // ONE call, four facts — the same call sema and mono make.
+    // ONE call, five facts — the same call sema and mono make.
     // `register_tagged_enum` is gated on `ed.has_payload()`, so `te == nullptr`
     // IS "C-like" and needs no second test. The backing type comes from the
     // DECLARATION here, through `backing_layout`, instead of the old round trip
@@ -574,8 +574,10 @@ MLIRGenImpl::Layout MLIRGenImpl::enum_def_layout(const std::string& ename,
     // reaching one number by three routes is how they drift, even when all
     // three routes currently agree.
     auto* te = resolve_tagged_enum(ename, t);
-    lay::L payload = te ? lay::L{ te->payload_bytes, te->payload_align }
-                        : lay::L{ 0, 1 };
+    lay::L payload  = te ? lay::L{ te->payload_bytes, te->payload_align }
+                         : lay::L{ 0, 1 };
+    lay::L prefixed = te ? lay::L{ te->prefixed_bytes, te->prefixed_align }
+                         : lay::L{ 0, 1 };
     std::string ekey = te ? te->name : ename;
     std::string_view epkg;
     std::optional<lay::L> backing;
@@ -597,7 +599,7 @@ MLIRGenImpl::Layout MLIRGenImpl::enum_def_layout(const std::string& ename,
                              "the law was handed the i32 default");
     }
     auto ans = lay::enum_layout(te != nullptr, te && te->niche.packed,
-                                payload, backing);
+                                payload, prefixed, backing);
     if (layout_ledger_open_)
         lay::record("layout_of", lay::type_key(epkg, ekey), ans);
     return { ans.layout.size, ans.layout.align };
@@ -1056,6 +1058,7 @@ mlir::LLVM::LLVMStructType MLIRGenImpl::variant_payload_struct(
         }
         ft.push_back(t);
     }
+    if (vp.prefix) ft.insert(ft.begin(), vp.prefix);
     return mlir::LLVM::LLVMStructType::getLiteral(builder_.getContext(), ft);
 }
 
@@ -1078,6 +1081,21 @@ MLIRGenImpl::Layout MLIRGenImpl::variant_payload_layout(lir_view::EnumVariantVie
         agg.push(layout_of(pt, seen));
     });
     return agg.finish();
+}
+
+logos::compiler::layout::EnumPayload MLIRGenImpl::enum_payload_of(
+        lir_view::EnumView ed, std::optional<Layout> backing) {
+    lay::EnumPayload pl(backing);
+    ed.each_variant([&](lir_view::EnumVariantView v) {
+        pl.begin_variant();
+        std::unordered_set<std::string> seen;
+        v.each_payload_type(pool_impl(), [&](TypeRef pt) {
+            if (TypeRef(pt).kind() == LogosType::Kind::Void) return;
+            pl.push(layout_of(pt, seen));
+        });
+        pl.end_variant();
+    });
+    return pl;
 }
 
 uint64_t MLIRGenImpl::variant_payload_bytes(lir_view::EnumVariantView v) {
@@ -1118,10 +1136,23 @@ void MLIRGenImpl::register_tagged_enum(lir_view::EnumView ed) {
     // identified LLVM struct below and what the layout verifier files its truth
     // row under; both are per-TYPE and the bare name is shared.
     info.name = tkey;
-    uint64_t max_bytes = 0, max_align = 1;
+    std::optional<Layout> backing;
+    if (auto bt = ed.backing_type(pool_impl())) {
+        backing = lay::backing_layout(TypeRef(bt).kind());
+        if (backing) {
+            info.tag_type   = logos_to_mlir(bt);
+            info.tag_signed = LogosType::is_signed_int_kind(TypeRef(bt).kind());
+        }
+    }
+    info.prefixed = lay::primitive_repr(ed.has_payload(), backing);
+    if (!info.tag_type || !info.prefixed) {
+        info.tag_type   = builder_.getI32Type();
+        info.tag_signed = true;
+    }
     ed.each_variant([&](lir_view::EnumVariantView v) {
         TaggedEnumInfo::VariantPayload vp;
         vp.disc = v.disc();
+        if (info.prefixed) { vp.prefix = info.tag_type; vp.field_base = 1; }
         v.each_payload_type(pool_impl(), [&](TypeRef pt) {
             if (TypeRef(pt).kind() == LogosType::Kind::Void) return;  // () unit — no field
             auto ft = logos_to_mlir(pt);
@@ -1129,20 +1160,22 @@ void MLIRGenImpl::register_tagged_enum(lir_view::EnumView ed) {
             vp.field_types.push_back(ft);
             vp.logos_types.push_back(pt);
         });
-        auto pl = variant_payload_layout(v);
-        if (pl.size  > max_bytes) max_bytes = pl.size;
-        if (pl.align > max_align) max_align = pl.align;
         info.variants.push_back(std::move(vp));
     });
-    info.payload_bytes = max_bytes;
-    info.payload_align = max_align;
+    {
+        auto pl = enum_payload_of(ed, backing);
+        info.payload_bytes  = pl.payload().size;
+        info.payload_align  = pl.payload().align;
+        info.prefixed_bytes = pl.prefixed().size;
+        info.prefixed_align = pl.prefixed().align;
+    }
     // Niche eligibility — whether the enum packs its discriminant into the
     // payload's spare values instead of carrying a disc word. That is a
     // LAYOUT question (`sizeof(Option<&T>) == 8`, not 16), so the rule is in
     // layout_law.hpp with the accumulation rules and sema asks the same one.
     // The engine supplies only the per-arm description; `classify_niche`
-    // decides.
-    {
+    // decides. The primitive representation has no niche.
+    if (!info.prefixed) {
         std::vector<lay::VariantDesc> vds;
         vds.reserve(info.variants.size());
         for (auto& vp : info.variants) {

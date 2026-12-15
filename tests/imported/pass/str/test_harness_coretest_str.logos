@@ -40,8 +40,8 @@ use logos.lang.str;
 fn test_is_empty() {
     let e: &str = "";
     let a: &str = "a";
-    assert!(e.len() == 0i64);
-    assert!(a.len() != 0i64);
+    assert!(e.len() == 0);
+    assert!(a.len() != 0);
 }
 
 // test_starts_with (ASCII cases from upstream).

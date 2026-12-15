@@ -124,7 +124,7 @@ pub fn days_in_month(y: i64, m: i32) -> i32 {
 
 fn push_u_pad(out: &mut String, v: i64, width: i32) {
     let mut tmp: [u8; 20] = [0 as u8; 20];
-    let mut n: i32 = 0;
+    let mut n: usize = 0;
     let mut x: i64 = v;
     if x < 0 as i64 { x = 0 as i64 - x; }
     if x == 0 as i64 { tmp[0] = 48 as u8; n = 1; }
@@ -133,15 +133,15 @@ fn push_u_pad(out: &mut String, v: i64, width: i32) {
         x = x / 10 as i64;
         n = n + 1;
     }
-    let mut i: i32 = n;
+    let mut i: i32 = n as i32;
     while i < width {
         out.push_u8(48 as u8);
         i = i + 1;
     }
-    let mut j: i32 = n - 1;
-    while j >= 0 {
-        out.push_u8(tmp[j]);
+    let mut j: usize = n;
+    while j > 0 {
         j = j - 1;
+        out.push_u8(tmp[j]);
     }
 }
 

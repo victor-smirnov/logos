@@ -28,10 +28,10 @@ fn main() -> i32 {
                              Edge { src: 1i64, dst: 2i64, mode: 1i64, w: 9i64 } ];
     let out: Vec<(i64, i64, i64)> = dist(&starts[..], &edges[..]).unwrap();
     // (1,0,0) (1,1,0) (2,0,5) (2,1,9) (3,0,10) (3,1,2)
-    if out.len() != 6i64 { return 1i32; }
-    if out.get(2i64).0 != 2i64 || out.get(2i64).1 != 0i64 || out.get(2i64).2 != 5i64 { return 2i32; }
-    if out.get(3i64).0 != 2i64 || out.get(3i64).1 != 1i64 || out.get(3i64).2 != 9i64 { return 3i32; }
-    if out.get(4i64).0 != 3i64 || out.get(4i64).2 != 10i64 { return 4i32; }
-    if out.get(5i64).0 != 3i64 || out.get(5i64).2 != 2i64 { return 5i32; }
+    if out.len() != 6 { return 1i32; }
+    if out.get(2).0 != 2i64 || out.get(2).1 != 0i64 || out.get(2).2 != 5i64 { return 2i32; }
+    if out.get(3).0 != 2i64 || out.get(3).1 != 1i64 || out.get(3).2 != 9i64 { return 3i32; }
+    if out.get(4).0 != 3i64 || out.get(4).2 != 10i64 { return 4i32; }
+    if out.get(5).0 != 3i64 || out.get(5).2 != 2i64 { return 5i32; }
     return 0i32;
 }

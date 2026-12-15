@@ -11,7 +11,7 @@ use logos.std.io;
 // Minimal generic columnar wrapper — the shape that dropped the VLE method
 // call. Concrete Node is what we ship; this probe reproduces the compiler gap.
 #[self_describing]
-pub struct GLeaf<K: ?Sized> { alc: PkdAlloc }
+pub struct GLeaf<K: ?Sized> { alc: PkdAlloc, _t: PhantomData<K> }
 impl<K: ?Sized> SelfDescribing for GLeaf<K> {
     fn dst_len(self: *const GLeaf<K>) -> i64 { return unsafe { (&(*self).alc as *const PkdAlloc).dst_len() }; }
 }
@@ -43,7 +43,7 @@ impl<K: ?Sized> GLeaf<K> {
 
 fn run_all() -> i32 {
     unsafe {
-        let m: *mut u8 = alloc(512i64);
+        let m: *mut u8 = alloc(512);
         let a: *mut PkdAlloc = pkd_format(m, 512u32, 1u32);
         let g: *mut GLeaf<str> = match GLeaf::<str>::format(a, 0u32) {
             Result::Ok(p) => p, Result::Err(_e) => { return 1i32; }

@@ -28,9 +28,9 @@ struct Trigger { x: i32 }
 // body that the checker admits must also be a body that RUNS: `w.at` starts 0,
 // `z` reads 0, `p.at + z` is 0, and any drift in the emitted text reds here
 // rather than passing as "it compiled".
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let r: ERows = ERows { n: 3u64 };
     let v: u64 = ez2(&r);
     if v != 0u64 { return 1i32; }
     return 0i32;
-}
+} }

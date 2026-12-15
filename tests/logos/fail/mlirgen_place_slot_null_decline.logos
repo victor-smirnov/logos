@@ -38,9 +38,9 @@
 // `pass/bc_fatval_deferred_init_len` cell 1 — it compiles and answers 5.
 package mlirgen_place_slot_null_decline;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let __slotnull_canary_v: &str;
     __slotnull_canary_v = "abcde";
-    if __slotnull_canary_v.len() != 5i64 { return 1; }
+    if __slotnull_canary_v.len() != 5 { return 1; }
     return 0;
-}
+} }

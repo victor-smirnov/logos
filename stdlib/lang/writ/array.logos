@@ -138,20 +138,20 @@ unsafe fn array_push(a: *mut WArray<WAny>, alloc: *mut Allocator, v: WAny) {
         while i < a.len {
             // re-anchor: materialise from the OLD slot, lower into the NEW slot —
             // each `*zoned` deref/assign re-anchors to its own slot automatically.
-            *(nbuf.add(i)) = *(obuf.add(i));
+            *(nbuf.add(i as usize)) = *(obuf.add(i as usize));
             i = i + 1i64;
         }
         a.data = nbuf;          // #[zoned]: lowers to a self-relative offset
         a.cap  = newcap;
     }
     let buf: *zoned mut WAny = array_buf_mut(a);
-    *(buf.add(a.len)) = v;
+    *(buf.add(a.len as usize)) = v;
     a.len = a.len + 1i64;
 }
 
 unsafe fn array_get(a: *const WArray<WAny>, i: i64) -> WAny {
     let buf: *zoned WAny = array_buf(a);
-    return *(buf.add(i));
+    return *(buf.add(i as usize));
 }
 
 // ── A SCHEMA VIEW'S LIST FIELD ─────────────────────────────────────────────────
@@ -178,7 +178,7 @@ pub unsafe fn warray_push_in(a: *mut WArray<WAny>, z: *mut u8, v: WAny) {
 /// Replaces element `i` (< len) with `v`.
 pub unsafe fn warray_set(a: *mut WArray<WAny>, i: i64, v: WAny) {
     let buf: *zoned mut WAny = array_buf_mut(a);
-    *(buf.add(i)) = v;
+    *(buf.add(i as usize)) = v;
 }
 /// The element count.
 pub unsafe fn warray_len(a: *const WArray<WAny>) -> i64 { return array_len(a); }
@@ -290,7 +290,7 @@ impl WArray<WAny> {
     pub fn get_mut(self: &mut WArray<WAny>, i: i64) -> WAnyMut {
         unsafe {
             let z: *mut u8 = zone_of(self);
-            let slot: *zoned mut WAny = array_buf_mut(self as *mut WArray<WAny>).add(i);
+            let slot: *zoned mut WAny = array_buf_mut(self as *mut WArray<WAny>).add(i as usize);
             return WAnyMut { slot: slot, zone: z };
         }
     }
@@ -371,12 +371,12 @@ unsafe fn warr_push<T: WArrTag>(a: *mut WArray<T>, alloc: *mut Allocator, v: T) 
         let nbuf: *mut T = allocator_alloc(alloc, newcap * (sizeof::<T>() as i64), align_of::<T>() as i64) as *mut T;
         let obuf: *mut T = a.data;
         let mut i: i64 = 0i64;
-        while i < a.len { *(nbuf.add(i)) = logos.lang.ptr::read(obuf.add(i) as *const T); i = i + 1i64; }   // #463
+        while i < a.len { *(nbuf.add(i as usize)) = logos.lang.ptr::read(obuf.add(i as usize) as *const T); i = i + 1i64; }   // #463
         a.data = nbuf;
         a.cap  = newcap;
     }
     let buf: *mut T = a.data;
-    *(buf.add(a.len)) = v;
+    *(buf.add(a.len as usize)) = v;
     a.len = a.len + 1i64;
 }
 
@@ -384,7 +384,7 @@ impl<T: WArrTag> WArray<T> {
     /// Returns the number of elements.
     pub fn len(self: &WArray<T>) -> i64 { return self.len; }
     /// Returns element `i` by value. No bounds check — `i` must be less than `len()`.
-    pub fn get(self: &WArray<T>, i: i64) -> T { return unsafe { logos.lang.ptr::read(self.data.add(i) as *const T) }; }
+    pub fn get(self: &WArray<T>, i: i64) -> T { return unsafe { logos.lang.ptr::read(self.data.add(i as usize) as *const T) }; }
     // Bind the zone FIRST (zone_of reborrows); `self as *mut WArray<T>` (the cast)
     // consumes the fat &mut, so it must be self's LAST use.
     /// Appends `v`, growing the buffer 2× via the zone carried by the fat `&mut`.

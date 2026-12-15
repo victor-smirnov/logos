@@ -187,18 +187,18 @@ fn one_row(g: i64, v: i64) -> Vec<S> {
     return o;
 }
 
-fn slice_of(all: &Vec<S>, lo: i64, hi: i64) -> Vec<S> {
+fn slice_of(all: &Vec<S>, lo: usize, hi: usize) -> Vec<S> {
     let mut v: Vec<S> = vec_new::<S>();
-    let mut i: i64 = lo;
-    while i < hi { v.push(all.get(i)); i = i + 1i64; }
+    let mut i: usize = lo;
+    while i < hi { v.push(all.get(i)); i = i + 1; }
     return v;
 }
 
 // One tick of `qa`: every row of `rows` at weight `w`.
 fn tick_qa(c: &mut QaCircuit, rows: &Vec<S>, w: i64) -> Result<ZSet<(i64, i64, i64)>, ElError> {
     let mut d: QaDeltaIn = QaDeltaIn::new();
-    let mut i: i64 = 0i64;
-    while i < rows.len() { d.ss.insert(qa_row_ss(&rows.get(i)), w); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < rows.len() { d.ss.insert(qa_row_ss(&rows.get(i)), w); i = i + 1; }
     return c.step(&d);
 }
 fn tick_qu(c: &mut QuCircuit, g: i64, u: u64, w: i64) -> Result<ZSet<(i64, i64, u64)>, ElError> {
@@ -282,25 +282,25 @@ fn grp3(t: &mut Tally, s: &ZSet<(i64, i64, i64)>, k: i64, c: i64, v: i64, code_h
 // One circuit run: the insert stream cut into `parts` contiguous ticks, then the
 // retraction stream cut into `parts` contiguous ticks. The ANSWER must not
 // depend on `parts`.
-fn incr_in_parts(ins: &Vec<S>, ret: &Vec<S>, parts: i64) -> Result<ZSet<(i64, i64, i64)>, ElError> {
+fn incr_in_parts(ins: &Vec<S>, ret: &Vec<S>, parts: usize) -> Result<ZSet<(i64, i64, i64)>, ElError> {
     let mut c: QaCircuit = QaCircuit::new();
-    let ni: i64 = ins.len();
-    let mut p: i64 = 0i64;
+    let ni: usize = ins.len();
+    let mut p: usize = 0;
     while p < parts {
-        let lo: i64 = (ni * p) / parts;
-        let hi: i64 = (ni * (p + 1i64)) / parts;
+        let lo: usize = (ni * p) / parts;
+        let hi: usize = (ni * (p + 1)) / parts;
         let ch: Vec<S> = slice_of(ins, lo, hi);
         tick_qa(&mut c, &ch, 1i64)?;
-        p = p + 1i64;
+        p = p + 1;
     }
-    let nr: i64 = ret.len();
-    let mut q: i64 = 0i64;
+    let nr: usize = ret.len();
+    let mut q: usize = 0;
     while q < parts {
-        let lo2: i64 = (nr * q) / parts;
-        let hi2: i64 = (nr * (q + 1i64)) / parts;
+        let lo2: usize = (nr * q) / parts;
+        let hi2: usize = (nr * (q + 1)) / parts;
         let ch2: Vec<S> = slice_of(ret, lo2, hi2);
         tick_qa(&mut c, &ch2, 0i64 - 1i64)?;
-        q = q + 1i64;
+        q = q + 1;
     }
     return Result::Ok(c.snapshot().clone_zset());
 }
@@ -330,7 +330,7 @@ fn check_layout() -> i32 {
     return 0i32;
 }
 
-struct Tally { pub chk: i64, pub rows: i64 }
+struct Tally { pub chk: i64, pub rows: usize }
 
 fn bad(t: &mut Tally, c: bool) -> bool { t.chk = t.chk + 1i64; return c; }
 fn arm_ok(t: &mut Tally) { t.chk = t.chk + 1i64; }
@@ -338,7 +338,7 @@ fn arm_ok(t: &mut Tally) { t.chk = t.chk + 1i64; }
 fn main() -> i32 {
     let lay: i32 = check_layout();
     if lay != 0i32 { return lay; }
-    let mut t: Tally = Tally { chk: 0i64, rows: 0i64 };
+    let mut t: Tally = Tally { chk: 0i64, rows: 0 };
     let r: i32 = assertions(&mut t);
     if r > TOP_CODE() {
         println!("EXIT-CODE OVERRUN: an assertion returned {} > TOP_CODE {}", r, TOP_CODE());
@@ -362,13 +362,13 @@ fn assertions(t: &mut Tally) -> i32 {
         Result::Ok(o) => { o } Result::Err(_e) => { return 1i32; }
     };
     // the insert tick's output delta: the three groups, each at +1
-    if bad(t, o0.len() != 3i64 || o0.weight(&(0i64, 4i64, 16i64)) != 1i64
+    if bad(t, o0.len() != 3 || o0.weight(&(0i64, 4i64, 16i64)) != 1i64
               || o0.weight(&(1i64, 1i64, 10i64)) != 1i64 || o0.weight(&(2i64, 2i64, -6i64)) != 1i64) { return 11i32; }
     // …insert-only first, so a defect in the RETRACTION cannot hide behind a
     // defect in the fold it inverts.
     let a0: ZSet<(i64, i64, i64)> = h.snapshot().clone_zset();
     t.rows = t.rows + a0.len();
-    if bad(t, a0.len() != 3i64) { return 12i32; }
+    if bad(t, a0.len() != 3) { return 12i32; }
     rc = grp3(t, &a0, 0i64, 4i64, 16i64, 13i32, 14i32, 15i32); if rc != 0i32 { return rc; }
     rc = grp3(t, &a0, 1i64, 1i64, 10i64, 16i32, 17i32, 18i32); if rc != 0i32 { return rc; }
     rc = grp3(t, &a0, 2i64, 2i64, -6i64, 19i32, 20i32, 21i32); if rc != 0i32 { return rc; }
@@ -377,12 +377,12 @@ fn assertions(t: &mut Tally) -> i32 {
         Result::Ok(o) => { o } Result::Err(_e) => { return 1i32; }
     };
     // the retract tick's output delta: g=0 and g=2 move, g=1 does not
-    if bad(t, o1.len() != 4i64
+    if bad(t, o1.len() != 4
               || o1.weight(&(0i64, 4i64, 16i64)) != -1i64 || o1.weight(&(0i64, 3i64, 19i64)) != 1i64
               || o1.weight(&(2i64, 2i64, -6i64)) != -1i64 || o1.weight(&(2i64, 1i64, -8i64)) != 1i64) { return 22i32; }
     let a1: ZSet<(i64, i64, i64)> = h.snapshot().clone_zset();
     t.rows = t.rows + a1.len();
-    if bad(t, a1.len() != 3i64) { return 23i32; }
+    if bad(t, a1.len() != 3) { return 23i32; }
     rc = grp3(t, &a1, 0i64, 3i64, 19i64, 24i32, 25i32, 26i32); if rc != 0i32 { return rc; }
     rc = grp3(t, &a1, 1i64, 1i64, 10i64, 27i32, 28i32, 29i32); if rc != 0i32 { return rc; }
     rc = grp3(t, &a1, 2i64, 1i64, -8i64, 30i32, 31i32, 32i32); if rc != 0i32 { return rc; }
@@ -395,11 +395,11 @@ fn assertions(t: &mut Tally) -> i32 {
     };
     t.rows = t.rows + b1.len();
     if bad(t, b1.len() != a1.len()) { return 33i32; }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < b1.len() {
         let br: (i64, i64, i64) = b1.get(i);
         rc = grp3(t, &a1, br.0, br.1, br.2, 34i32, 35i32, 36i32); if rc != 0i32 { return rc; }
-        i = i + 1i64;
+        i = i + 1;
     }
 
     // ══ D. THE EMPTIED GROUP — absent, the survivors unchanged ═════════════
@@ -409,7 +409,7 @@ fn assertions(t: &mut Tally) -> i32 {
     }
     let a2: ZSet<(i64, i64, i64)> = h.snapshot().clone_zset();
     t.rows = t.rows + a2.len();
-    if bad(t, a2.len() != 2i64) { return 43i32; }
+    if bad(t, a2.len() != 2) { return 43i32; }
     rc = grp3(t, &a2, 0i64, 3i64, 19i64, 44i32, 45i32, 46i32); if rc != 0i32 { return rc; }
     rc = grp3(t, &a2, 2i64, 1i64, -8i64, 47i32, 48i32, 49i32); if rc != 0i32 { return rc; }
     // …and that IS what the batch answers over what remains.
@@ -418,11 +418,11 @@ fn assertions(t: &mut Tally) -> i32 {
     };
     t.rows = t.rows + b2.len();
     if bad(t, b2.len() != a2.len()) { return 50i32; }
-    let mut m: i64 = 0i64;
+    let mut m: usize = 0;
     while m < b2.len() {
         let br2: (i64, i64, i64) = b2.get(m);
         rc = grp3(t, &a2, br2.0, br2.1, br2.2, 51i32, 52i32, 53i32); if rc != 0i32 { return rc; }
-        m = m + 1i64;
+        m = m + 1;
     }
     // …and re-inserting the key brings the group back. (Its POSITION is not a
     // fact a Z-set has — see the header.)
@@ -431,7 +431,7 @@ fn assertions(t: &mut Tally) -> i32 {
     }
     let a3: ZSet<(i64, i64, i64)> = h.snapshot().clone_zset();
     t.rows = t.rows + a3.len();
-    if bad(t, a3.len() != 3i64) { return 59i32; }
+    if bad(t, a3.len() != 3) { return 59i32; }
     if bad(t, row3(&a3, 0i64).is_none()) { return 60i32; }
     rc = grp3(t, &a3, 1i64, 1i64, 10i64, 61i32, 62i32, 63i32); if rc != 0i32 { return rc; }
     if bad(t, row3(&a3, 2i64).is_none()) { return 64i32; }
@@ -448,7 +448,7 @@ fn assertions(t: &mut Tally) -> i32 {
     let u0: ZSet<(i64, i64, u64)> = hu.snapshot().clone_zset();
     t.rows = t.rows + u0.len();
     let ur0: Option<(i64, i64, u64)> = row3u(&u0, 0i64);
-    if bad(t, u0.len() != 1i64 || ur0.is_none()) { return 65i32; }
+    if bad(t, u0.len() != 1 || ur0.is_none()) { return 65i32; }
     let ue0: (i64, i64, u64) = ur0.unwrap();
     if bad(t, ue0.1 != 2i64) { return 66i32; }
     if bad(t, ue0.2 != 9223372036854775813u64) { return 67i32; }
@@ -458,7 +458,7 @@ fn assertions(t: &mut Tally) -> i32 {
     let u1: ZSet<(i64, i64, u64)> = hu.snapshot().clone_zset();
     t.rows = t.rows + u1.len();
     let ur1: Option<(i64, i64, u64)> = row3u(&u1, 0i64);
-    if bad(t, u1.len() != 1i64 || ur1.is_none()) { return 68i32; }
+    if bad(t, u1.len() != 1 || ur1.is_none()) { return 68i32; }
     let ue1: (i64, i64, u64) = ur1.unwrap();
     if bad(t, ue1.1 != 1i64) { return 69i32; }
     if bad(t, ue1.2 != two63) { return 70i32; }
@@ -478,7 +478,7 @@ fn assertions(t: &mut Tally) -> i32 {
     }
     // the group is empty now — and absent
     t.rows = t.rows + hz.snapshot().len();
-    if bad(t, hz.snapshot().len() != 0i64) { return 76i32; }
+    if bad(t, hz.snapshot().len() != 0) { return 76i32; }
     match tick_qu(&mut hz, 9i64, 5u64, 0i64 - 1i64) {
         Result::Ok(_o) => { return 77i32; }
         Result::Err(e1) => {
@@ -553,14 +553,14 @@ fn assertions(t: &mut Tally) -> i32 {
     }
     // …and the circuit is still EMPTY.
     t.rows = t.rows + hn.snapshot().len();
-    if bad(t, hn.snapshot().len() != 0i64) { return 93i32; }
+    if bad(t, hn.snapshot().len() != 0) { return 93i32; }
     // The snapshot alone cannot tell "nothing" from a phantom group at count −1
     // (a Z-set holds no row for either). Inserting (9,1) can: from nothing it
     // answers (9,1); over a phantom −1 it would answer no row.
     match tick_qc(&mut hn, 9i64, 1i64, 1i64) {
         Result::Ok(_o) => { } Result::Err(_e) => { return 6i32; }
     }
-    if bad(t, hn.snapshot().len() != 1i64 || hn.snapshot().weight(&(9i64, 1i64)) != 1i64) { return 123i32; }
+    if bad(t, hn.snapshot().len() != 1 || hn.snapshot().weight(&(9i64, 1i64)) != 1i64) { return 123i32; }
 
     // ══ F5. THE COUNT-ONLY TRIPLE ══════════════════════════════════════════
     let mut hc: QcCircuit = QcCircuit::new();
@@ -571,7 +571,7 @@ fn assertions(t: &mut Tally) -> i32 {
         Result::Ok(_o) => { } Result::Err(_e) => { return 7i32; }
     }
     t.rows = t.rows + hc.snapshot().len();
-    if bad(t, hc.snapshot().len() != 0i64) { return 94i32; }
+    if bad(t, hc.snapshot().len() != 0) { return 94i32; }
     match tick_qc(&mut hc, 3i64, 1i64, 0i64 - 1i64) {
         Result::Ok(_o) => { return 95i32; }
         Result::Err(e5) => {
@@ -594,11 +594,11 @@ fn assertions(t: &mut Tally) -> i32 {
         Result::Ok(_o) => { } Result::Err(_e) => { return 8i32; }
     }
     let mut dg: QaDeltaIn = QaDeltaIn::new();
-    let mut j: i64 = 0i64;
+    let mut j: usize = 0;
     while j < ret.len() {
         dg.ss.insert(qa_row_ss(&ret.get(j)), 0i64 - 1i64);
         dg.ss.insert(qa_row_ss(&ret.get(j)), 0i64 - 1i64);
-        j = j + 1i64;
+        j = j + 1;
     }
     match ht.step(&dg) {
         Result::Ok(_o) => { return 106i32; }
@@ -615,35 +615,35 @@ fn assertions(t: &mut Tally) -> i32 {
     }
     let t0: ZSet<(i64, i64, i64)> = ht.snapshot().clone_zset();
     t.rows = t.rows + t0.len();
-    if bad(t, t0.len() != 3i64) { return 107i32; }
+    if bad(t, t0.len() != 3) { return 107i32; }
     if bad(t, t0.weight(&(0i64, 4i64, 16i64)) != 1i64) { return 108i32; }   // untouched by the refused tick
     // …and R once is accepted, with the same output delta as block A's.
     let ot: ZSet<(i64, i64, i64)> = match tick_qa(&mut ht, &ret, 0i64 - 1i64) {
         Result::Ok(o) => { o } Result::Err(_e) => { return 8i32; }
     };
-    if bad(t, ot.len() != 4i64
+    if bad(t, ot.len() != 4
               || ot.weight(&(0i64, 4i64, 16i64)) != -1i64 || ot.weight(&(0i64, 3i64, 19i64)) != 1i64
               || ot.weight(&(2i64, 2i64, -6i64)) != -1i64 || ot.weight(&(2i64, 1i64, -8i64)) != 1i64) { return 109i32; }
     let t1: ZSet<(i64, i64, i64)> = ht.snapshot().clone_zset();
     t.rows = t.rows + t1.len();
-    if bad(t, t1.len() != 3i64) { return 110i32; }
+    if bad(t, t1.len() != 3) { return 110i32; }
     if bad(t, t1.weight(&(0i64, 3i64, 19i64)) != 1i64) { return 111i32; }
 
     // ══ H. THE METAMORPHIC LAW UNDER SIGNED WEIGHTS ════════════════════════
-    let mut parts: i64 = 1i64;
-    while parts <= 7i64 {
+    let mut parts: usize = 1;
+    while parts <= 7 {
         let sv: ZSet<(i64, i64, i64)> = match incr_in_parts(&ins, &ret, parts) {
             Result::Ok(v) => { v } Result::Err(_e) => { return 9i32; }
         };
         t.rows = t.rows + sv.len();
         if bad(t, sv.len() != b1.len()) { return 112i32; }
-        let mut z: i64 = 0i64;
+        let mut z: usize = 0;
         while z < b1.len() {
             let bz: (i64, i64, i64) = b1.get(z);
             rc = grp3(t, &sv, bz.0, bz.1, bz.2, 113i32, 114i32, 115i32); if rc != 0i32 { return rc; }
-            z = z + 1i64;
+            z = z + 1;
         }
-        parts = parts + 1i64;
+        parts = parts + 1;
     }
 
     // ══ I. A WEIGHT OF |w| > 1 IS |w| COPIES, IN BOTH DIRECTIONS ═══════════
@@ -656,7 +656,7 @@ fn assertions(t: &mut Tally) -> i32 {
     let w0: ZSet<(i64, i64, i64)> = hw.snapshot().clone_zset();
     t.rows = t.rows + w0.len();
     let wr0: Option<(i64, i64, i64)> = row3(&w0, 4i64);
-    if bad(t, w0.len() != 1i64 || wr0.is_none()) { return 116i32; }
+    if bad(t, w0.len() != 1 || wr0.is_none()) { return 116i32; }
     let we0: (i64, i64, i64) = wr0.unwrap();
     if bad(t, we0.1 !=  3i64) { return 117i32; }
     if bad(t, we0.2 != 21i64) { return 118i32; }
@@ -664,7 +664,7 @@ fn assertions(t: &mut Tally) -> i32 {
         Result::Ok(_o) => { } Result::Err(_e) => { return 10i32; }
     }
     t.rows = t.rows + hw.snapshot().len();
-    if bad(t, hw.snapshot().len() != 0i64) { return 119i32; }
+    if bad(t, hw.snapshot().len() != 0) { return 119i32; }
     // …and the u64 side takes the magnitude through its own predicate.
     let mut hu2: QuCircuit = QuCircuit::new();
     match tick_qu(&mut hu2, 1i64, 3u64, 4i64) {
@@ -672,13 +672,13 @@ fn assertions(t: &mut Tally) -> i32 {
     }
     let v0: ZSet<(i64, i64, u64)> = hu2.snapshot().clone_zset();
     t.rows = t.rows + v0.len();
-    if bad(t, v0.len() != 1i64) { return 120i32; }
+    if bad(t, v0.len() != 1) { return 120i32; }
     if bad(t, v0.weight(&(1i64, 4i64, 12u64)) != 1i64) { return 121i32; }
     match tick_qu(&mut hu2, 1i64, 3u64, 0i64 - 4i64) {
         Result::Ok(_o) => { } Result::Err(_e) => { return 10i32; }
     }
     t.rows = t.rows + hu2.snapshot().len();
-    if bad(t, hu2.snapshot().len() != 0i64) { return 122i32; }
+    if bad(t, hu2.snapshot().len() != 0) { return 122i32; }
 
     // ── J. |w| > 1 THROUGH THE SEMILATTICE VALUE MULTISET — a PARTIAL retraction
     // A weight that is read and a weight that is assumed ±1 differ only where |w|
@@ -704,7 +704,7 @@ fn assertions(t: &mut Tally) -> i32 {
     let j0: ZSet<(i64, i64, i64, i64)> = hm2.snapshot().clone_zset();
     t.rows = t.rows + j0.len();
     let jr0: Option<(i64, i64, i64, i64)> = row4(&j0, 0i64);
-    if bad(t, j0.len() != 1i64 || jr0.is_none()) { return 92i32; }
+    if bad(t, j0.len() != 1 || jr0.is_none()) { return 92i32; }
     let je0: (i64, i64, i64, i64) = jr0.unwrap();
     // count is a SCALAR arm and is right under either reading — asserted so a
     // failure below is unambiguously the value multiset's.
@@ -717,7 +717,7 @@ fn assertions(t: &mut Tally) -> i32 {
     let j1: ZSet<(i64, i64, i64, i64)> = hm2.snapshot().clone_zset();
     t.rows = t.rows + j1.len();
     let jr1: Option<(i64, i64, i64, i64)> = row4(&j1, 0i64);
-    if bad(t, j1.len() != 1i64 || jr1.is_none()) { return 84i32; }
+    if bad(t, j1.len() != 1 || jr1.is_none()) { return 84i32; }
     let je1: (i64, i64, i64, i64) = jr1.unwrap();
     if bad(t, je1.1 != 1i64) { return 87i32; }
     if bad(t, je1.2 != 7i64) { return 88i32; }   // ← the min arm's discriminator

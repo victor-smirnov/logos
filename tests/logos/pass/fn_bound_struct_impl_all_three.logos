@@ -44,7 +44,7 @@ fn apply_mut<F: FnMut(i32) -> i32>(f: F, x: i32) -> i32 {
 }
 fn apply_once<F: FnOnce(i32) -> i32>(f: F, x: i32) -> i32 { return f(x); }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a = Adder { bias: 10 };
     if apply_fn::<Adder>(a, 5) != 15 { return 1; }
 
@@ -55,4 +55,4 @@ unsafe fn main() -> i32 {
     if apply_once::<Consumer>(k, 12) != 42 { return 3; }
 
     return 42;
-}
+} }

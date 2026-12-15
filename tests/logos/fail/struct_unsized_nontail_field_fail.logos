@@ -1,0 +1,4 @@
+// Only the last field of a struct may be unsized (rustc E0277): `f0: str` before `id`.
+package struct_unsized_nontail_field_fail;
+struct S { pub f0: str, pub id: i64 }
+fn main() -> i32 { return 0; }

@@ -15,14 +15,14 @@
 // Modifications:
 //   · `T: ?Sized` generic -> concrete `i64` (no `?Sized` here); the subject is the
 //     REGION, not the generic
-//   · `out[0]` tail expression -> `return out[0u64];` (index type, explicit return)
+//   · `out[0]` tail expression -> `return out[0];` (explicit return)
 //   · assert -> exit code: `fn main() -> i32`
 //   The array local, the `&mut [_]` reborrow through which `y` is stored, and the
 //   read-back at `'a` are all kept.
 package mut_slice_struct_lifetime_transmute_t17;
 fn lifetime_transmute_slice<'a>(x: &'a i64, y: &i64) -> &'a i64 {
   let mut out: [&i64; 1] = [x];
-  { let s: &mut [&i64] = &mut out; s[0u64] = y; }   // THE DEFECT: admitted, upstream E0621
-  return out[0u64];
+  { let s: &mut [&i64] = &mut out; s[0] = y; }   // THE DEFECT: admitted, upstream E0621
+  return out[0];
 }
 fn main() -> i32 { return 0i32; }

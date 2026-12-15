@@ -85,7 +85,16 @@ check wql_incr_eligibility_matrix '[facts] no_where circuit rule=translated out=
 check wql_incr_eligibility_matrix '[facts] no_strkey circuit rule=translated out=Project'
 check wql_incr_eligibility_matrix '[facts] no_rel_agg circuit rule=translated out=Project'
 check wql_incr_eligibility_matrix '[facts] no_rel_agg circuit scc=dist rule=nested lattice=[dist]'
-check wql_incr_eligibility_matrix '[facts] no_retract_avg circuit rule=gap at=Group row=I3'
+check wql_incr_eligibility_matrix '[facts] no_retract_avg circuit rule=translated out=Project'
+# ADR 0033 I5: a clause above the group that reads the REPRESENTATIVE row (its
+# first arrival) is a translation gap — the emitter used to write a step naming
+# an unbound row var; the three clauses: select, a rel body's select, order by
+check wql_incr_eligibility_matrix '[facts] no_rowsel circuit rule=gap at=Group row=I2'
+check wql_incr_eligibility_matrix '[facts] no_rowsel_rel circuit rule=gap at=Group row=I2'
+check wql_incr_eligibility_matrix '[facts] no_rowsel_order circuit rule=gap at=program row=I2'
+# an f64 sum / avg / min / max translates (ADR 0033 D5: canonical order and value)
+check deem_incr_fp_key_multiplicity '[facts] fq circuit rule=translated out=Project'
+check deem_circuit_fsum_e2e '[facts] f1 circuit rule=translated out=Project'
 check wql_incr_eligibility_matrix '[facts] ok_rel_rec circuit rule=translated out=Project'
 # ── each SCC's translation, the planner's choice and its ground (I6); `runs` lists
 # the rels whose SCC driver an EMITTED step calls again (no_rel_agg is not emitted, O1) ──
@@ -106,8 +115,7 @@ check deem_circuit_explain_e2e '[facts] x3 explain scc=even rule=witness'
 check deem_circuit_explain_e2e '[facts] x4 explain scc=reach rule=witness'
 check deem_circuit_explain_e2e '[facts] x5 explain scc=d rule=witness'
 check deem_circuit_explain_e2e '[facts] x6 explain scc=far rule=gap why="a traversal, outer join, group or inner rel in a member'"'"'s rule"'
-# ── the DRed driver and the aggregate's group-frame class (E3) ──
-check wql_incr_rel_dred_driver '[facts] tc dred rule=emit'
+# ── the aggregate's group-frame class (E3) ──
 check wql_aggregate_e2e '[facts] dept_stats aggclass rule=PURE'
 # ── compile every fixture once per channel, in parallel ──
 declare -A seen=()

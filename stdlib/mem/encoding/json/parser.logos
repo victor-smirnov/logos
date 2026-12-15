@@ -62,7 +62,7 @@ pub enum Json {
 /// Describes a JSON parse failure: what went wrong and where.
 pub struct JsonError {
     /// Byte offset into the source where the error was detected.
-    pub offset:  i64,    // byte offset into source where the error was detected
+    pub offset:  usize,    // byte offset into source where the error was detected
     /// Human-readable error description.
     pub message: String,
 }
@@ -73,12 +73,12 @@ pub struct JsonError {
 /// All fields and helpers are private; use the free `parse` function instead.
 pub struct Parser {
     src: *const u8,
-    len: i64,
-    pos: i64,
+    len: usize,
+    pos: usize,
 }
 
 fn parser_new(s: &str) -> Parser {
-    return Parser { src: s.as_ptr(), len: s.len(), pos: 0 as i64 };
+    return Parser { src: s.as_ptr(), len: s.len(), pos: 0 };
 }
 
 unsafe fn peek(p: &Parser) -> i32 {
@@ -89,7 +89,7 @@ unsafe fn peek(p: &Parser) -> i32 {
 unsafe fn advance(p: &mut Parser) -> i32 {
     if p.pos >= p.len { return 0 - 1; }
     let c: i32 = p.src[p.pos] as i32;
-    p.pos = p.pos + 1 as i64;
+    p.pos = p.pos + 1;
     return c;
 }
 
@@ -97,14 +97,14 @@ unsafe fn skip_ws(p: &mut Parser) {
     while p.pos < p.len {
         let c: i32 = p.src[p.pos] as i32;
         if c == 32 || c == 9 || c == 10 || c == 13 {
-            p.pos = p.pos + 1 as i64;
+            p.pos = p.pos + 1;
         } else {
             return;
         }
     }
 }
 
-fn err_at(pos: i64, msg: &str) -> JsonError {
+fn err_at(pos: usize, msg: &str) -> JsonError {
     let mut m: String = String::new();
     m.push_str(msg);
     return JsonError { offset: pos, message: m };
@@ -113,12 +113,12 @@ fn err_at(pos: i64, msg: &str) -> JsonError {
 // ── Literals: null / true / false ─────────────────────────────────────────
 
 unsafe fn match_literal(p: &mut Parser, lit: &str) -> bool {
-    let n: i64 = lit.len();
+    let n: usize = lit.len();
     if p.pos + n > p.len { return false; }
-    let mut i: i64 = 0 as i64;
+    let mut i: usize = 0;
     while i < n {
         if p.src[p.pos + i] != lit.as_ptr()[i] { return false; }
-        i = i + 1 as i64;
+        i = i + 1;
     }
     p.pos = p.pos + n;
     return true;
@@ -130,31 +130,31 @@ unsafe fn parse_string(p: &mut Parser) -> Result<String, JsonError> {
     if peek(p) != 34 {     // '"'
         return Result::Err(err_at(p.pos, "expected '\"'"));
     }
-    let start: i64 = p.pos;
+    let start: usize = p.pos;
     // Use json_unescape_string from json.logos — it scans from the opening
     // quote, returns bytes consumed (including both quotes), or -1 on error.
     let mut out: String = String::new();
     let consumed: i64 = json_unescape_string(
-        (p.src as i64 + p.pos) as *const u8,
+        p.src.add(p.pos),
         p.len - p.pos,
         &mut out);
     if consumed <= 0 as i64 {
         return Result::Err(err_at(start, "invalid string literal"));
     }
-    p.pos = p.pos + consumed;
+    p.pos = p.pos + consumed as usize;
     return Result::Ok(out);
 }
 
 // ── Number ────────────────────────────────────────────────────────────────
 
 unsafe fn parse_number(p: &mut Parser) -> Result<f64, JsonError> {
-    let start: i64 = p.pos;
-    if peek(p) == 45 { p.pos = p.pos + 1 as i64; }   // optional '-'
+    let start: usize = p.pos;
+    if peek(p) == 45 { p.pos = p.pos + 1; }   // optional '-'
     // integer part
     let mut had_digit: bool = false;
     while p.pos < p.len {
         let c: i32 = p.src[p.pos] as i32;
-        if c >= 48 && c <= 57 { had_digit = true; p.pos = p.pos + 1 as i64; }
+        if c >= 48 && c <= 57 { had_digit = true; p.pos = p.pos + 1; }
         else { break; }
     }
     if !had_digit {
@@ -162,10 +162,10 @@ unsafe fn parse_number(p: &mut Parser) -> Result<f64, JsonError> {
     }
     // fractional
     if p.pos < p.len && p.src[p.pos] == 46 as u8 {
-        p.pos = p.pos + 1 as i64;
+        p.pos = p.pos + 1;
         while p.pos < p.len {
             let c: i32 = p.src[p.pos] as i32;
-            if c >= 48 && c <= 57 { p.pos = p.pos + 1 as i64; }
+            if c >= 48 && c <= 57 { p.pos = p.pos + 1; }
             else { break; }
         }
     }
@@ -173,63 +173,63 @@ unsafe fn parse_number(p: &mut Parser) -> Result<f64, JsonError> {
     if p.pos < p.len {
         let c: i32 = p.src[p.pos] as i32;
         if c == 101 || c == 69 {   // 'e' or 'E'
-            p.pos = p.pos + 1 as i64;
+            p.pos = p.pos + 1;
             if p.pos < p.len {
                 let sign: i32 = p.src[p.pos] as i32;
-                if sign == 43 || sign == 45 { p.pos = p.pos + 1 as i64; }
+                if sign == 43 || sign == 45 { p.pos = p.pos + 1; }
             }
             while p.pos < p.len {
                 let cc: i32 = p.src[p.pos] as i32;
-                if cc >= 48 && cc <= 57 { p.pos = p.pos + 1 as i64; }
+                if cc >= 48 && cc <= 57 { p.pos = p.pos + 1; }
                 else { break; }
             }
         }
     }
     // Convert via strtod-style parse on the byte range [start, p.pos).
-    let val: f64 = parse_f64_bytes((p.src as i64 + start) as *const u8, p.pos - start);
+    let val: f64 = parse_f64_bytes(p.src.add(start), p.pos - start);
     return Result::Ok(val);
 }
 
 // Parse decimal/scientific number bytes into f64 by hand. Supports sign,
 // integer part, optional fractional part, optional 'e'/'E' exponent.
-unsafe fn parse_f64_bytes(s: *const u8, n: i64) -> f64 {
-    let mut i: i64 = 0 as i64;
+unsafe fn parse_f64_bytes(s: *const u8, n: usize) -> f64 {
+    let mut i: usize = 0;
     let mut sign: f64 = 1.0;
-    if i < n && (s[i] as i32) == 45 { sign = 0.0 - 1.0; i = i + 1 as i64; }
-    else if i < n && (s[i] as i32) == 43 { i = i + 1 as i64; }
+    if i < n && (s[i] as i32) == 45 { sign = 0.0 - 1.0; i = i + 1; }
+    else if i < n && (s[i] as i32) == 43 { i = i + 1; }
     let mut whole: f64 = 0.0;
     while i < n {
         let c: i32 = s[i] as i32;
         if c < 48 || c > 57 { break; }
         whole = whole * 10.0 + ((c - 48) as f64);
-        i = i + 1 as i64;
+        i = i + 1;
     }
     let mut frac: f64 = 0.0;
     let mut frac_div: f64 = 1.0;
     if i < n && (s[i] as i32) == 46 {
-        i = i + 1 as i64;
+        i = i + 1;
         while i < n {
             let c: i32 = s[i] as i32;
             if c < 48 || c > 57 { break; }
             frac = frac * 10.0 + ((c - 48) as f64);
             frac_div = frac_div * 10.0;
-            i = i + 1 as i64;
+            i = i + 1;
         }
     }
     let mut value: f64 = sign * (whole + frac / frac_div);
     if i < n {
         let e: i32 = s[i] as i32;
         if e == 101 || e == 69 {
-            i = i + 1 as i64;
+            i = i + 1;
             let mut esign: f64 = 1.0;
-            if i < n && (s[i] as i32) == 45 { esign = 0.0 - 1.0; i = i + 1 as i64; }
-            else if i < n && (s[i] as i32) == 43 { i = i + 1 as i64; }
+            if i < n && (s[i] as i32) == 45 { esign = 0.0 - 1.0; i = i + 1; }
+            else if i < n && (s[i] as i32) == 43 { i = i + 1; }
             let mut exp: i32 = 0;
             while i < n {
                 let c: i32 = s[i] as i32;
                 if c < 48 || c > 57 { break; }
                 exp = exp * 10 + (c - 48);
-                i = i + 1 as i64;
+                i = i + 1;
             }
             let mut mult: f64 = 1.0;
             let mut k: i32 = 0;
@@ -286,19 +286,19 @@ unsafe fn parse_array(p: &mut Parser) -> Result<Json, JsonError> {
     if peek(p) != 91 {
         return Result::Err(err_at(p.pos, "expected '['"));
     }
-    p.pos = p.pos + 1 as i64;
+    p.pos = p.pos + 1;
     let mut items: Vec<Json> = vec_new::<Json>();
-    let mut err_pos: i64 = 0 as i64 - 1 as i64;     // -1 = no error yet
+    let mut err_pos: Option<usize> = Option::None;
     let mut err_msg: String = String::new();
     {
         skip_ws(p);
         let mut empty: bool = peek(p) == 93;     // ']'
-        if empty { p.pos = p.pos + 1 as i64; }
+        if empty { p.pos = p.pos + 1; }
         let mut going: bool = !empty;
         while going {
             match parse_value(p) {
                 Result::Err(e) => {
-                    err_pos = e.offset;
+                    err_pos = Option::Some(e.offset);
                     err_msg.push_bytes(e.message.as_ptr(), e.message.len());
                     going = false;
                 }
@@ -308,21 +308,21 @@ unsafe fn parse_array(p: &mut Parser) -> Result<Json, JsonError> {
                 skip_ws(p);
                 let c: i32 = peek(p);
                 if c == 44 {            // ','
-                    p.pos = p.pos + 1 as i64;
+                    p.pos = p.pos + 1;
                     skip_ws(p);
                 } else if c == 93 {     // ']'
-                    p.pos = p.pos + 1 as i64;
+                    p.pos = p.pos + 1;
                     going = false;
                 } else {
-                    err_pos = p.pos;
+                    err_pos = Option::Some(p.pos);
                     err_msg.push_str("expected ',' or ']'");
                     going = false;
                 }
             }
         }
     }
-    if err_pos >= 0 as i64 {
-        return Result::Err(JsonError { offset: err_pos, message: err_msg });
+    if let Option::Some(at) = err_pos {
+        return Result::Err(JsonError { offset: at, message: err_msg });
     }
     return Result::Ok(Json::Array(items));
 }
@@ -331,14 +331,14 @@ unsafe fn parse_object(p: &mut Parser) -> Result<Json, JsonError> {
     if peek(p) != 123 {
         return Result::Err(err_at(p.pos, "expected '{'"));
     }
-    p.pos = p.pos + 1 as i64;
+    p.pos = p.pos + 1;
     let mut fields: Vec<JsonField> = vec_new::<JsonField>();
-    let mut err_pos: i64 = 0 as i64 - 1 as i64;
+    let mut err_pos: Option<usize> = Option::None;
     let mut err_msg: String = String::new();
     {
         skip_ws(p);
         let mut empty: bool = peek(p) == 125;     // '}'
-        if empty { p.pos = p.pos + 1 as i64; }
+        if empty { p.pos = p.pos + 1; }
         let mut going: bool = !empty;
         while going {
             skip_ws(p);
@@ -346,7 +346,7 @@ unsafe fn parse_object(p: &mut Parser) -> Result<Json, JsonError> {
             let mut have_key: bool = false;
             match parse_string(p) {
                 Result::Err(e) => {
-                    err_pos = e.offset;
+                    err_pos = Option::Some(e.offset);
                     err_msg.push_bytes(e.message.as_ptr(), e.message.len());
                     going = false;
                 }
@@ -355,17 +355,17 @@ unsafe fn parse_object(p: &mut Parser) -> Result<Json, JsonError> {
             if going {
                 skip_ws(p);
                 if peek(p) != 58 {
-                    err_pos = p.pos;
+                    err_pos = Option::Some(p.pos);
                     err_msg.push_str("expected ':' after object key");
                     going = false;
                 } else {
-                    p.pos = p.pos + 1 as i64;
+                    p.pos = p.pos + 1;
                 }
             }
             if going && have_key {
                 match parse_value(p) {
                     Result::Err(e) => {
-                        err_pos = e.offset;
+                        err_pos = Option::Some(e.offset);
                         err_msg.push_bytes(e.message.as_ptr(), e.message.len());
                         going = false;
                     }
@@ -378,20 +378,20 @@ unsafe fn parse_object(p: &mut Parser) -> Result<Json, JsonError> {
                 skip_ws(p);
                 let c: i32 = peek(p);
                 if c == 44 {            // ','
-                    p.pos = p.pos + 1 as i64;
+                    p.pos = p.pos + 1;
                 } else if c == 125 {    // '}'
-                    p.pos = p.pos + 1 as i64;
+                    p.pos = p.pos + 1;
                     going = false;
                 } else {
-                    err_pos = p.pos;
+                    err_pos = Option::Some(p.pos);
                     err_msg.push_str("expected ',' or '}'");
                     going = false;
                 }
             }
         }
     }
-    if err_pos >= 0 as i64 {
-        return Result::Err(JsonError { offset: err_pos, message: err_msg });
+    if let Option::Some(at) = err_pos {
+        return Result::Err(JsonError { offset: at, message: err_msg });
     }
     return Result::Ok(Json::Object(fields));
 }
@@ -422,14 +422,14 @@ pub fn parse(src: &str) -> Result<Json, JsonError> {
 /// Returns the index of the first field whose key equals `key`, or `-1` if absent.
 /// Linear search.
 pub fn json_field_index(fields: &Vec<JsonField>, key: &str) -> i64 {
-    let n: i64 = fields.length();
-    let mut i: i64 = 0 as i64;
+    let n: usize = fields.length();
+    let mut i: usize = 0;
     unsafe {
         let fp: *const Vec<JsonField> = fields as *const Vec<JsonField>;
         while i < n {
             let f: *const JsonField = (*fp).at_const(i);
-            if (*f).key.eq_str(key) { return i; }
-            i = i + 1 as i64;
+            if (*f).key.eq_str(key) { return i as i64; }
+            i = i + 1;
         }
     }
     return 0 as i64 - 1 as i64;

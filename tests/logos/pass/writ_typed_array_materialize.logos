@@ -9,7 +9,7 @@ use logos.lang.rc;
 use logos.mem.string;
 use logos.lang.str;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(8192);
     let h: &Writ = rc.deref();
     let root: WAny = parse(h, "<I32>[10,20,30]");
@@ -28,4 +28,4 @@ unsafe fn main() -> i32 {
     let s: String = stringify(root);
     if !s.eq_str("<I32> [10, 20, 30]") { return 6; }
     return 0;
-}
+} }

@@ -132,8 +132,8 @@ package soundness_canary_runs;
 use logos.mem.string;
 fn main() -> i32 {
     let s: String = String::from("ab");
-    let mut v: i64 = s.len();
-    v = v + 1i64;
+    let mut v: usize = s.len();
+    v = v + 1;
     return v as i32 - 3i32;
 }
 EOP

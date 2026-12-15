@@ -9,6 +9,6 @@ fn main() -> i32 {
     let mut s = 0i64;
     for x in &v { s = s + *x; }
     if s != 30i64 { return 1; }
-    if v.length() != 5i64 { return 2; }
+    if v.length() != 5 { return 2; }
     return 0;
 }

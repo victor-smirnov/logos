@@ -21,10 +21,10 @@ fn main() -> i32 {
     names.push(String::from("a")); names.push(String::from("bb"));
     let mut total: i64 = 0i64;
     for (s, n) in names.into_iter().zip(a.iter()) {
-        total += s.len() * (*n as i64);
+        total += s.len() as i64 * (*n as i64);
     }
     if total != 5i64 { return 3; }
-    let n: i64 = a.iter().zip(b.iter()).count();
-    if n != 3i64 { return 4; }
+    let n: usize = a.iter().zip(b.iter()).count();
+    if n != 3 { return 4; }
     return 0;
 }
