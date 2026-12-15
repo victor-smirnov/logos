@@ -1,0 +1,29 @@
+// ADR 0030 S9b row 2: tuple `==` / `!=` asks the tuple owner's `eq` / `ne` by
+// identity — the variadic `impl<A...: PartialEq> PartialEq for (A...)` owns
+// every tuple arity (indexed as `(..)`, not as the 1-tuple). Elements: `&str`,
+// a nested tuple, and a struct whose own `eq` is not structural (3 vs 13 equal
+// mod 10), and the 1-tuple the impl used to be indexed as. rustc --edition 2024:
+// exit 63.
+package tuple_eq_variadic_owner_all_arities;
+use logos.lang.cmp;
+struct S { v: i32 }
+impl PartialEq for S { fn eq(self: &S, o: &S) -> bool { self.v % 10 == o.v % 10 } }
+fn main() -> i32 {
+    let a: (i32, &str) = (1, "x");
+    let b: (i32, &str) = (1, "x");
+    let c: (i32, &str) = (1, "y");
+    let n1: ((i32, &str), i64) = ((1, "q"), 5i64);
+    let n2: ((i32, &str), i64) = ((1, "q"), 5i64);
+    let s1: (S, i32) = (S { v: 3 }, 7);
+    let s2: (S, i32) = (S { v: 13 }, 7);
+    let mut r: i32 = 0;
+    if a == b { r = r + 1; }
+    if a != c { r = r + 2; }
+    if !(a == c) { r = r + 4; }
+    if n1 == n2 { r = r + 8; }
+    if s1 == s2 { r = r + 16; }
+    let o1: (S,) = (S { v: 4 },);
+    let o2: (S,) = (S { v: 14 },);
+    if o1 == o2 { r = r + 32; }
+    r
+}

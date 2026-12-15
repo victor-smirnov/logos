@@ -1,0 +1,21 @@
+// Tuple `==` over a `&mut` element: `Option<(&K, &mut V)>` from `BTreeMap::iter_mut`
+// instantiates the variadic tuple `eq` at `(&i32, &mut i32)`. The expansion called
+// each element's `eq` as a METHOD on the element, which moved the non-Copy
+// `&mut i32` out of the tuple behind `&self` (E0507 in cmp.logos) — but only when
+// `<&mut T>::eq` was already instantiated (here by `values_mut`'s `Option<&mut V>`),
+// so the program compiled or not by instantiation order: any explicit tuple `==`
+// in the program hid it, so this one has none. Both sides are now borrowed:
+// `eq(&self.i, &other.i)`.
+// rustc twin: exit 32.
+package tuple_eq_refmut_element;
+use logos.mem.collections.btree;
+fn main() -> i32 {
+    let mut bm: BTreeMap<i32, i32> = BTreeMap::new();
+    bm.insert(1, 10); bm.insert(2, 20);
+    for v in bm.values_mut() { *v += 1; }
+    for p in bm.iter_mut() { *p.1 += 1; }
+    let mut r: i32 = 0;
+    match bm.first_key_value() { Option::Some(kv) => { r += *kv.1; } Option::None => {} }
+    match bm.last_key_value() { Option::Some(kv) => { r += *kv.1 - 2; } Option::None => {} }
+    return r;
+}

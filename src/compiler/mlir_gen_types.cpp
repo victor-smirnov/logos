@@ -1196,6 +1196,11 @@ void MLIRGenImpl::register_tagged_enum(lir_view::EnumView ed) {
 // resolve_tagged_enum, tuple_llvm_type, slice_llvm_type, closure_llvm_type
 // ---------------------------------------------------------------------------
 
+std::string MLIRGenImpl::enum_drop_key_(TypeRef ty) {
+    return TypeRef(ty).type_args().empty() ? std::string(TypeRef(ty).enum_name())
+                                           : Mono::enum_instance_name(ty);
+}
+
 const TaggedEnumInfo* MLIRGenImpl::resolve_tagged_enum(const std::string& name,
                                                         TypeRef type) {
     // QUALIFIED FIRST — a lookup key is not an identity, exactly as in

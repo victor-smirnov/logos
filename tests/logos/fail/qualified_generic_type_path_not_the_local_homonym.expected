@@ -1,0 +1,1 @@
+let 'o': type mismatch — expected logos.lang.option.Option, got qualified_generic_type_path_not_the_local_homonym.Option

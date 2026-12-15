@@ -1,0 +1,131 @@
+// zset_normal_form — ADR 0033 I1: ZSet<T> / Delta<T>. Random inserts, sums,
+// negations and distincts over ZSet<u64> and ZSet<String>; after every
+// operation the Z-set is in normal form (no stored zero weight) and equals an
+// independent model (a list of (row, weight) kept by linear search). The laws
+// a + (-a) = 0, (a + b) + c = a + (b + c), and distinct(a) = rows of positive
+// weight at weight 1 hold on every step.
+package test;
+
+use logos.mem.collections.zset;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.lang.arith;
+use logos.lang.option;
+use logos.std.io;
+
+struct Lcg { s: u64 }
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 { self.s = self.s.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64); return self.s >> 33u64; }
+}
+
+// ── the model over u64 rows ──
+fn m_add(m: &mut Vec<(u64, i64)>, k: u64, w: i64) {
+    let mut i: i64 = 0i64;
+    while i < m.len() {
+        if m[i].0 == k {
+            let n: i64 = m[i].1 + w;
+            if n == 0i64 { let _ = m.remove(i); } else { m[i].1 = n; }
+            return;
+        }
+        i = i + 1i64;
+    }
+    if w != 0i64 { m.push((k, w)); }
+}
+
+fn m_weight(m: &Vec<(u64, i64)>, k: u64) -> i64 {
+    let mut i: i64 = 0i64;
+    while i < m.len() { if m[i].0 == k { return m[i].1; } i = i + 1i64; }
+    return 0i64;
+}
+
+// z == model: same count, every model row at its weight, normal form.
+fn same(z: &ZSet<u64>, m: &Vec<(u64, i64)>) -> bool {
+    if !z.is_normal() || z.len() != m.len() { return false; }
+    let mut i: i64 = 0i64;
+    while i < m.len() { if z.weight(&m[i].0) != m[i].1 { return false; } i = i + 1i64; }
+    // and every row the iterator yields is the model's
+    let mut it = z.iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => { if m_weight(m, *kw.0) != kw.1 || kw.1 == 0i64 { return false; } }
+            Option::None => { break; }
+        }
+    }
+    return true;
+}
+
+fn random_z(rng: &mut Lcg, m: &mut Vec<(u64, i64)>) -> ZSet<u64> {
+    let mut z: ZSet<u64> = ZSet::new();
+    let n: u64 = rng.next() % 20u64;
+    let mut i: u64 = 0u64;
+    while i < n {
+        let k: u64 = rng.next() % 16u64;
+        let w: i64 = (rng.next() % 7u64) as i64 - 3i64;
+        z.insert(k, w);
+        m_add(m, k, w);
+        i = i + 1u64;
+    }
+    return z;
+}
+
+fn run_all() -> i32 {
+    let mut rng: Lcg = Lcg { s: 5u64 };
+    let mut round: i64 = 0i64;
+    while round < 200i64 {
+        let mut ma: Vec<(u64, i64)> = Vec::new();
+        let mut mb: Vec<(u64, i64)> = Vec::new();
+        let mut mc: Vec<(u64, i64)> = Vec::new();
+        let a: ZSet<u64> = random_z(&mut rng, &mut ma);
+        let b: ZSet<u64> = random_z(&mut rng, &mut mb);
+        let c: ZSet<u64> = random_z(&mut rng, &mut mc);
+        if !same(&a, &ma) || !same(&b, &mb) || !same(&c, &mc) { return 1i32; }
+
+        // a + b against the model
+        let mut mab: Vec<(u64, i64)> = Vec::new();
+        let mut i: i64 = 0i64;
+        while i < ma.len() { m_add(&mut mab, ma[i].0, ma[i].1); i = i + 1i64; }
+        i = 0i64;
+        while i < mb.len() { m_add(&mut mab, mb[i].0, mb[i].1); i = i + 1i64; }
+        let ab: ZSet<u64> = a.plus(&b);
+        if !same(&ab, &mab) { return 2i32; }
+
+        // a + (-a) = 0, through the operators
+        let zero: ZSet<u64> = a.clone_zset() + (-a.clone_zset());
+        if !zero.is_empty() || !zero.is_normal() { return 3i32; }
+
+        // associativity
+        let l: ZSet<u64> = a.plus(&b).plus(&c);
+        let r: ZSet<u64> = a.plus(&b.plus(&c));
+        let mut diff: ZSet<u64> = l.plus(&r.negated());
+        if !diff.is_empty() { return 4i32; }
+        diff.add_all(&l);
+        if diff.len() != l.len() { return 5i32; }
+
+        // distinct: positive rows at weight 1
+        let d: ZSet<u64> = ab.distinct();
+        let mut md: Vec<(u64, i64)> = Vec::new();
+        i = 0i64;
+        while i < mab.len() { if mab[i].1 > 0i64 { md.push((mab[i].0, 1i64)); } i = i + 1i64; }
+        if !same(&d, &md) { return 6i32; }
+        round = round + 1i64;
+    }
+
+    // String rows; Delta<T> is the same type
+    let mut s: Delta<String> = ZSet::new();
+    s.insert(String::from("a"), 2i64);
+    s.insert(String::from("b"), 1i64);
+    s.insert(String::from("a"), 0i64 - 2i64);
+    if s.len() != 1i64 || s.weight(&String::from("a")) != 0i64 || s.weight(&String::from("b")) != 1i64 { return 10i32; }
+    if !s.is_normal() { return 11i32; }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL zset_normal_form: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

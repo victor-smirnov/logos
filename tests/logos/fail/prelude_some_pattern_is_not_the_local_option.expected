@@ -1,0 +1,1 @@
+pattern: enum 'logos.lang.option.Option' != scrutinee 'prelude_some_pattern_is_not_the_local_option.Option'

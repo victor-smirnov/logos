@@ -1,0 +1,6 @@
+// rustc 1.98.1: E0277, the size for values of type `[i64]` cannot be known at compilation time.
+package unsized_slice_alias_by_value_let_fail;
+
+type B = [i64];
+fn f(x: &B) -> i64 { let y: B = *x; 0 }
+fn main() -> i32 { 0 }

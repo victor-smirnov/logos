@@ -1,0 +1,12 @@
+// Admit twin of bc_static_place_store_*_refused_fail: `'static` data stored
+// into each `&'static` place shape.
+package bc_static_place_store_admit;
+pub struct W { pub a: &'static str }
+pub fn f(s: &'static str) -> i64 {
+    let x: &'static str = s;
+    let mut w: W = W { a: "" }; w.a = s;
+    let mut t: (i64, &'static str) = (1, ""); t.1 = s;
+    let mut a: [&'static str; 2] = ["", ""]; a[0] = s;
+    return x.len() + w.a.len() + t.1.len() + a[0].len();
+}
+fn main() -> i32 { return f("ab") as i32; }

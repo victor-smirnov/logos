@@ -1,0 +1,11 @@
+// A GENERIC BLOCK-LOCAL STRUCT: inferred and written type arguments, a closure
+// parameter of the local type. rustc 1.98.1: exit 28.
+package block_local_generic_struct;
+fn main() -> i32 {
+    struct G<T> { v: T, n: i64 }
+    let a = G { v: 5i32, n: 2 };
+    let b: G<bool> = G { v: true, n: 3 };
+    let c = |g: &G<i32>| g.n * 10;
+    if !b.v { return 1; }
+    return (a.v as i64 + b.n + c(&a)) as i32;
+}

@@ -1,0 +1,7 @@
+// impl<T: Copy> Copy for W<T> beside impl<T> Drop for W<T>: E0184 by the owner identity (rustc 1.98.1: E0184).
+package e0184_generic_impl_pair;
+struct W<T> { t: T, }
+impl<T: Clone> Clone for W<T> { fn clone(self: &Self) -> W<T> { return W { t: self.t.clone() }; } }
+impl<T: Copy> Copy for W<T> {}
+impl<T> Drop for W<T> { fn drop(self: &mut Self) {} }
+fn main() -> i32 { let w = W { t: 1 }; return w.t; }

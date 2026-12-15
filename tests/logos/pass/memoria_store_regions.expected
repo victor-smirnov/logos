@@ -1,0 +1,15 @@
+exit: 0
+stdout:
+ticks true
+cool t4 true true
+truncate t1-t3 true true true
+cool t8 true
+truncate t5-t7 true true true
+truncate t4 true true
+counters true true
+contents true true
+reopen true true true
+reopened counters true true true
+reopened contents true true
+truncate t8 true true
+final true true true

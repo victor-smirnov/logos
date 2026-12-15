@@ -207,8 +207,14 @@ struct Body {
 // includes arena handles), an enum with such a payload, or an aggregate of
 // them. A struct or enum like that with no declared lifetime parameter still
 // needs one origin, or the loan it carries is lost at the first copy.
+// With `statics`, a `'static` borrow counts too: the question is then whether the
+// type holds a REGION at all (a diagnostic's wording), not whether it holds a loan.
+// `static_erased`: `t` is reached through the fields of a struct or enum that
+// declares no lifetime parameter, where an owning `dyn` (`Box<dyn Tr>`,
+// `Box<dyn Fn()>`) is `+ 'static` by Rust's default object bound and so holds no loan.
 static bool bir_type_carries_loans(TypeRef t, const lir::LProgram& prog, const TypeSets& ts,
-                                   int depth = 0, std::unordered_set<const uint8_t*>* seen = nullptr);
+                                   int depth = 0, std::unordered_set<const uint8_t*>* seen = nullptr,
+                                   bool statics = false, bool static_erased = false);
 
 // A struct's fields, read from its definition (the instance, else the base).
 static std::optional<std::vector<TypeRef>> bir_struct_fields(TypeRef t, const lir::LProgram& prog,
@@ -223,6 +229,17 @@ static std::optional<std::vector<TypeRef>> bir_struct_fields(TypeRef t, const li
     };
     if (auto f = look(ts.struct_by_name)) return f;
     return look(ts.spec_by_name);
+}
+
+// Whether a struct's definition declares no lifetime parameter (a missing
+// definition answers no).
+static bool bir_struct_declares_no_lifetime(TypeRef t, const TypeSets& ts) {
+    std::string want = concrete_struct_name(t);
+    if (auto it = struct_def_find(ts.struct_by_name, t, want); it != ts.struct_by_name.end())
+        return it->second.lifetime_params().empty();
+    if (auto it = struct_def_find(ts.spec_by_name, t, want); it != ts.spec_by_name.end())
+        return it->second.lifetime_params().empty();
+    return false;
 }
 
 // Whether dropping a value of type `t` may READ a borrow it holds — rustc's
@@ -308,7 +325,8 @@ bir_enum_named_payloads(TypeRef t, const lir::LProgram& prog, const TypeSets& ts
 }
 
 static bool bir_type_carries_loans(TypeRef t, const lir::LProgram& prog, const TypeSets& ts,
-                                   int depth, std::unordered_set<const uint8_t*>* seen) {
+                                   int depth, std::unordered_set<const uint8_t*>* seen, bool statics,
+                                   bool static_erased) {
     if (!t || depth > 16) return false;
     // A struct or enum is explored ONCE per query: the question is "does SOME
     // path reach a loan", so a revisit adds nothing — and without the set a
@@ -321,8 +339,12 @@ static bool bir_type_carries_loans(TypeRef t, const lir::LProgram& prog, const T
         !seen->insert(t.addr()).second)
         return false;
     switch (t.kind()) {
-        case LogosType::Kind::Ref: case LogosType::Kind::MutRef: case LogosType::Kind::Closure:
-            return true;
+        // A `'static` borrow carries no loan: its referent outlives every local
+        // (`&'static T` requires `T: 'static`), as lifetimes_in reads it.
+        case LogosType::Kind::Ref: case LogosType::Kind::MutRef:
+            return statics || t.lifetime() != "'static";
+        case LogosType::Kind::Closure:
+            return !(static_erased && t.dyn_callable() && !t.borrowed_dyn_callable());
         case LogosType::Kind::Ptr: {
             // A raw pointer carries a loan only when it points AT a reference
             // (`*const &'a T`). `*mut dyn Trait` is `*mut (dyn Trait + 'static)`
@@ -335,23 +357,27 @@ static bool bir_type_carries_loans(TypeRef t, const lir::LProgram& prog, const T
                 pk == LogosType::Kind::Slice || pk == LogosType::Kind::UnsizedSlice ||
                 pk == LogosType::Kind::DstRef)
                 return false;
-            return bir_type_carries_loans(pt, prog, ts, depth + 1, seen);
+            return bir_type_carries_loans(pt, prog, ts, depth + 1, seen, statics, static_erased);
         }
         case LogosType::Kind::Slice:
             if (t.raw_fat()) return false;
-            return !t.owning_slice() || bir_type_carries_loans(t.elem(), prog, ts, depth + 1, seen);
-        case LogosType::Kind::TraitObject: return !t.raw_fat();
+            if (!t.owning_slice()) return statics || t.lifetime() != "'static";
+            return bir_type_carries_loans(t.elem(), prog, ts, depth + 1, seen, statics, static_erased);
+        case LogosType::Kind::TraitObject: return !t.raw_fat() && !(static_erased && t.owning_trait_object());
         case LogosType::Kind::DstRef: return !t.owning_dst() && !t.raw_fat();
-        case LogosType::Kind::Array: return bir_type_carries_loans(t.elem(), prog, ts, depth + 1, seen);
+        case LogosType::Kind::Array: return bir_type_carries_loans(t.elem(), prog, ts, depth + 1, seen, statics, static_erased);
         case LogosType::Kind::Tuple:
-            for (auto& e : t.tuple_elems()) if (bir_type_carries_loans(e, prog, ts, depth + 1, seen)) return true;
+            for (auto& e : t.tuple_elems()) if (bir_type_carries_loans(e, prog, ts, depth + 1, seen, statics, static_erased)) return true;
             return false;
         case LogosType::Kind::Struct: {
             if (!t.lifetime_args().empty()) return true;
             if (bc_loan_carrying_type(ts, t)) return true;   // #[borrow_carrying]
-            for (auto& a : t.type_args()) if (bir_type_carries_loans(a, prog, ts, depth + 1, seen)) return true;
+            for (auto& a : t.type_args()) if (bir_type_carries_loans(a, prog, ts, depth + 1, seen, statics, static_erased)) return true;
             if (auto fields = bir_struct_fields(t, prog, ts)) {
-                for (auto& ft : *fields) if (bir_type_carries_loans(ft, prog, ts, depth + 1, seen)) return true;
+                // A field's owning `dyn` is `+ 'static` unless the struct
+                // declares a lifetime to bound it with (`Box<dyn Tr + 'a>`).
+                const bool no_lts = bir_struct_declares_no_lifetime(t, ts);
+                for (auto& ft : *fields) if (bir_type_carries_loans(ft, prog, ts, depth + 1, seen, statics, no_lts)) return true;
                 return false;
             }
             return bc_holds_any_ref_type(ts, t);   // no definition: the name-keyed set
@@ -368,15 +394,25 @@ static bool bir_type_carries_loans(TypeRef t, const lir::LProgram& prog, const T
             // arena was loan-free to the new checker, and four escapes rode out
             // of their functions unrefused.
             if (bc_loan_carrying_type(ts, t)) return true;   // #[borrow_carrying]
-            for (auto& a : t.type_args()) if (bir_type_carries_loans(a, prog, ts, depth + 1, seen)) return true;
+            for (auto& a : t.type_args()) if (bir_type_carries_loans(a, prog, ts, depth + 1, seen, statics, static_erased)) return true;
             auto eit = ts.enum_by_name.end();
             if (!t.type_args().empty()) eit = ts.enum_by_name.find(Mono::enum_instance_name(t));
             if (eit == ts.enum_by_name.end()) eit = ts.enum_by_name.find(std::string(t.enum_name()));
             if (eit == ts.enum_by_name.end()) return false;
             bool carries = false;
+            // An instance is shared by every lifetime of its arguments
+            // (`Option<&'static str>` and `Option<&'a str>` are one), so its
+            // payload's lifetimes are not this type's. A reference payload of an
+            // enum with no lifetime parameter can only come from a type argument
+            // (E0106 otherwise), and those were asked above.
+            const bool instance = !statics && !t.type_args().empty();
+            const bool no_lts = eit->second.lifetime_params().empty();
             eit->second.each_variant([&](lir_view::EnumVariantView v) {
                 v.each_payload_type(prog.type_pool.impl(), [&](TypeRef pt) {
-                    if (!carries && bir_type_carries_loans(pt, prog, ts, depth + 1, seen)) carries = true;
+                    if (instance && (pt.kind() == LogosType::Kind::Ref || pt.kind() == LogosType::Kind::MutRef ||
+                                     (pt.kind() == LogosType::Kind::Slice && !pt.owning_slice())))
+                        return;
+                    if (!carries && bir_type_carries_loans(pt, prog, ts, depth + 1, seen, statics, no_lts)) carries = true;
                 });
             });
             return carries;
@@ -395,7 +431,9 @@ public:
         : prog_(prog), ts_(ts), idx_(idx), flows_(flows),
           pool_(prog.type_pool.impl()) {}
 
+    std::set<std::string, std::less<>> const_packs_;   // the template's `const N...` packs
     bir::Body build(lir_view::FunctionView fn) {
+        const_packs_.clear();
         body_ = {};
         body_.name = std::string(fn.name());
         // #434: a generic TEMPLATE's `T` moves unless the function bounds it
@@ -427,6 +465,7 @@ public:
             });
         };
         fn.each_type_param(note_bounds);
+        fn.each_type_param([&](auto tp) { if (tp.is_const() && tp.is_variadic()) const_packs_.emplace(tp.name()); });
         for (auto tp : fn.impl_type_params()) note_bounds(tp);
         for (auto tp : fn.where_param_bounds()) note_bounds(tp);
         for (auto& [lo, sh] : fn.lifetime_outlives()) {
@@ -1472,10 +1511,25 @@ private:
                 assign(dest, std::move(rv));
                 return;
             }
-            case ECode::PackExpand:
-                unsupported("expr:PackExpand");
-                assign(dest, bir::Rvalue(bir::Rvalue::K::Use));
+            case ECode::PackExpand: {
+                // `args...` in a variadic template (mono expands it per
+                // instance): a read of the pack parameter, every element at once.
+                lir_view::EPackExpandView v{e};
+                // A `const N...` pack expands to its constants: no place is read.
+                // KEY-IDENTITY: a TYPE-PARAMETER name, scoped to the template
+                // whose signature declared it (const_packs_ is refilled per body).
+                if (const_packs_.count(v.var_name())) { assign(dest, bir::Rvalue(bir::Rvalue::K::Use)); return; }
+                bir::LocalId l = find_local(v.var_name(), ~0u);
+                if (l == bir::kNoLocal) {
+                    std::fprintf(stderr, "internal compiler error: borrow check: pack `%s...` in `%s` names no local\n",
+                                 std::string(v.var_name()).c_str(), body_.name.c_str());
+                    std::abort();
+                }
+                bir::Rvalue rv(bir::Rvalue::K::Use);
+                rv.ops.push_back(read_place({l, {}}, e.type(pool_)));
+                assign(dest, std::move(rv));
                 return;
+            }
             case ECode::WritLit: {
                 // A Writ literal has two shapes and the L-IR already says which.
                 // CLOSED (`@{ a: 1 }`, `quote_item!`): a pre-serialised blob
@@ -3952,6 +4006,33 @@ private:
         }
         return cur;
     }
+    // The type of the place `p`, or null where a projection leaves the types
+    // this walk knows. `declared_only`: null unless a struct field's DECLARED
+    // type is reached — a local's own type is inferred, and its regions
+    // (`SplitPat<'static, char>`, a literal's `&'static str`) are not claims.
+    TypeRef place_type(const bir::Place& p, bool declared_only = false) {
+        bool declared = false;
+        const bool synth = b_.locals[p.local].synth_ref;
+        TypeRef t = synth ? TypeRef{} : TypeRef(b_.locals[p.local].type);
+        for (size_t pi = 0; pi < p.proj.size(); ++pi) {
+            const auto& pj = p.proj[pi];
+            if (synth && pi == 0 && pj.k == bir::Proj::K::Deref) { t = b_.locals[p.local].synth_pointee; continue; }
+            if (!t) return {};
+            const auto k = t.kind();
+            if (pj.k == bir::Proj::K::Deref)
+                t = k == LogosType::Kind::Ref || k == LogosType::Kind::MutRef || k == LogosType::Kind::Ptr ? t.pointee()
+                    : is_std_box(t) && !t.type_args().empty() ? t.type_args()[0] : TypeRef{};
+            else if (pj.k == bir::Proj::K::Index)
+                t = k == LogosType::Kind::Array || k == LogosType::Kind::Slice ? t.elem() : TypeRef{};
+            else if (k == LogosType::Kind::Tuple) {
+                auto elems = t.tuple_elems();
+                size_t i = 0; bool num = !pj.field.empty();
+                for (char c : pj.field) { if (c < '0' || c > '9') num = false; else i = i * 10 + size_t(c - '0'); }
+                t = num && i < elems.size() ? elems[i] : TypeRef{};
+            } else { t = k == LogosType::Kind::Struct ? field_type_(t, pj.field) : TypeRef{}; declared = true; }
+        }
+        return declared || !declared_only ? t : TypeRef{};
+    }
     // Two types that differ at most in their regions: the unit a value is
     // stored as (`T` in `Vec<T>`) whatever regions the two spellings carry.
     static bool same_type_modulo_regions(TypeRef a, TypeRef b, int depth = 0) {
@@ -4113,6 +4194,21 @@ private:
         }
         auto ak = actual.kind();
         auto same = [&](LogosType::Kind a, LogosType::Kind b) { return a == b; };
+        // `&'a T` with `T: ?Sized` at an unsized T: the actual is a borrowed fat
+        // reference (`&str`, `&[U]`, `&dyn Tr`, `&Dst`), not a `Ref`. Its first
+        // origin is the borrow, the rest are T's (`impl<'a, T: ?Sized> Clone
+        // for &'a T`: the clone of a `&str` is `'a`, not the `&self` autoref).
+        if ((dk == LogosType::Kind::Ref || dk == LogosType::Kind::MutRef) && decl.pointee() &&
+            decl.pointee().kind() == LogosType::Kind::TypeVar &&
+            ((ak == LogosType::Kind::Slice && !actual.owning_slice() && !actual.raw_fat()) ||
+             (ak == LogosType::Kind::TraitObject && !actual.owning_trait_object() && !actual.raw_fat()) ||
+             (ak == LogosType::Kind::DstRef && !actual.owning_dst() && !actual.raw_fat()))) {
+            std::string lt(decl.lifetime());
+            out.push_back(lt.empty() || lt == "'_" ? "" : lt);
+            std::string nm(decl.pointee().type_var_name());
+            for (size_t k = 1; k < n; ++k) out.push_back("T:" + nm + ":" + std::to_string(k - 1));
+            return;
+        }
         switch (ak) {
             case LogosType::Kind::Ref: case LogosType::Kind::MutRef: {
                 if (dk != LogosType::Kind::Ref && dk != LogosType::Kind::MutRef) break;
@@ -5089,16 +5185,7 @@ private:
                 std::string owner = t.kind() == LogosType::Kind::Struct ? std::string(t.struct_name())
                                   : t.kind() == LogosType::Kind::Enum   ? std::string(t.enum_name())
                                                                         : std::string();
-                if (!owner.empty()) {
-                    std::string_view pkg = t.pkg_name();
-                    if (ts_.drop_ids_complete && !pkg.empty()) {
-                        // The declared name: a mono instance's `$G…` / `$M…` tail stripped.
-                        if (ts_.drop_type_ids.count(std::string(pkg) + "::" + owner.substr(0, owner.find('$'))))
-                            hit = true;
-                    } else if (ts_.drop_types.count(owner)) {
-                        hit = true;
-                    }
-                }
+                if (!owner.empty() && has_drop_impl(ts_, t, owner)) hit = true;
                 t = pj.ty ? pj.ty : field_type_(t, pj.field);
             } else {
                 t = pj.ty ? pj.ty : (t.kind() == LogosType::Kind::Array ? t.elem() : TypeRef{});
@@ -5934,6 +6021,19 @@ void BirFacts::emit(dl::Database& db, dl::Symbols& syms) {
                             }
                             if (op.k != bir::Operand::K::Const && op.place.valid()) {
                                 OList src = place_origins(op.place);
+                                // A FIELD DECLARED `&'static` takes only `'static`
+                                // data through a store too, as through the struct
+                                // literal above: `w.a = x`, `w.arr[0] = x`. A type
+                                // with no lifetime parameter lays out no origin for
+                                // such a position, so the value vanished.
+                                if (s.rv.k == bir::Rvalue::K::Use) {
+                                    const TypeRef dst_t = place_type(s.dest, true), src_t = place_type(op.place);
+                                    std::vector<std::string> fl;
+                                    if (dst_t && src_t) labels(dst_t, src_t, fl);
+                                    if (src.exact && fl.size() == src.os.size())
+                                        for (size_t k = 0; k < fl.size(); ++k)
+                                            if (fl[k] == "'static") subset(src.os[k], named_origin_["'static"], p);
+                                }
                                 // AN UNSIZING `slice(&mut [T; N], N)` (a SliceLit — an
                                 // Aggregate, not an Op) KEEPS THE SHAPE:
                                 // the borrow stays the borrow and the element stays the
@@ -6644,7 +6744,7 @@ static void bir_check_body(bir::Body& body, const lir::LProgram& prog,
                     //   otherwise        → E0597 does not live long enough
                     const bir::LocalKind lk = body.locals[loan.place.local].kind;
                     const bool ret_carries =
-                        bir_type_carries_loans(body.locals[0].type, prog, ts);
+                        bir_type_carries_loans(body.locals[0].type, prog, ts, 0, nullptr, /*statics=*/true);
                     const bir::Local& lroot = body.locals[loan.place.local];
                     if (facts.at_return(P) && body.is_closure && lroot.is_capture)
                         // The capture's place is the closure's ENVIRONMENT, which

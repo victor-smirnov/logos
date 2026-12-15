@@ -12,6 +12,7 @@
 #include "compile_pipeline.hpp"
 #include "llvm_compat.hpp"
 #include "module_manifest.hpp"
+#include <atomic>
 #include <chrono>
 #include <map>
 #include <climits>
@@ -231,15 +232,42 @@ bool        g_gen_debug_info = false;   // -g: only then is the reparse-SWAP
                                         // stays authoritative.
 int         g_gen_seq = 0;
 
+// The module's items, junk-filtered the way gen_item_census filters them.
+std::vector<const uint8_t*> gen_items(logos::writ::Writ& doc) {
+    namespace la = logos::compiler::ast;
+    using logos::writ::WritAccess;
+    using logos::writ::arena_offset_t;
+    std::vector<const uint8_t*> out;
+    if (!doc.root().is_ref()) return out;
+    auto root = logos::writ::as_tinymap(doc.root(), doc.holder());
+    if (!root.has_key(la::ITEMS.code)) return out;
+    auto iav = root.get(la::ITEMS.code);
+    if (iav.is_null() || !iav.is_pointer()) return out;
+    auto arr = logos::writ::as_array(iav, doc.holder());
+    for (uint64_t i = 0; i < arr.size(); ++i) {
+        auto e = arr.get(i);
+        if (e.is_null() || !e.is_pointer()) continue;
+        if (logos::writ::TypeTag::read_before(e.resolve()).type_code()
+                != logos::writ::type_hash::TinyObjectMap) continue;
+        auto t = logos::writ::as_tinymap(e, doc.holder());
+        if (!t.has_key(la::CODE.code)) continue;
+        auto cav = t.get(la::CODE.code);
+        if (cav.is_value() && cav.as_value<int32_t>() == la::USE.code) continue;
+        out.push_back(e.resolve());
+    }
+    return out;
+}
+
 // Top-level item-kind census of a module doc (junk-filtered) — the shape
 // gate for the render→reparse round-trip.
 void gen_item_census(logos::writ::Writ& doc, std::map<int32_t, int>& out) {
     namespace la = logos::compiler::ast;
     using logos::writ::WritAccess;
     using logos::writ::arena_offset_t;
-    auto root_off = WritAccess::root_offset(doc);
-    auto root = logos::writ::TinyMapView(arena_offset_t(root_off.value()),
-                                         doc.holder());
+    // The root by pointer: a reparse that outgrew its head chunk puts it where
+    // a head-relative offset cannot reach.
+    if (!doc.root().is_ref()) return;
+    auto root = logos::writ::as_tinymap(doc.root(), doc.holder());
     if (!root.has_key(la::ITEMS.code)) return;
     auto iav = root.get(la::ITEMS.code);
     if (iav.is_null() || !iav.is_pointer()) return;
@@ -260,6 +288,297 @@ void gen_item_census(logos::writ::Writ& doc, std::map<int32_t, int>& out) {
             || c == la::STATIC_DEF.code || c == la::TYPE_ALIAS.code)
             out[c]++;
     }
+}
+
+// Structural equality of two module ASTs, positions aside (ADR 0030 R0, census
+// site D1). The item census below sees only top-level kinds, so a render that
+// loses something INSIDE a body (a `while` guard, a `for`'s `mut`, a label)
+// reparsed into a different program and was compiled under -g. Positions
+// (SRC_LINE, SRC_SPAN; RAW_LINE / RAW_OFF on a RAW_TEXT node) are what the swap
+// is FOR, so they may differ; nothing else may. `where` names the first
+// difference.
+// A short description of one AST value, for the D1 mismatch message.
+static std::string gen_ast_show(logos::writ::AnyVal v) {
+    namespace la = logos::compiler::ast;
+    namespace lh = logos::writ;
+    if (v.is_null()) return "null";
+    if (!v.is_pointer()) return "value " + std::to_string(v.raw());
+    const uint8_t* p = v.resolve();
+    uint64_t c = lh::TypeTag::read_before(p).type_code();
+    if (c == lh::type_hash::WritString)
+        return "\"" + std::string(reinterpret_cast<const lh::ArenaString*>(p)->view()) + "\"";
+    if (c == lh::type_hash::Array)
+        return "list of " + std::to_string(reinterpret_cast<const lh::ObjectArray*>(p)->size());
+    if (c == lh::type_hash::TinyObjectMap) {
+        auto* m = reinterpret_cast<const lh::TinyObjectMap*>(p);
+        auto k = m->has_key(la::CODE.code) ? m->get(la::CODE.code) : lh::AnyVal{};
+        if (k.is_value()) return "node " + std::to_string(k.as_value<int32_t>());
+        std::string keys = "map{";
+        for (uint8_t q = 0; q < lh::TinyObjectMap::MAX_KEYS; ++q)
+            if (m->bitmap() & (1ULL << q)) keys += std::to_string(q) + ",";
+        return keys + "}";
+    }
+    return "type " + std::to_string(c);
+}
+
+static bool gen_ast_equal(const uint8_t* a, const uint8_t* b, std::string& where, int depth = 0) {
+    namespace la = logos::compiler::ast;
+    namespace lh = logos::writ;
+    if (depth > 4000) { where = "depth"; return false; }
+    // `( … )` is grouping only: the renderer adds it wherever precedence asks.
+    auto unparen = [&](const uint8_t* p) {
+        while (lh::TypeTag::read_before(p).type_code() == lh::type_hash::TinyObjectMap) {
+            auto* m = reinterpret_cast<const lh::TinyObjectMap*>(p);
+            if (!m->has_key(la::CODE.code) || !m->has_key(la::VALUE.code)) break;
+            auto c = m->get(la::CODE.code), v = m->get(la::VALUE.code);
+            if (!c.is_value() || c.as_value<int32_t>() != la::PAREN_EXPR.code || !v.is_pointer()) break;
+            p = v.resolve();
+        }
+        return p;
+    };
+    a = unparen(a);
+    b = unparen(b);
+    // A WritStatic literal spliced at expression position arrives wrapped
+    // (LIT_WSTATIC {VALUE}); the same text parses bare. Sema unwraps it.
+    auto unwstatic = [&](const uint8_t* p) {
+        if (lh::TypeTag::read_before(p).type_code() != lh::type_hash::TinyObjectMap) return p;
+        auto* m = reinterpret_cast<const lh::TinyObjectMap*>(p);
+        if (!m->has_key(la::CODE.code) || !m->has_key(la::VALUE.code)) return p;
+        auto c = m->get(la::CODE.code), v = m->get(la::VALUE.code);
+        if (!c.is_value() || c.as_value<int32_t>() != la::LIT_WSTATIC.code || !v.is_pointer()) return p;
+        return v.resolve();
+    };
+    a = unwstatic(a);
+    b = unwstatic(b);
+    // A block in statement position: the parser makes BLOCK_STMT{BODY}, a
+    // spliced block expression arrives as EXPR_STMT / TAIL_EXPR {VALUE}.
+    auto stmt_block = [&](const uint8_t* p) -> const uint8_t* {
+        if (lh::TypeTag::read_before(p).type_code() != lh::type_hash::TinyObjectMap) return nullptr;
+        auto* m = reinterpret_cast<const lh::TinyObjectMap*>(p);
+        if (!m->has_key(la::CODE.code)) return nullptr;
+        auto c = m->get(la::CODE.code);
+        if (!c.is_value()) return nullptr;
+        int32_t code = c.as_value<int32_t>();
+        uint8_t slot = code == la::BLOCK_STMT.code ? la::BODY.code
+                     : code == la::EXPR_STMT.code || code == la::TAIL_EXPR.code ? la::VALUE.code : 0;
+        if (!slot || !m->has_key(slot)) return nullptr;
+        auto v = m->get(slot);
+        if (!v.is_pointer()) return nullptr;
+        auto* inner = reinterpret_cast<const lh::TinyObjectMap*>(v.resolve());
+        if (lh::TypeTag::read_before(v.resolve()).type_code() != lh::type_hash::TinyObjectMap ||
+            !inner->has_key(la::CODE.code) || !inner->get(la::CODE.code).is_value() ||
+            inner->get(la::CODE.code).as_value<int32_t>() != la::BLOCK.code) return nullptr;
+        return v.resolve();
+    };
+    if (auto *ba = stmt_block(a), *bb = stmt_block(b); ba && bb) return gen_ast_equal(ba, bb, where, depth + 1);
+    // An absent key, a null and an empty list say the same thing.
+    // A list is an array or a `{ITEMS: array}` wrapper.
+    auto empty_list = [&](lh::AnyVal v) {
+        if (v.is_null()) return true;
+        if (!v.is_pointer()) return false;
+        uint64_t c = lh::TypeTag::read_before(v.resolve()).type_code();
+        if (c == lh::type_hash::TinyObjectMap) {
+            auto* m = reinterpret_cast<const lh::TinyObjectMap*>(v.resolve());
+            uint64_t pos = (1ULL << la::SRC_LINE.code) | (1ULL << la::SRC_SPAN.code);
+            if ((m->bitmap() & ~pos) != (1ULL << la::ITEMS.code)) return false;
+            v = m->get(la::ITEMS.code);
+            if (v.is_null()) return true;
+            if (!v.is_pointer()) return false;
+            c = lh::TypeTag::read_before(v.resolve()).type_code();
+        }
+        return c == lh::type_hash::Array &&
+               reinterpret_cast<const lh::ObjectArray*>(v.resolve())->size() == 0;
+    };
+    auto ta = lh::TypeTag::read_before(a), tb = lh::TypeTag::read_before(b);
+    if (ta.type_code() != tb.type_code()) { where = "kind"; return false; }
+    // `E::V(args)`: a quote with a computed variant builds ENUM_LIT_DATA
+    // {NAME, FIELD, ARGS}; the same text parses as STATIC_CALL {RECEIVER,
+    // NAME, ARGS}. Sema lowers both alike.
+    if (ta.type_code() == lh::type_hash::TinyObjectMap) {
+        auto code = [](const lh::TinyObjectMap* m) {
+            return m->has_key(la::CODE.code) && m->get(la::CODE.code).is_value()
+                   ? m->get(la::CODE.code).as_value<int32_t>() : -1;
+        };
+        auto str = [](const lh::TinyObjectMap* m, uint8_t k) -> std::string_view {
+            if (!m->has_key(k) || !m->get(k).is_pointer() ||
+                lh::TypeTag::read_before(m->get(k).resolve()).type_code() != lh::type_hash::WritString) return {};
+            return reinterpret_cast<const lh::ArenaString*>(m->get(k).resolve())->view();
+        };
+        auto list = [](lh::AnyVal v) -> lh::AnyVal {   // `{ITEMS: [..]}` -> [..]
+            if (v.is_pointer() && lh::TypeTag::read_before(v.resolve()).type_code() == lh::type_hash::TinyObjectMap) {
+                auto* m = reinterpret_cast<const lh::TinyObjectMap*>(v.resolve());
+                if (!m->has_key(la::CODE.code) && m->has_key(la::ITEMS.code)) return m->get(la::ITEMS.code);
+            }
+            return v;
+        };
+        auto* ma = reinterpret_cast<const lh::TinyObjectMap*>(a);
+        auto* mb = reinterpret_cast<const lh::TinyObjectMap*>(b);
+        // `<type:T>` resolved where the literal stood ({NAME: canonical,
+        // VALUE: spelling}) against the parsed {TYPE: TYPE_REF T}: equal when
+        // canonical, spelling and the parsed name are one bare name, so the
+        // reparse resolves the same type.
+        {
+            auto* r = ma; auto* t = mb;
+            if (code(r) == la::WRIT_TYPE_LIT.code && r->has_key(la::TYPE.code)) std::swap(r, t);
+            if (code(r) == la::WRIT_TYPE_LIT.code && code(t) == la::WRIT_TYPE_LIT.code &&
+                !r->has_key(la::TYPE.code) && t->has_key(la::TYPE.code) && t->get(la::TYPE.code).is_pointer()) {
+                auto* tn = reinterpret_cast<const lh::TinyObjectMap*>(t->get(la::TYPE.code).resolve());
+                auto sp = str(r, la::VALUE.code);
+                if (code(tn) == la::TYPE_REF.code && !tn->has_key(la::QUAL_PARTS.code) && !sp.empty() &&
+                    sp == str(r, la::NAME.code) && sp == str(tn, la::NAME.code))
+                    return true;
+                where = "n" + std::to_string(la::WRIT_TYPE_LIT.code) + " `<type:" + std::string(sp) + ">` (resolved) vs its parse";
+                return false;
+            }
+        }
+        if (code(mb) == la::ENUM_LIT_DATA.code) std::swap(ma, mb);
+        if (code(ma) == la::ENUM_LIT_DATA.code && code(mb) == la::STATIC_CALL.code &&
+            !ma->has_key(la::TYPE_PARAMS.code) && !mb->has_key(la::TYPE_PARAMS.code) &&
+            !mb->has_key(la::QUAL_PARTS.code) && !str(ma, la::NAME.code).empty() &&
+            str(ma, la::NAME.code) == str(mb, la::RECEIVER.code) &&
+            str(ma, la::FIELD.code) == str(mb, la::NAME.code)) {
+            lh::AnyVal xa = list(ma->get(la::ARGS.code)), xb = list(mb->get(la::ARGS.code));
+            if (xa.is_null() && xb.is_null()) return true;
+            if (xa.is_pointer() && xb.is_pointer() && gen_ast_equal(xa.resolve(), xb.resolve(), where, depth + 1))
+                return true;
+            where = "n" + std::to_string(la::ENUM_LIT_DATA.code) + " args/" + where;
+            return false;
+        }
+    }
+    if (ta.type_code() == lh::type_hash::TinyObjectMap) {
+        auto* ma = reinterpret_cast<const lh::TinyObjectMap*>(a);
+        auto* mb = reinterpret_cast<const lh::TinyObjectMap*>(b);
+        bool raw = ma->has_key(la::RAW_TEXT.code);
+        auto code_a = ma->has_key(la::CODE.code) ? ma->get(la::CODE.code) : lh::AnyVal{};
+        std::string at = code_a.is_value() ? "n" + std::to_string(code_a.as_value<int32_t>()) + ":" : "";
+        struct Prefix {
+            std::string& w; const std::string& p; bool ok = false;
+            ~Prefix() { if (!ok) w = p + w; }
+        } prefix{where, at};
+        auto skip = [&](uint8_t k) {
+            return k == la::SRC_LINE.code || k == la::SRC_SPAN.code ||
+                   (raw && (k == la::RAW_LINE.code || k == la::RAW_OFF.code));
+        };
+        uint64_t ba = ma->bitmap(), bb = mb->bitmap();
+        for (uint8_t k = 0; k < lh::TinyObjectMap::MAX_KEYS; ++k) {
+            if (skip(k)) continue;
+            bool ha = ba & (1ULL << k), hb = bb & (1ULL << k);
+            if ((!ha || empty_list(ma->get(k))) && (!hb || empty_list(mb->get(k)))) continue;
+            if (ha != hb) {
+                where = "key " + std::to_string(k) + (ha ? " (only emitted: " : " (only reparsed: ") +
+                        gen_ast_show(ha ? ma->get(k) : mb->get(k)) + ")";
+                return false;
+            }
+            if (!ha) continue;
+            lh::AnyVal va = ma->get(k), vb = mb->get(k);
+            if (va.is_pointer() != vb.is_pointer()) {
+                where = "key " + std::to_string(k) + " (" + gen_ast_show(va) + " vs " + gen_ast_show(vb) + ")";
+                return false;
+            }
+            if (!va.is_pointer()) {
+                if (va.raw() != vb.raw()) {
+                    where = "key " + std::to_string(k) + " (" + std::to_string(va.as_value<int64_t>()) +
+                            " vs " + std::to_string(vb.as_value<int64_t>()) + ")";
+                    return false;
+                }
+                continue;
+            }
+            // A string literal's text: the parser keeps the quotes, a `##name`
+            // antiquote stores the bare name (no escapes) — the same literal.
+            if (k == la::VALUE.code && code_a.is_value() && code_a.as_value<int32_t>() == la::LIT_STR.code &&
+                lh::TypeTag::read_before(va.resolve()).type_code() == lh::type_hash::WritString &&
+                lh::TypeTag::read_before(vb.resolve()).type_code() == lh::type_hash::WritString) {
+                auto sa = reinterpret_cast<const lh::ArenaString*>(va.resolve())->view();
+                auto sb = reinterpret_cast<const lh::ArenaString*>(vb.resolve())->view();
+                auto bare = [](std::string_view q, std::string_view x) {
+                    return q.size() == x.size() + 2 && q.front() == '"' && q.back() == '"' &&
+                           q.substr(1, x.size()) == x && x.find_first_of("\\\"") == std::string_view::npos;
+                };
+                if (sa == sb || bare(sa, sb) || bare(sb, sa)) continue;
+            }
+            if (!gen_ast_equal(va.resolve(), vb.resolve(), where, depth + 1)) {
+                where = std::to_string(k) + "/" + where;
+                return false;
+            }
+        }
+        prefix.ok = true;
+        return true;
+    }
+    if (ta.type_code() == lh::type_hash::Array) {
+        auto* xa = reinterpret_cast<const lh::ObjectArray*>(a);
+        auto* xb = reinterpret_cast<const lh::ObjectArray*>(b);
+        // A null or empty-list element (an antiquote that expanded to nothing)
+        // says nothing: the renderer and sema skip it. Compare the rest in order.
+        auto has_null = [&](const lh::ObjectArray* x) {
+            for (uint64_t i = 0; i < x->size(); ++i) if (empty_list(x->get(i))) return true;
+            return false;
+        };
+        if (has_null(xa) || has_null(xb)) {
+            std::vector<lh::AnyVal> ea, eb;
+            for (uint64_t i = 0; i < xa->size(); ++i) if (!empty_list(xa->get(i))) ea.push_back(xa->get(i));
+            for (uint64_t i = 0; i < xb->size(); ++i) if (!empty_list(xb->get(i))) eb.push_back(xb->get(i));
+            if (ea.size() == eb.size()) {
+                for (size_t i = 0; i < ea.size(); ++i) {
+                    if (ea[i].is_pointer() != eb[i].is_pointer() ||
+                        (!ea[i].is_pointer() && ea[i].raw() != eb[i].raw())) { where = "[" + std::to_string(i) + "]"; return false; }
+                    if (ea[i].is_pointer() && !gen_ast_equal(ea[i].resolve(), eb[i].resolve(), where, depth + 1)) {
+                        where = "[" + std::to_string(i) + "]/" + where;
+                        return false;
+                    }
+                }
+                return true;
+            }
+        }
+        if (xa->size() != xb->size()) {
+            // The element codes on both sides: which entry the renderer lost.
+            auto codes = [&](const lh::ObjectArray* x) {
+                std::string s;
+                for (uint64_t i = 0; i < x->size(); ++i) {
+                    lh::AnyVal v = x->get(i);
+                    std::string c = gen_ast_show(v);
+                    if (v.is_pointer() && lh::TypeTag::read_before(v.resolve()).type_code() == lh::type_hash::TinyObjectMap) {
+                        auto* m = reinterpret_cast<const lh::TinyObjectMap*>(v.resolve());
+                        if (m->has_key(la::CODE.code) && m->get(la::CODE.code).is_value())
+                            c = std::to_string(m->get(la::CODE.code).as_value<int32_t>());
+                    }
+                    s += (i ? " " : "") + c;
+                }
+                return s;
+            };
+            where = "length (" + std::to_string(xa->size()) + " vs " + std::to_string(xb->size()) + ": [" +
+                    codes(xa) + "] vs [" + codes(xb) + "])";
+            return false;
+        }
+        for (uint64_t i = 0; i < xa->size(); ++i) {
+            lh::AnyVal va = xa->get(i), vb = xb->get(i);
+            if (va.is_pointer() != vb.is_pointer()) { where = "[" + std::to_string(i) + "]"; return false; }
+            if (!va.is_pointer()) {
+                if (va.raw() != vb.raw()) { where = "[" + std::to_string(i) + "]"; return false; }
+                continue;
+            }
+            if (!gen_ast_equal(va.resolve(), vb.resolve(), where, depth + 1)) {
+                where = "[" + std::to_string(i) + "]/" + where;
+                return false;
+            }
+        }
+        return true;
+    }
+    // A leaf: a string, or a boxed wide scalar. Anything else is not an AST leaf.
+    if (ta.type_code() == lh::type_hash::WritString) {
+        if (reinterpret_cast<const lh::ArenaString*>(a)->view() !=
+            reinterpret_cast<const lh::ArenaString*>(b)->view()) {
+            where = "string (\"" + std::string(reinterpret_cast<const lh::ArenaString*>(a)->view()) + "\" vs \"" +
+                    std::string(reinterpret_cast<const lh::ArenaString*>(b)->view()) + "\")";
+            return false;
+        }
+        return true;
+    }
+    namespace tc = lh::tc;
+    const uint64_t c = ta.type_code();
+    size_t n = (c == tc::I64 || c == tc::U64 || c == tc::F64) ? 8 : c == tc::F32 ? 4 : 0;
+    if (!n) { where = "leaf code " + std::to_string(c); return false; }
+    if (std::memcmp(a, b, n) != 0) { where = "value"; return false; }
+    return true;
 }
 
 // Renders + dumps + reparses `doc`. On success returns {reparsed doc, path};
@@ -476,6 +795,32 @@ try_gen_dump(logos::writ::Writ& doc) {
             "logosc: --gen-dir: '%s' reparse changes the item census "
             "(renderer fidelity gap) — keeping in-memory synth doc\n",
             out_path.c_str());
+        return std::nullopt;
+    }
+    std::string where;
+    auto items_a = gen_items(doc), items_b = gen_items(ndoc);
+    bool same = items_a.size() == items_b.size();
+    if (!same) {
+        auto codes = [](const std::vector<const uint8_t*>& v) {
+            namespace la = logos::compiler::ast;
+            std::string s;
+            for (auto* p : v) {
+                auto* m = reinterpret_cast<const logos::writ::TinyObjectMap*>(p);
+                s += (s.empty() ? "" : " ") + std::to_string(m->get(la::CODE.code).as_value<int32_t>());
+            }
+            return s;
+        };
+        where = "item count (" + std::to_string(items_a.size()) + " vs " + std::to_string(items_b.size()) +
+                ": [" + codes(items_a) + "] vs [" + codes(items_b) + "])";
+    }
+    for (size_t i = 0; same && i < items_a.size(); ++i)
+        if (!gen_ast_equal(items_a[i], items_b[i], where))
+            same = false, where = "item " + std::to_string(i) + "/" + where;
+    if (!same) {
+        std::fprintf(stderr,
+            "logosc: --gen-dir: '%s' reparse differs from the emitted AST at "
+            "%s (renderer fidelity gap) — keeping in-memory synth doc\n",
+            out_path.c_str(), where.c_str());
         return std::nullopt;
     }
     return std::make_pair(std::move(ndoc), out_path.string());
@@ -708,11 +1053,63 @@ static std::string esc_lit(std::string_view in) {
     return out;
 }
 
-// Render + emit one `metacall __container_factory(hash, cfg_src)` chunk per
-// undrained factory demand. Factored out of the driver's post-mono drain loop
-// so the SAME rendering serves every point a demand can be discovered — the
-// producer is called where the demand appears, not at one privileged phase.
-// Returns the number of chunks emitted; `drained` deduplicates by CFG hash.
+// The CFG documents the factory reads, keyed by content hash: compacted Writ
+// docs (root LIT_WSTATIC) from sema's wstatic_cfgs, registered by
+// factory_chunk as each demand is drained (ADR 0030 R0 M6: the document is
+// handed over as AST, not as rendered text the factory re-parsed).
+static std::unordered_map<uint64_t, std::string> g_wstatic_cfgs;
+
+// The ONE factory chunk: `metacall __container_factory("<hex>");` for the
+// demand of CFG `hash`. Empty when sema captured no document for it (the
+// caller owns that diagnostic). The chunk carries only the hash; the factory
+// fetches the document with logos_wstatic_cfg.
+static std::string factory_chunk(const logos::compiler::lir::LProgram& prog, uint64_t hash) {
+    auto it = prog.wstatic_cfgs.find(hash);
+    if (it == prog.wstatic_cfgs.end() || it->second.empty()) return {};
+    g_wstatic_cfgs.emplace(hash, it->second);
+    char hex[17];
+    std::snprintf(hex, sizeof hex, "%016llx", (unsigned long long)hash);
+    std::string chunk;
+    chunk += "package logos.gen;\n";
+    chunk += "use logos.lcm.canon.container_item;\n";
+    // The factory's family blobs splice INTO THIS CHUNK's unit, and a
+    // generated `impl BtLeaf/BtBranch/Ctr` is trait-checked at COLLECT time
+    // against the DECLARING unit's imports (a blob-emitted `use` resolves
+    // names too late for that check) — the declaring unit of a drained family
+    // is this chunk itself, so it must import the trait hub. The module is
+    // loaded transitively (container_item → bt.ops → bt.map) whenever the
+    // factory is available, and this `use` rides the chunk from parse time.
+    chunk += "use logos.mem.bt.map;\n";
+    chunk += "metacall __container_factory(\"";
+    chunk += hex;
+    chunk += "\");\n";
+    return chunk;
+}
+
+// The CFG document of `hash_hex` (16 hex digits) as an ExprBlob-ABI buffer:
+// `[u64 size][doc bytes]`, the pointer past the prefix (logos_parse_as's ABI),
+// so the factory splices it where it splices a parsed fragment. A hash no
+// drained demand registered is an ICE: the factory has nothing to build from.
+extern "C" const uint8_t* logos_wstatic_cfg(const uint8_t* hash_hex, uint64_t len) {
+    std::string hx(reinterpret_cast<const char*>(hash_hex), len);
+    auto it = g_wstatic_cfgs.find(std::strtoull(hx.c_str(), nullptr, 16));
+    if (it == g_wstatic_cfgs.end()) {
+        std::fprintf(stderr, "logos_wstatic_cfg: no CFG document for @hs_%s\n", hx.c_str());
+        std::abort();
+    }
+    uint8_t* buf = static_cast<uint8_t*>(std::malloc(8 + it->second.size()));
+    if (!buf) std::abort();
+    uint64_t sz = it->second.size();
+    std::memcpy(buf, &sz, 8);
+    std::memcpy(buf + 8, it->second.data(), it->second.size());
+    return buf + 8;
+}
+
+// Emit one factory chunk per undrained factory demand. Factored out of the
+// driver's post-mono drain loop so the SAME rendering serves every point a
+// demand can be discovered — the producer is called where the demand appears,
+// not at one privileged phase. Returns the number of chunks emitted;
+// `drained` deduplicates by CFG hash.
 static int render_factory_chunks(const logos::compiler::lir::LProgram& prog,
                                  std::unordered_set<uint64_t>& drained) {
     bool factory_available = false;
@@ -723,20 +1120,8 @@ static int render_factory_chunks(const logos::compiler::lir::LProgram& prog,
     int emitted = 0;
     for (const auto& fd : prog.factory_demands) {
         if (drained.count(fd.cfg_hash)) continue;
-        auto src_it = prog.wstatic_sources.find(fd.cfg_hash);
-        if (src_it == prog.wstatic_sources.end()) continue;
-        char hex[17];
-        std::snprintf(hex, sizeof hex, "%016llx", (unsigned long long)fd.cfg_hash);
-        std::string esc = esc_lit(src_it->second);
-        std::string chunk;
-        chunk += "package logos.gen;\n";
-        chunk += "use logos.lcm.canon.container_item;\n";
-        chunk += "use logos.mem.bt.map;\n";
-        chunk += "metacall __container_factory(\"";
-        chunk += hex;
-        chunk += "\", \"";
-        chunk += esc;
-        chunk += "\");\n";
+        std::string chunk = factory_chunk(prog, fd.cfg_hash);
+        if (chunk.empty()) continue;
         if (logos_emit_source(chunk.c_str())) ++emitted;
         drained.insert(fd.cfg_hash);
     }
@@ -771,34 +1156,11 @@ static int render_deem_plan_chunks(const logos::compiler::lir::LProgram& prog,
         if (!seen.insert(key).second) continue;
         // Re-spell the class parameter; every other parameter rides verbatim.
         std::string params;
-        {
-            std::string_view t = p.params_text;
-            int depth = 0; size_t seg = 0;
-            auto flush = [&](size_t end) {
-                std::string_view piece = t.substr(seg, end - seg);
-                size_t a = piece.find_first_not_of(" \t");
-                if (a == std::string_view::npos) return;
-                piece = piece.substr(a);
-                size_t c = piece.find(':');
-                std::string_view nm = c == std::string_view::npos ? piece
-                                                                  : piece.substr(0, c);
-                while (!nm.empty() && nm.back() == ' ') nm.remove_suffix(1);
-                if (!params.empty()) params += ", ";
-                if (nm == p.param_name) {
-                    params += p.param_name;
-                    params += ": &";
-                    params += family;
-                } else {
-                    params += std::string(piece);
-                }
-            };
-            for (size_t i = 0; i < t.size(); ++i) {
-                char ch = t[i];
-                if (ch == '(' || ch == '[' || ch == '<') ++depth;
-                else if (ch == ')' || ch == ']' || ch == '>') --depth;
-                else if (ch == ',' && depth == 0) { flush(i); seg = i + 1; }
-            }
-            flush(t.size());
+        for (const auto& [nm, ty] : p.params) {
+            if (!params.empty()) params += ", ";
+            params += nm;
+            params += ": ";
+            params += nm == p.param_name ? "&" + family : ty;
         }
         // The binding is DECIDED in Logos, not here, and by DEEM, not by
         // Canon. Which container operations a query should use is a join of its
@@ -821,18 +1183,6 @@ static int render_deem_plan_chunks(const logos::compiler::lir::LProgram& prog,
         chunk += esc_lit(family);
         chunk += "\", \"";
         chunk += esc_lit(p.class_spec);
-        chunk += "\", \"";
-        // The family's CONFIG: the class spec carries the declaration's type
-        // PARAMETERS, and a producer emitted against the family has to spell
-        // what the family concretely is.
-        {
-            uint64_t h = 0;
-            if (family.size() > 2)
-                h = std::strtoull(family.c_str() + 2, nullptr, 16);
-            auto cit = prog.wstatic_sources.find(h);
-            chunk += esc_lit(cit == prog.wstatic_sources.end() ? std::string()
-                                                              : cit->second);
-        }
         // The deem declaration's own package: the item it lowers to lives there
         // (Rust: a macro-emitted item belongs where it was declared), not in
         // this chunk's logos.gen.
@@ -859,7 +1209,35 @@ static int32_t logos_emit_source_thunk(const char* src) {
 //
 // Dedup: hash (size, content) so a handler that always emits the same
 // blob converges in 2 iters (mirrors logos_emit_source's string dedup).
+// --stats: time the compiler spends inside the callbacks a running
+// metaprogram makes (parsing a piece of source, splicing an emitted item).
+// They run NESTED in a JIT run, so no phase timer sees them on their own.
+struct CallbackStat { std::atomic<int64_t> ns{0}; std::atomic<int64_t> calls{0}; };
+static CallbackStat g_cb_parse_as, g_cb_emit_item;
+struct CallbackTimer {
+    CallbackStat& s;
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    explicit CallbackTimer(CallbackStat& st) : s(st) {}
+    ~CallbackTimer() {
+        s.ns += std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    std::chrono::steady_clock::now() - t0).count();
+        s.calls += 1;
+    }
+};
+
+// The FILENAME is the channel tag, as for emit_source_tagged: a metacall thunk
+// built as a blob (sema's THUNK_BLOB) is "<metaprog-thunk>", JIT-only and never
+// archived, exactly like a thunk source; "<metaprog-blob>" is a generated item.
+static int32_t emit_item_blob_tagged(const uint8_t* data, uint64_t size, const char* tag);
 extern "C" int32_t logos_emit_item_blob(const uint8_t* data, uint64_t size) {
+    return emit_item_blob_tagged(data, size, "<metaprog-blob>");
+}
+static int32_t emit_thunk_blob(const std::string& b) {
+    return emit_item_blob_tagged(reinterpret_cast<const uint8_t*>(b.data()), b.size(),
+                                 "<metaprog-thunk>");
+}
+static int32_t emit_item_blob_tagged(const uint8_t* data, uint64_t size, const char* tag) {
+    CallbackTimer _cbt{g_cb_emit_item};
     if (!g_any_emitted || !g_asts || !g_filenames || !g_from_binary
         || !data || size == 0) return 0;
     static std::set<std::string> blob_seen;
@@ -872,7 +1250,7 @@ extern "C" int32_t logos_emit_item_blob(const uint8_t* data, uint64_t size) {
         return 0;
     }
     g_asts->push_back(std::move(doc).get());
-    g_filenames->emplace_back("<metaprog-blob>");
+    g_filenames->emplace_back(tag);
     g_from_binary->push_back(false);
     if (g_module_ids) g_module_ids->push_back(g_self_module_id);
     push_ast_unit_key();  // UnitGraph §1.2 — fifth array, RE-SYNCED then pushed
@@ -915,6 +1293,40 @@ extern "C" void logos_emit_unit_pop() {
     g_emit_unit_stack.pop_back();
 }
 
+// Where an antiquoted identifier lands, by the node carrying it: the slot the
+// same text parses to. One table for the three substitutions (an item quote's
+// scalar and repeat paths, an expression quote).
+//   LIT_STR `##name`, REL_BIND `rel r = #fn` -> VALUE; STATIC_CALL `#T::m()` ->
+//   RECEIVER; FIELD_READ `x.#f` -> FIELD; CALL `#f(args)` -> CALLEE (its ARGS
+//   then a bare list, see unwrap_call_args); `E::#v` (variant pattern or
+//   literal carrying NAME) -> FIELD; anything else -> NAME.
+static uint8_t antiquote_ident_slot(int32_t nc, bool has_name, bool has_qual) {
+    namespace la = logos::compiler::ast;
+    if (nc == la::LIT_STR.code || nc == la::REL_BIND.code) return la::VALUE.code;
+    if (nc == la::STATIC_CALL.code) return la::RECEIVER.code;
+    if (nc == la::FIELD_READ.code) return la::FIELD.code;
+    if (nc == la::CALL.code && !has_qual) return la::CALLEE.code;
+    if ((nc == la::PAT_VARIANT.code || nc == la::PAT_VARIANT_DATA.code ||
+         nc == la::ENUM_LIT.code || nc == la::ENUM_LIT_DATA.code) && has_name)
+        return la::FIELD.code;
+    return la::NAME.code;
+}
+// A CALL whose callee became CALLEE: its ARGS as `f(args)` parses — the bare
+// list, not the `{ITEMS}` wrapper the quote grammar builds.
+static void unwrap_call_args(logos::writ::Writ& doc, uint32_t off) {
+    namespace la = logos::compiler::ast;
+    namespace lh = logos::writ;
+    auto tom = lh::TinyMapView(lh::arena_offset_t(off), doc.holder());
+    if (!tom.has_key(la::ARGS.code)) return;
+    lh::AnyVal w = tom.get(la::ARGS.code);
+    if (!w.is_pointer() || lh::TypeTag::read_before(w.resolve()).type_code() != lh::type_hash::TinyObjectMap) return;
+    auto wm = lh::as_tinymap(w, doc.holder());
+    lh::AnyVal it = wm.has_key(la::CODE.code) ? lh::AnyVal{} : wm.get(la::ITEMS.code);
+    if (it.is_pointer())
+        (void)tom.put(la::ARGS.code, lh::AnyVal::from_offset(lh::WritAccess::base(doc),
+                                                              it.to_offset(lh::WritAccess::base(doc))));
+}
+
 // UnitGraph §1.2 — the DECLARING form. `unit_key` names the compile unit the
 // emitted items belong to; an emitter that already computed a family identity
 // (stdlib/lcm/canon/container_item.logos builds exactly this string) passes it
@@ -949,6 +1361,7 @@ extern "C" int32_t logos_emit_item_blob_subst_pkg(const void* blob_ptr, const ch
 
 extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
                                                  const char* unit_key) {
+    CallbackTimer _cbt{g_cb_emit_item};
     if (!g_any_emitted || !g_asts || !g_filenames || !g_from_binary
         || !blob_ptr) return 0;
     // Scoped so every `return 0;` below restores it — a leaked key would stamp
@@ -1333,16 +1746,15 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
                                 // (T2-22 str-position antiquot, repeat path.)
                                 // `E::#v` variant pattern → FIELD (the
                                 // scalar path's routing, repeat twin).
-                                uint8_t slot = la::NAME.code;
-                                if (tom.has_key(la::CODE.code)) {
-                                    AnyVal cv = tom.get(la::CODE.code);
-                                    int32_t nc = cv.is_value() ? cv.as_value<int32_t>() : 0;
-                                    if (nc == la::LIT_STR.code)
-                                        slot = la::VALUE.code;
-                                    else if ((nc == la::PAT_VARIANT.code || nc == la::PAT_VARIANT_DATA.code
-                                 || nc == la::ENUM_LIT.code || nc == la::ENUM_LIT_DATA.code)
-                                             && tom.has_key(la::NAME.code))
-                                        slot = la::FIELD.code;
+                                int32_t nc = 0;
+                                if (tom.has_key(la::CODE.code) && tom.get(la::CODE.code).is_value())
+                                    nc = tom.get(la::CODE.code).as_value<int32_t>();
+                                const uint8_t slot = antiquote_ident_slot(nc, tom.has_key(la::NAME.code),
+                                                                          tom.has_key(la::QUAL_PARTS.code));
+                                if (slot == la::CALLEE.code) {
+                                    unwrap_call_args(doc, off);
+                                    dbase = WritAccess::base(doc);
+                                    tom = logos::writ::TinyMapView(arena_offset_t(off), doc.holder());
                                 }
                                 (void)tom.put(slot,
                                     AnyVal::from_offset(WritAccess::base(doc), arena_offset_t(name_off)));
@@ -1751,8 +2163,11 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
             w.assign(reinterpret_cast<const char*>(idp.ptr), idp.len);
         vis().remove(la::NAME_VAR.code);
         if (w.empty()) {
-            (void)logos::writ::TinyMapView(arena_offset_t(item_off), doc.holder())
-                .put(la::IS_PUB.code, AnyVal::from_value(int32_t(0)));
+            // Private: no IS_PUB and no VIS — a const / static / extern fn reads
+            // a VIS node alone as `pub`.
+            auto item = logos::writ::TinyMapView(arena_offset_t(item_off), doc.holder());
+            item.remove(la::IS_PUB.code);
+            item.remove(la::VIS.code);
             return;
         }
         if (w == "pub") return;
@@ -1813,23 +2228,15 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
                 //   • STATIC_CALL (`#T::method(args)`) → RECEIVER (the receiver
                 //     TYPE — NAME already holds the literal method name);
                 //   • everything else (VAR_REF `#name`, struct/fn/type NAME_VAR) → NAME.
-                uint8_t target_slot = la::NAME.code;
-                if (tom.has_key(la::CODE.code)) {
-                    AnyVal cv = tom.get(la::CODE.code);
-                    if (cv.is_value()) {
-                        int32_t nc = cv.as_value<int32_t>();
-                        if (nc == la::LIT_STR.code)          target_slot = la::VALUE.code;
-                        else if (nc == la::STATIC_CALL.code) target_slot = la::RECEIVER.code;
-                        // rel_bind `rel r = #fn;` — the materializer fn ident
-                        // lives in VALUE (NAME already holds the literal rel name).
-                        else if (nc == la::REL_BIND.code)    target_slot = la::VALUE.code;
-                        // `E::#v` variant pattern — NAME holds the enum, the
-                        // computed VARIANT name goes to FIELD.
-                        else if ((nc == la::PAT_VARIANT.code || nc == la::PAT_VARIANT_DATA.code
-                                 || nc == la::ENUM_LIT.code || nc == la::ENUM_LIT_DATA.code)
-                                 && tom.has_key(la::NAME.code))
-                            target_slot = la::FIELD.code;
-                    }
+                int32_t nc = 0;
+                if (tom.has_key(la::CODE.code) && tom.get(la::CODE.code).is_value())
+                    nc = tom.get(la::CODE.code).as_value<int32_t>();
+                const uint8_t target_slot = antiquote_ident_slot(nc, tom.has_key(la::NAME.code),
+                                                                 tom.has_key(la::QUAL_PARTS.code));
+                if (target_slot == la::CALLEE.code) {
+                    unwrap_call_args(doc, off);
+                    dbase = WritAccess::base(doc);
+                    tom = logos::writ::TinyMapView(arena_offset_t(off), doc.holder());
                 }
                 (void)tom.put(target_slot,
                     AnyVal::from_offset(WritAccess::base(doc), arena_offset_t(name_off)));
@@ -2232,48 +2639,48 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
                     }
                     return dotted;
                 };
-                // Walk user's USE entries; for each, build the dotted
-                // package name and dedup-append a fresh USE node into
-                // the synth USES array. NAME-only form (build_import_scope
-                // is happy with that).
+                // An import is its path AND its form: `use p as A;`, the group
+                // `use a.{b, c};` and the variant list `use E.{V};` name
+                // different things than `use p;`. The user's node is copied
+                // whole (a path-only copy turned two `use …Snapshot as …;` of
+                // different packages into one name bound twice).
+                auto form_of = [&](AnyVal eav, logos::writ::MemHolder* holder) -> std::string {
+                    std::string k = dotted_of(eav, holder);
+                    if (k.empty() || !eav.is_pointer()) return k;
+                    auto node = as_tinymap(eav, holder);
+                    for (auto key : {la::mod::ALIAS.code, la::TYPE_NAME.code}) {
+                        if (!node.has_key(key)) continue;
+                        AnyVal v = node.get(key);
+                        if (!v.is_null() && v.is_pointer())
+                            k += "|" + std::string(logos::writ::StringView(v, holder).view());
+                    }
+                    if (node.has_key(la::CODE.code) && !node.get(la::CODE.code).is_pointer())
+                        k += "#" + std::to_string(node.get(la::CODE.code).as_value<int32_t>());
+                    return k;
+                };
                 for (uint64_t i = 0; i < un; ++i) {
-                    std::string dotted = dotted_of(user_uses.get(i), user_holder);
-                    if (dotted.empty()) continue;
+                    AnyVal uav = user_uses.get(i);
+                    std::string form = form_of(uav, user_holder);
+                    if (form.empty() || !uav.is_pointer()) continue;
                     // Dedup: skip if already present in synth USES (synth
                     // already has handler's imports + own self-use baked in).
-                    // ⚠ Read the synth node with the SYNTH doc's holder — it
-                    // used to be read with the USER's, which is a different
-                    // arena; the NAME string it then rendered was read out of
-                    // the right one only by accident of the next line.
+                    // ⚠ Read the synth node with the SYNTH doc's holder — the
+                    // user's is a different arena.
                     bool already = false;
                     auto synth_uses_ptr = ArrayView(arena_offset_t(synth_uses_off), doc.holder());
                     for (uint64_t si = 0; si < synth_uses_ptr.size(); ++si) {
-                        if (dotted_of(synth_uses_ptr.get(si), doc.holder()) == dotted) {
+                        if (form_of(synth_uses_ptr.get(si), doc.holder()) == form) {
                             already = true; break;
                         }
                     }
                     if (already) continue;
-                    // Allocate name string + USE TOM.
-                    auto pname_e = doc.make_string( std::string_view(dotted));
-                    if (!pname_e) { blob_seen.erase(key); return 0; }
-                    uint32_t pname_off = static_cast<uint32_t>(
-                        pname_e->offset().value());
-                    auto utom_e = doc.make_tiny_map_view( 4);
-                    if (!utom_e) { blob_seen.erase(key); return 0; }
-                    uint32_t utom_off = static_cast<uint32_t>(
-                        utom_e->offset().value());
-                    auto utom_ptr = [&]() {
-                        return TinyMapView(arena_offset_t(utom_off), doc.holder());
-                    };
-                    (void)utom_ptr().put(la::CODE.code,
-                        AnyVal::from_value(static_cast<int32_t>(la::USE.code))
-                        );
-                    (void)utom_ptr().put(la::NAME.code,
-                        AnyVal::from_offset(WritAccess::base(doc), arena_offset_t(pname_off))
-                        );
+                    auto cp_e = copy_object_into(uav.resolve(), nullptr, doc);
+                    if (!cp_e) { blob_seen.erase(key); return 0; }
+                    uint32_t cp_off = static_cast<uint32_t>(
+                        reinterpret_cast<uint8_t*>(cp_e.get()) - WritAccess::base(doc));
                     auto sa = ArrayView(arena_offset_t(synth_uses_off), doc.holder());
                     (void)sa.push_back(
-                        AnyVal::from_offset(WritAccess::base(doc), arena_offset_t(utom_off))
+                        AnyVal::from_offset(WritAccess::base(doc), arena_offset_t(cp_off))
                         );
                 }
             }
@@ -2334,6 +2741,17 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
                         }
                     }
                 }
+                // The import's form is part of its identity (`as A`, a group
+                // or variant list): only an identical import is a duplicate.
+                if (d.empty()) return d;
+                for (auto key : {la::mod::ALIAS.code, la::TYPE_NAME.code}) {
+                    if (!node.has_key(key)) continue;
+                    AnyVal v = node.get(key);
+                    if (!v.is_null() && v.is_pointer())
+                        d += "|" + std::string(logos::writ::StringView(v, doc.holder()).view());
+                }
+                if (node.has_key(la::CODE.code) && !node.get(la::CODE.code).is_pointer())
+                    d += "#" + std::to_string(node.get(la::CODE.code).as_value<int32_t>());
                 return d;
             };
             uint64_t dn = ArrayView(arena_offset_t(duoff), doc.holder()).size();
@@ -3324,6 +3742,7 @@ extern "C" const uint8_t* logos_quote_expr_subst(
         //   - 28  (WritString): deep-copy bytes via ArenaString::create
         //   - 100 (ObjectArray):  copy_array (handles REPEAT_GROUP splice)
         //   - else (98 TOM or untagged AST node): recurse copy_expr
+        bool callee_set = false;
         for (uint8_t k = 0; k < TinyObjectMap::MAX_KEYS; ++k) {
             if (!src_tom.has_key(k)) continue;
             AnyVal av = src_tom.get(k);
@@ -3346,22 +3765,11 @@ extern "C" const uint8_t* logos_quote_expr_subst(
                 if (i >= sp.count) return 0;
                 uint32_t name_off = str_for_ident(sp.at(i));
                 if (name_off == 0) return 0;
-                // Where the substituted text LANDS depends on the node, and the
-                // slot is not NAME on every one of them:
-                //   • FIELD_READ  → FIELD    (`x.#f`)
-                //   • LIT_STR     → VALUE    (`##name` — an ident AS a string
-                //                             literal; with NAME it produced an
-                //                             EMPTY string and nothing said so)
-                //   • STATIC_CALL → RECEIVER (`#T::method(args)` — NAME already
-                //                             holds the literal method name)
-                //   • everything else (VAR_REF, FIELD_INIT, LET, …) → NAME.
-                // ⚠ Kept in step with the item shim's identical table in
-                // logos_emit_item_blob_subst; the two quote flavours must land
-                // the same ident in the same slot.
-                uint8_t out_key = la::NAME.code;
-                if (cd == la::FIELD_READ.code)        out_key = la::FIELD.code;
-                else if (cd == la::LIT_STR.code)      out_key = la::VALUE.code;
-                else if (cd == la::STATIC_CALL.code)  out_key = la::RECEIVER.code;
+                // Where the substituted text lands: antiquote_ident_slot, the
+                // table the item quote's paths share.
+                const uint8_t out_key = antiquote_ident_slot(cd, src_tom.has_key(la::NAME.code),
+                                                             src_tom.has_key(la::QUAL_PARTS.code));
+                callee_set = out_key == la::CALLEE.code;
                 (void)dst_tom().put(out_key,
                     AnyVal::from_offset(WritAccess::base(dst_doc), arena_offset_t(name_off)));
                 continue;
@@ -3399,6 +3807,7 @@ extern "C" const uint8_t* logos_quote_expr_subst(
                     AnyVal::from_offset(WritAccess::base(dst_doc), arena_offset_t(new_off)));
             }
         }
+        if (callee_set) unwrap_call_args(dst_doc, dst_off);
         return dst_off;
     };
 
@@ -3639,6 +4048,7 @@ extern "C" const uint8_t* logos_quote_expr_subst(
 // logos_qib_free_blobs after splice, like any runtime ExprBlob).
 extern "C" const uint8_t* logos_parse_as(const uint8_t* s, uint64_t len,
                                          uint32_t rule_id) {
+    CallbackTimer _cbt{g_cb_parse_as};
     namespace la = logos::compiler::ast;
     using logos::writ::WritAccess;
     using logos::writ::arena_offset_t;
@@ -3910,7 +4320,8 @@ static bool bind_metaprog_host_externs(logos::jit::Jit& jit, const char* who) {
         && bind("logos_metaprog_error_at",         reinterpret_cast<void*>(&logos_metaprog_error_at))
         && bind("logos_metaprog_error_located",    reinterpret_cast<void*>(&logos_metaprog_error_located))
         && bind("logos_macro_arg",                 reinterpret_cast<void*>(&logos_macro_arg))
-        && bind("logos_rule_ir",                   reinterpret_cast<void*>(&logos_rule_ir));
+        && bind("logos_rule_ir",                   reinterpret_cast<void*>(&logos_rule_ir))
+        && bind("logos_wstatic_cfg",               reinterpret_cast<void*>(&logos_wstatic_cfg));
 }
 
 // Round-trip a stack-built LLVM module through textual IR into a fresh
@@ -4236,6 +4647,7 @@ int run_metaprog_dispatch(
         // hooks append asts (and keys) between iterations, so a stale snapshot
         // would leave the newest generated chunks unattributed.
         if (opts.ast_unit_key) opts_iter.ast_unit_key = *opts.ast_unit_key;
+        if (opts.ast_home) opts_iter.ast_home = *opts.ast_home;
         prog = sema_lower(asts, filenames, from_binary, opts_iter, {},
                           opts.module_ids ? *opts.module_ids : std::vector<std::string>{});
         // UnitGraph §1.4: note the round's edge sources BEFORE the loop drains
@@ -4293,35 +4705,13 @@ int run_metaprog_dispatch(
             if (factory_available) {
                 for (const auto& fd : prog.factory_demands) {
                     if (early_drained_hashes.count(fd.cfg_hash)) continue;
-                    auto src_it = prog.wstatic_sources.find(fd.cfg_hash);
-                    // No captured CFG source → leave it to main()'s drain,
+                    // No captured CFG document → leave it to main()'s drain,
                     // which owns that diagnostic.
-                    if (src_it == prog.wstatic_sources.end()) continue;
+                    std::string chunk = factory_chunk(prog, fd.cfg_hash);
+                    if (chunk.empty()) continue;
                     char hex[17];
                     std::snprintf(hex, sizeof hex, "%016llx",
                                   (unsigned long long)fd.cfg_hash);
-                    std::string esc;
-                    esc.reserve(src_it->second.size() + 16);
-                    for (char c : src_it->second) {
-                        switch (c) {
-                        case '\\': esc += "\\\\"; break;
-                        case '"':  esc += "\\\""; break;
-                        case '\n': esc += "\\n";  break;
-                        case '\r': esc += "\\r";  break;
-                        case '\t': esc += "\\t";  break;
-                        case '\0': esc += "\\0";  break;
-                        default:   esc += c;      break;
-                        }
-                    }
-                    std::string chunk;
-                    chunk += "package logos.gen;\n";
-                    chunk += "use logos.lcm.canon.container_item;\n";
-                    chunk += "use logos.mem.bt.map;\n";
-                    chunk += "metacall __container_factory(\"";
-                    chunk += hex;
-                    chunk += "\", \"";
-                    chunk += esc;
-                    chunk += "\");\n";
                     if (logos_emit_source(chunk.c_str())) drained_now = true;
                     early_drained_hashes.insert(fd.cfg_hash);
                     if (opts.trace || std::getenv("LOGOS_TRACE_DISPATCH"))
@@ -4418,15 +4808,15 @@ int run_metaprog_dispatch(
         // anything can invalidate them.
         struct OwnedHandler  { std::string trigger, hook_fn; };
         struct OwnedTarget   { size_t ast_idx; uint32_t item_offset;
-                               std::string trigger; };
-        struct OwnedItemSite { std::string thunk_source, callee_name, thunk_name;
+                               std::string trigger, home; };
+        struct OwnedItemSite { std::string thunk_source, thunk_blob, callee_name, thunk_name;
                                size_t ast_idx; uint64_t expr_offset; };
         std::vector<OwnedTarget>  saved_targets;
         std::vector<OwnedHandler> saved_handlers;
         for (const auto& t : prog.metaprog_targets)
             saved_targets.push_back({static_cast<size_t>(t.ast_idx()),
                                      static_cast<uint32_t>(t.item_offset()),
-                                     std::string(t.trigger())});
+                                     std::string(t.trigger()), std::string(t.home())});
         for (const auto& h : prog.metaprog_handlers)
             saved_handlers.push_back({std::string(h.trigger()),
                                       std::string(h.hook_fn())});
@@ -4446,6 +4836,7 @@ int run_metaprog_dispatch(
             for (const auto& s : meta_prog.metacall_sites) {
                 if (s.ret_tag() == RT::ItemBlob)
                     meta_item_sites.push_back({std::string(s.thunk_source()),
+                                               std::string(s.thunk_blob()),
                                                std::string(s.callee_name()),
                                                std::string(s.thunk_name()),
                                                static_cast<size_t>(s.ast_idx()),
@@ -4457,7 +4848,9 @@ int run_metaprog_dispatch(
             bool* prev_any = g_any_emitted;
             g_any_emitted = &tmp_emitted;
             for (const auto& s : meta_item_sites) {
-                if (!s.thunk_source.empty())
+                if (!s.thunk_blob.empty())
+                    emit_thunk_blob(s.thunk_blob);
+                else if (!s.thunk_source.empty())
                     logos_emit_source_thunk(s.thunk_source.c_str());
             }
             g_any_emitted = prev_any;
@@ -4479,6 +4872,7 @@ int run_metaprog_dispatch(
                 resema_opts.delta_start_idx = 0;
             }
             if (opts.ast_unit_key) resema_opts.ast_unit_key = *opts.ast_unit_key;  // §1.2
+            if (opts.ast_home) resema_opts.ast_home = *opts.ast_home;
             meta_prog = sema_lower(asts, filenames, from_binary, resema_opts, {},
                                    opts.module_ids ? *opts.module_ids : std::vector<std::string>{});
             // §1.4 — the re-sema lowers the callee bodies REAL, so its sites
@@ -4600,7 +4994,9 @@ int run_metaprog_dispatch(
         stat_step(_t3, "borrow", iter);
         if (!meta_prog.ok()) { meta_prog.print_diags(stderr); return 1; }
 
-        mlir::MLIRContext meta_mlir_ctx;
+        mlir::MLIRContext meta_mlir_ctx(logos::compiler::mlir_multithreading()
+                                            ? mlir::MLIRContext::Threading::ENABLED
+                                            : mlir::MLIRContext::Threading::DISABLED);
         meta_mlir_ctx.getOrLoadDialect<mlir::func::FuncDialect>();
         meta_mlir_ctx.getOrLoadDialect<mlir::arith::ArithDialect>();
         meta_mlir_ctx.getOrLoadDialect<mlir::scf::SCFDialect>();
@@ -4840,7 +5236,13 @@ int run_metaprog_dispatch(
                     };
                     g_current_emit_ctx_valid = true;
                 }
+                const size_t emitted_from = asts.size();
                 reinterpret_cast<void (*)(uint32_t)>(sym)(tgt.item_offset);
+                // What a block-local target's handler emits belongs to its block.
+                if (opts.ast_home && !tgt.home.empty() && asts.size() > emitted_from) {
+                    opts.ast_home->resize(asts.size());
+                    for (size_t i = emitted_from; i < asts.size(); ++i) (*opts.ast_home)[i] = tgt.home;
+                }
                 g_current_emit_ctx_valid = false;
                 g_current_hook_name = nullptr;
             }
@@ -4879,7 +5281,7 @@ int run_metaprog_dispatch(
         int64_t _n_item_sites = 0;
         for (const auto& site : meta_item_sites) {
             ++_n_item_sites;
-            if (site.thunk_source.empty()) continue;
+            if (site.thunk_source.empty() && site.thunk_blob.empty()) continue;
             if (site.ast_idx >= asts.size()) continue;
             // Split the two halves: ORC materialization (compiling whatever the
             // thunk transitively reaches, which for a stdlib-spanning metaprog
@@ -6006,10 +6408,53 @@ int main(int argc, char** argv) {
     // from BOTH user-explicit -L/-l AND the system stdlib (LOGOS_LIB_DIR /
     // implicit search paths) — set LOGOS_NO_LIB_BINARY_SKIP=1 to disable
     // the system-stdlib half if a project wants to override stdlib symbols.
-    auto collect_syms = [&](const std::string& cmd) {
-        FILE* pipe = ::popen(cmd.c_str(), "r");
+    // One archive's `nm --defined-only -p -j`, cached next to it as `<archive>.nm`
+    // (first line: the archive's size and mtime). An archive changes only when
+    // rebuilt; nm over the stdlib cost ~0.25 s of every compile. A stale or
+    // missing cache is re-made (tmp + rename: parallel compiles race safely);
+    // an unwritable directory just runs nm.
+    auto archive_symbols = [](const std::string& a, const std::function<void(std::string_view)>& on_line) {
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(a, ec);
+        if (ec) return;
+        const auto mtime = std::filesystem::last_write_time(a, ec).time_since_epoch().count();
+        if (ec) return;
+        const std::string stamp = std::to_string(size) + " " + std::to_string(mtime);
+        const std::string cache = a + ".nm";
+        if (std::ifstream in(cache); in) {
+            std::string line;
+            if (std::getline(in, line) && line == stamp) {
+                while (std::getline(in, line)) on_line(line);
+                return;
+            }
+        }
+        FILE* pipe = ::popen(("nm --defined-only -p -j '" + a + "' 2>/dev/null").c_str(), "r");
         if (!pipe) return;
+        std::string body;
         logos::compiler::for_each_line(pipe, [&](std::string_view sv) {
+            on_line(sv);
+            body.append(sv).push_back('\n');
+            return true;
+        });
+        if (::pclose(pipe) != 0) return;
+        const std::string tmp = cache + "." + std::to_string(::getpid());
+        if (std::ofstream out(tmp); out) {
+            out << stamp << '\n' << body;
+            out.close();
+            if (out) std::filesystem::rename(tmp, cache, ec);
+        }
+        std::filesystem::remove(tmp, ec);
+    };
+    auto archives_in = [](const std::string& dir) {
+        std::vector<std::string> out;
+        std::error_code ec;
+        for (auto& e : std::filesystem::directory_iterator(dir, ec))
+            if (e.path().extension() == ".a") out.push_back(e.path().string());
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    auto collect_syms = [&](const std::string& archive) {
+        archive_symbols(archive, [&](std::string_view sv) {
             while (!sv.empty() && sv.back() == ' ') sv.remove_suffix(1);
             // ⚠ A METACALL THUNK IS NOT AN ABI SYMBOL — see the same guard in
             // emit_module.cpp for the measurement. `__metacall_thunk_<site_id>`
@@ -6035,20 +6480,17 @@ int main(int argc, char** argv) {
                 // desynced the two gates (gap #2) and, once `$M`-guarded,
                 // matched nothing — disabling skeleton-skip entirely.
             }
-            return true;
         });
-        ::pclose(pipe);
     };
     // `-p` (no-sort): we only build a set, so nm's default symbol sort is pure
     // waste — and it sorts via locale-aware strcoll (the #1 cost when compiling a
     // small stdlib consumer, ~9% of wall-clock, thousands of stdlib symbols).
     for (const auto& dir : explicit_lib_paths)
-        collect_syms("nm --defined-only -p -j " + dir + "/*.a 2>/dev/null");
-    for (const auto& f : explicit_lib_files)
-        collect_syms("nm --defined-only -p -j " + f + " 2>/dev/null");
+        for (const auto& a : archives_in(dir)) collect_syms(a);
+    for (const auto& f : explicit_lib_files) collect_syms(f);
     if (!std::getenv("LOGOS_NO_LIB_BINARY_SKIP")) {
         for (const auto& dir : search_paths)
-            collect_syms("nm --defined-only -p -j " + dir + "/*.a 2>/dev/null");
+            for (const auto& a : archives_in(dir)) collect_syms(a);
     }
     if (trace)
         std::fprintf(stderr, "[trace] binary_symbols: %zu from %zu archive(s)\n",
@@ -6259,6 +6701,7 @@ int main(int argc, char** argv) {
     // module_ids / ast_unit_key). Empty entries mean "key on the filename";
     // metaprog emitters that know which family they are producing declare it.
     std::vector<std::string> ast_unit_key(asts.size());
+    std::vector<std::string> ast_home;   // SemaOptions::ast_home, grown by the dispatcher
     // UnitGraph §1.4: the ORDER-edge source. metacall_sites is a worklist that
     // BOTH the dispatch loop and the drain loop below empty, so the facts have
     // to be collected as each round's program is produced. Declared next to
@@ -6289,6 +6732,7 @@ int main(int argc, char** argv) {
         o.implicit_prelude = implicit_prelude_pkg;
         o.module_ids     = &module_ids;  // module system: parallel to asts; grows with it
         o.ast_unit_key   = &ast_unit_key; // UnitGraph §1.2: fifth parallel array
+        o.ast_home       = &ast_home;
         o.order_facts    = &unit_order_facts; // §1.4: edge source, per round
         o.self_module_id = "";           // a plain user program is in the global module (no id)
         o.module_name_to_id = module_name_to_id;      // §B-coex: `use … from` in discovery
@@ -6479,6 +6923,7 @@ int main(int argc, char** argv) {
     default_opts.module_name_to_id = module_name_to_id;    // §3: resolve `use … from <name>`
     default_opts.module_prelude = module_prelude;
     default_opts.ast_unit_key = ast_unit_key;   // UnitGraph §1.2 — refreshed; the array GROWS
+    default_opts.ast_home = ast_home;
     prog = logos::compiler::sema_lower(asts, filenames, from_binary, default_opts, is_lazy, module_ids);
     // UnitGraph §1.4 — every program the driver lowers is noted, because
     // metacall_sites is a WORKLIST the loops below drain: a site is visible in
@@ -6529,6 +6974,7 @@ int main(int argc, char** argv) {
             g_asts = &asts; g_filenames = &filenames; g_from_binary = &from_binary;
             g_any_emitted = &plan_any_emitted;
             default_opts.ast_unit_key = ast_unit_key;   // UnitGraph §1.2 — refreshed; the array GROWS
+            default_opts.ast_home = ast_home;
             prog = logos::compiler::sema_lower(asts, filenames, from_binary,
                                                default_opts, is_lazy, module_ids);
             return 1;
@@ -6573,6 +7019,11 @@ int main(int argc, char** argv) {
             // Step 1: emit thunk sources for new sites (dedup via emit_seen).
             bool emitted_any_thunk = false;
             for (const auto& site : prog.metacall_sites) {
+                if (!site.thunk_blob().empty()) {
+                    if (emit_thunk_blob(std::string(site.thunk_blob())))
+                        emitted_any_thunk = true;
+                    continue;
+                }
                 if (site.thunk_source().empty()) continue;
                 if (logos_emit_source_thunk(std::string(site.thunk_source()).c_str()))
                     emitted_any_thunk = true;
@@ -6581,6 +7032,7 @@ int main(int argc, char** argv) {
                 // Re-sema so the JIT module below picks up the new thunks.
                 auto _t_resema = std::chrono::steady_clock::now();
                 default_opts.ast_unit_key = ast_unit_key;   // UnitGraph §1.2 — refreshed; the array GROWS
+                default_opts.ast_home = ast_home;
                 prog = logos::compiler::sema_lower(asts, filenames, from_binary, default_opts, is_lazy, module_ids);
                 unit_order_facts.note_program(prog);   // §1.4
                 mc_stat_step(_t_resema, "resema_after_emit", mi);
@@ -6648,7 +7100,9 @@ int main(int argc, char** argv) {
             mc_stat_step(_mc_t, "borrow", mi);
             if (!mc_prog.ok()) { mc_prog.print_diags(stderr); return 1; }
 
-            mlir::MLIRContext mc_ctx;
+            mlir::MLIRContext mc_ctx(logos::compiler::mlir_multithreading()
+                                         ? mlir::MLIRContext::Threading::ENABLED
+                                         : mlir::MLIRContext::Threading::DISABLED);
             mc_ctx.getOrLoadDialect<mlir::func::FuncDialect>();
             mc_ctx.getOrLoadDialect<mlir::arith::ArithDialect>();
             mc_ctx.getOrLoadDialect<mlir::scf::SCFDialect>();
@@ -6726,7 +7180,7 @@ int main(int argc, char** argv) {
             using RT = logos::compiler::lir::MetacallRetTag;
             bool any_spliced = false;
             for (const auto& site : saved_metacall_sites) {
-                if (site.thunk_source().empty()) continue;
+                if (site.thunk_source().empty() && site.thunk_blob().empty()) continue;
                 if (site.ast_idx() >= asts.size()) continue;
                 auto* sym = mc_jit->lookup(std::string(site.thunk_name()));
                 UnitScopeReset _unit_scope;   // UnitGraph §1.2
@@ -6956,6 +7410,7 @@ int main(int argc, char** argv) {
             (void)any_spliced;
             auto _mc_t_resema = std::chrono::steady_clock::now();
             default_opts.ast_unit_key = ast_unit_key;   // UnitGraph §1.2 — refreshed; the array GROWS
+            default_opts.ast_home = ast_home;
             prog = logos::compiler::sema_lower(asts, filenames, from_binary, default_opts, is_lazy, module_ids);
             unit_order_facts.note_program(prog);   // §1.4
             mc_stat_step(_mc_t_resema, "resema_after_splice", mi);
@@ -7003,7 +7458,6 @@ int main(int argc, char** argv) {
         // calls resolve to the user-visible test fns.
         std::string s;
         s  = "package " + entry_pkg + ";\n";
-        s += "extern fn write(fd: i32, buf: *const u8, n: i64) -> i64;\n";
         s += "extern fn logos_run_with_recovery(fn_ptr: fn()) -> i32;\n";
         s += "extern fn logos_test_print_start(name: *const u8, n: i64);\n";
         s += "extern fn logos_test_print_ok();\n";
@@ -7106,6 +7560,7 @@ int main(int argc, char** argv) {
         runner_opts.module_name_to_id = module_name_to_id;
         runner_opts.module_prelude = module_prelude;
         runner_opts.ast_unit_key = ast_unit_key;   // UnitGraph §1.2 — refreshed; the array GROWS
+        runner_opts.ast_home = ast_home;
         prog = logos::compiler::sema_lower(asts, filenames, from_binary, runner_opts, is_lazy, module_ids);
         unit_order_facts.note_program(prog);   // §1.4
         prog.print_diags(stderr);
@@ -7559,36 +8014,16 @@ int main(int argc, char** argv) {
     g_any_emitted = &drain_any_emitted;
     bool emitted_chunk = false;
     for (const auto& fd : fresh_demands) {
-        auto src_it = prog.wstatic_sources.find(fd.cfg_hash);
-        if (src_it == prog.wstatic_sources.end()) {
+        std::string chunk = factory_chunk(prog, fd.cfg_hash);
+        if (chunk.empty()) {
             std::fprintf(stderr,
                 "logosc: metaclass: demand %s<@hs_%016llx> (%s) has no captured "
-                "CFG document source (sema wstatic_sources gap)\n",
+                "CFG document (sema wstatic_cfgs gap)\n",
                 fd.base.c_str(), (unsigned long long)fd.cfg_hash, fd.cname.c_str());
             return 1;
         }
         char hex[17];
         std::snprintf(hex, sizeof hex, "%016llx", (unsigned long long)fd.cfg_hash);
-        // Escape the CFG source for a Logos string literal (same table as
-        // render_ctfe_lit's str case).
-        std::string esc = esc_lit(src_it->second);
-        std::string chunk;
-        chunk += "package logos.gen;\n";
-        chunk += "use logos.lcm.canon.container_item;\n";
-        // The factory's family blobs splice INTO THIS CHUNK's unit, and a
-        // generated `impl BtLeaf/BtBranch/Ctr` is trait-checked at COLLECT
-        // time against the DECLARING unit's imports (a blob-emitted `use`
-        // resolves names too late for that check) — the declaring unit of a
-        // drained family is this chunk itself, so it must import the trait
-        // hub. The module is loaded transitively (container_item → bt.ops →
-        // bt.map) whenever the factory is available, and this `use` rides
-        // the chunk source from parse time.
-        chunk += "use logos.mem.bt.map;\n";
-        chunk += "metacall __container_factory(\"";
-        chunk += hex;
-        chunk += "\", \"";
-        chunk += esc;
-        chunk += "\");\n";
         if (logos_emit_source(chunk.c_str())) emitted_chunk = true;
         drained_factory_hashes.insert(fd.cfg_hash);
         std::fprintf(stderr, "metaclass: factory drained @hs_%s\n", hex);
@@ -7621,6 +8056,7 @@ int main(int argc, char** argv) {
             drain_opts.module_prelude = module_prelude;
         }
         drain_opts.ast_unit_key = ast_unit_key;   // UnitGraph §1.2 — refreshed; the array GROWS
+        drain_opts.ast_home = ast_home;
         prog = logos::compiler::sema_lower(asts, filenames, from_binary,
                                            drain_opts, is_lazy, module_ids);
         unit_order_facts.note_program(prog);   // §1.4
@@ -7744,12 +8180,12 @@ int main(int argc, char** argv) {
                 std::string short_label = s.label.substr(3);
                 mc_by_label[short_label] += s.ms;
                 mc_count[short_label]    += 1;
-                mc_total                 += s.ms;
+                if (s.label.substr(3, 1) != " ") mc_total += s.ms;   // an indented label is a COUNT row
                 if (s.iter + 1 > mc_iters) mc_iters = s.iter + 1;
             } else {
                 mp_by_label[s.label] += s.ms;
                 mp_count[s.label]    += 1;
-                mp_total             += s.ms;
+                if (s.label.substr(0, 1) != " ") mp_total += s.ms;   // an indented label is a COUNT row
                 if (s.iter + 1 > mp_iters) mp_iters = s.iter + 1;
             }
         }
@@ -7784,7 +8220,18 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "    %-26s %8lld\n",
                          "subtotal", (long long)mc_total);
         }
+        if (g_cb_parse_as.calls || g_cb_emit_item.calls) {
+            std::fprintf(stderr, "%s\n", rule);
+            std::fprintf(stderr, "  Metaprogram callbacks    (NESTED in JIT runs)\n");
+            for (auto [label, st] : {std::pair<const char*, CallbackStat*>{"parse_as", &g_cb_parse_as},
+                                     std::pair<const char*, CallbackStat*>{"emit item (splice)", &g_cb_emit_item}})
+                std::fprintf(stderr, "    %-26s %8lld  (×%lld)\n", label,
+                             (long long)(st->ns / 1000000), (long long)st->calls.load());
+        }
+        int64_t top_sum = 0;
+        for (auto& [label, ms] : top_by_label) top_sum += ms;
         std::fprintf(stderr, "%s\n", rule);
+        std::fprintf(stderr, "  %-28s %8lld\n", "top-level unaccounted", (long long)(total_ms - top_sum));
         std::fprintf(stderr, "  %-28s %8lld\n", "wall-clock total", (long long)total_ms);
         std::fprintf(stderr, "%s\n", rule);
     }

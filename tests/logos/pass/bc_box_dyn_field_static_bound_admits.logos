@@ -1,0 +1,50 @@
+// A STRUCT OR ENUM WITH NO LIFETIME PARAMETER HOLDS NO LOAN THROUGH AN OWNING `dyn`.
+//
+// `Box<dyn Dev>` / `Box<dyn Fn() -> u64>` in a field is `+ 'static` by Rust's
+// default object bound, so `fn fork(st: &mut Store) -> Store` returns a value
+// that borrows nothing from `st`. The DL checker read the owning `dyn` as an
+// erased loan, gave the lifetime-free struct an elided region, tied the result
+// to the `&mut` argument and refused `return fork(&mut st)` ("cannot return
+// reference to local variable 'st'") — directly, behind `*mut`, inside a
+// `Vec`, and as an enum payload. The escape through such a field stays refused
+// at the coercion (fail/bc_box_dyn_field_borrow_escape_fail). rustc 1.98.1, the
+// same program: exit 0.
+package bc_box_dyn_field_static_bound_admits;
+
+trait Dev { fn size(self: &Self) -> u64; }
+struct Ram { n: u64 }
+impl Dev for Ram { fn size(self: &Self) -> u64 { return self.n; } }
+
+struct Space { dev: Box<dyn Dev> }
+struct Store { next: u64, space: *mut Space }
+fn fork(st: &mut Store) -> Store { return Store { next: st.next + 1u64, space: st.space }; }
+fn with_id(sp: *mut Space) -> Store { let mut st: Store = Store { next: 1u64, space: sp }; return fork(&mut st); }
+
+struct Direct { dev: Box<dyn Dev> }
+fn fork_d(d: &mut Direct) -> Direct { return Direct { dev: Box::new(Ram { n: d.dev.size() + 10u64 }) }; }
+fn with_d() -> Direct { let mut d = Direct { dev: Box::new(Ram { n: 3u64 }) }; return fork_d(&mut d); }
+
+struct Cb { f: Box<dyn Fn() -> u64> }
+fn fork_c(c: &mut Cb) -> Cb { let v = (c.f)() * 2u64; return Cb { f: Box::new(move || v) }; }
+fn with_c() -> Cb { let mut c = Cb { f: Box::new(|| 21u64) }; return fork_c(&mut c); }
+
+struct Many { devs: Vec<Box<dyn Dev>> }
+fn fork_m(m: &mut Many) -> Many { let mut v: Vec<Box<dyn Dev>> = Vec::new(); v.push(Box::new(Ram { n: m.devs.len() as u64 })); return Many { devs: v }; }
+fn with_m() -> Many { let mut m = Many { devs: Vec::new() }; m.devs.push(Box::new(Ram { n: 0u64 })); m.devs.push(Box::new(Ram { n: 0u64 })); return fork_m(&mut m); }
+
+enum Slot { Empty, Full(Box<dyn Dev>) }
+fn fork_e(s: &mut Slot) -> Slot { match s { Slot::Full(d) => { return Slot::Full(Box::new(Ram { n: d.size() + 100u64 })); } Slot::Empty => { return Slot::Empty; } } }
+fn with_e() -> Slot { let mut s = Slot::Full(Box::new(Ram { n: 7u64 })); return fork_e(&mut s); }
+
+fn main() -> i32 {
+    let mut sp = Space { dev: Box::new(Ram { n: 5u64 }) };
+    let st = with_id(&mut sp as *mut Space);
+    if st.next != 2u64 { return 1; }
+    if unsafe { (*st.space).dev.size() } != 5u64 { return 2; }
+    if with_d().dev.size() != 13u64 { return 3; }
+    if (with_c().f)() != 42u64 { return 4; }
+    let m = with_m();
+    if m.devs.len() != 1 || m.devs[0].size() != 2u64 { return 5; }
+    match with_e() { Slot::Full(d) => { if d.size() != 107u64 { return 6; } } Slot::Empty => { return 7; } }
+    return 0;
+}

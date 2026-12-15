@@ -1,0 +1,14 @@
+// A method of `impl Tr for &[i64]` on a `&mut [i64]` receiver: no autoref step reaches `&&[i64]` (the probe took it, the impls sharing one key).
+// rustc 1.98.1, the same program: E0599.
+package impl_ref_slice_method_on_mut_ref_slice_fail;
+
+trait Tr { fn g(&self) -> i64; }
+impl<'a> Tr for &'a [i64] { fn g(&self) -> i64 { return 1; } }
+trait Tm { fn m(&self) -> i64; }
+impl<'a> Tm for &'a mut [i64] { fn m(&self) -> i64 { return 2; } }
+fn via<T: Tr>(t: &T) -> i64 { return t.g(); }
+
+fn main() -> i32 {
+    let mut a: [i64; 1] = [1];
+    let mb: &mut [i64] = &mut a; return mb.g() as i32;
+}

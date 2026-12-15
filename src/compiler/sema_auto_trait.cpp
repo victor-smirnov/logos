@@ -45,22 +45,23 @@ bool SemaChecker::is_auto_trait_satisfied(
     auto cycle_key = type_str(tv) + "::" + std::to_string(auto_trait_id.v);
     if (visited.count(cycle_key)) return true;
     visited.insert(cycle_key);
-    auto find_impl = [&](const std::string& name) -> const SemaImplInfo* {
-        auto it = impls_.find(ImplKey{auto_trait_id, name});
-        return it == impls_.end() ? nullptr : &it->second;
+    // ADR 0030 S9b row 2: the impl of this auto trait for `ty` by the owner's
+    // identity — an exact Self first, else a Self pattern (`impl<T> Send for
+    // W<T>`); a negative impl answers too.
+    auto find_impl = [&](TypeRef ty) -> const SemaImplInfo* {
+        const SemaImplInfo* by_pattern = nullptr;
+        for (auto* info : impls_for_(trait_name, ty)) {
+            TypeRef st = info->self_type ? info->self_type : info->target_typeref;
+            if (!st) continue;
+            if (types_equal(st, ty)) return info;
+            if (!by_pattern && self_pattern_match_(st, ty)) by_pattern = info;
+        }
+        return by_pattern;
     };
     // Check explicit impl (positive or negative) for one of the candidate keys.
     // Returns: 1 = positive (accept), 0 = no match, -1 = negative (reject).
     auto check_impl_for_struct = [&](TypeRef ty) -> int {
-        std::string mangled = (ty.kind() == Kind::Struct || ty.kind() == Kind::ZonedStruct)
-                            ? concrete_struct_name(ty) : std::string{};
-        std::string base = (ty.kind() == Kind::Struct || ty.kind() == Kind::ZonedStruct)
-                         ? std::string(ty.struct_name())
-                         : (ty.kind() == Kind::Enum ? std::string(ty.enum_name()) : std::string{});
-        const SemaImplInfo* info = nullptr;
-        if (!mangled.empty()) info = find_impl(mangled);
-        if (!info) info = find_impl(type_str(ty));
-        if (!info && !base.empty()) info = find_impl(base);
+        const SemaImplInfo* info = find_impl(ty);
         if (!info) return 0;
         if (info->is_negative) return -1;
         // Positive impl. If it's a generic-target impl with type params, honour
@@ -123,12 +124,11 @@ bool SemaChecker::is_auto_trait_satisfied(
     // Send/Sync-shaped cases below.
     case Kind::Ptr: {
         if (auto_trait_id == kUnpin) {
-            auto* info0 = find_impl(type_str(tv));
+            auto* info0 = find_impl(tv);
             if (info0 && info0->is_negative) return false;
             return true;
         }
-        std::string tstr = type_str(tv);
-        auto* info = find_impl(tstr);
+        auto* info = find_impl(tv);
         if (info) return !info->is_negative;
         return false;
     }

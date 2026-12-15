@@ -799,6 +799,9 @@ struct LProgram {
     // destructor — the `Drop` lang item's `drop` mono selects by identity —
     // keyed `pkg \x1f emitted-name`; "" = no `Drop` impl.
     std::unordered_map<std::string, std::string> drop_symbols;
+    // The same for every emitted `#[self_describing]` struct: the
+    // `SelfDescribing` lang item's `dst_len` mono selects; "" = no impl.
+    std::unordered_map<std::string, std::string> dst_len_symbols;
 
     // ADR 0007 slice 1c: pools for WritVal / EClosure. Append-only,
     // lifetime = LProgram. shared_ptr so multiple LPrograms can share the SAME
@@ -951,7 +954,7 @@ struct LProgram {
         std::string class_args;  // its type args as written ("K, V"; "" = none)
         std::string param_name;  // the source parameter's name
         std::string tparams;     // the item's own type-param list, verbatim
-        std::string params_text; // the full parameter list, canonical syntax
+        std::vector<std::pair<std::string, std::string>> params;  // (name, type src), in order
         std::string query_text;  // the raw query body
         std::string class_spec;  // the class DECLARATION, serialized — the
                                  // binding needs its facts, and through them
@@ -989,10 +992,12 @@ struct LProgram {
     // instantiation it may owe is discovered in a body.
     bool deferred_plan_work = false;
 
-    // ADR 0021 §3: WritStatic docs as SOURCE TEXT, keyed by the same content
-    // hash as wstatic_registry_. Sema fills at resolve_wstatic_value; the
-    // factory drain renders `metacall <factory>("@{…}")` chunks from it.
-    std::unordered_map<uint64_t, std::string> wstatic_sources;
+    // ADR 0021 §3 / ADR 0030 R0 M6: WritStatic docs as AST, keyed by the same
+    // content hash as wstatic_registry_. Each value is a compacted Writ doc whose
+    // root is LIT_WSTATIC over the CANONICAL copy of the literal (type slots
+    // resolved, see SemaChecker::wstatic_cfg_doc_). Sema fills at
+    // resolve_wstatic_value; the factory reads it via logos_wstatic_cfg.
+    std::unordered_map<uint64_t, std::string> wstatic_cfgs;
 
     // Function-style macro arg blobs (slice 1.3b of fn-macros).
     //
@@ -1312,6 +1317,10 @@ struct SemaOptions {
     // sema-lowered function is stamped with the resulting key, so the partition
     // is CARRIED from the producer rather than recovered from mangled names.
     std::vector<std::string> ast_unit_key;
+    // Per-AST, parallel to asts: for a doc a metaprog handler emitted for a
+    // BLOCK-LOCAL target, that target as "<ast idx>:<item offset>" (its items
+    // are items of that block); empty otherwise. Indices past the end read empty.
+    std::vector<std::string> ast_home;
 };
 
 // Run semantic analysis and produce L-IR from all parsed module ASTs.

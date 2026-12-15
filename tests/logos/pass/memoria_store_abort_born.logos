@@ -1,0 +1,110 @@
+// ADR 0040 B1: a write transaction that is never committed is an ABORT, and
+// the abort frees exactly the blocks the transaction allocated. The store
+// keeps a born set (the blocks a transaction allocated and has not freed);
+// commit publishes it, and closing the last wrapper of an uncommitted
+// snapshot frees it.
+//
+// The oracle is not the store's own count. Run under the valgrind leak gate
+// (logos_09_store_abort_born_valgrind), a born block the abort missed is a
+// definite leak, and an older block it freed by mistake is an invalid read
+// when the committed version is read back below. The printed lines check the
+// visible half: provisional blocks before commit, none after, and the
+// committed version unchanged by aborted writes across leaf and branch splits.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.bt.blockptr;
+use logos.mem.sync;
+use logos.std.fmt;
+
+container Ledger {
+    kind ordered_map;
+    entry { key: u64, val: u64 }
+    measure max(key);
+}
+
+pub container Vled {
+    kind vector;
+    entry { elem: u64 }
+    measure count;
+}
+
+const LEDGER: u64 = 1u64;
+const VEC: u64 = 2u64;
+
+fn digest(s: &Arc<dyn Snapshot>) -> u64 {
+    let l = open_ctr::<typeof(Ledger)>(s, LEDGER);
+    let v = open_ctr::<typeof(Vled)>(s, VEC);
+    let mut h: u64 = l.size() * 31u64 + v.size();
+    let mut i: u64 = 0u64;
+    while i < 2000u64 { h = h + (i + 1u64) * l.get_or(i * 3u64, 0u64); i = i + 1u64; }
+    let n: u64 = v.size();
+    i = 0u64;
+    while i < n { h = h + (i + 7u64) * v.get(i); i = i + 1u64; }
+    return h;
+}
+
+fn root_provisional(s: &Arc<dyn Snapshot>, id: u64) -> bool {
+    let ms: &MemorySnapshot = memory_snapshot_of(&**s);
+    let e: DirEntry = ms.root_of(id);
+    return ms.is_provisional(ms.id_of(block_from_addr(e.root)));
+}
+
+fn born(s: &Arc<dyn Snapshot>) -> u64 { return memory_snapshot_of(&**s).born_count(); }
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let s1: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    {
+        let mut l = create_ctr::<typeof(Ledger)>(&s1, LEDGER);
+        let mut i: u64 = 0u64;
+        while i < 2000u64 { l.insert(i * 3u64, i + 5u64); i = i + 1u64; }
+        let mut v = create_ctr::<typeof(Vled)>(&s1, VEC);
+        i = 0u64;
+        while i < 3000u64 { v.append(i * 7u64 + 1u64); i = i + 1u64; }
+    }
+    println!("tick0 provisional {} {}", born(&s1) > 0u64, root_provisional(&s1, LEDGER));
+    s1.commit();
+    println!("commit published {} {}", born(&s1) == 0u64, !root_provisional(&s1, LEDGER));
+    let before: u64 = digest(&s1);
+
+    // tick 1: writes that split leaves and branches in both containers, then
+    // the snapshot closes uncommitted
+    {
+        let s2: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+        println!("fork born nothing {}", born(&s2) == 0u64);
+        {
+            let mut l2 = open_ctr::<typeof(Ledger)>(&s2, LEDGER);
+            let mut i: u64 = 0u64;
+            while i < 1500u64 { l2.insert(i * 3u64 + 1u64, i); i = i + 1u64; }
+            let mut v2 = open_ctr::<typeof(Vled)>(&s2, VEC);
+            v2.insert_at(10u64, 5u64);
+            i = 0u64;
+            while i < 2000u64 { v2.append(i); i = i + 1u64; }
+        }
+        println!("tick1 provisional {} {} {}", born(&s2) > 0u64, root_provisional(&s2, LEDGER),
+                 !root_provisional(&s1, LEDGER));
+    }
+
+    // tick 2: a block allocated and never linked is freed by the set alone
+    {
+        let s3: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+        let ms: &MemorySnapshot = memory_snapshot_of(&*s3);
+        let b: MemBlockPtr = ms.alloc_block(4096u32, 2u32);
+        println!("tick2 unlinked {} {}", ms.born_count() == 1u64, ms.is_provisional(ms.id_of(b)));
+    }
+
+    // the committed version is untouched, and the next tick commits
+    let s4: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    println!("after aborts {} {}", digest(&s4) == before, digest(&s1) == before);
+    {
+        let mut l4 = open_ctr::<typeof(Ledger)>(&s4, LEDGER);
+        l4.insert(1u64, 77u64);
+    }
+    s4.commit();
+    println!("tick3 committed {} {}", born(&s4) == 0u64, digest(&s4) != before);
+    return 0i32;
+}

@@ -1,0 +1,182 @@
+// deem_circuit_usum_e2e — ADR 0033 I2 (S5): a sum over an unsigned column in a
+// circuit. Its accumulator is the column's (`agg_acc_ty`: u64 for u64 and
+// usize), under u64's own overflow predicate: a retraction takes |w| copies
+// away (`el_subu`, below zero is Err), an insertion adds them (`el_addu`, past
+// 2^64-1 is Err). Values are multiples of 2^61, so totals cross 2^63 (past i64,
+// inside u64) and reach 2^64 (past u64). Each tick: the circuit's step is Err
+// exactly when the one-shot query over the tick's inputs is Err; on Ok the
+// snapshot equals the one-shot output, on Err the state is the pre-step state
+// and the tick is dropped from the model. Then by hand: retractions fold before
+// insertions (a tick whose insertion-first order passes 2^64-1 on the way to
+// a final total inside it is Ok), and a retraction below zero is Err.
+package test;
+
+use logos.std.wql.wql;
+use logos.std.wql.el;
+use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+use logos.mem.string;
+use logos.lang.option;
+use logos.lang.result;
+use logos.std.io;
+
+#[derive_clone]
+pub struct U { k: i64, v: u64 }
+#[derive_clone]
+pub struct Z { k: i64, n: usize }
+
+pub deem u1(us: &[U]) { from us u group by u.k aggregate t = sum(u.v) select (key, t) }
+pub deem u2(zs: &[Z]) { from zs z group by z.k aggregate c = count(), t = sum(z.n) select (key, c, t) }
+pub deem u3(us: &[U]) { from us u where u.v > 0 group by u.k aggregate t = sum(u.v) having t > 4611686018427387904 select key }
+
+struct Lcg { s: u64 }
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 { self.s = self.s.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64); return self.s >> 33u64; }
+}
+
+fn zs1(v: &Vec<(i64, u64)>) -> ZSet<(i64, u64)> {
+    let mut z: ZSet<(i64, u64)> = ZSet::new();
+    let mut i: i64 = 0i64;
+    while i < v.len() { z.insert(v[i], 1i64); i = i + 1i64; }
+    return z;
+}
+fn zs2(v: &Vec<(i64, i64, u64)>) -> ZSet<(i64, i64, u64)> {
+    let mut z: ZSet<(i64, i64, u64)> = ZSet::new();
+    let mut i: i64 = 0i64;
+    while i < v.len() { z.insert(v[i], 1i64); i = i + 1i64; }
+    return z;
+}
+fn zs3(v: &Vec<i64>) -> ZSet<i64> {
+    let mut z: ZSet<i64> = ZSet::new();
+    let mut i: i64 = 0i64;
+    while i < v.len() { z.insert(v[i], 1i64); i = i + 1i64; }
+    return z;
+}
+fn same1(a: &ZSet<(i64, u64)>, b: &ZSet<(i64, u64)>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut it = a.iter();
+    loop { match it.next() { Option::Some(kw) => { if b.weight(kw.0) != kw.1 { return false; } } Option::None => { break; } } }
+    return true;
+}
+fn same2(a: &ZSet<(i64, i64, u64)>, b: &ZSet<(i64, i64, u64)>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut it = a.iter();
+    loop { match it.next() { Option::Some(kw) => { if b.weight(kw.0) != kw.1 { return false; } } Option::None => { break; } } }
+    return true;
+}
+fn same3(a: &ZSet<i64>, b: &ZSet<i64>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut it = a.iter();
+    loop { match it.next() { Option::Some(kw) => { if b.weight(kw.0) != kw.1 { return false; } } Option::None => { break; } } }
+    return true;
+}
+
+fn run_all() -> i32 {
+    let mut rng: Lcg = Lcg { s: 89u64 };
+    let mut c1: U1Circuit = U1Circuit::new();
+    let mut c2: U2Circuit = U2Circuit::new();
+    let mut c3: U3Circuit = U3Circuit::new();
+    let mut us: Vec<U> = Vec::new();
+    let mut zz: Vec<Z> = Vec::new();
+    let mut errs: i64 = 0i64;
+    let mut oks: i64 = 0i64;
+    let mut tick: i64 = 0i64;
+    while tick < 80i64 {
+        let mut e1: U1DeltaIn = U1DeltaIn::new();
+        let mut e2: U2DeltaIn = U2DeltaIn::new();
+        let mut e3: U3DeltaIn = U3DeltaIn::new();
+        let mut nus: Vec<U> = us.clone();
+        let mut nzz: Vec<Z> = zz.clone();
+        let n: u64 = 1u64 + rng.next() % 3u64;
+        let mut i: u64 = 0u64;
+        while i < n {
+            let del: bool = rng.next() % 3u64 == 0u64;
+            let mut u: U = U { k: (rng.next() % 2u64) as i64, v: (rng.next() % 4u64) * 2305843009213693952u64 };
+            let mut w: i64 = 1i64;
+            if del && nus.len() > 0i64 { u = nus.remove((rng.next() % (nus.len() as u64)) as i64); w = -1i64; }
+            e1.us.insert(u1_row_us(&u), w); e3.us.insert(u3_row_us(&u), w);
+            if w > 0i64 { nus.push(u); }
+            let mut z: Z = Z { k: (rng.next() % 2u64) as i64, n: ((rng.next() % 4u64) * 2305843009213693952u64) as usize };
+            let mut wz: i64 = 1i64;
+            if del && nzz.len() > 0i64 { z = nzz.remove((rng.next() % (nzz.len() as u64)) as i64); wz = -1i64; }
+            e2.zs.insert(u2_row_zs(&z), wz);
+            if wz > 0i64 { nzz.push(z); }
+            i = i + 1u64;
+        }
+        // u1 and u3 read the same rows: both Err or both Ok with the one-shot
+        let b1: ZSet<(i64, u64)> = c1.snapshot().clone_zset();
+        let b3: ZSet<i64> = c3.snapshot().clone_zset();
+        let r1 = c1.step(&e1);
+        let r3 = c3.step(&e3);
+        match u1(nus.as_slice()) {
+            Result::Ok(v) => {
+                match r1 { Result::Ok(_o) => {} Result::Err(_) => { return 1i32; } }
+                if !same1(c1.snapshot(), &zs1(&v)) { return 11i32; }
+                match u3(nus.as_slice()) {
+                    Result::Ok(v3) => {
+                        match r3 { Result::Ok(_o) => {} Result::Err(_) => { return 3i32; } }
+                        if !same3(c3.snapshot(), &zs3(&v3)) { return 13i32; }
+                    }
+                    Result::Err(_) => { return 23i32; }
+                }
+                us = nus; oks = oks + 1i64;
+            }
+            Result::Err(_) => {
+                match r1 { Result::Ok(_o) => { return 21i32; } Result::Err(_) => {} }
+                match r3 { Result::Ok(_o) => { return 33i32; } Result::Err(_) => {} }
+                if !same1(c1.snapshot(), &b1) { return 31i32; }
+                if !same3(c3.snapshot(), &b3) { return 34i32; }
+                errs = errs + 1i64;
+            }
+        }
+        let b2: ZSet<(i64, i64, u64)> = c2.snapshot().clone_zset();
+        let r2 = c2.step(&e2);
+        match u2(nzz.as_slice()) {
+            Result::Ok(v) => {
+                match r2 { Result::Ok(_o) => {} Result::Err(_) => { return 2i32; } }
+                if !same2(c2.snapshot(), &zs2(&v)) { return 12i32; }
+                zz = nzz;
+            }
+            Result::Err(_) => {
+                match r2 { Result::Ok(_o) => { return 22i32; } Result::Err(_) => {} }
+                if !same2(c2.snapshot(), &b2) { return 32i32; }
+            }
+        }
+        tick = tick + 1i64;
+    }
+    // both directions were exercised
+    if errs == 0i64 || oks == 0i64 { return 40i32; }
+
+    // by hand: key 1 holds 2^63 and 2^63-1 (the u64 maximum). One tick takes
+    // the 2^63 away and adds 2^63 back as another row: insertion first passes
+    // 2^64-1, retraction first never does, and the final total is the maximum.
+    let mut h: U1Circuit = U1Circuit::new();
+    let mut g1: U1DeltaIn = U1DeltaIn::new();
+    g1.us.insert(u1_row_us(&U { k: 1, v: 9223372036854775808u64 }), 1i64);
+    g1.us.insert(u1_row_us(&U { k: 1, v: 9223372036854775807u64 }), 1i64);
+    match h.step(&g1) { Result::Ok(_o) => {} Result::Err(_) => { return 41i32; } }
+    let mut g2: U1DeltaIn = U1DeltaIn::new();
+    g2.us.insert(u1_row_us(&U { k: 1, v: 9223372036854775808u64 }), -1i64);
+    g2.us.insert(u1_row_us(&U { k: 2, v: 9223372036854775808u64 }), 1i64);
+    g2.us.insert(u1_row_us(&U { k: 1, v: 9223372036854775806u64 }), 1i64);
+    match h.step(&g2) { Result::Ok(_o) => {} Result::Err(_) => { return 42i32; } }
+    if h.snapshot().weight(&(1i64, 18446744073709551613u64)) != 1i64 { return 43i32; }
+    if h.snapshot().weight(&(2i64, 9223372036854775808u64)) != 1i64 { return 44i32; }
+    if h.snapshot().len() != 2i64 { return 45i32; }
+    // a retraction below zero is Err, and the state is unchanged
+    let mut g3: U1DeltaIn = U1DeltaIn::new();
+    g3.us.insert(u1_row_us(&U { k: 2, v: 9223372036854775809u64 }), -1i64);
+    match h.step(&g3) { Result::Ok(_o) => { return 46i32; } Result::Err(_) => {} }
+    if h.snapshot().weight(&(2i64, 9223372036854775808u64)) != 1i64 || h.snapshot().len() != 2i64 { return 47i32; }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL circuit_usum: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

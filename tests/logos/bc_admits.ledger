@@ -1,7 +1,8 @@
-# ⚠ GENERATED FROM THE GITHUB ISSUES — DO NOT EDIT BY HAND.
-# The issues are the source of truth (2026-09-17). Regenerate with
-#   scripts/issues-to-ledger.py --list bc-admits --write
-# and check for drift with `--check`. A hand edit here is lost at the next pull.
+# ⚠ HAND-MAINTAINED (the public issues are frozen; User: keep the
+# ledger instead of issues, sync later). Edit the rows, record each edit in
+# tests/logos/ledger_issue_sync.pending, then
+#   scripts/issues-to-ledger.py --list bc-admits --restamp
+# `--write` (a pull from the issues) refuses while that file lists edits.
 
 # bc_admits.ledger — PROGRAMS rustc REJECTS AND logosc COMPILES, named one per
 # row. THIS FILE IS THE ACTIONABLE QUEUE: every row here is a borrow-check

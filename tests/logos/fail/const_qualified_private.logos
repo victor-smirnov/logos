@@ -1,0 +1,4 @@
+package const_qualified_private;
+// A qualified path to a private const of another package is E0603.
+use myvis;
+fn main() -> i32 { myvis::SECRET }

@@ -1,0 +1,23 @@
+// TWO TRAITS OF ONE NAME, ONE SELF: A BOUND IS ITS OWN TRAIT.
+//
+// `coex/alpha.logos` declares `trait Tg` and `struct Tz`; `coex/beta.logos`
+// declares another `trait Tg` and implements it for alpha's `Tz`. Each package
+// calls `tg` on a `Tz` directly and through a generic `T: Tg`. mono selected a
+// bound's method by the trait's bare name: both impls answered, the answer was
+// dropped as ambiguous, and both generic calls ended in an ICE ("resolves to no
+// impl"). rustc (the same program as two modules): exit 0.
+//
+// CORRECT: alpha 6 both ways, beta 1005 both ways.
+package coex_trait_homonym_bound;
+
+use alpha;
+use beta;
+
+fn main() -> i64 {
+    let z = alpha.Tz { v: 5 };
+    if alpha_tg(&z) != 6 { return 10; }
+    if beta_tg(&z) != 1005 { return 11; }
+    if alpha_tg_via_gen(&z) != 6 { return 12; }
+    if beta_tg_via_gen(&z) != 1005 { return 13; }
+    return 0;
+}

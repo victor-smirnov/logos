@@ -180,6 +180,10 @@ SINGLETONS = {
         T('logos_00_key_identity_lint',
           ['{tsrc}/key_identity_lint.sh', '{src}', '{tsrc}/key_identity.ledger'],
           'logos;lint;suite_lint;tier_commit', timeout=60),
+        # ADR 0039 M7 — A STORED BLOCK REFERENCE IS A CELL: only the store resolves / accounts for it
+        T('logos_00_blockstore_seam',
+          ['{tsrc}/blockstore_seam_gate.sh', '{src}'],
+          'logos;lint;suite_lint;tier_commit', timeout=60),
         # AST KEY CENSUS (ADR 0030 H0)
         T('logos_00_ast_key_census',
           ['{python3}', '{tsrc}/ast_key_census.py', '{src}/tools/peg_gen_cpp/grammars/logos.peg'],
@@ -187,6 +191,10 @@ SINGLETONS = {
         # ADR 0039 M1 — STORE API CENSUS: both persistent stacks' surface mapped to D4/D7, pinned
         T('logos_00_store_api_census',
           ['{python3}', '{tsrc}/store_api_census.py', '{src}', '{tsrc}/store_api.ledger'],
+          'logos;lint;suite_lint;tier_commit', timeout=60),
+        # ADR 0033 I0 — INCREMENTAL-TIER CENSUS: every ground, derived name, emitter, fixture and gate of the compiled tier has a fate
+        T('logos_00_incr_tier_census',
+          ['{python3}', '{tsrc}/incr_tier_census.py', '{src}', '{tsrc}/incr_tier.ledger'],
           'logos;lint;suite_lint;tier_commit', timeout=60),
         # ONE SCHEDULER: A REGISTERED TEST MAY NOT FAN OUT ITS OWN
         T('logos_00_one_scheduler_lint',
@@ -254,22 +262,27 @@ SINGLETONS = {
         T('logos_08_lint_inline_typebuilder',
           ['{src}/tools/check_typebuilder_lint.sh', '{src}'],
           'logos;lint;suite_lint;tier_full', timeout=10),
+        # A program with nothing wrong in it compiles with no diagnostics (the
+        # stdlib's own fns are checked in every compile); canary in the same compile.
+        T('logos_09_clean_compile_no_diagnostics',
+          ['{tsrc}/clean_compile_gate.sh', '{logosc}'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=120, env=LIB),
         # Import-set gate: a synth module's USES must be a SET. Three independent
         T('logos_09_no_dup_use_in_synth',
           ['{tsrc}/no_dup_use_gate.sh', '{logosc}', '{tsrc}/pass/wql_first_fold_e2e.logos'],
           'logos;pass;suite_semantic_core;tier_full', timeout=180, env=LIB),
         # Plan SIZE gate (ADR 0024 S4): a source's size is a fact the plan ASKS FOR, and
         T('logos_09_plan_size_asked',
-          ['{tsrc}/plan_size_gate.sh', '{logosc}', '{tsrc}/pass/deem_source_size.logos'],
-          'logos;pass;suite_semantic_core;tier_full', timeout=180, env=LIB),
+          ['{tsrc}/plan_size_gate.sh', '{logosc}', '{tsrc}/pass/deem_source_size.logos', '{tbin}/facts'],
+          'logos;pass;suite_semantic_core;tier_full', timeout=180, env=LIB, fixtures_required=['logos_facts_deem_source_size', 'logos_facts_wql_join_ndv_order_e2e']),
         # DISTINCT-VALUE declaration (#726): `distinct <rel>.<col> = <fn>;` reaches MacroParams.
         T('logos_09_plan_distinct_declared',
           ['{tsrc}/plan_distinct_gate.sh', '{logosc}', '{tsrc}/pass/deem_source_distinct.logos'],
           'logos;pass;suite_semantic_core;tier_full', timeout=180, env=LIB),
         # CONTAINER ACCESS-PATH gate (ADR 0024 S6): WHICH rows the container was asked
         T('logos_09_ctr_access_path',
-          ['{tsrc}/ctr_access_path_gate.sh', '{logosc}', '{tsrc}/pass/deem_source_size.logos', '{tsrc}/pass/deem_hashmap_source.logos', '{tsrc}/pass/container_item_e2e.logos', '{tsrc}/pass/deem_cross_domain_join.logos'],
-          'logos;pass;suite_semantic_core;tier_full', timeout=450, env=LIB),
+          ['{tsrc}/ctr_access_path_gate.sh', '{logosc}', '{tsrc}/pass/deem_source_size.logos', '{tsrc}/pass/deem_hashmap_source.logos', '{tsrc}/pass/container_item_e2e.logos', '{tsrc}/pass/deem_cross_domain_join.logos', '{tbin}/facts'],
+          'logos;pass;suite_semantic_core;tier_full', timeout=450, env=LIB, fixtures_required=['logos_facts_deem_source_size', 'logos_facts_deem_hashmap_source', 'logos_facts_container_item_e2e', 'logos_facts_deem_cross_domain_join']),
         # PLAN DECISIONS' GROUNDS AS RULES OVER FACTS (why.logos): join strategy and
         # access path — the rule that fired and the negative explanation, asserted on
         # LOGOS_TRACE_PLAN=facts.
@@ -282,14 +295,16 @@ SINGLETONS = {
         # after another (~11 s each, loaded), so the shard count IS the gate's
         # parallelism: 16 shards of ~16 fixtures (fixture → cksum(name) mod 16;
         # 4 shards took ~13-18 min each). Skips (77) when Soufflé is not installed.
+        # tier_explicit: out of every level and pattern (~12K CPU-s a run); run by
+        # name, e.g. `lt run logos_09_souffle_oracle_0 … _15`, after a Deem change.
         *[T('logos_09_souffle_oracle_%d' % k,
             ['{tsrc}/souffle_oracle_gate.sh', '{logosc}', '{tsrc}/pass', str(k), str(SOUFFLE_SHARDS)],
-            'logos;pass;suite_semantic_core;tier_full', timeout=1200, env=LIB, skip_rc=77)
+            'logos;pass;suite_semantic_core;tier_explicit', timeout=1200, env=LIB, skip_rc=77)
           for k in range(SOUFFLE_SHARDS)],
         # ADR 0025 S2 — MATERIALIZATION AS A NAMED PLAN NODE (§4).
         T('logos_09_plan_nodes',
-          ['{tsrc}/plan_nodes_gate.sh', '{logosc}', '{tsrc}/pass/deem_join_step_reread.logos', '{tsrc}/pass/deem_batch_scan_drain.logos', '{tsrc}/pass/deem_hashmap_source.logos', '{tsrc}/pass/deem_cross_domain_join.logos'],
-          'logos;pass;suite_semantic_core;tier_full', timeout=300, env=LIB),
+          ['{tsrc}/plan_nodes_gate.sh', '{logosc}', '{tsrc}/pass/deem_join_step_reread.logos', '{tsrc}/pass/deem_batch_scan_drain.logos', '{tsrc}/pass/deem_hashmap_source.logos', '{tsrc}/pass/deem_cross_domain_join.logos', '{tbin}/facts'],
+          'logos;pass;suite_semantic_core;tier_full', timeout=300, env=LIB, fixtures_required=['logos_facts_deem_join_step_reread', 'logos_facts_deem_batch_scan_drain', 'logos_facts_deem_hashmap_source', 'logos_facts_deem_cross_domain_join']),
         # ADR 0025 S2 — THE REFUSAL CENSUS, RE-DERIVED BY MACHINE (§4's gate, both halves).
         T('logos_09_plan_ground_census',
           ['{tsrc}/plan_ground_census_gate.sh', '{logosc}', '{tsrc}/pass', '{src}/stdlib/mem/wql/why.logos', '{src}/stdlib/mem/wql/access_plan.logos', '{tbin}/facts'],
@@ -367,6 +382,16 @@ SINGLETONS = {
         T('logos_09_cond_move_field_valgrind',
           ['{tsrc}/cond_move_field_valgrind_gate.sh', '{logosc}', '{tsrc}/pass/cond_move_field_overlap.logos', '{libdir}'],
           'logos;pass;suite_semantic_core;tier_full', timeout=300, env=LIB),
+        # ADR 0040 B1 — AN ABORT FREES EXACTLY THE TRANSACTION'S BLOCKS: a missed born
+        # block is a definite leak, a wrongly freed older block an invalid read.
+        T('logos_09_store_abort_born_valgrind',
+          ['{src}/tests/lattice/valgrind/leak_gate.sh', '{logosc}', '{tsrc}/pass/memoria_store_abort_born.logos', '{libdir}', '40'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=600, env=LIB),
+        # ADR 0040 B3 — A CRASH AT ANY STEP OF A PUBLICATION RECOVERS THE LAST CHECKPOINT:
+        # every device operation of a publication, killed and with unsynced writes lost.
+        T('logos_09_store_file_device_crash',
+          ['{tsrc}/device_crash_gate.sh', '{logosc}', '{tsrc}/pass/memoria_store_file_device.logos', '{libdir}'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=900, env=LIB),
         # 2026-09-06k — A BLOCK IN EXPRESSION POSITION RUNS ITS OWN SCOPE-EXIT DROPS.
         T('logos_09_blockexpr_scope_drop_valgrind',
           ['{src}/tests/lattice/valgrind/leak_gate.sh', '{logosc}', '{tsrc}/pass/blockexpr_scope_drop_valgrind.logos', '{libdir}', '40'],
@@ -400,20 +425,16 @@ SINGLETONS = {
           ['{tsrc}/deferred_plan_gate.sh', '{logosc}', '{tsrc}/pass/wql_deferred_plan_e2e.logos'],
           'logos;pass;suite_semantic_core;tier_full', timeout=180, env=LIB),
         # INCREMENTAL-ELIGIBILITY gate (P1): the set of queries that gain an incremental
+        # ADR 0033 I2 — the incremental circuit of each query, against a hand-written expectation
+        T('logos_09_circuit_shape',
+          ['{tsrc}/circuit_shape_gate.sh', '{logosc}', '{tsrc}/pass/deem_circuit_matrix.logos', '{tsrc}/circuit_shape.expected'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=180, env=LIB),
         T('logos_09_incr_eligibility_population',
           ['{tsrc}/incr_eligibility_gate.sh', '{logosc}', '{tsrc}/pass/wql_incr_eligibility_matrix.logos'],
           'logos;pass;suite_semantic_core;tier_commit', timeout=180, env=LIB),
         # INCREMENTAL RETRACTION gate — the same shape, one axis in. Eligibility asks
         T('logos_09_incr_retraction_population',
           ['{tsrc}/incr_retraction_gate.sh', '{logosc}', '{tsrc}/pass/wql_incr_retract_matrix.logos'],
-          'logos;pass;suite_semantic_core;tier_commit', timeout=180, env=LIB),
-        # SCC DRIVER COUNT gate (P3c): one cross-epoch semi-naive driver per admitted
-        T('logos_09_incr_scc_driver_count',
-          ['{tsrc}/incr_scc_driver_gate.sh', '{logosc}', '{tsrc}/pass/wql_incr_rel_mutrec_epochs.logos', '{tsrc}/pass/wql_incr_rel_rec_epochs.logos'],
-          'logos;pass;suite_semantic_core;tier_commit', timeout=180, env=LIB),
-        # MUTREC REFUSAL gate: the handle is EMITTED and the RETRACTION, specifically, is
-        T('logos_09_incr_mutrec_refusal',
-          ['{tsrc}/incr_mutrec_refusal_gate.sh', '{logosc}', '{tsrc}/pass/wql_incr_rel_mutrec_epochs.logos', '{tsrc}/pass/wql_incr_rel_rec_epochs.logos'],
           'logos;pass;suite_semantic_core;tier_commit', timeout=180, env=LIB),
         # MULTI-ORDER JOIN gate (ADR 0024 S4k): the join-order axis is a decision over a
         T('logos_09_join_order_beyond_pair',
@@ -558,6 +579,10 @@ SINGLETONS = {
         # NO STRONG SYMBOL IN TWO ARCHIVES (#738: long link names escaped the binary-skip set)
         T('logos_09_archive_dup_symbol',
           ['{tsrc}/archive_dup_symbol_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/archive_dup_symbol_gate', '{tbin}'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
+        # A CALL THE METAPROG ROUND CANNOT RESOLVE IS REFUSED WITH ITS LOCATION (never a dangling func.call)
+        T('logos_09_mround_dangling',
+          ['{tsrc}/mround_dangling_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/mround_dangling_gate'],
           'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
     ],
 }
@@ -722,7 +747,9 @@ PASS_ARCHIVE_USERS = [
     # LOCAL_PUBLIB_USERS
     ({"pub_module_internal_use", "pub_module_type_internal", "pub_cross_package",
       "pkg_multifile", "pub_reexport", "pub_enum_trait_cross_pkg", "tuple_field_pub_cross_pkg",
-      "pub_static_cross_module", "pub_dyn_cross_module", "wql_wref_field_pkg"},
+      "pub_static_cross_module", "pub_dyn_cross_module", "wql_wref_field_pkg",
+      "use_item_reexported", "pkg_one_segment_call", "extern_pub_cross_pkg", "const_static_pub_cross_pkg",
+      "const_static_qualified_path"},
      ["PUB_LIB_BIN"]),
     # LOCAL_UB_BOUNDARY_USERS — the Freeze-predicate guard (archive built at -O2)
     ({"interior_mut_freeze_canary"}, ["UB_BOUNDARY_BIN"]),
@@ -731,7 +758,12 @@ PASS_ARCHIVE_USERS = [
     # LOCAL_COEX_USERS — B-mv-01 / G156-1 same-name coexistence
     ({"cross_pkg_coexistence", "cross_pkg_type_coexistence",
       "cross_pkg_type_id_distinct", "cross_pkg_const_scoped", "coex_dyn_bare_key",
-      "coex_enum_bare_key", "coex_tagged_enum_bare_key"}, ["COEX_BIN"]),
+      "coex_enum_bare_key", "coex_tagged_enum_bare_key", "const_qualified_homonym",
+      "static_homonym_cross_pkg", "coex_trait_homonym_bound", "coex_trait_qualified_path",
+      "qualified_impl_target_shadowed", "renamed_impl_target_shadowed",
+      "qualified_impl_target_shadowed_enum", "renamed_impl_target_shadowed_enum",
+      "renamed_impl_target_with_bare_import", "block_local_use", "block_local_use_shadows_import",
+      "block_local_pub_use"}, ["COEX_BIN"]),
     # LOCAL_COEX2_USERS — same-pkg-same-name TYPE coexistence across two modules
     ({"coex_from_a", "coex_from_b"}, ["COEX2A_BIN", "COEX2B_BIN"]),
     # LOCAL_LAZY_PKG_USERS — Phase 6 lazy-mode archive
@@ -773,14 +805,18 @@ FAIL_ARCHIVE_USERS = [
     ({"pub_module_cross_module", "pub_module_type_cross_module", "pub_call_private",
       "pub_private_field_access", "enum_private_cross_pkg", "trait_private_cross_pkg",
       "tuple_field_private_cross_pkg_read", "tuple_field_private_cross_pkg_write",
-      "tuple_ctor_private_cross_pkg"},
+      "tuple_ctor_private_cross_pkg", "extern_private_cross_pkg", "extern_block_private_cross_pkg",
+      "const_private_cross_pkg", "static_private_cross_pkg", "use_const_private",
+      "const_qualified_private", "static_qualified_private"},
      ["PUB_LIB_BIN"]),
     # FAIL_WQLMAP_USERS
     ({"wql_mapping_cross_module_priv_fail", "wql_mapping_cross_module_modvis_fail",
       "wql_mapping_hidden_rel_fail"},
      ["WQL_MAP_LIB_BIN"]),
     # FAIL_COEX_USERS
-    ({"cross_pkg_ambiguous_call", "cross_pkg_const_ambiguous"}, ["COEX_BIN"]),
+    ({"cross_pkg_ambiguous_call", "cross_pkg_const_ambiguous",
+      "block_local_use_out_of_block_fail", "block_local_use_unresolved_fail",
+      "block_local_pub_use_not_reexported_fail"}, ["COEX_BIN"]),
     # FAIL_TRAIT_BPROBE_USERS — refusal half of the homonym-blanket pair
     ({"trait_blanket_homonym_bound_refused"}, ["TRAIT_BLANKET_CHAIN_BPROBE_BIN"]),
     # FAIL_TRAIT_IDENT_CHAIN_USERS — a bound crossing an archive keeps its identity
@@ -833,9 +869,10 @@ FACTS_GLOB_RE = re.compile(r"^(wql|deem)_")
 
 
 def facts_fixtures(base):
+    # `logos_facts_<base>`: one fixture's facts, for a gate that folds a few.
     if FACTS_GLOB_RE.search(base):
-        return ["logos_facts_all", "logos_facts_glob"]
-    return ["logos_facts_all"]
+        return ["logos_facts_all", "logos_facts_glob", "logos_facts_" + base]
+    return ["logos_facts_all", "logos_facts_" + base]
 
 
 def name_we(path):
@@ -893,6 +930,8 @@ def grouped_test(ctx, mode, base, exp_file, logos_file, suite):
     if mode == "pass" and "/tests/logos/pass/" in logos_file:
         env.append("LOGOS_FACTS_DIR=" + v["tbin"] + "/facts/" + base)
         fixtures = facts_fixtures(base)
+        if DEVICE_STORE_RE.search(ctx.read_bytes(logos_file)):
+            env.append("LOGOS_RUN_DEVICES=" + DEVICES)
     t = dict(
         name="logos_%s_%s_%s_%s" % (SUITE_PREFIX.get(suite, "06"), suite, mode, base),
         command=[v["tsrc"] + "/run_test.sh", mode, v["logosc"], logos_file, exp_file] + extra,
@@ -918,6 +957,20 @@ def corpus_tests(ctx):
                 continue
             base = name_we(exp)
             yield grouped_test(ctx, mode, base, exp, logos, determine_suite(mode, base))
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# ADR 0040 B2/B4: EVERY PASS FIXTURE THAT BUILDS A MemoryStore ALSO RUNS ON THE
+# RAM DEVICE (LOGOS_MEM_STORE_DEVICE=ram: cells are physical ids rather than
+# addresses, so a reference followed or minted anywhere but through the store
+# breaks) and with a cache bounded at zero bytes (ram-evict: every quiescent
+# point evicts every block it may). Same program, same `.expected`; the device is
+# read at run time, so its own corpus test runs the one binary once per device
+# (run_test.sh, LOGOS_RUN_DEVICES). The population is a property of the source
+# (it names a store constructor).
+# ═════════════════════════════════════════════════════════════════════════════
+DEVICE_STORE_RE = re.compile(rb"\b(store_new|store_load|with_id)\(")
+DEVICES = "ram ram-evict"
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -1036,6 +1089,18 @@ GENDIR_CASES = [
     "quote_item_wstatic_typearg", "quote_item_wstatic_const", "quote_item_ctrfamily_impl",
     "quote_item_dyn_typearg", "wql_tuple_first_e2e", "query_mapping_runtime_e2e",
     "quote_item_exprblob_cursor", "quote_item_qual_call_render",
+    # ADR 0030 R0 D1: the round trip is held to full AST equality. `&'_ T` params
+    # (the render dropped `'_`) and a reparse past the head arena chunk (the census
+    # read the root by offset and crashed).
+    "adv_rec_tc", "wql_chain_wide_e2e",
+    #, the D1 rows: `W<>` + a skipped empty list + `E::V(x)` as a
+    # quote builds it (derive on a local type), field doc comments + `T::Assoc`
+    # + a spliced WritStatic + resolved `<type:T>` + a turbofish struct literal
+    # (container families), a `deem` item, `let <pattern>`, `#f(args)` in an
+    # expression quote, `self.#f` in a repeat.
+    "block_local_derive", "container_item_e2e", "deem_batch_scan_drain",
+    "memoria_ctr_vec_pos_pushdown", "quote_pattern_name_antiquote", "wql_uda_e2e",
+    "deem_circuit_join_e2e",
 ]
 # `FLATBODY_CASE`: a Deem-emitted fn body is FLAT (ADR 0024 S5), one per emitter family.
 FLATBODY_CASES = [

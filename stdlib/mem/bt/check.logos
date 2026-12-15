@@ -20,6 +20,7 @@ use logos.mem.pkd.pdtbuf;
 use logos.mem.pkd.sseq;            // PkdSsrle — verify the symbol sequence
 use logos.mem.pkd.ssrle;          // SsrleRun
 use logos.mem.bt.node;
+use logos.mem.bt.blockptr;         // BlockStore — child cells are followed through the store
 use logos.mem.bt.dump;             // push_hex — name the offending node
 use logos.mem.string;
 use logos.mem.collections.vec;
@@ -42,7 +43,7 @@ fn viol_i(out: &mut String, node: *mut u8, msg: &str, i: u64, a: u64, b: u64) {
 /// The maximum key reachable through `(node, level)` — descend the rightmost
 /// child to the rightmost leaf and read its last slot-0 cell. GROUND TRUTH,
 /// independent of the separators being checked.
-unsafe fn subtree_max_key(node: *mut u8, level: u32) -> u64 {
+unsafe fn subtree_max_key<S: BlockStore>(s: &S, node: *mut u8, level: u32) -> u64 {
     let mut n: *mut u8 = node;
     let mut lv: u32 = level;
     while lv > 0u32 {
@@ -52,7 +53,7 @@ unsafe fn subtree_max_key(node: *mut u8, level: u32) -> u64 {
         let cb: PdtBuf = pdtbuf_adopt((*a).get::<u8>(cs));
         let cnt: u64 = cb.size();
         if cnt == 0u64 { return 0u64; }
-        n = cb.get(0u32, cnt - 1u64) as *mut u8;
+        n = s.resolve_at(cb.get(0u32, cnt - 1u64)).ptr();
         lv = lv - 1u32;
     }
     let kb: PdtBuf = pdtbuf_adopt((*node_pkd(n)).get::<u8>(0u32));
@@ -158,7 +159,7 @@ unsafe fn check_ordered(node: *mut u8, out: &mut String) -> u64 {
 ///   a branch      — sep count == child count; and per child i:
 ///                   child.level == level-1; child.snap <= node.snap (CoW);
 ///                   sep[i] == the max key reachable through child i.
-pub fn check_tree(root: *mut u8, level: u32, out: &mut String) -> u64 {
+pub fn check_tree<S: BlockStore>(s: &S, root: *mut u8, level: u32, out: &mut String) -> u64 {
     unsafe {
         let mut v: u64 = 0u64;
         if node_rc(root) == 0u32 { viol(out, root, "rc == 0"); v = v + 1u64; }
@@ -192,7 +193,7 @@ pub fn check_tree(root: *mut u8, level: u32, out: &mut String) -> u64 {
         let ps: u64 = node_snapshot(root);
         let mut i: u64 = 0u64;
         while i < n {
-            let child: *mut u8 = cb.get(0u32, i) as *mut u8;
+            let child: *mut u8 = s.resolve_at(cb.get(0u32, i)).ptr();
             // Level is stamped in the header only where a node must self-describe
             // (container roots at set_root; the whole directory tree). Internal
             // container branches leave it 0 (unstamped) until full level-in-header
@@ -218,7 +219,7 @@ pub fn check_tree(root: *mut u8, level: u32, out: &mut String) -> u64 {
                        meta_size(child), 0u64);
                 v = v + 1u64;
             }
-            let cmax: u64 = subtree_max_key(child, level - 1u32);
+            let cmax: u64 = subtree_max_key(s, child, level - 1u32);
             if seps.get(0u32, i) != cmax {
                 viol_i(out, root, "separator != child subtree max", i, seps.get(0u32, i), cmax);
                 v = v + 1u64;
@@ -231,7 +232,7 @@ pub fn check_tree(root: *mut u8, level: u32, out: &mut String) -> u64 {
                     v = v + 1u64;
                 }
             }
-            v = v + check_tree(child, level - 1u32, out);
+            v = v + check_tree(s, child, level - 1u32, out);
             i = i + 1u64;
         }
         return v;
@@ -240,11 +241,11 @@ pub fn check_tree(root: *mut u8, level: u32, out: &mut String) -> u64 {
 
 /// Convenience: check a tree, returning the diagnostics string (empty-ish when
 /// clean) and the violation count via the leading line.
-pub fn check_tree_report(root: *mut u8, level: u32) -> String {
-    let mut s: String = String::new();
-    let v: u64 = check_tree(root, level, &mut s);
+pub fn check_tree_report<S: BlockStore>(s: &S, root: *mut u8, level: u32) -> String {
+    let mut o: String = String::new();
+    let v: u64 = check_tree(s, root, level, &mut o);
     let mut head: String = String::new();
     head.push_str("check: "); head.push_u64(v); head.push_str(" violation(s)\n");
-    head.push_str(s.as_str());
+    head.push_str(o.as_str());
     return head;
 }

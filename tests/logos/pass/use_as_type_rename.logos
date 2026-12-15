@@ -1,0 +1,35 @@
+// `use pkg.Type as Alias;` renames a type (Rust: `use a::B as C;`): the alias
+// names that package's type in every position — generic type, static call,
+// struct literal and pattern, enum variant and pattern, impl header — while a
+// local homonym of the original name keeps its own identity.
+package use_as_type_rename;
+use logos.mem.collections.vec.Vec as StdVec;
+use logos.lang.option.Option as Opt;
+use logos.lang.range.RangeOf as R;
+pub struct Vec { pub x: i64 }
+pub enum Option { A, B(i64) }
+pub struct RangeOf { pub a: i64 }
+trait Sum { fn sum(&self) -> i64; }
+impl Sum for StdVec<i64> {
+    fn sum(&self) -> i64 { let mut s: i64 = 0; for x in self.iter() { s = s + *x; } return s; }
+}
+fn first(v: &StdVec<Vec>) -> i64 { return v[0].x; }
+fn pick(o: Option) -> i64 { match o { Option::A => { return 1; } Option::B(k) => { return k; } } }
+fn span(r: R<i64>) -> i64 { let R { current, end } = r; return end - current; }
+fn main() -> i32 {
+    let mut v: StdVec<Vec> = StdVec::new();
+    v.push(Vec { x: 40 });
+    let mut w = StdVec::<i64>::with_capacity(2);
+    w.push(1); w.push(2);
+    let o: Opt<i64> = Opt::Some(5);
+    let k = match o { Opt::Some(n) => n, Opt::None => 0 };
+    let r = R { current: 2i64, end: 9i64 };
+    let mine = RangeOf { a: 100 };
+    if first(&v) != 40 { return 1; }
+    if w.sum() != 3 { return 2; }
+    if pick(Option::B(3)) != 3 { return 3; }
+    if k != 5 { return 4; }
+    if span(r) != 7 { return 5; }
+    if mine.a != 100 { return 6; }
+    return 0;
+}

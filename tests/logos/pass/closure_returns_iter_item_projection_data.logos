@@ -1,0 +1,11 @@
+// #740: a closure checked against map's `FnMut(Self::Item) -> B` with Item = `&'a T` returns data its parameter points at; the parameter's region is the iterator's (early-bound), not higher-ranked. rustc 1.98.1 accepts (exit 32). The HRTB neighbour is fail/closure_hrtb_param_into_type_param_fail.
+package closure_returns_iter_item_projection_data;
+use logos.mem.collections.vec; use logos.lang.iter; use logos.lang.option;
+fn main() -> i32 {
+    let xs: [(i64, i64); 2] = [(1, 10), (2, 20)];
+    let o: Option<&i64> = xs.iter().map(|p| &p.0).last();
+    let ys: Vec<(i64, i64)> = vec![(1, 10), (2, 20)];
+    let f: Option<&i64> = ys.iter().filter(|p| p.0 > 1).map(|p| &p.1).last();
+    let v: Vec<&i64> = ys.iter().map(|p| &p.1).collect();
+    return (*o.unwrap() + *f.unwrap() + *v[0]) as i32;
+}

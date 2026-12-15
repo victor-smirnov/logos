@@ -1,0 +1,5 @@
+package block_local_static_mut_unsafe_fail;
+fn main() -> i32 {
+    static mut N: i32 = 3;
+    return N;
+}

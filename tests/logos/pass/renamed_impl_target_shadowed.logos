@@ -1,0 +1,21 @@
+// AN IMPL TARGET WRITTEN THROUGH A RENAMED IMPORT IS KEYED BY ITS IDENTITY
+// (ADR 0030 Q1). `use alpha.Tz as ATz` beside this package's own `Tz`: each
+// impl answers its own type (+1000 / +1), by method call and through a bound.
+// Before, `ATz` keyed as the name `ATz`, which no receiver lookup composes.
+// rustc 1.98.1 (the same program as modules): exit 0.
+package renamed_impl_target_shadowed;
+use alpha.Tz as ATz;
+struct Tz { v: i64 }
+trait Tr { fn g(&self) -> i64; }
+impl Tr for ATz { fn g(&self) -> i64 { return self.v + 1000; } }
+impl Tr for Tz { fn g(&self) -> i64 { return self.v + 1; } }
+fn via<T: Tr>(t: &T) -> i64 { return t.g(); }
+fn main() -> i32 {
+    let a = ATz { v: 5 };
+    let b = Tz { v: 7 };
+    if a.g() != 1005 { return 1; }
+    if b.g() != 8 { return 2; }
+    if via(&a) != 1005 { return 3; }
+    if via(&b) != 8 { return 4; }
+    return 0;
+}

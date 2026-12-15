@@ -1,3 +1,33 @@
+// ══ PORTED TO THE CIRCUIT (ADR 0033 I4: recursive rels by nested time) ═══════
+// This fixture now drives `TcCircuit` / `TcDeltaIn` / `step` / `snapshot`
+// instead of the retired handle (`tc_incremental` / `tc_epoch` /
+// `tc_snapshot`). The `rel path` is a Fix: one sub-circuit per SCC member, the
+// rounds run to quiescence inside each tick, and the rel is a `Distinct` (a
+// SET) at the Fix's output. Epochs, inputs, hand table, the three witnesses,
+// the metamorphic split, the saturated re-feed, E8 and every exit code are
+// kept. The snapshot is a Z-set: every group is looked up BY KEY and must
+// sit at weight exactly 1 (`cnt_of` answers -2 otherwise).
+//   • the saturated re-feed's `n == 0` (rows the handle's total gained) is
+//     now `step`'s returned OUTPUT DELTA being empty — same code 156.
+//   • E7's duplicate edge and the re-feed now reach the circuit as INPUT
+//     WEIGHT 2 (resp. 2..4): the input is a multiset (D9), and the rel's
+//     `Distinct` is what must keep the counts still. That is a stronger
+//     form of the presence-gate question below, not a weaker one.
+// UNPORTABLE, named:
+//   • the handle-mechanism prose below (`__edb`, `__tot_path`, the `==`
+//     presence gate, the shadow set, naive round 0, the suffix fold, `__wd`)
+//     and its injected-defect controls (exit 33 at E2, exit 173 under an
+//     early-stopping `emit_scc_fn`) describe the RETIRED handle emitter; the
+//     circuit has none of those pieces, so those controls were measured on
+//     code this fixture no longer runs. They are kept as history, not as
+//     claims about the circuit. E8's depth cell still asserts the same
+//     closed-form answer (12), which is what an early-stopping round loop
+//     in the circuit would miss.
+//   • snapshot `Err` (old codes 2, 151, 158, 171): `snapshot()` returns a
+//     reference and cannot fail, so those codes are unreachable.
+//   • group ORDER was never asserted (looked up by key), so nothing is lost.
+//
+// ── HISTORY: THE HANDLE-ERA HEADER, UNCHANGED BELOW ──────────────────────────
 // INCREMENTAL RECURSION — A RECURSIVE `rel` MAINTAINED ACROSS EPOCHS, ON
 // CYCLIC DATA, CHECKED AT EVERY EPOCH AGAINST A WITNESS THAT SHARES NO CODE.
 //
@@ -6,7 +36,7 @@
 // answered WRONG and returned `Ok`. What lands here is the answer for one shape
 // — a single-member RECURSIVE SCC over one slice parameter, insert-only:
 //
-//     let mut h: TcIncr = tc_incremental();
+//     let mut h: TcIncr = <the tc_incremental constructor>;
 //     tc_epoch(&mut h, one_edge)?;      // ← accumulates the input, EXTENDS
 //     let out = tc_snapshot(&h)?;       //   the fixpoint total, folds the NEW
 //                                       //   derived rows at +1
@@ -129,6 +159,8 @@ use logos.lang.result;
 use logos.mem.string;
 use logos.lang.str;
 use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+use logos.lang.option;
 
 struct E { pub a: i64, pub b: i64 }
 
@@ -190,10 +222,10 @@ fn naive_count(es: &[E], key: i64) -> i64 {
     return n;
 }
 
-// ⚠ LOOKED UP BY KEY, NEVER BY POSITION. Group order is first-occurrence order
-// and it is a real property, but asserting counts BY INDEX would make every row
-// of the table depend on it and hide a wrong count behind a right order (or the
-// reverse). `-1` = the group is absent, which is a distinct and assertable
+// ⚠ LOOKED UP BY KEY, NEVER BY POSITION. The circuit's snapshot is a Z-set and
+// has no order at all; the batch control's Vec has first-occurrence order, and
+// asserting counts BY INDEX would hide a wrong count behind a right order (or
+// the reverse). `-1` = the group is absent, which is a distinct and assertable
 // answer from "present with count 0".
 fn cnt_of(out: &Vec<(i64, i64)>, key: i64) -> i64 {
     let mut i: i64 = 0i64;
@@ -205,32 +237,55 @@ fn cnt_of(out: &Vec<(i64, i64)>, key: i64) -> i64 {
     return -1i64;
 }
 
+// The same lookup on the circuit's snapshot. A group row held at any weight
+// other than 1 answers `-2`: a set-valued answer at multiplicity 2 is the
+// leak the `Distinct` at the Fix's output exists to prevent.
+fn zcnt_of(z: &ZSet<(i64, i64)>, key: i64) -> i64 {
+    let mut it = z.iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => {
+                let r: (i64, i64) = *kw.0;
+                if r.0 == key { if kw.1 != 1i64 { return -2i64; } return r.1; }
+            }
+            Option::None => { break; }
+        }
+    }
+    return -1i64;
+}
+
 fn edge(a: i64, b: i64) -> Vec<E> {
     let mut v: Vec<E> = vec_new::<E>();
     v.push(E { a: a, b: b });
     return v;
 }
 
-// One epoch: apply `d` to the handle, append it to the accumulated list, and
+// One tick's input: every row of `d` at weight +1 (a row twice in `d` sums).
+fn delta_of(d: &Vec<E>) -> TcDeltaIn {
+    let mut x: TcDeltaIn = TcDeltaIn::new();
+    let mut i: i64 = 0i64;
+    while i < d.len() { x.es.insert(tc_row_es(&d.get(i)), 1i64); i = i + 1i64; }
+    return x;
+}
+
+// One epoch: step the circuit with `d`, append it to the accumulated list, and
 // check the snapshot against ALL THREE witnesses for the three keys the table
 // names. Returns 0 on agreement, else a code that names WHICH witness and WHICH
 // key disagreed — the epoch number is added by the caller.
-fn step(h: &mut TcIncr, acc: &mut Vec<E>, d: &Vec<E>,
+fn step(c: &mut TcCircuit, acc: &mut Vec<E>, d: &Vec<E>,
         w1: i64, w2: i64, w3: i64) -> i32 {
-    match tc_epoch(h, d.as_slice()) {
-        Result::Ok(_n) => { } Result::Err(_e) => { return 1i32; }
+    match c.step(&delta_of(d)) {
+        Result::Ok(_o) => { } Result::Err(_e) => { return 1i32; }
     }
     let mut i: i64 = 0i64;
     while i < d.len() { acc.push(d.get(i)); i = i + 1i64; }
 
-    let out: Vec<(i64, i64)> = match tc_snapshot(h) {
-        Result::Ok(v) => { v } Result::Err(_e) => { return 2i32; }
-    };
+    let out: &ZSet<(i64, i64)> = c.snapshot();
     // (i) THE HAND TABLE.
-    if cnt_of(&out, 1i64) != w1 { return 3i32; }
-    if cnt_of(&out, 2i64) != w2 { return 4i32; }
-    if cnt_of(&out, 3i64) != w3 { return 5i32; }
-    // ⚠ THE GROUP POPULATION, BY COUNT. Without this, a handle that invented an
+    if zcnt_of(out, 1i64) != w1 { return 3i32; }
+    if zcnt_of(out, 2i64) != w2 { return 4i32; }
+    if zcnt_of(out, 3i64) != w3 { return 5i32; }
+    // ⚠ THE GROUP POPULATION, BY COUNT. Without this, a circuit that invented an
     // eighth group nobody asked about would pass every lookup above. `-1` in the
     // table means "absent", so the expected size is the number of non-`-1`
     // entries and it is DERIVED here rather than passed in.
@@ -245,9 +300,10 @@ fn step(h: &mut TcIncr, acc: &mut Vec<E>, d: &Vec<E>,
     if w2 >= 0i64 { if naive_count(acc.as_slice(), 2i64) != w2 { return 8i32; } }
     if w3 >= 0i64 { if naive_count(acc.as_slice(), 3i64) != w3 { return 9i32; } }
 
-    // (iii) THE BATCH CONTROL — same emitter, so agreement here says the
-    // cross-epoch entry did not diverge from the from-scratch one, and says
-    // NOTHING about whether either is right. That is what (ii) is for.
+    // (iii) THE BATCH CONTROL — the batch fn `tc()` shares the deem's
+    // definition, so agreement here says the circuit did not diverge from the
+    // one-shot query, and says NOTHING about whether either is right. That is
+    // what (ii) is for.
     let bout: Vec<(i64, i64)> = match tc(acc.as_slice()) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 10i32; }
     };
@@ -259,14 +315,14 @@ fn step(h: &mut TcIncr, acc: &mut Vec<E>, d: &Vec<E>,
 }
 
 fn main() -> i32 {
-    let mut h: TcIncr = tc_incremental();
+    let mut h: TcCircuit = TcCircuit::new();
     let mut acc: Vec<E> = vec_new::<E>();
 
     // E1 — (1,2). One fact, one derived row.
     let r1: i32 = step(&mut h, &mut acc, &edge(1i64, 2i64), 1i64, -1i64, -1i64);
     if r1 != 0i32 { return 10i32 + r1; }
     // E2 — (2,3). THE TRANSITIVE ONE: (1,3) comes from an OLD path row joined
-    // with a NEW edge, which is the derivation a delta-only round 0 misses.
+    // with a NEW edge.
     let r2: i32 = step(&mut h, &mut acc, &edge(2i64, 3i64), 2i64, 1i64, -1i64);
     if r2 != 0i32 { return 30i32 + r2; }
     // E3 — (3,1) CLOSES THE CYCLE. Every member reaches every member.
@@ -282,94 +338,74 @@ fn main() -> i32 {
     // E6 — (3,4), a SECOND PATH to an already-reachable node. Nothing may move.
     let r6: i32 = step(&mut h, &mut acc, &edge(3i64, 4i64), 4i64, 4i64, 4i64);
     if r6 != 0i32 { return 110i32 + r6; }
-    // E7 — (1,2) A DUPLICATE EDGE. A rel is a SET; nothing may move.
+    // E7 — (1,2) A DUPLICATE EDGE: input weight 2 on the circuit. A rel is a
+    // SET; nothing may move.
     let r7: i32 = step(&mut h, &mut acc, &edge(1i64, 2i64), 4i64, 4i64, 4i64);
     if r7 != 0i32 { return 130i32 + r7; }
 
     // ── THE METAMORPHIC LAW, and it is not a fourth witness of the same rows.
-    // For any SPLIT of one edge multiset into epochs, the snapshot equals the
+    // For any SPLIT of one edge multiset into ticks, the snapshot equals the
     // batch over the concatenation. Above, the split is seven singletons; here
-    // it is ONE epoch carrying all seven at once — the shape in which the
-    // per-epoch dedup and the cross-epoch dedup are the SAME code path, so a
-    // handle that only deduped within a call would pass this and fail above,
-    // and one that only deduped across calls would do the reverse.
-    let mut h2: TcIncr = tc_incremental();
-    match tc_epoch(&mut h2, acc.as_slice()) {
-        Result::Ok(_n) => { } Result::Err(_e) => { return 150i32; }
+    // it is ONE tick carrying all seven at once — (1,2) at weight 2 inside one
+    // delta, so the within-tick and the across-tick set semantics are asked
+    // separately.
+    let mut h2: TcCircuit = TcCircuit::new();
+    match h2.step(&delta_of(&acc)) {
+        Result::Ok(_o) => { } Result::Err(_e) => { return 150i32; }
     }
-    let o2: Vec<(i64, i64)> = match tc_snapshot(&h2) {
-        Result::Ok(v) => { v } Result::Err(_e) => { return 151i32; }
-    };
-    if o2.len() != 3i64          { return 152i32; }
-    if cnt_of(&o2, 1i64) != 4i64 { return 153i32; }
-    if cnt_of(&o2, 2i64) != 4i64 { return 154i32; }
-    if cnt_of(&o2, 3i64) != 4i64 { return 155i32; }
+    let o2: &ZSet<(i64, i64)> = h2.snapshot();
+    if o2.len() != 3i64           { return 152i32; }
+    if zcnt_of(o2, 1i64) != 4i64 { return 153i32; }
+    if zcnt_of(o2, 2i64) != 4i64 { return 154i32; }
+    if zcnt_of(o2, 3i64) != 4i64 { return 155i32; }
 
-    // ── AND A SATURATED HANDLE RE-FED ITS OWN INPUT MUST NOT MOVE. The
-    // strongest form of the outbound boundary: every fact is already present,
-    // so the fixpoint gains no row and the fold sees an EMPTY suffix. A `+1`
-    // over the whole total (rather than over the new rows) doubles every count
-    // here, and a weight crossing outbound does the same.
-    match tc_epoch(&mut h2, acc.as_slice()) {
-        Result::Ok(n) => { if n != 0i64 { return 156i32; } }
+    // ── AND A SATURATED CIRCUIT RE-FED ITS OWN INPUT MUST NOT MOVE. Every fact
+    // is already present, so the tick's OUTPUT DELTA is empty. A `+1` over the
+    // whole closure (rather than over the new rows) doubles every count here,
+    // and a weight crossing the rel's `Distinct` does the same.
+    match h2.step(&delta_of(&acc)) {
+        Result::Ok(o) => { if o.len() != 0i64 { return 156i32; } }
         Result::Err(_e) => { return 157i32; }
     }
-    let o3: Vec<(i64, i64)> = match tc_snapshot(&h2) {
-        Result::Ok(v) => { v } Result::Err(_e) => { return 158i32; }
-    };
-    if o3.len() != 3i64          { return 159i32; }
-    if cnt_of(&o3, 1i64) != 4i64 { return 160i32; }
-    if cnt_of(&o3, 2i64) != 4i64 { return 161i32; }
-    if cnt_of(&o3, 3i64) != 4i64 { return 162i32; }
+    let o3: &ZSet<(i64, i64)> = h2.snapshot();
+    if o3.len() != 3i64           { return 159i32; }
+    if zcnt_of(o3, 1i64) != 4i64 { return 160i32; }
+    if zcnt_of(o3, 2i64) != 4i64 { return 161i32; }
+    if zcnt_of(o3, 3i64) != 4i64 { return 162i32; }
 
     // ── E8. THE DEFECT-AT-DEPTH SENSOR ─────────────────────────────────────
-    // ⚠ EVERY OTHER EPOCH IN THIS FILE IS DECIDED ON THE TWO-EDGE ACYCLIC
-    // PREFIX. Four independent injected defects were each caught at E2 with
-    // three rows in play — the broken code had done essentially nothing. That
-    // makes this file blind to the one class its subject can produce: an
-    // engine that is RIGHT at depth 2 and WRONG at depth k. A fixpoint that
-    // stops one round early, a shadow set consulted before the round it
-    // belongs to, a suffix bound computed off the wrong base — all of them
-    // answer correctly over two edges.
+    // ⚠ EVERY OTHER EPOCH IN THIS FILE IS DECIDED ON A SHORT PREFIX. An engine
+    // that is RIGHT at depth 2 and WRONG at depth k — a round loop that stops
+    // one round early, a round that reads the wrong round's state — answers
+    // correctly over two edges.
     //
-    // The chain is fed FROM THE TAIL: (12,13) first, (1,2) last. Every epoch
+    // The chain is fed FROM THE TAIL: (12,13) first, (1,2) last. Every tick
     // before the last extends a chain that node 1 cannot yet see, so the final
-    // single edge must cascade through TWELVE derivation rounds in ONE epoch.
-    // Closed form for a chain 1→2→…→13: node i reaches 13−i nodes, so key 1
-    // answers 12 and key 2 answers 11 — and 12 is reachable ONLY by running
-    // the fixpoint to saturation.
+    // single edge must cascade through TWELVE rounds in ONE tick. Closed form
+    // for a chain 1→2→…→13: node i reaches 13−i nodes, so key 1 answers 12 and
+    // key 2 answers 11 — and 12 is reachable ONLY by running the rounds to
+    // quiescence.
     //
     // ⚠ ASSERTED ONLY AT THE LAST PREFIX, deliberately. Checking every prefix
-    // would let an early divergence fire first and mask the depth behaviour,
-    // which is exactly how the rest of this file ends up reporting E2 for
-    // everything.
-    let mut h4: TcIncr = tc_incremental();
+    // would let an early divergence fire first and mask the depth behaviour.
+    let mut h4: TcCircuit = TcCircuit::new();
     let mut src: i64 = 12i64;
     while src >= 1i64 {
-        match tc_epoch(&mut h4, edge(src, src + 1i64).as_slice()) {
-            Result::Ok(_n) => { } Result::Err(_e) => { return 170i32; }
+        match h4.step(&delta_of(&edge(src, src + 1i64))) {
+            Result::Ok(_o) => { } Result::Err(_e) => { return 170i32; }
         }
         src = src - 1i64;
     }
-    let o4: Vec<(i64, i64)> = match tc_snapshot(&h4) {
-        Result::Ok(v) => { v } Result::Err(_e) => { return 171i32; }
-    };
+    let o4: &ZSet<(i64, i64)> = h4.snapshot();
     // 12 sources, 1..12; node 13 starts no edge so it is no group.
-    if o4.len() != 12i64           { return 172i32; }
-    if cnt_of(&o4, 1i64) != 12i64  { return 173i32; }   // ← the depth cell
-    if cnt_of(&o4, 2i64) != 11i64  { return 174i32; }
-    if cnt_of(&o4, 7i64) != 6i64   { return 175i32; }
-    if cnt_of(&o4, 12i64) != 1i64  { return 176i32; }
-    if cnt_of(&o4, 13i64) != -1i64 { return 177i32; }
-    // ⚠ PROVEN TO CATCH A CLASS NOTHING ELSE HERE CATCHES, and that is the whole
-    // reason it exists. CONTROL 2026-08-07: stop the fixpoint one round early —
-    // `emit_scc_fn`'s exit condition `__dl_<m>.len() == 0i64` weakened to
-    // `<= 1i64`, archives dropped, full stdlib rebuild. Result: **exit 173**,
-    // the depth cell above. NOT E2, NOT any of E1-E7 (codes 10..162), NOT the
-    // metamorphic split, NOT the saturated re-feed — every one of them stayed
-    // GREEN under an engine that does not run its fixpoint to saturation.
-    // A defect right at depth 2 and wrong at depth 12 had, until this block, no
-    // sensor anywhere in the tree.
+    if o4.len() != 12i64            { return 172i32; }
+    if zcnt_of(o4, 1i64) != 12i64  { return 173i32; }   // ← the depth cell
+    if zcnt_of(o4, 2i64) != 11i64  { return 174i32; }
+    if zcnt_of(o4, 7i64) != 6i64   { return 175i32; }
+    if zcnt_of(o4, 12i64) != 1i64  { return 176i32; }
+    if zcnt_of(o4, 13i64) != -1i64 { return 177i32; }
+    // ⚠ The handle-era control (exit 173 under an early-stopping
+    // `emit_scc_fn`) was measured on the retired emitter; see the port note.
 
     return 0i32;
 }

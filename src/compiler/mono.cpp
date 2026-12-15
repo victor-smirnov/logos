@@ -73,6 +73,32 @@ void Mono::fill_drop_symbols_() {
             ty = build_generic_struct_typeref(name, {}, pkg);
         if (!ty) continue;
         out_.drop_symbols[pkg + "\x1f" + name] = drop_symbol_(ty, name);
+        if (sd.self_describing()) {
+            const std::string sd_id(lang_item_identity("self_describing"));
+            bool has = !sd_id.empty() &&
+                obl::select(obl_table_now_(), obl_env_(), sd_id, ty, {}).kind == obl::Kind::Impl;
+            out_.dst_len_symbols[pkg + "\x1f" + name] =
+                has ? trait_item_symbol_(sd_id, ty, "dst_len", 1) : std::string{};
+        }
+    }
+    // Enums the same way: an instance by the type its demand carried, a
+    // non-generic enum by its declaration.
+    const size_t ne = out_.enums.size();
+    for (size_t i = 0; i < ne; ++i) {
+        auto ed = out_.enums[i];
+        const std::string name(ed.name()), pkg(ed.pkg());
+        TypeRef ty;
+        if (auto it = needed_enum_insts_.find(name); it != needed_enum_insts_.end())
+            ty = it->second.tr;
+        else if (ed.type_params_empty() && name.find("$G") == std::string::npos) {
+            LogosTypeBuilder b;
+            b.kind = LogosType::Kind::Enum;
+            b.enum_name = name;
+            b.pkg_name = pkg;
+            ty = out_.type_pool.alloc(std::move(b));
+        }
+        if (!ty) continue;
+        out_.drop_symbols[pkg + "\x1f" + name] = drop_symbol_(ty, name);
     }
     drain_all_();
 }
@@ -329,7 +355,7 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
     out_.pkg_module_ids      = in_.pkg_module_ids;
     out_.lang_items          = in_.lang_items;
     out_.wstatic_registry_   = std::move(in_.wstatic_registry_);
-    out_.wstatic_sources     = std::move(in_.wstatic_sources);
+    out_.wstatic_cfgs        = std::move(in_.wstatic_cfgs);
     // ADR 0021 Phase 4a: sema-filled factory demands (deferred bound /
     // projection diagnostics against factory-backed markers) ride through to
     // the driver drain. Seed the dedup set so the marker-instantiation hook
@@ -663,11 +689,9 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
     for (auto& ed : in_.enums) {
         std::string ed_name(ed.name()), ed_pkg(ed.pkg());
         if (!ed.type_params_empty()) {
-            // Bare, last-wins. A pkg-qualified index is deliberately NOT added
-            // — see the recorded measurement at mono_impl.hpp's
-            // find_enum_template_bare: an enum TypeRef's pkg_name() is not the
-            // declaring package, so keying by it selects the wrong template.
-            enum_templates_[ed_name] = ed;
+            // ADR 0030 S9b: keyed by the declaring package — a user `Option`
+            // beside the prelude's is another template.
+            enum_templates_[ed_pkg + "\x1f" + ed_name] = ed;
         } else {
             if (has_prev_out_) {
                 auto qkey = ed_pkg.empty() ? ed_name : (ed_pkg + "." + ed_name);
@@ -1233,6 +1257,11 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
                 missing_struct_insts_.size(), poisoned_fns_.size());
     }
     for (auto& n : poisoned_fns_)
+        out_.poisoned_fns.insert(n);
+    // The driver's poisoned set (metaprog stubs it kept as declarations-with-
+    // trap) survives mono: dropping it gave those stubs an empty body, and a
+    // call fell through into whatever code followed.
+    for (auto& n : in_.poisoned_fns)
         out_.poisoned_fns.insert(n);
 
     // B.6 Stage 1b: full bulk emit pass replaced with cache-only walker.

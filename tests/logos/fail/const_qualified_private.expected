@@ -1,0 +1,1 @@
+error [fn main]: 'SECRET' is private to package 'myvis'

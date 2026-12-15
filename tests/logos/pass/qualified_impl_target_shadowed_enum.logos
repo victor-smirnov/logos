@@ -1,0 +1,21 @@
+// A SHADOWED ENUM IMPL TARGET KEYS BY THE ENUM'S IDENTITY (ADR 0030 Q1):
+// `impl Tr for alpha.Sack` beside this package's own `enum Sack` keys by the
+// name folded with alpha's package (as its type encodes it) and binds Self to
+// alpha's enum; the two impls stay apart through the probe and a bound.
+// rustc 1.98.1 twin (mod alpha) exits 35.
+package qualified_impl_target_shadowed_enum;
+use alpha;
+enum Sack { A }
+trait Tr { fn g(&self) -> i64; }
+impl Tr for Sack { fn g(&self) -> i64 { return 7; } }
+impl Tr for alpha.Sack {
+    fn g(&self) -> i64 {
+        match self { alpha.Sack::Nul => { return 30; } alpha.Sack::One(x) => { return *x as i64; } }
+    }
+}
+fn take(s: alpha.Sack) -> i64 { return s.g(); }
+fn by_bound<T: Tr>(t: &T) -> i64 { return t.g(); }
+fn main() -> i32 {
+    let mine = Sack::A;
+    return (mine.g() + take(alpha.Sack::Nul) + by_bound(&alpha.Sack::One(5u8)) - by_bound(&mine)) as i32;
+}

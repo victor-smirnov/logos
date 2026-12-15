@@ -60,7 +60,8 @@
 // document stranded on a non-root silently over-admits a later merge.
 package logos.mem.bt.meta;
 
-use logos.mem.bt.node;            // node_meta_slot / node_user_slot / node_grow
+use logos.mem.bt.node;            // node_meta_slot / node_user_slot
+use logos.mem.bt.blockptr;        // BlockStore, block_grow — a root grows through its store
 use logos.mem.bt.view;            // NodeView — the borrow-checked raw-slot skin
 use logos.lang.writ.wstatic;      // WritStatic — the compile-time document
 use logos.lang.writ.static_view;  // WView2 — the reader over blob bytes
@@ -151,7 +152,7 @@ pub fn meta_fits(node: *mut u8, len: u64) -> bool {
 ///
 /// The caller MUST re-point the directory at the returned address; every
 /// publishing site does, because it is repointing the root anyway.
-pub fn meta_reserve(node: *mut u8, len: u64) -> *mut u8 {
+pub fn meta_reserve<S: BlockStore>(s: &S, node: *mut u8, len: u64) -> *mut u8 {
     let mut b: *mut u8 = node;
     if len == 0u64 { return b; }
     let mut guard: u32 = 0u32;
@@ -160,7 +161,7 @@ pub fn meta_reserve(node: *mut u8, len: u64) -> *mut u8 {
         if cur >= META_MAX_BLOCK { return b; }
         let mut next: u32 = cur * 2u32;
         if next > META_MAX_BLOCK { next = META_MAX_BLOCK; }
-        b = unsafe { node_grow(b, next) };
+        b = block_grow(s, b, next);
         guard = guard + 1u32;
     }
     return b;
@@ -218,15 +219,15 @@ pub fn meta_clear_if_owned(node: *mut u8, cur: u64) {
 
 /// Store the client's OWN document in `node`, growing the block as needed;
 /// returns the block's (possibly new) base. The store never reads this content.
-pub fn user_meta_write(node: *mut u8, src: *const u8, len: u64) -> *mut u8 {
-    let b: *mut u8 = meta_reserve(node, len);
+pub fn user_meta_write<S: BlockStore>(s: &S, node: *mut u8, src: *const u8, len: u64) -> *mut u8 {
+    let b: *mut u8 = meta_reserve(s, node, len);
     let _ = slot_write(b, unsafe { node_user_slot(b) }, src, len);
     return b;
 }
 
 /// `user_meta_write` from a compile-time document.
-pub fn user_meta_write_static(node: *mut u8, ws: WritStatic) -> *mut u8 {
-    return user_meta_write(node, ws.ptr, ws.size());
+pub fn user_meta_write_static<S: BlockStore>(s: &S, node: *mut u8, ws: WritStatic) -> *mut u8 {
+    return user_meta_write(s, node, ws.ptr, ws.size());
 }
 
 // ── publication (what every generated family calls) ─────────────────────────
@@ -246,11 +247,11 @@ pub fn user_meta_write_static(node: *mut u8, ws: WritStatic) -> *mut u8 {
 ///
 /// A null `doc` (the schema-less callers: raw engine tests, the decl-path test
 /// families) skips publication and leaves the container anonymous.
-pub fn ctr_publish_meta(root: *mut u8, doc: *const u8) -> *mut u8 {
+pub fn ctr_publish_meta<S: BlockStore>(s: &S, root: *mut u8, doc: *const u8) -> *mut u8 {
     if doc == (0 as *const u8) { return root; }
     if meta_present(root) { return root; }
     let len: u64 = unsafe { writ_static_size(doc) };
-    let b: *mut u8 = meta_reserve(root, len);
+    let b: *mut u8 = meta_reserve(s, root, len);
     let _ = meta_write(b, doc, len);
     return b;
 }
@@ -263,8 +264,8 @@ pub fn writ_static_ptr(ws: WritStatic) -> *const u8 { return ws.ptr; }
 
 /// `ctr_publish_meta` taking the family's `@`-literal directly — the form the
 /// generated code splices (`writ_static_none()` when the family has no schema).
-pub fn ctr_publish_meta_static(root: *mut u8, doc: WritStatic) -> *mut u8 {
-    return ctr_publish_meta(root, doc.ptr);
+pub fn ctr_publish_meta_static<S: BlockStore>(s: &S, root: *mut u8, doc: WritStatic) -> *mut u8 {
+    return ctr_publish_meta(s, root, doc.ptr);
 }
 
 // ── root changes ────────────────────────────────────────────────────────────
@@ -273,17 +274,17 @@ pub fn ctr_publish_meta_static(root: *mut u8, doc: WritStatic) -> *mut u8 {
 /// taking its place — the collapse half of a root change (Memoria's
 /// `ctr_node_to_root`). No clear: `from` does not survive the call site.
 /// Returns `to`'s (possibly new) address — the collapse repoints the root.
-pub fn meta_handover(from: *mut u8, to: *mut u8) -> *mut u8 {
+pub fn meta_handover<S: BlockStore>(s: &S, from: *mut u8, to: *mut u8) -> *mut u8 {
     let n: u64 = meta_size(from);
     let u: u64 = user_meta_size(from);
     if n == 0u64 && u == 0u64 { return to; }
     let mut b: *mut u8 = to;
     if n > 0u64 && meta_size(b) != n {
-        b = meta_reserve(b, n);
+        b = meta_reserve(s, b, n);
         let _ = meta_write(b, meta_ptr(from), n);
     }
     if u > 0u64 && user_meta_size(b) != u {
-        b = user_meta_write(b, user_meta_ptr(from), u);
+        b = user_meta_write(s, b, user_meta_ptr(from), u);
     }
     return b;
 }
@@ -297,9 +298,9 @@ pub fn meta_handover(from: *mut u8, to: *mut u8) -> *mut u8 {
 /// `cur` is the WRITING snapshot's id and guards the strip: a node still
 /// stamped with an older snapshot is THAT snapshot's root and keeps its
 /// documents (the writer is looking at a clone of it).
-pub fn meta_migrate(from: *mut u8, to: *mut u8, cur: u64) -> *mut u8 {
+pub fn meta_migrate<S: BlockStore>(s: &S, from: *mut u8, to: *mut u8, cur: u64) -> *mut u8 {
     if from == to { return to; }
-    let b: *mut u8 = meta_handover(from, to);
+    let b: *mut u8 = meta_handover(s, from, to);
     meta_clear_if_owned(from, cur);
     return b;
 }

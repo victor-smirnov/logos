@@ -1,0 +1,21 @@
+package nested_items_shadow_outer_items;
+fn main() -> i32 {
+    const N: i32 = 1;
+    fn k() -> i32 { return 10; }
+    struct P { v: i32 }
+    fn inner() -> i32 {
+        const N: i32 = 20;
+        fn k() -> i32 { return 300; }
+        let p: P = P { v: 4000 };
+        return N + k() + p.v;
+    }
+    impl P {
+        fn get(&self) -> i32 {
+            struct P { q: i32 }
+            let z: P = P { q: 50000 };
+            return self.v + z.q;
+        }
+    }
+    let p: P = P { v: 0 };
+    return (inner() + N + k() + p.get()) % 256;
+}

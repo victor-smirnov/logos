@@ -1,0 +1,11 @@
+// SOUNDNESS QUEUE row where_concrete_self_generic_trait_arg_static_call_refused (tier 3, `refuses`). Found while probing ADR 0030 S9b row 2.
+// Under `where X: From<T>` (a concrete Self, a generic trait argument) the call `X::from(t)` resolves against
+// X's concrete overloads (`From<i32>` first: "static call 'X__from' arg 1: expected i32, got T") instead of the
+// where-clause bound in the param env; `From::from(t)` and `<X as From<T>>::from(t)` refuse the same way.
+// The `T: Into<X>` form works. rustc: exit 50.
+package where_concrete_self_generic_trait_arg_static_call_refused;
+struct X { v: i32 }
+impl From<i32> for X { fn from(a: i32) -> X { X { v: 10 } } }
+impl From<i16> for X { fn from(a: i16) -> X { X { v: 20 } } }
+fn mk<T>(t: T) -> X where X: From<T> { X::from(t) }
+fn main() -> i32 { mk(1i32).v + mk(1i16).v * 2 }

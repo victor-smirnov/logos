@@ -1,0 +1,1 @@
+does not satisfy auto trait 'Send' (field 't' of type '*const i32' is not Send)

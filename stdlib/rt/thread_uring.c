@@ -114,6 +114,12 @@ void logos_io_uring_prep_close(struct io_uring_sqe *sqe, int fd)
     io_uring_prep_close(sqe, fd);
 }
 
+// Prepare an fsync SQE (data and metadata).
+void logos_io_uring_prep_fsync(struct io_uring_sqe *sqe, int fd)
+{
+    io_uring_prep_fsync(sqe, fd, 0);
+}
+
 // Submit all pending SQEs and wait for at least wait_nr completions.
 // Returns number of SQEs submitted, or negative errno on error.
 int logos_io_uring_submit_and_wait(struct io_uring *ring, int wait_nr)

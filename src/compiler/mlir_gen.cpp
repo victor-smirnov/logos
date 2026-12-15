@@ -98,7 +98,6 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
     attach_target_data_layout(mod);
 
     prog_   = &prog;
-    rms_memo_.clear();   // the memo answers for THIS `prog_` and no other
     mirror_ = prog.mirror_table.get();
 
     // Coexistence: module-qualify type-keyed symbol names (drop glue, vtables,
@@ -744,6 +743,33 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
     // is a compile error; a disagreement NOT checked here is a wrong program.
     verify_layout_engines();
     pt.tick("verify layout engines");
+
+    // A call no symbol of the module declares. A metaprog round lowers a
+    // SNAPSHOT, and its sema defers "undefined function" (the callee may be
+    // one a later round emits), so such a call is deferred to a trap, loudly,
+    // as #61/#120 defer a struct or a parameter type: the FINAL pass's sema
+    // reports it with its location. In the final gen nothing defers it — it
+    // is a call the backend cannot emit, and the R2 sink counts it.
+    {
+        mlir::SymbolTable syms(mod);
+        llvm::SmallVector<mlir::func::CallOp> dangling;
+        mod.walk([&](mlir::func::CallOp c) {
+            if (!syms.lookup(c.getCallee())) dangling.push_back(c);
+        });
+        for (auto c : dangling) {
+            auto fn = c->getParentOfType<mlir::func::FuncOp>();
+            std::string what = std::format("call to undeclared '{}' in fn '{}'", c.getCallee().str(),
+                                           fn ? fn.getName().str() : std::string("?"));
+            if (!metaprog_round_) { bug_raw(what); continue; }
+            std::fprintf(stderr, "mlir_gen: warning: metaprog round — deferred to a trap: %s\n",
+                         what.c_str());
+            mlir::OpBuilder b(c);
+            b.create<mlir::LLVM::Trap>(c.getLoc());
+            for (auto r : c.getResults())
+                r.replaceAllUsesWith(b.create<mlir::LLVM::PoisonOp>(c.getLoc(), r.getType()).getResult());
+            c.erase();
+        }
+    }
 
     // ── R2 ENFORCED, ONCE ────────────────────────────────────────────────
     // Every `bug*()` call above printed a line marked `internal:` and counted

@@ -69,6 +69,10 @@ use logos.lcm.canon.metaclass;    // NOT used here — the same MODULE-GRAPH edg
                                   // CtrClass<<Name>Cfg>` alias names
                                   // CtrClass, so the metaclass module must
                                   // ride into every declaring unit's graph.
+use logos.mem.version.capture;    // NOT used here — the MODULE-GRAPH edge for
+                                  // the generated `impl Versioned` (ADR 0033
+                                  // D6): its `use` resolves names but cannot
+                                  // load the module.
 use logos.mem.bt.btfl;            // NOT used here — the MODULE-GRAPH edge for
                                   // the generated multimap family blobs
                                   // (BTFL 8b): the emitted `use logos.mem.bt.
@@ -699,18 +703,19 @@ fn emit_leaf_node(name: &str, kty: &str, vty: &str, policy: &str, cow: bool) {
         let cb: QuoteItemBlob = quote_item! {
             use logos.mem.pkd;
             use logos.mem.bt.node;
+            use logos.mem.bt.blockptr;
+            use logos.mem.bt.memstore;
             use logos.lang.result;
             impl #nm {
-                pub static fn new() -> #nm { return #nm::new_in(0u64); }
-                pub static fn new_in(snp: u64) -> #nm { return #nm::new_in_size(snp, #(lbs)); }
+                pub static fn new_in<S: BlockStore>(s: &S, snp: u64) -> #nm { return #nm::new_in_size(s, snp, #(lbs)); }
                 // A node of `bytes` block bytes. A split SIBLING takes the
                 // splitting node's own size (`new_sibling`): a root block grown
                 // for its schema document holds more data than a standard leaf,
                 // and half of it must fit the sibling — or the retried insert
                 // after a volume split does not land.
-                pub static fn new_in_size(snp: u64, bytes: u32) -> #nm {
+                pub static fn new_in_size<S: BlockStore>(s: &S, snp: u64, bytes: u32) -> #nm {
                     unsafe {
-                        let base: *mut u8 = #nd::alloc(bytes, 2u32, snp);
+                        let base: *mut u8 = block_alloc(s, bytes, 2u32, snp);
                         let a: *mut PkdAlloc = #nd::pkd(base);
                         #nm::fmt_slot(a, 0u32, #(kvle), #(kord));
                         #nm::fmt_vc(a);
@@ -724,9 +729,10 @@ fn emit_leaf_node(name: &str, kty: &str, vty: &str, policy: &str, cow: bool) {
                 // side <= C/2 + C/4, so the retried insert always lands. 64 bytes
                 // per entry are kept for the columns' encoding overhead.
                 pub static fn frame_limit() -> u32 {
-                    let lf: #nm = #nm::new_in(0u64);
+                    let bs: MemBlocks = mem_blocks_at(0u64);
+                    let lf: #nm = #nm::new_in(&bs, 0u64);
                     let c: u32 = unsafe { (*lf.a()).free_space() };
-                    lf.free();
+                    lf.free(&bs);
                     return c / 4u32 - 64u32;
                 }
                 pub static fn adopt(mem: *mut u8) -> #nm { 
@@ -738,9 +744,7 @@ fn emit_leaf_node(name: &str, kty: &str, vty: &str, policy: &str, cow: bool) {
                 unsafe fn a(self: &#nm) -> *mut PkdAlloc { 
                     return #nd::pkd(self.mem); 
                 }
-                pub fn free(self: #nm) { 
-                    unsafe { #nd::free(self.mem); } 
-                }
+                pub fn free<S: BlockStore>(self: #nm, s: &S) { block_free(s, self.mem); }
             }
         };
         unsafe { logos_emit_item_blob_subst(&cb); }
@@ -749,9 +753,10 @@ fn emit_leaf_node(name: &str, kty: &str, vty: &str, policy: &str, cow: bool) {
                 use logos.lang.slice;
                 use logos.lang.str;
                 use logos.lang.panic;
+                use logos.mem.bt.blockptr;
                 impl #nm {
-                    pub fn cow_clone(self: &#nm, snp: u64) -> #nm {
-                        let mut c: #nm = #nm::new_in_size(snp, self.node_bytes());   // the same capacity: a grown block's rows must all fit
+                    pub fn cow_clone<S: BlockStore>(self: &#nm, s: &S, snp: u64) -> #nm {
+                        let mut c: #nm = #nm::new_in_size(s, snp, self.node_bytes());   // the same capacity: a grown block's rows must all fit
                         let n: u32 = self.count();
                         let mut i: u32 = 0u32;
                         while i < n {
@@ -769,9 +774,10 @@ fn emit_leaf_node(name: &str, kty: &str, vty: &str, policy: &str, cow: bool) {
         } else {
             let cc: QuoteItemBlob = quote_item! {
                 use logos.lang.panic;
+                use logos.mem.bt.blockptr;
                 impl #nm {
-                    pub fn cow_clone(self: &#nm, snp: u64) -> #nm {
-                        let mut c: #nm = #nm::new_in_size(snp, self.node_bytes());   // the same capacity: a grown block's rows must all fit
+                    pub fn cow_clone<S: BlockStore>(self: &#nm, s: &S, snp: u64) -> #nm {
+                        let mut c: #nm = #nm::new_in_size(s, snp, self.node_bytes());   // the same capacity: a grown block's rows must all fit
                         let n: u32 = self.count();
                         let mut i: u32 = 0u32;
                         while i < n { 
@@ -817,7 +823,7 @@ fn emit_leaf_node(name: &str, kty: &str, vty: &str, policy: &str, cow: bool) {
 // FSE columns over one owned block:
 //   slot 0 sep (kty) : each child's separator = the MAX key in its subtree;
 //   slot 1 sz  (u64) : each child's subtree SIZE (the SUM measure column);
-//   slot 2 ptr (u64) : each child's block address (reached via child_addr).
+//   slot 2 ptr (u64) : each child's reference cell (a store id: child_cell).
 // A branch is ALWAYS count-balanced (all-FSE) — no split_policy verdict, unlike
 // a leaf. The branch is CHILD-TYPE-AGNOSTIC (generated with no concrete leaf
 // type in scope), so the child-descent operations (rank, get_or) take a descent
@@ -850,6 +856,7 @@ fn emit_branch_node(name: &str, kty: &str, cow: bool) {
     // sz/ptr=u64). `self.a()` (the PkdAlloc accessor) lives in the flavor impl
     // block below — a second `impl #nm` for the same type.
     let common: QuoteItemBlob = quote_item! {
+        use logos.mem.bt.blockptr;  // BlockStore — child cells resolve through the store
         use logos.lang.panic;
         use logos.mem.bt.btss;      // the shared column mechanics (S2b/B slice 5)
         use logos.mem.pkd;
@@ -880,11 +887,11 @@ fn emit_branch_node(name: &str, kty: &str, cow: bool) {
             }
             pub fn child_count(self: &#nm) -> u32 { return unsafe { self.sep().size() as u32 }; }
             pub fn size_at(self: &#nm, i: u32) -> u64 { return unsafe { self.szc().get(0u32, i as u64) }; }
-            pub fn child_addr(self: &#nm, i: u32) -> *mut u8 { return unsafe { self.ptrc().get(0u32, i as u64) as *mut u8 }; }
-            pub fn set_child_addr(self: &mut #nm, i: u32, ptr: *mut u8) {
+            pub fn child_cell(self: &#nm, i: u32) -> u64 { return unsafe { self.ptrc().get(0u32, i as u64) }; }
+            pub fn set_child_cell(self: &mut #nm, i: u32, cell: u64) {
                 unsafe {
                     let mut c: PdtBuf = self.ptrc();
-                    c.set(0u32, i as u64, ptr as u64);
+                    c.set(0u32, i as u64, cell);
                 }
             }
             pub fn max_sep(self: &#nm) -> #(kid) {
@@ -907,7 +914,7 @@ fn emit_branch_node(name: &str, kty: &str, cow: bool) {
                 }
             }
             pub fn total_size(self: &#nm) -> u64 { return self.size_prefix(self.child_count()); }
-            pub fn rank(self: &#nm, key: #(kid), lb: fn(*mut u8, #(kid)) -> u32) -> u64 {
+            pub fn rank<S: BlockStore>(self: &#nm, s: &S, key: #(kid), lb: fn(*mut u8, #(kid)) -> u32) -> u64 {
                 let n: u32 = self.child_count();
                 if n == 0u32 {
                     return 0u64;
@@ -919,15 +926,15 @@ fn emit_branch_node(name: &str, kty: &str, cow: bool) {
                     base = base + self.size_at(i);
                     i = i + 1u32;
                 }
-                return base + (lb(self.child_addr(ci), key) as u64);
+                return base + (lb(s.resolve_at(self.child_cell(ci)).ptr(), key) as u64);
             }
-            pub fn get_or(self: &#nm, key: #(kid), sentinel: u64, probe: fn(*mut u8, #(kid), u64) -> u64) -> u64 {
+            pub fn get_or<S: BlockStore>(self: &#nm, s: &S, key: #(kid), sentinel: u64, probe: fn(*mut u8, #(kid), u64) -> u64) -> u64 {
                 let n: u32 = self.child_count();
                 if n == 0u32 {
                     return sentinel;
                 }
                 let ci: u32 = self.find_child(key);
-                return probe(self.child_addr(ci), key, sentinel);
+                return probe(s.resolve_at(self.child_cell(ci)).ptr(), key, sentinel);
             }
             pub fn split_into(self: &mut #nm, dst: &mut #nm) -> #(kid) {
                 let at: u32 = self.child_count() / 2u32;
@@ -963,15 +970,15 @@ fn emit_branch_node(name: &str, kty: &str, cow: bool) {
                     if i < n { return i; }
                     return if n > 0u32 { n - 1u32 } else { 0u32 };
                 }
-                pub fn push_child(self: &mut #nm, sep: &str, sz: u64, ptr: *mut u8) {
+                pub fn push_child(self: &mut #nm, sep: &str, sz: u64, cell: u64) {
                     let n: u32 = self.child_count();
-                    self.insert_child(n, sep, sz, ptr);
+                    self.insert_child(n, sep, sz, cell);
                 }
-                pub fn insert_child(self: &mut #nm, pos: u32, sep: &str, sz: u64, ptr: *mut u8) {
+                pub fn insert_child(self: &mut #nm, pos: u32, sep: &str, sz: u64, cell: u64) {
                     unsafe {
                         btss_put_span(self.a(), 0u32, pos, slice_from_raw::<u8>(sep.as_ptr(), sep.len()));
                         self.put_cell(1u32, pos, sz);
-                        self.put_cell(2u32, pos, ptr as u64);
+                        self.put_cell(2u32, pos, cell);
                     }
                 }
                 pub fn update_child(self: &mut #nm, i: u32, sep: &str, sz: u64) {
@@ -1019,19 +1026,19 @@ fn emit_branch_node(name: &str, kty: &str, cow: bool) {
                         return if n > 0u32 { n - 1u32 } else { 0u32 };
                     }
                 }
-                pub fn push_child(self: &mut #nm, sep: #(kid), sz: u64, ptr: *mut u8) {
+                pub fn push_child(self: &mut #nm, sep: #(kid), sz: u64, cell: u64) {
                     unsafe {
                         let n: u32 = self.child_count();
                         self.put_cell(0u32, n, sep as u64);
                         self.put_cell(1u32, n, sz);
-                        self.put_cell(2u32, n, ptr as u64);
+                        self.put_cell(2u32, n, cell);
                     }
                 }
-                pub fn insert_child(self: &mut #nm, pos: u32, sep: #(kid), sz: u64, ptr: *mut u8) {
+                pub fn insert_child(self: &mut #nm, pos: u32, sep: #(kid), sz: u64, cell: u64) {
                     unsafe {
                         self.put_cell(0u32, pos, sep as u64);
                         self.put_cell(1u32, pos, sz);
-                        self.put_cell(2u32, pos, ptr as u64);
+                        self.put_cell(2u32, pos, cell);
                     }
                 }
                 pub fn update_child(self: &mut #nm, i: u32, sep: #(kid), sz: u64) {
@@ -1051,22 +1058,22 @@ fn emit_branch_node(name: &str, kty: &str, cow: bool) {
     }
 
     // The FLAVOR-specific impl block (a second `impl #nm`): CoW carries the node
-    // header (node_alloc/node_pkd/node_free + cow_clone bumping each shared
-    // child's rc); PLAIN pkd uses alloc/pkd_format/dealloc and has no cow_clone.
+    // header (node_alloc/node_pkd/node_free + cow_clone; the caller reports
+    // each shared child to the store); PLAIN pkd uses alloc/pkd_format/dealloc and has no cow_clone.
     if cow {
         let flavor: QuoteItemBlob = quote_item! {
+            use logos.mem.bt.blockptr;
             use logos.mem.pkd;
             use logos.mem.pkd.pdtbuf;
             use logos.mem.bt.node;
             use logos.lang.result;
             impl #nm {
-                pub static fn new() -> #nm { return #nm::new_in(0u64); }
-                pub static fn new_in(snp: u64) -> #nm { return #nm::new_in_size(snp, #(bbs)); }
+                pub static fn new_in<S: BlockStore>(s: &S, snp: u64) -> #nm { return #nm::new_in_size(s, snp, #(bbs)); }
                 // As the leaf's: a split sibling takes the splitting node's size.
                 pub fn node_bytes(self: &#nm) -> u32 { return unsafe { #nd::block_size(self.mem) }; }
-                pub static fn new_in_size(snp: u64, bytes: u32) -> #nm {
+                pub static fn new_in_size<S: BlockStore>(s: &S, snp: u64, bytes: u32) -> #nm {
                     unsafe {
-                        let base: *mut u8 = #nd::alloc(bytes, 3u32, snp);
+                        let base: *mut u8 = block_alloc(s, bytes, 3u32, snp);
                         // A BRANCH: declare where its child refs live, so the
                         // container-agnostic tree walk needs no global slot
                         // convention.
@@ -1080,23 +1087,21 @@ fn emit_branch_node(name: &str, kty: &str, cow: bool) {
                 }
                 pub static fn adopt(mem: *mut u8) -> #nm { return #nm { mem: mem, cap: unsafe { (*#nd::pkd(mem)).block_size() } }; }
                 unsafe fn a(self: &#nm) -> *mut PkdAlloc { return #nd::pkd(self.mem); }
-                pub fn free_children(self: #nm) {
+                pub fn free_children<S: BlockStore>(self: #nm, s: &S) {
                     let n: u32 = self.child_count();
                     let mut i: u32 = 0u32;
                     while i < n {
-                        unsafe { #nd::free(self.child_addr(i)); } i = i + 1u32;
+                        block_free(s, s.resolve_at(self.child_cell(i)).ptr()); i = i + 1u32;
                     }
-                    unsafe { #nd::free(self.mem); }
+                    block_free(s, self.mem);
                 }
-                pub fn free_block(self: #nm) { unsafe { #nd::free(self.mem); } }
-                pub fn cow_clone(self: &#nm, snp: u64) -> #nm {
-                    let mut c: #nm = #nm::new_in_size(snp, self.node_bytes());   // the same capacity: a grown block's rows must all fit
+                pub fn free_block<S: BlockStore>(self: #nm, s: &S) { block_free(s, self.mem); }
+                pub fn cow_clone<S: BlockStore>(self: &#nm, s: &S, snp: u64) -> #nm {
+                    let mut c: #nm = #nm::new_in_size(s, snp, self.node_bytes());   // the same capacity: a grown block's rows must all fit
                     let n: u32 = self.child_count();
                     let mut i: u32 = 0u32;
                     while i < n {
-                        let p: *mut u8 = self.child_addr(i);
-                        unsafe { #nd::inc_rc(p); }
-                        c.push_child(self.sep_at(i), self.size_at(i), p);
+                        c.push_child(self.sep_at(i), self.size_at(i), self.child_cell(i));
                         i = i + 1u32;
                     }
                     return c;
@@ -1106,6 +1111,7 @@ fn emit_branch_node(name: &str, kty: &str, cow: bool) {
         unsafe { logos_emit_item_blob_subst(&flavor); }
     } else {
         let flavor: QuoteItemBlob = quote_item! {
+            use logos.mem.bt.blockptr;
             use logos.mem.pkd;
             use logos.mem.pkd.pdtbuf;
             use logos.lang.mem;
@@ -1123,11 +1129,11 @@ fn emit_branch_node(name: &str, kty: &str, cow: bool) {
                 }
                 pub static fn adopt(mem: *mut u8) -> #nm { return #nm { mem: mem, cap: unsafe { (*(mem as *mut PkdAlloc)).block_size() } }; }
                 unsafe fn a(self: &#nm) -> *mut PkdAlloc { return self.mem as *mut PkdAlloc; }
-                pub fn free_children(self: #nm) {
+                pub fn free_children<S: BlockStore>(self: #nm, s: &S) {
                     let n: u32 = self.child_count();
                     let mut i: u32 = 0u32;
                     while i < n {
-                        unsafe { dealloc(self.child_addr(i)); } i = i + 1u32;
+                        unsafe { dealloc(s.resolve_at(self.child_cell(i)).ptr()); } i = i + 1u32;
                     }
                     unsafe { dealloc(self.mem); }
                 }
@@ -1166,10 +1172,11 @@ fn emit_bt_leaf_impl(lname: &str, kty: &str, vty: &str, vol: bool) {
     let vo: ExprBlob = if vol { parse_type("&[u8]") } else { parse_type(vty) };
     let b: QuoteItemBlob = quote_item! {
         use logos.mem.bt.map;
+        use logos.mem.bt.blockptr;
         use logos.lang.option;
         impl BtLeaf<#(kid), #(vi), #(vo)> for #nm {
             fn adopt(mem: *mut u8) -> #nm { return #nm::adopt(mem); }
-            fn new_sibling(self: &#nm, snp: u64) -> #nm { return #nm::new_in_size(snp, self.node_bytes()); }
+            fn new_sibling<S: BlockStore>(self: &#nm, s: &S, snp: u64) -> #nm { return #nm::new_in_size(s, snp, self.node_bytes()); }
             fn block(self: &#nm) -> *mut u8 { return self.block(); }
             fn count(self: &#nm) -> u32 { return self.count(); }
             fn key_at(self: &#nm, i: u32) -> #(kid) { return self.key_at(i); }
@@ -1178,8 +1185,8 @@ fn emit_bt_leaf_impl(lname: &str, kty: &str, vty: &str, vol: bool) {
             fn try_insert(self: &mut #nm, key: #(kid), val: #(vi)) -> bool { return self.try_insert(key, val); }
             fn with_entry(self: &mut #nm, key: #(kid), f: fn(Option<#(vo)>) -> Option<#(vi)>) -> bool { return self.with_entry(key, f); }
             fn split_into(self: &mut #nm, dst: &mut #nm) { self.split_into(dst); }
-            fn cow_clone(self: &#nm, snp: u64) -> #nm { return self.cow_clone(snp); }
-            fn free(self: #nm) { self.free(); }
+            fn cow_clone<S: BlockStore>(self: &#nm, s: &S, snp: u64) -> #nm { return self.cow_clone(s, snp); }
+            fn free<S: BlockStore>(self: #nm, s: &S) { self.free(s); }
         }
     };
     unsafe { logos_emit_item_blob_subst(&b); }
@@ -1191,27 +1198,28 @@ fn emit_bt_branch_impl(bname: &str, kty: &str) {
     let kid: ExprBlob = parse_type(if str_eq(kty, "str") { "&str" } else { kty });   // a `str` key is `&str` (M4b)
     let b: QuoteItemBlob = quote_item! {
         use logos.mem.bt.map;
+        use logos.mem.bt.blockptr;
         impl BtBranch<#(kid), 1> for #nm {
             fn adopt(mem: *mut u8) -> #nm { return #nm::adopt(mem); }
-            fn new_sibling(self: &#nm, snp: u64) -> #nm { return #nm::new_in_size(snp, self.node_bytes()); }
+            fn new_sibling<S: BlockStore>(self: &#nm, s: &S, snp: u64) -> #nm { return #nm::new_in_size(s, snp, self.node_bytes()); }
             fn block(self: &#nm) -> *mut u8 { return self.block(); }
             fn child_count(self: &#nm) -> u32 { return self.child_count(); }
             fn sep_at(self: &#nm, i: u32) -> #(kid) { return self.sep_at(i); }
-            fn child_addr(self: &#nm, i: u32) -> *mut u8 { return self.child_addr(i); }
-            fn set_child_addr(self: &mut #nm, i: u32, ptr: *mut u8) { self.set_child_addr(i, ptr); }
+            fn child_cell(self: &#nm, i: u32) -> u64 { return self.child_cell(i); }
+            fn set_child_cell(self: &mut #nm, i: u32, cell: u64) { self.set_child_cell(i, cell); }
             fn max_sep(self: &#nm) -> #(kid) { return self.max_sep(); }
             fn total_size(self: &#nm) -> u64 { return self.total_size(); }
             fn totals(self: &#nm, out: &mut [u64; 1]) { out[0] = self.total_size(); }
             fn count_at(self: &#nm, i: u32, _s: u32) -> u64 { return self.size_at(i); }
             fn count_prefix(self: &#nm, c: u32, _s: u32) -> u64 { return self.size_prefix(c); }
             fn find_child(self: &#nm, key: #(kid)) -> u32 { return self.find_child(key); }
-            fn push_row(self: &mut #nm, sep: #(kid), cnt: &[u64; 1], ptr: *mut u8) { self.push_child(sep, cnt[0], ptr); }
-            fn insert_row(self: &mut #nm, pos: u32, sep: #(kid), cnt: &[u64; 1], ptr: *mut u8) { self.insert_child(pos, sep, cnt[0], ptr); }
+            fn push_row(self: &mut #nm, sep: #(kid), cnt: &[u64; 1], cell: u64) { self.push_child(sep, cnt[0], cell); }
+            fn insert_row(self: &mut #nm, pos: u32, sep: #(kid), cnt: &[u64; 1], cell: u64) { self.insert_child(pos, sep, cnt[0], cell); }
             fn update_row(self: &mut #nm, i: u32, sep: #(kid), cnt: &[u64; 1]) { self.update_child(i, sep, cnt[0]); }
             fn can_insert_child(self: &#nm) -> bool { return self.can_insert_child(); }
             fn split_into(self: &mut #nm, dst: &mut #nm) -> #(kid) { return self.split_into(dst); }
-            fn cow_clone(self: &#nm, snp: u64) -> #nm { return self.cow_clone(snp); }
-            fn free_block(self: #nm) { self.free_block(); }
+            fn cow_clone<S: BlockStore>(self: &#nm, s: &S, snp: u64) -> #nm { return self.cow_clone(s, snp); }
+            fn free_block<S: BlockStore>(self: #nm, s: &S) { self.free_block(s); }
         }
     };
     unsafe { logos_emit_item_blob_subst(&b); }
@@ -1247,22 +1255,24 @@ fn emit_tree(tname: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol: b
     // root-split graft stays (it mutates the handle's root/root_level).
     let handle: QuoteItemBlob = quote_item! {
         use logos.mem.bt.ops;
+        use logos.mem.bt.memstore;   // MemBlocks: a plain tree's nodes live in RAM, the id is the address
         pub struct #tid { root: *mut u8, root_level: u32 }
         impl #tid {
-            pub static fn new() -> #tid { let lf: #lid = #lid::new(); return #tid { root: lf.block(), root_level: 0u32 }; }
+            pub static fn new() -> #tid { let lf: #lid = #lid::new_in(&mem_blocks_at(0u64), 0u64); return #tid { root: lf.block(), root_level: 0u32 }; }
             pub fn height(self: &#tid) -> u32 { return self.root_level; }
             pub fn size(self: &#tid) -> u64 { return bt_size::<#(kid), #(vi), #(vo), #(lid), #(bid)>(self.root, self.root_level); }
             pub fn insert(self: &mut #tid, key: #(kid), val: #(vi)) {
-                let r: BtInsRet<#(kid), 1> = bt_ins::<#(kid), #(vi), #(vo), #(lid), #(bid)>(self.root, self.root_level, key, val);
+                let bs: MemBlocks = mem_blocks_at(0u64);
+                let r: BtInsRet<#(kid), 1> = bt_ins::<#(kid), #(vi), #(vo), #(lid), #(bid), MemBlocks>(&bs, self.root, self.root_level, key, val);
                 if r.split {
-                    let mut nr: #bid = #bid::new();
-                    nr.push_child(r.lsep, r.lcnt[0], self.root);
-                    nr.push_child(r.rsep, r.rcnt[0], r.rptr);
+                    let mut nr: #bid = #bid::new_in(&bs, 0u64);
+                    nr.push_child(r.lsep, r.lcnt[0], bt_cell(&bs, self.root));
+                    nr.push_child(r.rsep, r.rcnt[0], bt_cell(&bs, r.rptr));
                     self.root = nr.block();
                     self.root_level = self.root_level + 1u32;
                 }
             }
-            pub fn free(self: #tid) { bt_tree_free::<#(kid), #(vi), #(vo), #(lid), #(bid)>(self.root, self.root_level); }
+            pub fn free(self: #tid) { bt_tree_free::<#(kid), #(vi), #(vo), #(lid), #(bid), MemBlocks>(&mem_blocks_at(0u64), self.root, self.root_level); }
         }
     };
     unsafe { logos_emit_item_blob_subst(&handle); }
@@ -1272,22 +1282,24 @@ fn emit_tree(tname: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol: b
     // materialized here and passed to the same generic).
     if vol {
         let g: QuoteItemBlob = quote_item! {
+            use logos.mem.bt.memstore;
             use logos.mem.bt.ops;
             use logos.lang.slice;
             impl #tid {
                 pub fn get_or(self: &#tid, key: #(kid)) -> &[u8] {
                     let miss: &[u8] = unsafe { slice_from_raw::<u8>(self.root as *const u8, 0i64) };
-                    return bt_descend_get::<#(kid), #(vi), #(vo), #(lid), #(bid)>(self.root, self.root_level, key, miss);
+                    return bt_descend_get::<#(kid), #(vi), #(vo), #(lid), #(bid), MemBlocks>(&mem_blocks_at(0u64), self.root, self.root_level, key, miss);
                 }
             }
         };
         unsafe { logos_emit_item_blob_subst(&g); }
     } else {
         let g: QuoteItemBlob = quote_item! {
+            use logos.mem.bt.memstore;
             use logos.mem.bt.ops;
             impl #tid {
                 pub fn get_or(self: &#tid, key: #(kid), sentinel: #(vo)) -> #(vo) {
-                    return bt_descend_get::<#(kid), #(vi), #(vo), #(lid), #(bid)>(self.root, self.root_level, key, sentinel);
+                    return bt_descend_get::<#(kid), #(vi), #(vo), #(lid), #(bid), MemBlocks>(&mem_blocks_at(0u64), self.root, self.root_level, key, sentinel);
                 }
             }
         };
@@ -1324,8 +1336,8 @@ fn emit_tree(tname: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol: b
 // traits-refresh) removes this later. `logos.mem.bt.memstore` (the
 // in-memory model + tree_release), `logos.mem.bt.ops` and
 // `logos.mem.pkd` are function/type refs and resolve via the emitted `use`.
-// `cfg_src` is the family's CFG document source, EMPTY on the declaration path
-// (`container` item seam) and non-empty on the factory path. It is threaded down
+// `cfg` is the family's CFG document (AST blob), NULL on the declaration path
+// (`container` item seam) and non-null on the factory path. It is threaded down
 // here for one reason: the `CtrLeafFamily` impl must be emitted from INSIDE the
 // same `if !vol` block that emits `{N}LeafBatch`/`{N}LeafWalk`, so the impl
 // exists exactly when its two types do. Deciding that up in `__container_factory`
@@ -1335,7 +1347,7 @@ fn emit_tree(tname: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol: b
 // str-valued, i.e. VLE/volume, ordered_map) reds with
 // `error [impl CtrLeafFamily for CtrClass$…]: unknown type 'Hs…LeafBatch'`.
 fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol: bool,
-                mexpr: ExprBlob, cfg_src: &str) {
+                mexpr: ExprBlob, cfg: ExprBlob) {
     // The map items are quote blobs; each carries its own `use` imports. No
     // composite free-item names remain — all plain names borrow the spec,
     // which outlives this synchronous emit.
@@ -1394,9 +1406,9 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
             }
             pub static fn create(snap: &Arc<dyn Snapshot>, ctr_id: u64) -> #nm {
                 let msr: &<#nd as StoreProfile>::Store = store_of::<<#nd as StoreProfile>::Store>(&**snap);
-                let lf: #lid = #lid::new_in(snap.snapshot_id());
+                let lf: #lid = #lid::new_in(msr, snap.snapshot_id());
                 {
-                    let __mroot: *mut u8 = ctr_publish_meta_static(lf.block(), #(mexpr));
+                    let __mroot: *mut u8 = ctr_publish_meta_static(msr, lf.block(), #(mexpr));
                     msr.set_root(ctr_id, __mroot, 0u32);
                 }
                 return #nm { snap: snap.clone_ref(), ctr_id: ctr_id };
@@ -1423,17 +1435,17 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                     // balanced; set_root then only repoints the directory slot.
                     let e: DirEntry = self.ms().root_of_mut(self.ctr_id);
                     let cur: u64 = self.snap.snapshot_id();
-                    let r: BtInsRet<#(kid), 1> = bt_cow_insert::<#(kid), #(vi), #(vo), #(lid), #(bid), #nd>(e.root, e.level, key, val, cur);
+                    let r: BtInsRet<#(kid), 1> = bt_cow_insert::<#(kid), #(vi), #(vo), #(lid), #(bid), #nd, <#nd as StoreProfile>::Store>(self.ms(), e.root, e.level, key, val, cur);
                     let mut nrt: *mut u8 = e.root;
                     let mut nlv: u32 = e.level;
                     if r.addr != e.root {
                         nrt = r.addr;
-                        tree_release(e.root, e.level);
+                        bt_retire(self.ms(), e.root, e.level);
                     }
                     if r.split {
-                        let mut top: #bid = #bid::new_in(cur);
-                        top.push_child(r.lsep, r.lcnt[0], r.addr);
-                        top.push_child(r.rsep, r.rcnt[0], r.rptr);
+                        let mut top: #bid = #bid::new_in(self.ms(), cur);
+                        top.push_child(r.lsep, r.lcnt[0], bt_cell(self.ms(), r.addr));
+                        top.push_child(r.rsep, r.rcnt[0], bt_cell(self.ms(), r.rptr));
                         // Root PROMOTION: BOTH documents move to the new root
                         // and the demoted node gives them up (Memoria's
                         // ctr_copy_root_metadata + ctr_root_to_node). Migrating
@@ -1441,11 +1453,11 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                         // document across — publication below only knows the
                         // family's schema constant. The new root grows if it
                         // must, so take the address back.
-                        nrt = meta_migrate(r.addr, top.block(), cur);
+                        nrt = meta_migrate(self.ms(), r.addr, top.block(), cur);
                         nlv = e.level + 1u32;
                     }
                     {
-                        let __mroot: *mut u8 = ctr_publish_meta_static(nrt, #(mexpr));
+                        let __mroot: *mut u8 = ctr_publish_meta_static(self.ms(), nrt, #(mexpr));
                         self.ms().set_root(self.ctr_id, __mroot, nlv);
                     }
                 }
@@ -1460,17 +1472,17 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                 unsafe {
                     let e: DirEntry = self.ms().root_of_mut(self.ctr_id);
                     let cur: u64 = self.snap.snapshot_id();
-                    let r: BtInsRet<#(kid), 1> = bt_cow_with_entry::<#(kid), #(vi), #(vo), #(lid), #(bid), #nd>(e.root, e.level, key, f, cur);
+                    let r: BtInsRet<#(kid), 1> = bt_cow_with_entry::<#(kid), #(vi), #(vo), #(lid), #(bid), #nd, <#nd as StoreProfile>::Store>(self.ms(), e.root, e.level, key, f, cur);
                     let mut nrt: *mut u8 = e.root;
                     let mut nlv: u32 = e.level;
                     if r.addr != e.root {
                         nrt = r.addr;
-                        tree_release(e.root, e.level);
+                        bt_retire(self.ms(), e.root, e.level);
                     }
                     if r.split {
-                        let mut top: #bid = #bid::new_in(cur);
-                        top.push_child(r.lsep, r.lcnt[0], r.addr);
-                        top.push_child(r.rsep, r.rcnt[0], r.rptr);
+                        let mut top: #bid = #bid::new_in(self.ms(), cur);
+                        top.push_child(r.lsep, r.lcnt[0], bt_cell(self.ms(), r.addr));
+                        top.push_child(r.rsep, r.rcnt[0], bt_cell(self.ms(), r.rptr));
                         // Root PROMOTION: BOTH documents move to the new root
                         // and the demoted node gives them up (Memoria's
                         // ctr_copy_root_metadata + ctr_root_to_node). Migrating
@@ -1478,11 +1490,11 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                         // document across — publication below only knows the
                         // family's schema constant. The new root grows if it
                         // must, so take the address back.
-                        nrt = meta_migrate(r.addr, top.block(), cur);
+                        nrt = meta_migrate(self.ms(), r.addr, top.block(), cur);
                         nlv = e.level + 1u32;
                     }
                     {
-                        let __mroot: *mut u8 = ctr_publish_meta_static(nrt, #(mexpr));
+                        let __mroot: *mut u8 = ctr_publish_meta_static(self.ms(), nrt, #(mexpr));
                         self.ms().set_root(self.ctr_id, __mroot, nlv);
                     }
                 }
@@ -1502,12 +1514,12 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
             pub fn clear(self: &mut #nm) {
                 unsafe {
                     let e: DirEntry = self.ms().root_of_mut(self.ctr_id);
-                    let lf: #lid = #lid::new_in(self.snap.snapshot_id());
+                    let lf: #lid = #lid::new_in(self.ms(), self.snap.snapshot_id());
                     {
-                        let __mroot: *mut u8 = ctr_publish_meta_static(lf.block(), #(mexpr));
+                        let __mroot: *mut u8 = ctr_publish_meta_static(self.ms(), lf.block(), #(mexpr));
                         self.ms().set_root(self.ctr_id, __mroot, 0u32);
                     }
-                    tree_release(e.root, e.level);
+                    bt_retire(self.ms(), e.root, e.level);
                 }
             }
         }
@@ -1521,6 +1533,38 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
         }
     };
     unsafe { logos_emit_item_blob_subst(&handle); }
+    // A str -> i64 family is a persistent Z-set (ADR 0039 M9).
+    if kstr && str_eq(vty, "i64") {
+        let zq: QuoteItemBlob = quote_item! {
+            use logos.lcm.canon.metaclass;    // ZStore
+            use logos.lang.str;
+            use logos.lang.slice;
+            use logos.lang.option;
+            use logos.mem.collections.vec;
+            impl ZStore for #nm {
+                fn z_weight(self: &#nm, row: &[u8]) -> i64 {
+                    match self.find(unsafe { str_from_raw(row.as_ptr(), row.len()) }) { Option::Some(w) => { return w; } Option::None => { return 0i64; } }
+                }
+                fn z_set(self: &mut #nm, row: &[u8], w: i64) {
+                    let k: &str = unsafe { str_from_raw(row.as_ptr(), row.len()) };
+                    if w == 0i64 { let _ = self.remove(k); } else { self.insert(k, w); }
+                }
+                fn z_entries(self: &#nm, out: &mut Vec<(Vec<u8>, i64)>) {
+                    let mut c = self.seek(0u64);
+                    while c.valid() {
+                        let k: &str = c.key();
+                        let w: i64 = c.value();
+                        let mut b: Vec<u8> = Vec::new();
+                        let mut i: i64 = 0i64;
+                        while i < k.len() { b.push(k.as_bytes()[i]); i = i + 1i64; }
+                        out.push((b, w));
+                        c = self.next(&c);
+                    }
+                }
+            }
+        };
+        unsafe { logos_emit_item_blob_subst(&zq); }
+    }
     if framed {
         let fr: QuoteItemBlob = quote_item! {
             use logos.mem.bt.btss;
@@ -1538,7 +1582,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
         };
         unsafe { logos_emit_item_blob_subst(&fr); }
         // A DView map has its own typed `try_insert` (which checks the frame too).
-        if cfg_value_pos(cfg_src, "\"dview\"") < 0i64 {
+        if !cfg_has(cfg, "dview") {
             let ti: QuoteItemBlob = quote_item! {
                 use logos.lang.result;
                 use logos.lcm.canon.metaclass;    // InsertError
@@ -1563,6 +1607,8 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
     // container, then forwards into bt_descend_get (read path, never copies).
     if vol {
         let g: QuoteItemBlob = quote_item! {
+            use logos.mem.bt.node;
+            use logos.mem.bt.map;
             use logos.mem.bt.memstore;
         use logos.mem.bt.meta;           // the container SCHEMA document plane
         use logos.lang.writ.wstatic;     // WritStatic — the schema document handle
@@ -1573,7 +1619,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                     unsafe {
                         let e: DirEntry = self.ms().root_of(self.ctr_id);
                         let miss: &[u8] = slice_from_raw::<u8>(e.root as *const u8, 0i64);
-                        return bt_descend_get::<#(kid), #(vi), #(vo), #(lid), #(bid)>(e.root, e.level, key, miss);
+                        return bt_descend_get::<#(kid), #(vi), #(vo), #(lid), #(bid), <#nd as StoreProfile>::Store>(self.ms(), e.root, e.level, key, miss);
                     }
                 }
             }
@@ -1581,6 +1627,8 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
         unsafe { logos_emit_item_blob_subst(&g); }
     } else {
         let g: QuoteItemBlob = quote_item! {
+            use logos.mem.bt.node;
+            use logos.mem.bt.map;
             use logos.mem.bt.memstore;
         use logos.mem.bt.meta;           // the container SCHEMA document plane
         use logos.lang.writ.wstatic;     // WritStatic — the schema document handle
@@ -1590,7 +1638,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                 pub fn get_or(self: &#nm, key: #(kid), sentinel: #(vo)) -> #(vo) {
                     unsafe {
                         let e: DirEntry = self.ms().root_of(self.ctr_id);
-                        return bt_descend_get::<#(kid), #(vi), #(vo), #(lid), #(bid)>(e.root, e.level, key, sentinel);
+                        return bt_descend_get::<#(kid), #(vi), #(vo), #(lid), #(bid), <#nd as StoreProfile>::Store>(self.ms(), e.root, e.level, key, sentinel);
                     }
                 }
                 /// The point lookup that can say NO. `get_or` answers with a
@@ -1602,7 +1650,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                 pub fn find(self: &#nm, key: #(kid)) -> Option<#(vo)> {
                     unsafe {
                         let e: DirEntry = self.ms().root_of(self.ctr_id);
-                        return bt_descend_find::<#(kid), #(vi), #(vo), #(lid), #(bid)>(e.root, e.level, key);
+                        return bt_descend_find::<#(kid), #(vi), #(vo), #(lid), #(bid), <#nd as StoreProfile>::Store>(self.ms(), e.root, e.level, key);
                     }
                 }
                 pub fn contains_key(self: &#nm, key: #(kid)) -> bool {
@@ -1615,7 +1663,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                 pub fn rank_of(self: &#nm, key: #(kid)) -> u64 {
                     unsafe {
                         let e: DirEntry = self.ms().root_of(self.ctr_id);
-                        return bt_descend_rank::<#(kid), #(vi), #(vo), #(lid), #(bid)>(e.root, e.level, key);
+                        return bt_descend_rank::<#(kid), #(vi), #(vo), #(lid), #(bid), <#nd as StoreProfile>::Store>(self.ms(), e.root, e.level, key);
                     }
                 }
             }
@@ -1641,7 +1689,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                                                                      slice_from_raw::<u8>(key.as_ptr(), key.len()));
                         if r.found {
                             {
-                                let __mroot: *mut u8 = ctr_publish_meta_static(r.root, #(mexpr));
+                                let __mroot: *mut u8 = ctr_publish_meta_static(self.ms(), r.root, #(mexpr));
                                 self.ms().set_root(self.ctr_id, __mroot, r.level);
                             }
                         }
@@ -1659,6 +1707,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
     // volume family's value is a view, compared by bytes — a later arm.
     if !vol {
         let dq: QuoteItemBlob = quote_item! {
+            use logos.mem.bt.node;
             use logos.mem.bt.ops;
             use logos.mem.bt.memstore;
             use logos.mem.bt.map;
@@ -1676,12 +1725,32 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                             br = be.root; bl = be.level;
                         }
                         let e: DirEntry = self.ms().root_of(self.ctr_id);
-                        return bt_delta::<#(kid), #(vi), #(vo), #(lid), #(bid)>(br, bl, e.root, e.level);
+                        return bt_delta::<#(kid), #(vi), #(vo), #(lid), #(bid), <#nd as StoreProfile>::Store>(self.ms(), br, bl, e.root, e.level);
                     }
                 }
             }
         };
         unsafe { logos_emit_item_blob_subst(&dq); }
+
+        // ── Versioned (ADR 0033 D6): the version is the cut, the delta its
+        // diff as (key, value) rows; a `str` key is owned as a String.
+        let krow: ExprBlob = parse_type(if kstr { "String" } else { kty });
+        let rows: Ident = Ident::new(if kstr { "bt_delta_rows_str" } else { "bt_delta_rows" });
+        let vq: QuoteItemBlob = quote_item! {
+            use logos.mem.version.capture;
+            use logos.mem.collections.zset;
+            use logos.mem.bt.map;
+            use logos.mem.sync;
+            impl Versioned for #nm {
+                type Row = (#(krow), #(vo));
+                type Version = Arc<dyn Snapshot>;
+                fn delta_since(self: &#nm, v: &Arc<dyn Snapshot>) -> Delta<(#(krow), #(vo))> {
+                    return #rows(&self.delta_from(&#nm::open(v, self.ctr_id)));
+                }
+                fn version(self: &#nm) -> Arc<dyn Snapshot> { return self.snap.clone_ref(); }
+            }
+        };
+        unsafe { logos_emit_item_blob_subst(&vq); }
     }
 
     // ── the BATCH surface (slice 2): make_buffer / insert_batch ────────────
@@ -1730,7 +1799,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                                                                    &buf.inner, #(sgn), #(bbs));
                     if r.ok {
                         {
-                            let __mroot: *mut u8 = ctr_publish_meta_static(r.root, #(mexpr));
+                            let __mroot: *mut u8 = ctr_publish_meta_static(self.ms(), r.root, #(mexpr));
                             self.ms().set_root(self.ctr_id, __mroot, r.level);
                         }
                     }
@@ -1749,7 +1818,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                                                            key as u64, #(sgn));
                     if r.found {
                         {
-                            let __mroot: *mut u8 = ctr_publish_meta_static(r.root, #(mexpr));
+                            let __mroot: *mut u8 = ctr_publish_meta_static(self.ms(), r.root, #(mexpr));
                             self.ms().set_root(self.ctr_id, __mroot, r.level);
                         }
                     }
@@ -1834,6 +1903,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
     cn.push_str("Cur");
     let cid: Ident = Ident::new(cn.as_str());
     let cq: QuoteItemBlob = quote_item! {
+        use logos.mem.bt.node;
         use logos.mem.bt.map;
         use logos.mem.bt.memstore;
         use logos.mem.bt.meta;           // the container SCHEMA document plane
@@ -1886,7 +1956,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
             pub fn seek(self: &#nm, pos: u64) -> #cid {
                 unsafe {
                     let e: DirEntry = self.ms().root_of(self.ctr_id);
-                    let c: BtCur = bt_seek_at::<#(kid), #(vi), #(vo), #(lid), #(bid)>(e.root, e.level, pos);
+                    let c: BtCur = bt_seek_at::<#(kid), #(vi), #(vo), #(lid), #(bid), <#nd as StoreProfile>::Store>(self.ms(), e.root, e.level, pos);
                     return #cid { found: c.found, lf: #lid::adopt(c.leaf), idx: c.idx, at: c.pos };
                 }
             }
@@ -1896,7 +1966,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
             pub fn seek_key(self: &#nm, key: #(kid)) -> #cid {
                 unsafe {
                     let e: DirEntry = self.ms().root_of(self.ctr_id);
-                    let c: BtCur = bt_cur_seek_key::<#(kid), #(vi), #(vo), #(lid), #(bid)>(e.root, e.level, key);
+                    let c: BtCur = bt_cur_seek_key::<#(kid), #(vi), #(vo), #(lid), #(bid), <#nd as StoreProfile>::Store>(self.ms(), e.root, e.level, key);
                     return #cid { found: c.found, lf: #lid::adopt(c.leaf), idx: c.idx, at: c.pos };
                 }
             }
@@ -1909,7 +1979,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                     let e: DirEntry = self.ms().root_of(self.ctr_id);
                     let c0: BtCur = BtCur { found: cur.found, leaf: cur.lf.block(),
                                             idx: cur.idx, pos: cur.at };
-                    let c: BtCur = bt_cur_next::<#(kid), #(vi), #(vo), #(lid), #(bid)>(e.root, e.level, c0);
+                    let c: BtCur = bt_cur_next::<#(kid), #(vi), #(vo), #(lid), #(bid), <#nd as StoreProfile>::Store>(self.ms(), e.root, e.level, c0);
                     return #cid { found: c.found, lf: #lid::adopt(c.leaf), idx: c.idx, at: c.pos };
                 }
             }
@@ -1920,7 +1990,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                     let e: DirEntry = self.ms().root_of(self.ctr_id);
                     let c0: BtCur = BtCur { found: cur.found, leaf: cur.lf.block(),
                                             idx: cur.idx, pos: cur.at };
-                    let c: BtCur = bt_cur_prev::<#(kid), #(vi), #(vo), #(lid), #(bid)>(e.root, e.level, c0);
+                    let c: BtCur = bt_cur_prev::<#(kid), #(vi), #(vo), #(lid), #(bid), <#nd as StoreProfile>::Store>(self.ms(), e.root, e.level, c0);
                     return #cid { found: c.found, lf: #lid::adopt(c.leaf), idx: c.idx, at: c.pos };
                 }
             }
@@ -1930,7 +2000,7 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
                     let e: DirEntry = self.ms().root_of(self.ctr_id);
                     let c0: BtCur = BtCur { found: cur.found, leaf: cur.lf.block(),
                                             idx: cur.idx, pos: cur.at };
-                    let c: BtCur = bt_cur_skip::<#(kid), #(vi), #(vo), #(lid), #(bid)>(e.root, e.level, c0, n);
+                    let c: BtCur = bt_cur_skip::<#(kid), #(vi), #(vo), #(lid), #(bid), <#nd as StoreProfile>::Store>(self.ms(), e.root, e.level, c0, n);
                     return #cid { found: c.found, lf: #lid::adopt(c.leaf), idx: c.idx, at: c.pos };
                 }
             }
@@ -2584,11 +2654,11 @@ fn emit_cow_map(name: &str, lname: &str, bname: &str, kty: &str, vty: &str, vol:
         // Pinned in both directions by `pass/ctr_leaf_family_spelling` and
         // `fail/ctr_leaf_family_volume_refused`.
         //
-        // `cfg_src` is EMPTY on the declaration path (the `container` item seam),
+        // `cfg` is NULL on the declaration path (the `container` item seam),
         // where there is no `CtrClass<CFG>` instance to implement for; the impl
         // belongs to the factory path only.
-        if cfg_src.len() > 0i64 {
-            let cfgty: ExprBlob = parse_wstatic(cfg_src);
+        if cfg.ptr != (0 as *const u8) {
+            let cfgty: ExprBlob = cfg;
             let lfimpl: QuoteItemBlob = quote_item! {
                 use logos.lcm.canon.metaclass;
                 use logos.lang.writ.wstatic;   // WritStatic — the schema document handle
@@ -2733,6 +2803,25 @@ fn emit_cfg_doc(name: &str, cs: &ContainerSpec) -> bool {
             pub const #cfgnm #(gp): WritStatic = @{ "kind": "ordered_map", "key": "str", "value": "str", "dview": "1" };
         };
         unsafe { logos_emit_item_blob_subst(&b); }
+        return true;
+    }
+    // A Writ value column (M1w): a `str` value family underneath plus the
+    // Writ surface the factory adds on the `"writ"` flag (lcm.canon.writcell).
+    if str_eq(vty, "WritObjectData") {
+        if str_eq(kty, "str") {
+            let b: QuoteItemBlob = quote_item! {
+                use logos.lang.writ.wstatic;
+                pub const #cfgnm #(gp): WritStatic = @{ "kind": "ordered_map", "key": "str", "value": "str", "writ": "1" };
+            };
+            unsafe { logos_emit_item_blob_subst(&b); }
+        } else {
+            let kt: ExprBlob = parse_type(kty);
+            let b: QuoteItemBlob = quote_item! {
+                use logos.lang.writ.wstatic;
+                pub const #cfgnm #(gp): WritStatic = @{ "kind": "ordered_map", "key": <type:#(kt)>, "value": "str", "writ": "1" };
+            };
+            unsafe { logos_emit_item_blob_subst(&b); }
+        }
         return true;
     }
     // A `str` KEY (M4b) takes the same `"str"` VLE tag a `str` value does.
@@ -3014,7 +3103,7 @@ fn emit_btfl_family(name: &str, cs: &ContainerSpec, vm: &WMap<WString, WAny>,
                 let msr: &<#nd as StoreProfile>::Store = store_of::<<#nd as StoreProfile>::Store>(&**snap);
                 let t: Btfl<2, #nd> = btfl_create::<2, #nd>(msr, leaf_bytes, branch_bytes);
                 {
-                    let __mroot: *mut u8 = ctr_publish_meta_static(t.root, #(mexpr));
+                    let __mroot: *mut u8 = ctr_publish_meta_static(msr, t.root, #(mexpr));
                     msr.set_root(ctr_id, __mroot, t.level);
                 }
                 return #nm {
@@ -3062,11 +3151,11 @@ fn emit_btfl_family(name: &str, cs: &ContainerSpec, vm: &WMap<WString, WAny>,
             pub fn reformat(self: &mut #nm, leaf_bytes: u32, branch_bytes: u32) {
                 let t: Btfl<2, #nd> = self.tree_mut();
                 assert(btfl_count::<2, #nd>(&t, 0u64) == 0u64, "reformat: container not empty");
-                btfl_drop::<2, #nd>(&t);
+                btfl_drop::<2, #nd>(self.ms(), &t);
                 unsafe {
                     let t2: Btfl<2, #nd> = btfl_create::<2, #nd>(self.ms(), leaf_bytes, branch_bytes);
                     {
-                        let __mroot: *mut u8 = ctr_publish_meta_static(t2.root, #(mexpr));
+                        let __mroot: *mut u8 = ctr_publish_meta_static(self.ms(), t2.root, #(mexpr));
                         self.ms().set_root(self.ctr_id, __mroot, t2.level);
                     }
                 }
@@ -3082,7 +3171,7 @@ fn emit_btfl_family(name: &str, cs: &ContainerSpec, vm: &WMap<WString, WAny>,
                     let ok: bool = btfl_insert_n::<2, #nd>(self.ms(), &mut t, key, vals, &lens);
                     if ok {
                         {
-                            let __mroot: *mut u8 = ctr_publish_meta_static(t.root, #(mexpr));
+                            let __mroot: *mut u8 = ctr_publish_meta_static(self.ms(), t.root, #(mexpr));
                             self.ms().set_root(self.ctr_id, __mroot, t.level);
                         }
                     }
@@ -3103,7 +3192,7 @@ fn emit_btfl_family(name: &str, cs: &ContainerSpec, vm: &WMap<WString, WAny>,
                     let ok: bool = btfl_remove::<#nd>(self.ms(), &mut t, key);
                     if ok {
                         {
-                            let __mroot: *mut u8 = ctr_publish_meta_static(t.root, #(mexpr));
+                            let __mroot: *mut u8 = ctr_publish_meta_static(self.ms(), t.root, #(mexpr));
                             self.ms().set_root(self.ctr_id, __mroot, t.level);
                         }
                     }
@@ -3211,7 +3300,7 @@ fn emit_btfl_family(name: &str, cs: &ContainerSpec, vm: &WMap<WString, WAny>,
                     let ok: bool = btfl_batch_insert::<#nd>(self.ms(), &mut t, &buf.inner);
                     if ok {
                         {
-                            let __mroot: *mut u8 = ctr_publish_meta_static(t.root, #(mexpr));
+                            let __mroot: *mut u8 = ctr_publish_meta_static(self.ms(), t.root, #(mexpr));
                             self.ms().set_root(self.ctr_id, __mroot, t.level);
                         }
                     }
@@ -3305,7 +3394,7 @@ fn emit_btfl_family(name: &str, cs: &ContainerSpec, vm: &WMap<WString, WAny>,
 // So a `container … { kind vector; entry { elem: i64 } }` gets an i64 surface
 // without btvec knowing anything about it: the family is generated per CONFIG,
 // and the config carries the type, so nothing here is generic.
-fn emit_btvec_family(name: &str, vty: &str, mexpr: ExprBlob, cfg_src: &str) {
+fn emit_btvec_family(name: &str, vty: &str, mexpr: ExprBlob, cfg: ExprBlob) {
     let nm: Ident = Ident::new(name);
     let vt: ExprBlob = parse_type(vty);
     // ONE conversion blob for every surface this family emits — an ExprBlob is
@@ -3380,7 +3469,7 @@ fn emit_btvec_family(name: &str, vty: &str, mexpr: ExprBlob, cfg_src: &str) {
                 let msr: &<#nd as StoreProfile>::Store = store_of::<<#nd as StoreProfile>::Store>(&**snap);
                 let t: Btvec<#nd> = btvec_create::<#nd>(msr, leaf_bytes, branch_bytes);
                 {
-                    let __mroot: *mut u8 = ctr_publish_meta_static(t.root, #(mexpr));
+                    let __mroot: *mut u8 = ctr_publish_meta_static(msr, t.root, #(mexpr));
                     msr.set_root(ctr_id, __mroot, t.level);
                 }
                 return #nm {
@@ -3427,11 +3516,11 @@ fn emit_btvec_family(name: &str, vty: &str, mexpr: ExprBlob, cfg_src: &str) {
             pub fn reformat(self: &mut #nm, leaf_bytes: u32, branch_bytes: u32) {
                 let t: Btvec<#nd> = self.tree_mut();
                 assert(btvec_size::<#nd>(&t) == 0u64, "reformat: container not empty");
-                btvec_drop::<#nd>(&t);
+                btvec_drop::<#nd>(self.ms(), &t);
                 unsafe {
                     let t2: Btvec<#nd> = btvec_create::<#nd>(self.ms(), leaf_bytes, branch_bytes);
                     {
-                        let __mroot: *mut u8 = ctr_publish_meta_static(t2.root, #(mexpr));
+                        let __mroot: *mut u8 = ctr_publish_meta_static(self.ms(), t2.root, #(mexpr));
                         self.ms().set_root(self.ctr_id, __mroot, t2.level);
                     }
                 }
@@ -3443,7 +3532,7 @@ fn emit_btvec_family(name: &str, vty: &str, mexpr: ExprBlob, cfg_src: &str) {
                     let mut t: Btvec<#nd> = self.tree_mut();
                     btvec_append::<#nd>(self.ms(), &mut t, v as u64);
                     {
-                        let __mroot: *mut u8 = ctr_publish_meta_static(t.root, #(mexpr));
+                        let __mroot: *mut u8 = ctr_publish_meta_static(self.ms(), t.root, #(mexpr));
                         self.ms().set_root(self.ctr_id, __mroot, t.level);
                     }
                 }
@@ -3465,7 +3554,7 @@ fn emit_btvec_family(name: &str, vty: &str, mexpr: ExprBlob, cfg_src: &str) {
                     let mut t: Btvec<#nd> = self.tree_mut();
                     btvec_insert_buf::<#nd>(self.ms(), &mut t, pos, buf);
                     {
-                        let __mroot: *mut u8 = ctr_publish_meta_static(t.root, #(mexpr));
+                        let __mroot: *mut u8 = ctr_publish_meta_static(self.ms(), t.root, #(mexpr));
                         self.ms().set_root(self.ctr_id, __mroot, t.level);
                     }
                 }
@@ -3475,7 +3564,7 @@ fn emit_btvec_family(name: &str, vty: &str, mexpr: ExprBlob, cfg_src: &str) {
                     let mut t: Btvec<#nd> = self.tree_mut();
                     btvec_insert_at::<#nd>(self.ms(), &mut t, pos, v as u64);
                     {
-                        let __mroot: *mut u8 = ctr_publish_meta_static(t.root, #(mexpr));
+                        let __mroot: *mut u8 = ctr_publish_meta_static(self.ms(), t.root, #(mexpr));
                         self.ms().set_root(self.ctr_id, __mroot, t.level);
                     }
                 }
@@ -3488,7 +3577,7 @@ fn emit_btvec_family(name: &str, vty: &str, mexpr: ExprBlob, cfg_src: &str) {
                     let mut t: Btvec<#nd> = self.tree_mut();
                     btvec_remove_at::<#nd>(self.ms(), &mut t, pos);
                     {
-                        let __mroot: *mut u8 = ctr_publish_meta_static(t.root, #(mexpr));
+                        let __mroot: *mut u8 = ctr_publish_meta_static(self.ms(), t.root, #(mexpr));
                         self.ms().set_root(self.ctr_id, __mroot, t.level);
                     }
                 }
@@ -3503,7 +3592,7 @@ fn emit_btvec_family(name: &str, vty: &str, mexpr: ExprBlob, cfg_src: &str) {
                     let mut t: Btvec<#nd> = self.tree_mut();
                     btvec_set::<#nd>(self.ms(), &mut t, pos, v as u64);
                     {
-                        let __mroot: *mut u8 = ctr_publish_meta_static(t.root, #(mexpr));
+                        let __mroot: *mut u8 = ctr_publish_meta_static(self.ms(), t.root, #(mexpr));
                         self.ms().set_root(self.ctr_id, __mroot, t.level);
                     }
                 }
@@ -4054,10 +4143,10 @@ fn emit_btvec_family(name: &str, vty: &str, mexpr: ExprBlob, cfg_src: &str) {
         // `fail/ctr_leaf_family_volume_refused` now holds the refusal this
         // arm's admission vacated.
         //
-        // `cfg_src` is EMPTY on the declaration path (the `container` item
+        // `cfg` is NULL on the declaration path (the `container` item
         // seam), where there is no `CtrClass<CFG>` instance to implement for.
-        if cfg_src.len() > 0i64 {
-            let cfgty: ExprBlob = parse_wstatic(cfg_src);
+        if cfg.ptr != (0 as *const u8) {
+            let cfgty: ExprBlob = cfg;
             let lfimpl: QuoteItemBlob = quote_item! {
                 use logos.lcm.canon.metaclass;
                 use logos.lang.writ.wstatic;   // WritStatic — the schema document handle
@@ -4078,14 +4167,14 @@ fn emit_btvec_family(name: &str, vty: &str, mexpr: ExprBlob, cfg_src: &str) {
 //   package logos.gen;
 //   use logos.lcm.canon.container_item;
 //   use logos.mem.bt.map;
-//   metacall __container_factory("<016x cfg-hash>", "<CFG doc source>");
+//   metacall __container_factory("<016x cfg-hash>");
 //
-// chunk per demand (main.cpp factory drain loop) and re-entering metaprog
+// chunk per demand (main.cpp factory_chunk) and re-entering metaprog
 // dispatch, which JIT-invokes this fn through the ordinary metacall-item
-// thunk. The factory parses the CFG document SOURCE — exactly the doc
-// emit_cfg_doc above produces, as re-rendered by sema's wstatic_sources
-// capture (`@{"kind": "ordered_map", "key": <type:K>, "value": <type:V>}`,
-// a `"str"` VLE tag in the value slot for an unsized value) — reconstructs
+// thunk. The factory reads the CFG document as AST (logos_wstatic_cfg) —
+// exactly the doc emit_cfg_doc above produces, as sema's canonical copy
+// (`@{"kind": "ordered_map", "key": <type:K>, "value": <type:V>}`, a `"str"`
+// VLE tag in the value slot for an unsized value) — reconstructs
 // the synthetic (name, spec) pair for the family, and routes it through the
 // SAME container_item_run machinery as a source-level declaration (facts →
 // Canon verdicts → ordered_map family emission), minus the CFG-doc
@@ -4098,101 +4187,138 @@ fn emit_btvec_family(name: &str, vty: &str, mexpr: ExprBlob, cfg_src: &str) {
 //
 //   impl CtrFamily for CtrClass<CFG-literal> { fn family_id() -> u64 }
 //
-// splicing cfg_src verbatim as the const type-arg — re-parsing yields the
-// same content hash, hence the very CtrClass instance mono demanded.
+// splicing the CFG doc (logos_wstatic_cfg) as the const type-arg — sema's
+// canonical copy re-hashes to the same content hash, hence the very CtrClass
+// instance mono demanded.
 // The drain loop's re-fire semantics stay quiet-break for now; the impl
 // becomes the hard satisfaction gate when create_ctr goes live (Phase 4).
 // Emission of the impl is text via the emit-source seam (a WritStatic
 // literal in type-arg position has no quote_item! coverage yet) — rides the
 // same quote-coverage debt tracked for the wave-0 handler.
 
-// Naive substring search — the CFG doc is one short line, no need for BMH.
-fn cf_find_sub(s: &str, from: i64, pat: &str) -> i64 {
-    let n: i64 = s.len();
-    let m: i64 = pat.len();
-    let mut i: i64 = from;
-    while i + m <= n {
-        let mut j: i64 = 0i64;
-        while j < m && str_byte_at(s, i + j) == str_byte_at(pat, j) {
-            j = j + 1i64;
+// ── the CFG document, as AST (ADR 0030 R0 M6) ─────────────────────────────
+//
+// The compiler hands the factory the document itself, not text to re-parse:
+// logos_wstatic_cfg returns a compacted Writ doc whose root is LIT_WSTATIC over
+// sema's CANONICAL copy of the literal (wstatic_cfg_doc_). A `<type:T>` slot
+// arrives resolved — WRIT_TYPE_LIT with NAME = the identity spelling and VALUE
+// = the spelling a spec is built from — and an unsized slot as the "str" tag
+// (WRIT_STR). The same blob splices as the `CtrClass<#(cfgty)>` type argument.
+// A null blob is the declaration path (no CFG document).
+extern fn logos_wstatic_cfg(hash_hex: *const u8, len: u64) -> *const u8;
+
+const CFG_K_CODE: u8 = 0u8;
+const CFG_K_ITEMS: u8 = 2u8;
+const CFG_K_VALUE: u8 = 7u8;
+const CFG_K_KEY: u8 = 12u8;
+const CFG_WRIT_STR: i64 = 165i64;
+const CFG_WRIT_TYPE_LIT: i64 = 211i64;
+
+// Field `key` of a TinyObjectMap node; null for a null node or an absent key.
+fn cfg_field(m: WAny, key: u8) -> WAny {
+    if !m.is_ref() {
+        return WAny::null();
+    }
+    return unsafe { (&*(m.resolve() as *const WMap<Wu6, WAny>)).get(key) };
+}
+
+// The `items` array of a WRIT_MAP / WRIT_ARRAY node: its length and elements.
+fn cfg_len(n: WAny) -> u64 {
+    let a: WAny = cfg_field(n, CFG_K_ITEMS);
+    if !a.is_ref() {
+        return 0u64;
+    }
+    return unsafe { (&*(a.resolve() as *const WArray<WAny>)).len() as u64 };
+}
+
+fn cfg_at(n: WAny, i: u64) -> WAny {
+    let a: WAny = cfg_field(n, CFG_K_ITEMS);
+    return unsafe { (&*(a.resolve() as *const WArray<WAny>)).get(i as i64) };
+}
+
+// The document's top-level map (the LIT_WSTATIC's VALUE); null without a doc.
+// DocumentHeader = `{ WAny root }` at the blob's base, self-relative to it.
+fn cfg_root(cfg: ExprBlob) -> WAny {
+    if cfg.ptr == (0 as *const u8) {
+        return WAny::null();
+    }
+    let w: i64 = unsafe { *(cfg.ptr as *const i64) };
+    if w == 0i64 || (w & 1i64) == 1i64 {
+        return WAny::null();
+    }
+    let root: WAny = unsafe { WAny::ref_to((cfg.ptr as i64 + w) as *const u8) };
+    return cfg_field(root, CFG_K_VALUE);
+}
+
+// A string node's bytes; the blob is never freed during the metaprog run.
+fn cfg_text(s: WAny) -> &'static str {
+    if !s.is_ref() {
+        return "";
+    }
+    let t: &str = unsafe { (&*(s.resolve() as *const WString)).as_str() };
+    return unsafe { str_from_raw(t.as_ptr(), t.len()) };
+}
+
+// A string token without its quotes (a WRIT_STR VALUE and a WRIT_ENTRY KEY
+// keep them); the token itself when it is not quoted.
+fn cfg_unquote(t: &'static str) -> &'static str {
+    if t.len() >= 2i64 && str_byte_at(t, 0i64) == 34u8 && str_byte_at(t, t.len() - 1i64) == 34u8 {
+        return unsafe { cf_sub(t, 1i64, t.len() - 1i64) };
+    }
+    return t;
+}
+
+// The value node of entry `key` in map node `m`; null when absent.
+fn cfg_get(m: WAny, key: &str) -> WAny {
+    let n: u64 = cfg_len(m);
+    let mut i: u64 = 0u64;
+    while i < n {
+        let e: WAny = cfg_at(m, i);
+        if str_eq(cfg_unquote(cfg_text(cfg_field(e, CFG_K_KEY))), key) {
+            return cfg_field(e, CFG_K_VALUE);
         }
-        if j == m {
-            return i;
-        }
-        i = i + 1i64;
+        i = i + 1u64;
+    }
+    return WAny::null();
+}
+
+fn cfg_has(cfg: ExprBlob, key: &str) -> bool {
+    return !cfg_get(cfg_root(cfg), key).is_null();
+}
+
+fn cfg_code(n: WAny) -> i64 {
+    let c: WAny = cfg_field(n, CFG_K_CODE);
+    if c.is_pod() {
+        return c.as_i56();
     }
     return -1i64;
 }
 
-fn cf_skip_ws(s: &str, from: i64) -> i64 {
-    let n: i64 = s.len();
-    let mut i: i64 = from;
-    while i < n {
-        let c: u8 = str_byte_at(s, i);
-        if c != 32u8 && c != 9u8 && c != 10u8 && c != 13u8 {
-            return i;
-        }
-        i = i + 1i64;
-    }
-    return n;
-}
-
-// Position of the VALUE for `"<key>":` in the CFG doc source at/after
-// `from`, or -1. `key` arrives QUOTED (`"kind"`) so a slot name can never
-// match inside a type.
-fn cfg_value_pos_from(src: &str, from: i64, key: &str) -> i64 {
-    let k: i64 = cf_find_sub(src, from, key);
-    if k < 0i64 {
-        return -1i64;
-    }
-    let i: i64 = cf_skip_ws(src, k + key.len());
-    if i >= src.len() || str_byte_at(src, i) != 58u8 {
-        return -1i64;
-    } // ':'
-    return cf_skip_ws(src, i + 1i64);
-}
-
-fn cfg_value_pos(src: &str, key: &str) -> i64 {
-    return cfg_value_pos_from(src, 0i64, key);
-}
-
-// The quoted string starting at `at` (must be '"'); "" = shape violation
-// (an empty slot value never occurs in a well-formed CFG doc).
-fn cfg_read_quoted(src: &str, at: i64) -> &str {
-    if at < 0i64 || at >= src.len() || str_byte_at(src, at) != 34u8 {
+// A string slot's text, unquoted; "" when `n` is not a string.
+fn cfg_str(n: WAny) -> &'static str {
+    if cfg_code(n) != CFG_WRIT_STR {
         return "";
     }
-    let e: i64 = cf_find(src, at + 1i64, 34u8);
-    if e < 0i64 {
-        return "";
-    }
-    return unsafe { cf_sub(src, at + 1i64, e) };
+    return cfg_unquote(cfg_text(cfg_field(n, CFG_K_VALUE)));
 }
 
-// The `<type:T>` slot starting at `at`; returns T ("" = not a type slot).
-// Depth-aware `>` matching so a generic T (`Vec<u8>`) reads whole.
-fn cfg_read_type_slot(src: &str, at: i64) -> &str {
-    if at < 0i64 || at + 6i64 > src.len() {
+// A `<type:T>` slot's spelling; "" when `n` is not a type slot.
+fn cfg_type(n: WAny) -> &'static str {
+    if cfg_code(n) != CFG_WRIT_TYPE_LIT {
         return "";
     }
-    if !str_eq(unsafe {
-        cf_sub(src, at, at + 6i64)
-    } , "<type:") { return ""; }
-    let n: i64 = src.len();
-    let mut i: i64 = at + 6i64;
-    let mut depth: i64 = 1i64;
-    while i < n {
-        let c: u8 = str_byte_at(src, i);
-        if c == 60u8 {
-            depth = depth + 1i64;
-        }
-        else if c == 62u8 {
-            depth = depth - 1i64;
-            if depth == 0i64 {
-                return unsafe { cf_sub(src, at + 6i64, i) };
-            }
-        }
-        i = i + 1i64;
+    return cfg_text(cfg_field(n, CFG_K_VALUE));
+}
+
+// A column type: a type slot, or the "str" tag of an unsized column; "" else.
+fn cfg_col_type(n: WAny) -> &'static str {
+    let t: &'static str = cfg_type(n);
+    if t.len() > 0i64 {
+        return t;
+    }
+    let tag: &'static str = cfg_str(n);
+    if str_eq(tag, "str") {
+        return tag;
     }
     return "";
 }
@@ -4206,6 +4332,7 @@ fn cfg_read_type_slot(src: &str, at: i64) -> &str {
 fn emit_dview_surface(name: &str) {
     let nm: Ident = Ident::new(name);
     let q: QuoteItemBlob = quote_item! {
+            use logos.mem.bt.blockptr;   // block_privatize — the metadata write privatizes through the store
         use logos.lcm.canon.dvmap;
         use logos.lang.writ.dview;
         use logos.lang.option;
@@ -4232,8 +4359,8 @@ fn emit_dview_surface(name: &str) {
                 unsafe {
                     let cur: u64 = self.snap.snapshot_id();
                     let e: DirEntry = self.ms().root_of_mut(self.ctr_id);
-                    let p: *mut u8 = node_privatize(e.root, e.level, cur);
-                    let r: *mut u8 = user_meta_write(p, b.as_ptr(), DV_TAGS_BYTES);
+                    let p: *mut u8 = block_privatize(self.ms(), e.root, e.level, cur);
+                    let r: *mut u8 = user_meta_write(self.ms(), p, b.as_ptr(), DV_TAGS_BYTES);
                     self.ms().set_root(self.ctr_id, r, e.level);
                 }
             }
@@ -4315,19 +4442,58 @@ fn emit_dview_surface(name: &str) {
     unsafe { logos_emit_item_blob_subst(&q); }
 }
 
-pub fn __container_factory(hash_hex: &str, cfg_src: &str) -> ItemList {
+// The Writ surface of an `entry { key: K, val: WritObjectData }` ordered_map
+// (ADR 0039 M1w): objects in, owned objects out, over the `str`-valued family
+// (cell = tag ++ run, logos.lcm.canon.writcell). An object over the frame
+// limit is refused at INSERT.
+fn emit_writ_surface(name: &str, kty: &str) {
+    let nm: Ident = Ident::new(name);
+    let kid: ExprBlob = parse_type(if str_eq(kty, "str") { "&str" } else { kty });
+    let q: QuoteItemBlob = quote_item! {
+        use logos.lcm.canon.writcell;
+        use logos.lcm.canon.metaclass;    // InsertError
+        use logos.lang.writ.objdata;
+        use logos.lang.option;
+        use logos.lang.result;
+        use logos.lang.str;
+        use logos.lang.panic;
+        use logos.mem.collections.vec;
+        impl #nm {
+            /// Insert or replace `key` -> `v`. An object whose cell is over the
+            /// frame limit is refused and the container is left unchanged.
+            pub fn try_insert_obj(self: &mut #nm, key: #(kid), v: &WritObjectData) -> Result<(), InsertError> {
+                let mut b: Vec<u8> = Vec::new();
+                writ_cell_bytes(v, &mut b);
+                let vs: &str = unsafe { str_from_raw(b.as_ptr(), b.len()) };
+                return self.try_insert(key, vs);
+            }
+            /// `try_insert_obj` that panics on a refusal.
+            pub fn insert_obj(self: &mut #nm, key: #(kid), v: &WritObjectData) {
+                match self.try_insert_obj(key, v) {
+                    Result::Ok(_u) => {}
+                    Result::Err(_e) => { panic("Writ map: an object over the container's frame limit (frame_limit())"); }
+                }
+            }
+            /// The object at `key`, an owned copy; None when absent.
+            pub fn get_obj(self: &#nm, key: #(kid)) -> Option<WritObjectData> {
+                return writ_of_cell(self.get_or(key));
+            }
+        }
+    };
+    unsafe { logos_emit_item_blob_subst(&q); }
+}
+
+pub fn __container_factory(hash_hex: &str) -> ItemList {
     let out: ItemList = item_list_new();
     if hash_hex.len() == 0i64 {
         error("container factory: empty CFG hash (driver drain regression?)");
         return out;
     }
-    if cfg_src.len() == 0i64 {
-        error("container factory: empty CFG document source (wstatic_sources gap?)");
-        return out;
-    }
+    let cfg: ExprBlob = ExprBlob { ptr: unsafe { logos_wstatic_cfg(hash_hex.as_ptr(), hash_hex.len() as u64) } };
+    let root: WAny = cfg_root(cfg);
 
-    // ── parse the CFG doc (the co-located emit_cfg_doc format, hand-parsed) ──
-    let kind: &str = cfg_read_quoted(cfg_src, cfg_value_pos(cfg_src, "\"kind\""));
+    // ── read the CFG doc (the co-located emit_cfg_doc shape) ──────────────
+    let kind: &str = cfg_str(cfg_get(root, "kind"));
     if kind.len() == 0i64 {
         error("container factory: CFG document has no readable kind (emit_cfg_doc format skew?)");
         return out;
@@ -4344,25 +4510,17 @@ pub fn __container_factory(hash_hex: &str, cfg_src: &str) -> ItemList {
     fam.push_str(hash_hex);
     let mut sp: String = String::new();
     if str_eq(kind, KIND_ORDERED_MAP) {
-        let kp: i64 = cfg_value_pos(cfg_src, "\"key\"");
-        let mut kty: &str = cfg_read_type_slot(cfg_src, kp);
+        // A type slot, or the `"str"` VLE tag (a byte-string key).
+        let kty: &str = cfg_col_type(cfg_get(root, "key"));
         if kty.len() == 0i64 {
-            // Not a type slot — must be the `"str"` VLE tag (a byte-string key).
-            kty = cfg_read_quoted(cfg_src, kp);
-            if !str_eq(kty, "str") {
-                error("container factory: CFG `key` slot is neither <type:K> nor the \"str\" VLE tag (emit_cfg_doc format skew?)");
-                return out;
-            }
+            error("container factory: CFG `key` slot is neither <type:K> nor the \"str\" VLE tag (emit_cfg_doc format skew?)");
+            return out;
         }
-        let vp: i64 = cfg_value_pos(cfg_src, "\"value\"");
-        let mut vty: &str = cfg_read_type_slot(cfg_src, vp);
+        // A type slot, or the `"str"` VLE tag (str is unsized).
+        let vty: &str = cfg_col_type(cfg_get(root, "value"));
         if vty.len() == 0i64 {
-            // Not a type slot — must be the `"str"` VLE tag (str is unsized).
-            vty = cfg_read_quoted(cfg_src, vp);
-            if !str_eq(vty, "str") {
-                error("container factory: CFG `value` slot is neither <type:V> nor the \"str\" VLE tag (emit_cfg_doc format skew?)");
-                return out;
-            }
+            error("container factory: CFG `value` slot is neither <type:V> nor the \"str\" VLE tag (emit_cfg_doc format skew?)");
+            return out;
         }
         sp.push_str("pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:");
         sp.push_str(kty);
@@ -4372,7 +4530,7 @@ pub fn __container_factory(hash_hex: &str, cfg_src: &str) -> ItemList {
     } else if str_eq(kind, KIND_VECTOR) {
         // The positional container: one value column, no key, no measures —
         // the branch information is the subtree entry count alone (btvec).
-        let vty: &str = cfg_read_type_slot(cfg_src, cfg_value_pos(cfg_src, "\"value\""));
+        let vty: &str = cfg_type(cfg_get(root, "value"));
         if vty.len() == 0i64 {
             error("container factory: vector CFG document has no readable `value` type slot (emit_cfg_doc format skew?)");
             return out;
@@ -4385,48 +4543,42 @@ pub fn __container_factory(hash_hex: &str, cfg_src: &str) -> ItemList {
         // compact strings the spec carries — read back verbatim; cols
         // (stream, name, <type:T>) re-parse by forward scan (they sit LAST
         // in the doc by construction, emit_cfg_doc_multimap).
-        let streams: &str = cfg_read_quoted(cfg_src, cfg_value_pos(cfg_src, "\"streams\""));
+        let streams: &str = cfg_str(cfg_get(root, "streams"));
         if streams.len() == 0i64 {
             error("container factory: multimap CFG document has no readable streams list (emit_cfg_doc format skew?)");
             return out;
         }
-        let measures: &str = cfg_read_quoted(cfg_src, cfg_value_pos(cfg_src, "\"measures\""));
-        let mmops: &str = cfg_read_quoted(cfg_src, cfg_value_pos(cfg_src, "\"ops\""));
-        let cp: i64 = cfg_value_pos(cfg_src, "\"cols\"");
-        if cp < 0i64 {
+        let measures: &str = cfg_str(cfg_get(root, "measures"));
+        let mmops: &str = cfg_str(cfg_get(root, "ops"));
+        let cols: WAny = cfg_get(root, "cols");
+        if cols.is_null() {
             error("container factory: multimap CFG document has no cols array (emit_cfg_doc format skew?)");
             return out;
         }
+        let ncols: u64 = cfg_len(cols);
         let mut entry_s: String = String::new();
-        let mut cur: i64 = cp;
         let mut first: bool = true;
-        let mut done: bool = false;
-        while !done {
-            let spos: i64 = cfg_value_pos_from(cfg_src, cur, "\"stream\"");
-            if spos < 0i64 {
-                done = true;
-            } else {
-                let sname: &str = cfg_read_quoted(cfg_src, spos);
-                let npos: i64 = cfg_value_pos_from(cfg_src, spos, "\"name\"");
-                let colnm: &str = cfg_read_quoted(cfg_src, npos);
-                let tpos: i64 = cfg_value_pos_from(cfg_src, npos, "\"ty\"");
-                let tty: &str = cfg_read_type_slot(cfg_src, tpos);
-                if sname.len() == 0i64 || colnm.len() == 0i64 || tty.len() == 0i64 {
-                    error("container factory: malformed multimap cols row (emit_cfg_doc format skew?)");
-                    return out;
-                }
-                if !first {
-                    entry_s.push_str(",");
-                }
-                first = false;
-                entry_s.push_str(sname);
-                entry_s.push_str(".");
-                entry_s.push_str(colnm);
-                entry_s.push_str(":");
-                entry_s.push_str(tty);
-                entry_s.push_str(":0");
-                cur = tpos;
+        let mut ci: u64 = 0u64;
+        while ci < ncols {
+            let row: WAny = cfg_at(cols, ci);
+            let sname: &str = cfg_str(cfg_get(row, "stream"));
+            let colnm: &str = cfg_str(cfg_get(row, "name"));
+            let tty: &str = cfg_type(cfg_get(row, "ty"));
+            if sname.len() == 0i64 || colnm.len() == 0i64 || tty.len() == 0i64 {
+                error("container factory: malformed multimap cols row (emit_cfg_doc format skew?)");
+                return out;
             }
+            if !first {
+                entry_s.push_str(",");
+            }
+            first = false;
+            entry_s.push_str(sname);
+            entry_s.push_str(".");
+            entry_s.push_str(colnm);
+            entry_s.push_str(":");
+            entry_s.push_str(tty);
+            entry_s.push_str(":0");
+            ci = ci + 1u64;
         }
         if first {
             error("container factory: multimap CFG document carries no cols rows (emit_cfg_doc format skew?)");
@@ -4460,10 +4612,16 @@ pub fn __container_factory(hash_hex: &str, cfg_src: &str) -> ItemList {
     ukey.push_u8(0u8);
     unsafe { logos_emit_unit_push(ukey.as_ptr() as *const u8); }
 
-    container_item_run(fam.as_str(), sp.as_str(), false, cfg_src);
+    container_item_run(fam.as_str(), sp.as_str(), false, cfg);
     // A DView map: the runtime-typed surface over the `str`/`str` family.
-    if str_eq(kind, KIND_ORDERED_MAP) && cfg_value_pos(cfg_src, "\"dview\"") >= 0i64 {
+    if str_eq(kind, KIND_ORDERED_MAP) && cfg_has(cfg, "dview") {
         emit_dview_surface(fam.as_str());
+    }
+    // A Writ map: the object surface over the `str`-valued family.
+    if str_eq(kind, KIND_ORDERED_MAP) && cfg_has(cfg, "writ") {
+        let mut wkty: &str = cfg_type(cfg_get(root, "key"));
+        if wkty.len() == 0i64 { wkty = "str"; }
+        emit_writ_surface(fam.as_str(), wkty);
     }
 
     // ── satisfaction marker + Phase 4a surface: the full CtrFamily impl ────
@@ -4471,16 +4629,15 @@ pub fn __container_factory(hash_hex: &str, cfg_src: &str) -> ItemList {
     // inherent statics (the impl target is CtrClass<CFG>, not the
     // handle, so inherent-vs-trait shadowing cannot bite here).
     // The full CtrFamily impl via quote_item! (retires the last text emission on
-    // the factory path). The impl target `CtrClass<@{CFG}>` splices cfg_src
-    // VERBATIM (parse_wstatic → LIT_WSTATIC): re-parsing the exact doc mono
-    // hashed yields the same @hs, i.e. the very CtrClass instance demanded — no
-    // reconstruction, no drift. The family handle `#famid` (`Hs<hex>`) is an
+    // the factory path). The impl target `CtrClass<@{CFG}>` splices the CFG doc
+    // itself (LIT_WSTATIC, canonical: sema checked it re-hashes to the same @hs),
+    // i.e. the very CtrClass instance demanded — no reconstruction, no drift. The family handle `#famid` (`Hs<hex>`) is an
     // Ident antiquot at all five sites; the family_id literal `0x<hex>u64` is
     // reified through parse_expr (a metaprog-time integer known only as a hash
     // string). The fragment emits into `logos.gen` (the hash-keyed family is
     // package-agnostic — same as container_item_run's synthetic pkg above).
     let famid: Ident = Ident::new(fam.as_str());
-    let cfgty: ExprBlob = parse_wstatic(cfg_src);
+    let cfgty: ExprBlob = cfg;
     let mut hexlit: String = String::new();
     hexlit.push_str("0x");
     hexlit.push_str(hash_hex);
@@ -4531,7 +4688,7 @@ pub fn __container_item(name: &str, spec: &str) -> ItemList {
     ukey.push_str(name);
     ukey.push_u8(0u8);
     unsafe { logos_emit_unit_push(ukey.as_ptr() as *const u8); }
-    container_item_run(name, spec, true, "");
+    container_item_run(name, spec, true, ExprBlob { ptr: 0 as *const u8 });
     unsafe { logos_emit_unit_pop(); }
     return out;
 }
@@ -4541,7 +4698,7 @@ pub fn __container_item(name: &str, spec: &str) -> ItemList {
 // (__container_factory, emit_cfg=false — the factory's input IS the CFG doc,
 // re-emitting it would be circular). facts → Canon verdicts → capability-
 // gated emission; diagnostics ride error() (nothing to thread back).
-fn container_item_run(name: &str, spec: &str, emit_cfg: bool, cfg_src: &str) {
+fn container_item_run(name: &str, spec: &str, emit_cfg: bool, cfg: ExprBlob) {
     let facts: Writ = container_facts(name, spec);
     // Shape gate on the fact mirror — a malformed spec (or a fact-builder
     // regression) must fail the COMPILE, not silently drop the declaration.
@@ -4610,8 +4767,8 @@ fn container_item_run(name: &str, spec: &str, emit_cfg: bool, cfg_src: &str) {
     // only MLIR verification notices), while the same const in an ordinary
     // module is fine. Splicing the literal has no cross-chunk dependency at all.
     let mut mexpr: ExprBlob = parse_expr("writ_static_none()");
-    if cfg_src.len() > 0i64 {
-        mexpr = parse_wstatic(cfg_src);
+    if cfg.ptr != (0 as *const u8) {
+        mexpr = cfg;
     }
 
 
@@ -4835,7 +4992,7 @@ fn container_item_run(name: &str, spec: &str, emit_cfg: bool, cfg_src: &str) {
         // versioning=cow → the CoW snapshot-versioned map ({N}Store/{N}Snapshot/
         // {N}) over the same CoW-flavored nodes. Closes ②: one decl → whole stack.
         if saw_cow {
-            emit_cow_map(name, ln.as_str(), bn.as_str(), kty, vty, vol, mexpr, cfg_src);
+            emit_cow_map(name, ln.as_str(), bn.as_str(), kty, vty, vol, mexpr, cfg);
         }
         return;
     }
@@ -4857,7 +5014,7 @@ fn container_item_run(name: &str, spec: &str, emit_cfg: bool, cfg_src: &str) {
             error("container factory: malformed vector entry column (spec skew?)");
             return;
         }
-        emit_btvec_family(name, unsafe { cf_sub(cs.entry, vc1 + 1i64, vc2) }, mexpr, cfg_src);
+        emit_btvec_family(name, unsafe { cf_sub(cs.entry, vc1 + 1i64, vc2) }, mexpr, cfg);
         return;
     }
     // The config document — what a `create_ctr::<typeof(V::<…>)>` demand

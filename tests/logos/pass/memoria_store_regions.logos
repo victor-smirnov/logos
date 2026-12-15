@@ -1,0 +1,320 @@
+// ADR 0040 B5: hot and cold regions. A linear history of ticks is cooled at
+// checkpoints and truncated from the back; each truncation must free exactly
+// the blocks the facade lemmas predict.
+//
+// The oracle is this file's own walk over the blocks (reachability by
+// traversal), never the store's counters. Each truncation is predicted twice:
+// by the lemmas from the neighbours alone (on a linear history a block lives
+// in an interval of snapshots, L3, so removing s frees what s reaches and
+// neither neighbour does), and by global reachability before and after. The
+// freed cells come from the store's free log. Counters and the cold table are
+// checked against counts from the same walk, and a reopened store must read
+// only the hot region and the cold roots from its device.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.bt.device;
+use logos.mem.bt.node;
+use logos.mem.pkd;
+use logos.mem.pkd.pdtbuf;
+use logos.mem.collections.vec;
+use logos.mem.collections.set;
+use logos.mem.collections.hashmap;
+use logos.mem.sync;
+use logos.mem.boxed;
+use logos.lang.option;
+use logos.std.fmt;
+
+container Ledger {
+    kind ordered_map;
+    entry { key: u64, val: u64 }
+    measure max(key);
+}
+
+const LEDGER: u64 = 1u64;
+const N: u64 = 600u64;
+const TICKS: u64 = 12u64;
+
+// A RAM device that counts its reads.
+struct CountDevice { inner: RamDevice, reads: *mut u64 }
+impl BlockDevice for CountDevice {
+    fn segment(self: &CountDevice) -> u64 { return self.inner.segment(); }
+    fn size(self: &CountDevice) -> u64 { return self.inner.size(); }
+    fn grow(self: &mut CountDevice) -> bool { return self.inner.grow(); }
+    fn read(self: &mut CountDevice, pos: u64, dst: *mut u8, len: u64) -> bool {
+        unsafe { *self.reads = *self.reads + 1u64; }
+        return self.inner.read(pos, dst, len);
+    }
+    fn write(self: &mut CountDevice, pos: u64, src: *const u8, len: u64) -> bool { return self.inner.write(pos, src, len); }
+    fn barrier(self: &mut CountDevice) -> bool { return self.inner.barrier(); }
+}
+
+fn need(o: Option<Arc<dyn Snapshot>>) -> Arc<dyn Snapshot> {
+    match o {
+        Option::Some(s) => { return s; }
+        Option::None => { panic("regions: a required snapshot is absent"); }
+    }
+}
+
+fn digest(s: &Arc<dyn Snapshot>) -> u64 {
+    let l = open_ctr::<typeof(Ledger)>(s, LEDGER);
+    let mut h: u64 = l.size();
+    let mut i: u64 = 0u64;
+    while i < N { h = h + (i + 1u64) * l.get_or(i * 3u64, 0u64); i = i + 1u64; }
+    return h;
+}
+
+// tick j rewrites a window of 40 keys (tick 1 writes all of them)
+fn window(j: u64) -> u64 { return (j * 37u64) % (N - 40u64); }
+
+// The cells the block `p` references (its child column, then its value refs).
+fn refs_of(p: *mut u8) -> Vec<u64> {
+    let mut out: Vec<u64> = vec_new::<u64>();
+    unsafe {
+        let cs: u32 = node_child_slot(p);
+        if cs != NODE_NO_CHILDREN {
+            let cb: PdtBuf = pdtbuf_adopt((*node_pkd(p)).get::<u8>(cs));
+            let mut i: u64 = 0u64;
+            while i < cb.size() { out.push(cb.get(0u32, i)); i = i + 1u64; }
+        }
+        let vr: u32 = node_value_ref_slot(p);
+        if vr != NODE_NO_CHILDREN {
+            let vb: PdtBuf = pdtbuf_adopt((*node_pkd(p)).get::<u8>(vr));
+            let mut j: u64 = 0u64;
+            while j < vb.size() { let c: u64 = vb.get(0u32, j); if c != 0u64 { out.push(c); } j = j + 1u64; }
+        }
+    }
+    return out;
+}
+
+// Every cell reachable from `cell`, not entering `stop`.
+fn walk(ms: &MemorySnapshot, cell: u64, stop: &HashSet<u64>, seen: &mut HashSet<u64>) {
+    if stop.contains(&cell) || !seen.insert(cell) { return; }
+    let rs: Vec<u64> = refs_of(ms.get_child(cell));
+    let mut i: i64 = 0i64;
+    while i < rs.len() { walk(ms, rs.get(i), stop, seen); i = i + 1i64; }
+}
+
+fn root_cell(st: &mut Arc<MemoryStore>, id: u64) -> u64 {
+    let s: Arc<dyn Snapshot> = need(store_find(st, id));
+    return memory_snapshot_of(&*s).directory_cell();
+}
+
+// blocks(ids) minus `stop`'s region
+fn reach_from(st: &mut Arc<MemoryStore>, ids: &Vec<u64>, stop: &HashSet<u64>) -> HashSet<u64> {
+    let mut seen: HashSet<u64> = hashset_new::<u64>();
+    let mut k: i64 = 0i64;
+    while k < ids.len() {
+        let s: Arc<dyn Snapshot> = need(store_find(st, ids.get(k)));
+        let ms: &MemorySnapshot = memory_snapshot_of(&*s);
+        walk(ms, ms.directory_cell(), stop, &mut seen);
+        k = k + 1i64;
+    }
+    return seen;
+}
+
+fn reach(st: &mut Arc<MemoryStore>, ids: &Vec<u64>) -> HashSet<u64> {
+    return reach_from(st, ids, &hashset_new::<u64>());
+}
+
+fn one(id: u64) -> Vec<u64> { let mut v: Vec<u64> = vec_new::<u64>(); v.push(id); return v; }
+
+fn minus(a: &HashSet<u64>, b: &HashSet<u64>) -> HashSet<u64> {
+    let mut out: HashSet<u64> = hashset_new::<u64>();
+    for x in a.iter() { if !b.contains(x) { let _ = out.insert(*x); } }
+    return out;
+}
+
+fn same(a: &HashSet<u64>, v: &Vec<u64>) -> bool {
+    if a.len() != v.len() { return false; }
+    let mut k: i64 = 0i64;
+    while k < v.len() { if !a.contains(&v.get(k)) { return false; } k = k + 1i64; }
+    return true;
+}
+
+// Truncate `id` (pred `p`, succ `u`; p == 0: none) and check the freed cells
+// against the lemma's prediction and against global reachability.
+fn truncate(st: &mut Arc<MemoryStore>, live: &mut Vec<u64>, id: u64, p: u64, u: u64) -> bool {
+    let mut nb: Vec<u64> = one(u);
+    if p != 0u64 { nb.push(p); }
+    let lemma: HashSet<u64> = minus(&reach(st, &one(id)), &reach(st, &nb));
+    let before: HashSet<u64> = reach(st, live);
+    let mut k: i64 = 0i64;
+    while k < live.len() { if live.get(k) == id { let _ = live.remove(k); } else { k = k + 1i64; } }
+    let _ = store_log_frees(st, true);
+    let ok: bool = store_truncate(st, id);
+    let freed: Vec<u64> = store_log_frees(st, false);
+    let global: HashSet<u64> = minus(&before, &reach(st, live));
+    return ok && freed.len() > 0i64 && same(&lemma, &freed) && same(&global, &freed);
+}
+
+fn table(st: &Arc<MemoryStore>) -> HashMap<u64, u64> {
+    let v: Vec<u64> = store_cold_table(st);
+    let mut m: HashMap<u64, u64> = hashmap_new::<u64, u64>();
+    let mut k: i64 = 0i64;
+    while k < v.len() { let _ = m.insert(v.get(k), v.get(k + 1i64)); k = k + 2i64; }
+    return m;
+}
+
+fn bump(m: &mut HashMap<u64, u64>, c: u64) {
+    let n: u64 = match m.get(&c) { Option::Some(x) => { *x } Option::None => { 0u64 } };
+    let _ = m.insert(c, n + 1u64);
+}
+
+// The cold table holds exactly blocks(cold), each counted by the references
+// cold blocks hold plus the cold entries rooted there.
+fn cold_ok(st: &mut Arc<MemoryStore>, cold: &Vec<u64>) -> bool {
+    let t: HashMap<u64, u64> = table(st);
+    let k_set: HashSet<u64> = reach(st, cold);
+    if t.len() != k_set.len() { return false; }
+    let mut want: HashMap<u64, u64> = hashmap_new::<u64, u64>();
+    let mut k: i64 = 0i64;
+    while k < cold.len() { bump(&mut want, root_cell(st, cold.get(k))); k = k + 1i64; }
+    let s: Arc<dyn Snapshot> = need(store_find(st, cold.get(0i64)));
+    let ms: &MemorySnapshot = memory_snapshot_of(&*s);
+    for c in k_set.iter() {
+        if !t.contains_key(c) { return false; }
+        let rs: Vec<u64> = refs_of(ms.get_child(*c));
+        let mut i: i64 = 0i64;
+        while i < rs.len() { bump(&mut want, rs.get(i)); i = i + 1i64; }
+    }
+    for c in k_set.iter() {
+        let w: u64 = match want.get(c) { Option::Some(x) => { *x } Option::None => { 0u64 } };
+        let h: u64 = match t.get(c) { Option::Some(x) => { *x } Option::None => { 0u64 } };
+        if w != h { return false; }
+    }
+    return true;
+}
+
+// Every live block's counter equals the references to it plus the entries
+// rooted at it.
+fn counters_ok(st: &mut Arc<MemoryStore>, live: &Vec<u64>) -> bool {
+    let all: HashSet<u64> = reach(st, live);
+    let mut want: HashMap<u64, u64> = hashmap_new::<u64, u64>();
+    let mut k: i64 = 0i64;
+    while k < live.len() { bump(&mut want, root_cell(st, live.get(k))); k = k + 1i64; }
+    let s: Arc<dyn Snapshot> = need(store_find(st, live.get(0i64)));
+    let ms: &MemorySnapshot = memory_snapshot_of(&*s);
+    for c in all.iter() {
+        let rs: Vec<u64> = refs_of(ms.get_child(*c));
+        let mut i: i64 = 0i64;
+        while i < rs.len() { bump(&mut want, rs.get(i)); i = i + 1i64; }
+    }
+    for c in all.iter() {
+        let w: u64 = match want.get(c) { Option::Some(x) => { *x } Option::None => { 0u64 } };
+        if unsafe { node_rc(ms.get_child(*c)) } as u64 != w { return false; }
+    }
+    return true;
+}
+
+fn contents_ok(st: &mut Arc<MemoryStore>, live: &Vec<u64>, ids: &Vec<u64>, dig: &Vec<u64>) -> bool {
+    let mut k: i64 = 0i64;
+    while k < live.len() {
+        let mut j: i64 = 0i64;
+        while ids.get(j) != live.get(k) { j = j + 1i64; }
+        let s: Arc<dyn Snapshot> = need(store_find(st, live.get(k)));
+        if digest(&s) != dig.get(j) { return false; }
+        k = k + 1i64;
+    }
+    return true;
+}
+
+fn main() -> i32 {
+    let reads: *mut u64 = box_into_raw(box_new(0u64));
+    let dev: Box<dyn BlockDevice> = box_new(CountDevice { inner: ram_device_new(DEV_RAM_SEGMENT), reads: reads });
+    let mut st: Arc<MemoryStore> = store_new_on(dev);
+    // ticks 1..TICKS on master; the expected digest of each from a plain model
+    let mut ids: Vec<u64> = vec_new::<u64>();
+    let mut dig: Vec<u64> = vec_new::<u64>();
+    let mut model: Vec<u64> = vec_new::<u64>();
+    let mut j: u64 = 1u64;
+    while j <= TICKS {
+        let s: Arc<dyn Snapshot> = store_fork_arc(&mut st);
+        if j == 1u64 {
+            let mut l = create_ctr::<typeof(Ledger)>(&s, LEDGER);
+            let mut i: u64 = 0u64;
+            while i < N { l.insert(i * 3u64, i); model.push(i); i = i + 1u64; }
+        } else {
+            let mut l = open_ctr::<typeof(Ledger)>(&s, LEDGER);
+            let mut i: u64 = window(j);
+            while i < window(j) + 40u64 { l.insert(i * 3u64, i + j * 1000u64); model.set(i as i64, i + j * 1000u64); i = i + 1u64; }
+        }
+        s.commit();
+        ids.push(s.snapshot_id());
+        let mut h: u64 = N;
+        let mut i: u64 = 0u64;
+        while i < N { h = h + (i + 1u64) * model.get(i as i64); i = i + 1u64; }
+        dig.push(h);
+        j = j + 1u64;
+    }
+    let t: Vec<u64> = ids.clone();
+    let mut live: Vec<u64> = ids.clone();
+    println!("ticks {}", contents_ok(&mut st, &live, &ids, &dig));
+
+    // the checkpoint t4 cools: its blocks, with the older ticks' it shares
+    store_cool(&mut st, t.get(3i64));
+    let mut cold: Vec<u64> = one(t.get(3i64));
+    println!("cool t4 {} {}", cold_ok(&mut st, &cold), store_is_cold(&st, t.get(3i64)));
+
+    // truncation from the back: the hot ticks before the checkpoint
+    let a: bool = truncate(&mut st, &mut live, t.get(0i64), 0u64, t.get(1i64));
+    let b: bool = truncate(&mut st, &mut live, t.get(1i64), 0u64, t.get(2i64));
+    let c: bool = truncate(&mut st, &mut live, t.get(2i64), 0u64, t.get(3i64));
+    println!("truncate t1-t3 {} {} {}", a, b, c);
+
+    // the next checkpoint cools; the hot ticks between the two go
+    store_cool(&mut st, t.get(7i64));
+    cold.push(t.get(7i64));
+    println!("cool t8 {}", cold_ok(&mut st, &cold));
+    let d: bool = truncate(&mut st, &mut live, t.get(4i64), t.get(3i64), t.get(5i64));
+    let e: bool = truncate(&mut st, &mut live, t.get(5i64), t.get(3i64), t.get(6i64));
+    let f: bool = truncate(&mut st, &mut live, t.get(6i64), t.get(3i64), t.get(7i64));
+    println!("truncate t5-t7 {} {} {}", d, e, f);
+
+    // the old checkpoint goes: a cold truncation, by the cold table
+    let g: bool = truncate(&mut st, &mut live, t.get(3i64), 0u64, t.get(7i64));
+    let _ = cold.remove(0i64);
+    println!("truncate t4 {} {}", g, cold_ok(&mut st, &cold));
+    println!("counters {} {}", counters_ok(&mut st, &live), store_verify_counters(&mut st));
+    println!("contents {} {}", contents_ok(&mut st, &live, &ids, &dig), store_snapshot_parent(&st, t.get(7i64)) == 0u64);
+
+    // publish and reopen: the cold table comes back with the image, and open
+    // reads the hot region and the cold roots, no other cold block
+    let mut hot: Vec<u64> = vec_new::<u64>();
+    let mut k: i64 = 0i64;
+    while k < live.len() { if !store_is_cold(&st, live.get(k)) { hot.push(live.get(k)); } k = k + 1i64; }
+    let before: HashMap<u64, u64> = table(&st);
+    let mut cset: HashSet<u64> = hashset_new::<u64>();
+    for x in before.keys() { let _ = cset.insert(*x); }
+    let mut want: HashSet<u64> = reach_from(&mut st, &hot, &cset);
+    k = 0i64;
+    while k < cold.len() { let _ = want.insert(root_cell(&mut st, cold.get(k))); k = k + 1i64; }
+    let pub_ok: bool = store_publish(&mut st);
+    unsafe { *reads = 0u64; }
+    st = match store_reopen(st) { Option::Some(s) => { s } Option::None => { panic("regions: reopen found no publication") } };
+    let n_read: u64 = unsafe { *reads };
+    let after: HashMap<u64, u64> = table(&st);
+    let mut same_table: bool = after.len() == before.len();
+    for x in before.keys() {
+        let w: u64 = match before.get(x) { Option::Some(v) => { *v } Option::None => { 0u64 } };
+        let h: u64 = match after.get(x) { Option::Some(v) => { *v } Option::None => { 99999u64 } };
+        if w != h { same_table = false; }
+    }
+    println!("reopen {} {} {}", pub_ok, same_table, n_read == 3u64 + (want.len() as u64));
+    println!("reopened counters {} {} {}", counters_ok(&mut st, &live), store_verify_counters(&mut st), cold_ok(&mut st, &cold));
+    println!("reopened contents {} {}", contents_ok(&mut st, &live, &ids, &dig), store_is_cold(&st, t.get(7i64)));
+
+    // after the restart the cold checkpoint goes too, although hot ticks
+    // still share its blocks: those stay cold, counted by the cold blocks
+    // that still hold them, and the counters survive another publication
+    let h: bool = truncate(&mut st, &mut live, t.get(7i64), 0u64, t.get(8i64));
+    let pub2: bool = store_publish(&mut st);
+    st = match store_reopen(st) { Option::Some(s) => { s } Option::None => { panic("regions: reopen found no publication") } };
+    println!("truncate t8 {} {}", h, pub2);
+    println!("final {} {} {}", counters_ok(&mut st, &live), store_verify_counters(&mut st), contents_ok(&mut st, &live, &ids, &dig));
+    let _ = unsafe { box_from_raw(reads) };
+    return 0i32;
+}

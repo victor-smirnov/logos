@@ -424,238 +424,41 @@ private:
         if (it == mirror_->pat.end()) return {};
         return lir_view::PatRef(prog_->type_pool.arena(), it->second);
     }
-    // Resolve `<struct>__<method>` to the actual mangled fn symbol in
-    // prog_->structs (sema may append `__f__sig` / `__g__sig` under
-    // overload mangling). Returns the bare convention name as fallback
-    // when no match is found.
-    //
-    // ⚠ METHOD RESOLUTION IS PACKAGE-SCOPED. The scan below used to be
-    // `if (sd.name() != bare_struct) continue;` over EVERY struct in the
-    // program — bare, package-blind, first-registered-wins — so a user
-    // `struct String` took `logos.mem.string.String`'s methods and a user
-    // `struct Ident` took `logos.std.compiler.metaprog.Ident`'s. Both were
-    // RUNTIME SIGSEGVs, measured (fixtures mlirgen_odr_drop_glue_homonym,
-    // mlirgen_odr_operator_homonym): the element drop glue of a
-    // `Vec<test.String>` emitted a call to
-    // `logos.mem.string.String__drop__f__String` and handed it a
-    // `%test.String`, and `a == b` on the user's own `Ident` emitted
-    // `logos.std.compiler.metaprog.Ident__eq__f__ref_Ident__ref_Ident`.
-    // The operator case is the sharper one: the collision-free twin does not
-    // COMPILE ("has no method"), so the homonym program was only ever
-    // accepted because it silently stole a foreign package's method.
-    //
-    // `pkg` is the owning package of the struct the CALLER means (from the
-    // TypeRef's `pkg_name()`); empty means "no package in hand", which
-    // reproduces the old behaviour exactly. The order is sema's recorded
-    // find_struct_repr_ order — ⚠ QUALIFIED KEY FIRST, BARE SLOT LAST — with
-    // one added rule that is the actual fix: if a struct of exactly that
-    // package+name EXISTS, its method table is AUTHORITATIVE. Not finding
-    // the method there means the type has no such method, and falling
-    // through to a homonym in another package would be the theft above. The
-    // bare pass still runs for every call that names no package and for
-    // every name whose owning package holds no such struct, so no site that
-    // resolved before becomes a miss.
-    // `pkg_owns_struct`, when non-null, is set true iff a struct of exactly
-    // `pkg` + this bare name EXISTS in the program. A caller that gets
-    // `*pkg_owns_struct == true` back together with the plain `base` fallback
-    // has an AUTHORITATIVE NEGATIVE — that type has no such method — and must
-    // not go on to resolve `base` through any package-blind channel.
-    std::string resolve_method_symbol(std::string_view struct_name,
-                                      std::string_view method_name,
-                                      std::string_view pkg = {},
-                                      bool* pkg_owns_struct = nullptr) const noexcept {
-        bool owns_out = false;
-        if (pkg_owns_struct) *pkg_owns_struct = false;
-        auto bare_struct = strip_struct_pkg(struct_name);
-        std::string base; base.reserve(bare_struct.size() + 2 + method_name.size());
-        base.append(bare_struct); base.append("__"); base.append(method_name);
-        if (!prog_) return base;
-        // MEMO. The answer is a PAIR — the symbol and `pkg_owns_struct` — and
-        // both halves are cached; caching only the string loses the
-        // authoritative negative on every hit. PROBES.md 2026-09-06 dropmemo.
-        logos::probe::census("rms.arrive");
-        std::string mkey;
-        mkey.reserve(struct_name.size() + method_name.size() + pkg.size() + 2);
-        mkey.append(struct_name); mkey.push_back('\x1f');
-        mkey.append(method_name); mkey.push_back('\x1f');
-        mkey.append(pkg);
-        if (auto it = rms_memo_.find(mkey); it != rms_memo_.end()) {
-            logos::probe::census("rms.hit");
-            if (pkg_owns_struct) *pkg_owns_struct = it->second.second;
-            return it->second.first;
-        }
-        logos::probe::census("rms.miss");
-        // After unification, method names may be `[pkg.]Base__method[__f__sig]`.
-        // Match either bare base or a pkg-qualified form ending with `.base`.
-        auto matches_base = [&](std::string_view nm, const std::string& b) -> bool {
-            if (nm == b) return true;
-            // Check `Base__method__[fg]__sig` exact prefix
-            bool starts = nm.size() > b.size() &&
-                          nm.compare(0, b.size(), b) == 0 &&
-                          (nm.compare(b.size(), 5, "__f__") == 0 ||
-                           nm.compare(b.size(), 5, "__g__") == 0);
-            if (starts) return true;
-            // Check `pkg.Base__method[__[fg]__sig]` — pkg may have inner dots,
-            // so split at the LAST dot (boundary between pkg and bare name).
-            auto dot = nm.rfind('.');
-            if (dot != std::string_view::npos) {
-                std::string_view rest = nm.substr(dot + 1);
-                if (rest == b) return true;
-                if (rest.size() > b.size() &&
-                    rest.compare(0, b.size(), b) == 0 &&
-                    (rest.compare(b.size(), 5, "__f__") == 0 ||
-                     rest.compare(b.size(), 5, "__g__") == 0))
-                    return true;
-            }
-            return false;
-        };
-        // THE DESTRUCTOR IS THE `Drop` TRAIT'S `drop`. When an inherent method
-        // and the `Drop` impl share the name, `collect_fn`'s G156-5 leaves the
-        // inherent on the plain base and files the trait one under
-        // `<T>__Drop__drop`; a name match on `<T>__drop` therefore answers with
-        // the INHERENT method, which is not a destructor. Ask for the qualified
-        // key first and only then for the plain one. PROBES.md 2026-09-04drop §3 site C.
-        std::string qbase;
-        if (method_name == "drop") qbase = std::string(bare_struct) + "__Drop__drop";
-        // `stop_on_owned` reproduces the authoritative-negative rule below; the
-        // qualified probe must NOT stop there, or a type whose only `drop` is
-        // inherent would resolve to a symbol that does not exist.
-        auto search = [&](const std::string& b, bool stop_on_owned) -> std::string {
-            auto matches = [&](std::string_view nm) { return matches_base(nm, b); };
-            auto scan_methods = [&](lir_view::StructView sd) -> std::string {
-                std::string found;
-                sd.each_method([&](lir_view::FunctionView mp) {
-                    if (found.empty() && matches(mp.name())) found = std::string(mp.name());
-                });
-                return found;
-            };
-            // Pass 1 — QUALIFIED. Only the struct the caller's package actually
-            // names. `owned` records that such a struct EXISTS, which is what
-            // closes the bare pass off below.
-            bool owned = false;
-            if (!pkg.empty()) {
-                for (auto& sd : prog_->structs) {
-                    if (sd.name() != bare_struct || sd.pkg() != pkg) continue;
-                    owned = true;
-                    owns_out = true;
-                    if (auto found = scan_methods(sd); !found.empty()) return found;
-                }
-                // Free-function / trait-impl form, same package only. `matches`
-                // accepts a bare spelling too, which for a pkg-owned struct is
-                // that struct's own un-mangled method — keep it.
-                for (auto& fn : prog_->functions) {
-                    if (!fn) continue;
-                    std::string_view nm = fn.name();
-                    auto dot = nm.rfind('.');
-                    std::string_view fpkg = dot == std::string_view::npos
-                                                ? std::string_view{} : nm.substr(0, dot);
-                    if (!fpkg.empty() && fpkg != pkg) continue;
-                    if (matches(nm)) return std::string(nm);
-                }
-                // The package OWNS a struct of this name and it has no such
-                // method: that is the answer. Falling through would steal a
-                // homonym's (measured SIGSEGVs — see the note above).
-                if (owned) return stop_on_owned ? b : std::string{};
-            }
-            // Pass 2 — BARE, LAST RESORT. Reached when the caller named no
-            // package, or when no struct of that package+name exists at all.
-            for (auto& sd : prog_->structs) {
-                if (sd.name() != bare_struct) continue;
-                if (auto found = scan_methods(sd); !found.empty()) return found;
-            }
-            for (auto& fn : prog_->functions) {
-                if (!fn) continue;
-                if (matches(fn.name())) return std::string(fn.name());
-            }
-            return stop_on_owned ? b : std::string{};
-        };
-        auto keep = [&](std::string r) -> std::string {
-            rms_memo_.emplace(std::move(mkey), std::make_pair(r, owns_out));
-            if (pkg_owns_struct) *pkg_owns_struct = owns_out;
-            return r;
-        };
-        if (!qbase.empty()) {
-            if (auto q = search(qbase, false); !q.empty()) return keep(std::move(q));
-            owns_out = false;
-        }
-        return keep(search(base, true));
-    }
-    // Cleared in generate() when `prog_` is bound: the key is (struct, method,
-    // pkg) and its answer is a function of `prog_`, of nothing else.
-    mutable std::unordered_map<std::string, std::pair<std::string, bool>> rms_memo_;
-
     // ── THE DESTRUCTOR IS THE `Drop` LANG ITEM'S `drop` — AT THIS LAYER TOO ──
     //
-    // `resolve_method_symbol(name, "drop", pkg)` answers with ANY method spelled
-    // `drop`: an inherent one, or another trait's. Sema's `drop_fn_for` keeps a
-    // trait test, but NOTHING it decides reaches here — the vtable's
-    // drop_in_place slot (mlir_gen_dyn's emit_drop_in_place_glue) and the
-    // recursive field walk both call gen_drop_value directly. MEASURED
-    // 2026-09-10 on `84fc082550ca57b6 43`, exit code = the destructor's counter:
-    // an INHERENT `fn drop` dropped through a `Box<dyn Speak>` ran (1) and the
-    // same program with the method renamed `wipe` did not (0); a DIFFERENT trait
-    // `Kill { fn drop }` through the same vtable also ran (1) while the same
-    // trait at scope exit did not (0). Two doors, one property.
+    // A method NAME (`<T>__drop`) matches ANY method spelled `drop` (an
+    // inherent one, another trait's). The destructor is selected by identity in
+    // mono instead (ADR 0030 S9b row 3: LProgram::drop_symbols, the `Drop` lang
+    // item's impl C-OBL picks; SDrop::drop_fn, the same selection).
     //
-    // The fact the layer was missing is on the LIR impl block and is
-    // ALWAYS-QUALIFIED: `ImplView::identity_trait()` is `pkg::Name`
-    // (`sema_impl.hpp` impl_key_trait), so the lang item is
-    // `logos.lang.drop::Drop` and any homonym is `theirpkg::Drop`. Carry it —
-    // do not add a second name comparison.
-    static constexpr std::string_view kDropLangItem = "logos.lang.drop::Drop";
-    // A LIR target/struct spelling reduced to the base identity the drop sites
-    // hold: package prefix off, generic fold (`$G1$…`) off, `<…>` args off.
-    // ⚠ COARSER THAN THE PACKAGE — deliberately: this test only ever NARROWS
-    // what resolve_method_symbol already returned, and the package half of the
-    // question is what resolve_method_symbol itself answers.
-    static std::string drop_base_key(std::string_view n) noexcept {
-        auto dot = n.rfind('.');
-        if (dot != std::string_view::npos) n = n.substr(dot + 1);
-        if (auto d = n.find('$');  d  != std::string_view::npos) n = n.substr(0, d);
-        if (auto lt = n.find('<'); lt != std::string_view::npos) n = n.substr(0, lt);
-        return std::string(n);
-    }
-    void build_drop_impl_targets_() const {
-        drop_impl_targets_built_ = true;
-        if (!prog_) return;
-        for (auto& im : prog_->impls) {
-            if (!im) continue;
-            if (im.identity_trait() != kDropLangItem) continue;
-            drop_impl_targets_.insert(drop_base_key(im.target_type()));
-        }
-    }
-    // The ONE reader the drop sites use. Empty ⇒ this type has no `Drop` impl,
-    // whatever it may spell a method.
+    // An enum's key in mono's drop table: its instance name (the one composer).
+    static std::string enum_drop_key_(TypeRef ty);
+    // The ONE reader the drop sites use. Empty ⇒ this type has no `Drop` impl.
+    // A type mono never emitted has no entry: that is a malfunction, not "no
+    // Drop" (UNRESOLVED ⇒ ICE).
     std::string resolve_drop_symbol(std::string_view name, std::string_view pkg) const {
-        // ADR 0030 S9b row 3: a struct mono emitted has its destructor selected
-        // by identity (LProgram::drop_symbols) — the answer, "" included. The
-        // name scan below remains for a type with no entry (an enum).
-        if (prog_)
-            if (const std::string* tab = drop_table_lookup_(name, pkg)) return *tab;
-        if (!drop_impl_targets_built_) build_drop_impl_targets_();
-        // ⚠ this set is keyed BARE: it says only that SOME package's struct of
-        // this name has a Drop impl. PROBES.md 2026-09-10e §authneg.
-        if (!drop_impl_targets_.count(drop_base_key(name))) return {};
-        // TAKE THE AUTHORITATIVE NEGATIVE (pkg_owns_struct, above): `owns` plus
-        // the plain fallback = this package owns the struct and it has NO drop.
-        bool owns = false;
-        auto sym = resolve_method_symbol(name, "drop", pkg, &owns);
-        if (owns && sym == std::string(strip_struct_pkg(name)) + "__drop") sym.clear();
-        return sym;
+        if (const std::string* tab = prog_ ? symbol_table_lookup_(prog_->drop_symbols, name, pkg) : nullptr)
+            return *tab;
+        bug("drop glue asks for '{}' (pkg '{}'), a type mono emitted no drop-table "
+            "entry for", name, pkg);
+        return {};
     }
-    // mono's table entry for a struct: its emitted name, else (a non-generic
-    // struct asked by its folded spelling) the declared one.
-    const std::string* drop_table_lookup_(std::string_view name, std::string_view pkg) const {
-        if (!prog_ || prog_->drop_symbols.empty()) return nullptr;
-        std::string_view bare = strip_struct_pkg(name);
+    // mono's table entry (drop_symbols, dst_len_symbols) for a type: its
+    // emitted name, else (a non-generic struct asked by its folded spelling)
+    // the declared one.
+    static const std::string* symbol_table_lookup_(
+            const std::unordered_map<std::string, std::string>& tab,
+            std::string_view name, std::string_view pkg) {
+        // The package prefix ends before the head's first `$`: a type argument
+        // may spell a dotted path (`fn ITEM<pkg.f>`).
+        auto dot = name.substr(0, name.find('$')).rfind('.');
+        std::string_view bare = dot == std::string_view::npos ? name : name.substr(dot + 1);
         auto key = [&](std::string_view n) { return std::string(pkg) + "\x1f" + std::string(n); };
-        if (auto it = prog_->drop_symbols.find(key(bare)); it != prog_->drop_symbols.end()) return &it->second;
+        if (auto it = tab.find(key(bare)); it != tab.end()) return &it->second;
         std::string unf = SemaResult::strip_fold_codes(std::string(bare));
-        if (auto it = prog_->drop_symbols.find(key(unf)); it != prog_->drop_symbols.end()) return &it->second;
+        if (auto it = tab.find(key(unf)); it != tab.end()) return &it->second;
         return nullptr;
     }
-    mutable std::unordered_set<std::string> drop_impl_targets_;
-    mutable bool drop_impl_targets_built_ = false;
 
     const TypePoolImpl* pool_impl() const noexcept {
         return prog_ ? prog_->type_pool.impl() : nullptr;
@@ -689,6 +492,11 @@ private:
         if (!ins && it->second != pkg) ambiguous_const_names_.insert(std::string(name));
     }
     const lir_view::ConstView* resolve_const_(std::string_view name) const {
+        // An identity `pkg::C` sema resolved (an import, a qualified path).
+        if (name.find("::") != std::string_view::npos) {
+            auto it = module_consts_.find(std::string(name));
+            return it != module_consts_.end() ? &it->second : nullptr;
+        }
         std::string q = cur_fn_pkg_.empty() ? std::string(name)
                                             : cur_fn_pkg_ + "::" + std::string(name);
         if (auto it = module_consts_.find(q); it != module_consts_.end()) return &it->second;

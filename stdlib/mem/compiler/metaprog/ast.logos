@@ -170,12 +170,12 @@ pub struct Ident {
 
 impl Copy for Ident {}
 
-extern fn logos_metaprog_gensym(pref_ptr: *const u8, pref_len: u64,
+pub extern fn logos_metaprog_gensym(pref_ptr: *const u8, pref_len: u64,
                                 out_len: *mut u64) -> *const u8;
 
-extern fn logos_macro_arg(site_id: u64, arg_idx: u64) -> *const u8;
+pub extern fn logos_macro_arg(site_id: u64, arg_idx: u64) -> *const u8;
 
-extern fn logos_metaprog_has_impl(trait_ptr: *const u8, trait_len: u64,
+pub extern fn logos_metaprog_has_impl(trait_ptr: *const u8, trait_len: u64,
                                   ty_ptr: *const u8, ty_len: u64) -> i32;
 
 /// Does the type spelled `type_name` implement the trait `trait_q`, by a concrete impl?
@@ -189,7 +189,7 @@ pub fn has_trait_named(trait_q: &str, type_name: &str) -> bool {
                                             type_name.as_ptr(), type_name.len() as u64) } != 0i32;
 }
 
-extern fn logos_metaprog_value_known(name_ptr: *const u8, name_len: u64) -> i32;
+pub extern fn logos_metaprog_value_known(name_ptr: *const u8, name_len: u64) -> i32;
 
 /// Is `name` declared as a const or static ANYWHERE in the programs lowered so
 /// far, in any package or module?
@@ -202,7 +202,7 @@ pub fn value_name_known(name: &str) -> bool {
     return unsafe { logos_metaprog_value_known(name.as_ptr(), name.len() as u64) } != 0i32;
 }
 
-extern fn logos_metaprog_value_type(name_ptr: *const u8, name_len: u64, out_len: *mut u64) -> *const u8;
+pub extern fn logos_metaprog_value_type(name_ptr: *const u8, name_len: u64, out_len: *mut u64) -> *const u8;
 
 /// The declared type of a const or static `name` (`value_name_known`), in
 /// source spelling (`i64`, `str`), or "" when no module declares it. The bytes
@@ -213,10 +213,10 @@ pub fn value_type_name(name: &str) -> &str {
     return unsafe { str_from_raw(p, len as i64) };
 }
 
-extern fn logos_metaprog_field_type(ty_ptr: *const u8, ty_len: u64, field_ptr: *const u8, field_len: u64,
+pub extern fn logos_metaprog_field_type(ty_ptr: *const u8, ty_len: u64, field_ptr: *const u8, field_len: u64,
                                     out_len: *mut u64) -> *const u8;
-extern fn logos_metaprog_struct_field_count(ty_ptr: *const u8, ty_len: u64) -> i64;
-extern fn logos_metaprog_struct_field_name(ty_ptr: *const u8, ty_len: u64, i: i64, out_len: *mut u64) -> *const u8;
+pub extern fn logos_metaprog_struct_field_count(ty_ptr: *const u8, ty_len: u64) -> i64;
+pub extern fn logos_metaprog_struct_field_name(ty_ptr: *const u8, ty_len: u64, i: i64, out_len: *mut u64) -> *const u8;
 
 /// The declared type of `field` in struct `type_name` (`pkg::Name`, or a bare
 /// `Name` exactly one package declares), in source spelling (`i64`, `str`,

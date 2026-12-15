@@ -98,19 +98,27 @@ REREAD="$2"
 BATCH="$3"
 HASHMAP="$4"
 JOIN="$5"
+FACTS="${6:?facts root}"
+# shellcheck source=facts_fold.sh
+. "$(dirname "$0")/facts_fold.sh"
 
 TMPD=$(mktemp -d)
 trap 'rm -rf "$TMPD"' EXIT
 fail=0
 
-# Compile one fixture with the plan trace on and the emitted source kept.
+# The fixture's own test (run_test.sh -> facts_emit.sh) already compiled it with
+# the plan trace on and its emitted source kept; the gate reads those facts
+# rather than compiling again (one_scheduler_lint: lt is the only scheduler).
 compile() {
-    local tag="$1" src="$2"
-    if ! LOGOS_TRACE_PLAN=1 "$LOGOSC" "$src" --gen-dir "$TMPD/$tag" \
-            -o "$TMPD/$tag.o" 2>"$TMPD/$tag.err"; then
-        echo "FAIL: logosc failed on $src:"; cat "$TMPD/$tag.err"; exit 1
+    local tag="$1" src="$2" d
+    d="$FACTS/$(basename "$2" .logos)"
+    if [ "$(cat "$d/rc")" != 0 ]; then
+        echo "FAIL: logosc failed on $src:"; cat "$d/plan.err"; exit 1
     fi
+    cp "$d/plan.err" "$TMPD/$tag.err"
+    ln -s "$d/gen" "$TMPD/$tag"
 }
+facts_require "$FACTS" "$LOGOSC" plan_nodes "$REREAD" "$BATCH" "$HASHMAP" "$JOIN"
 
 # The emitted user code — the query's own module dumps. `logos.gen.*` holds the
 # family DEFINITIONS and must not be searched: a producer found there says

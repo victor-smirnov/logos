@@ -1,0 +1,6 @@
+package mround_dangling_good;
+use logos.std.compiler.metaprog;
+#[derive_copy]
+struct Pair { a: i64, b: i64 }
+fn helper(a: i64) -> i64 { return a + 1; }
+pub fn entry() -> i64 { return helper(0); }

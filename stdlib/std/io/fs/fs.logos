@@ -43,6 +43,15 @@ impl File {
         }
     }
 
+    /// Flushes the file's data and metadata to stable storage (fsync).
+    /// Returns 0 on success, a negative errno on failure.
+    pub fn sync(self: &mut File) -> i32 {
+        match (&mut self.ring).fsync(self.fd) {
+            Result::Ok(())  => { return 0; }
+            Result::Err(e)  => { return io_err_errno(e); }
+        }
+    }
+
     /// Closes the file descriptor and marks the handle closed; idempotent.
     /// Returns 0 on success (or if already closed), a negative errno on failure.
     pub fn close(self: &mut File) -> i32 {
@@ -77,6 +86,12 @@ pub fn open(path: *const u8) -> Result<File, i32> {
 /// Creates or truncates NUL-terminated `path` (`O_RDWR|O_CREAT|O_TRUNC`, mode 0666).
 pub fn create(path: *const u8) -> Result<File, i32> {
     return ring_open(path, 578, 438);   // O_RDWR|O_CREAT|O_TRUNC, 0666
+}
+
+/// Opens NUL-terminated `path` read-write, creating it if absent and keeping
+/// its contents (`O_RDWR|O_CREAT`, mode 0666).
+pub fn open_rw(path: *const u8) -> Result<File, i32> {
+    return ring_open(path, 66, 438);    // O_RDWR|O_CREAT, 0666
 }
 
 /// Opens NUL-terminated `path` for append (`O_WRONLY|O_CREAT|O_APPEND`, mode 0666).

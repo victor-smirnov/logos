@@ -1,0 +1,35 @@
+// A `metacall { … }` block / `metacall (e)` expression becomes its thunk's body
+// as AST, copied where it stands — not rendered to text and re-parsed (ADR 0030
+// R0, reparse census site M2). The render had no case for a `while` loop, a
+// labelled `continue`, or a tuple pattern in `let`: the thunk failed to parse
+// ("Symbols not found" for the thunk) or lost the bindings ("undefined
+// variable 'a'").
+package metacall_block_thunk_as_ast;
+
+const BASE: i64 = 5;
+fn sq(x: i64) -> i64 { return x * x; }
+
+const P: i64 = metacall { let (a, b) = (3i64, 4i64); a + b };
+const W: i64 = metacall { let mut i: i64 = 0; let mut s: i64 = 0; while i < 5 { s += i; i += 1; } s };
+const L: i64 = metacall {
+    let mut s: i64 = 0;
+    'o: for i in 0..10i64 {
+        for j in 0..10i64 {
+            if j > i { continue 'o; }
+            if i > 4 { break 'o; }
+            s += 1;
+        }
+    }
+    s
+};
+const F: i64 = metacall { let v: [i64; 3] = [1, 2, 3]; let mut t: i64 = 0; for e in v { t += sq(e); } t + BASE };
+const E: i64 = metacall (BASE * 2);
+
+fn main() -> i32 {
+    if P != 7 { return 1; }
+    if W != 10 { return 2; }
+    if L != 15 { return 3; }
+    if F != 19 { return 4; }
+    if E != 10 { return 5; }
+    return (P + W + L + F + E) as i32;
+}

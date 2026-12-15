@@ -221,32 +221,42 @@ if ! cc "$OBJ" -Wl,--start-group "${LINK_ARCHIVES[@]}" -Wl,--end-group -lpthread
     exit 1
 fi
 
-set +e
-"$BIN" > "$TMPD/stdout" 2>/dev/null
-ACTUAL_EXIT=$?
-set -e
-# Strip trailing whitespace for comparison (programs may print trailing space before \n)
-ACTUAL_STDOUT=$(cat "$TMPD/stdout" | sed 's/[[:space:]]*$//')
-WANT_STDOUT=$(printf '%s' "$WANT_STDOUT" | sed 's/[[:space:]]*$//')
+# ⚠ LOGOS_RUN_DEVICES (ADR 0040 B2/B4): the SAME binary runs again once per
+# memory-store device named there, against the same expectation. The device is
+# read at run time only (memstore.logos, LOGOS_MEM_STORE_DEVICE), so the program
+# is compiled once rather than once per device.
+run_and_compare() {
+    set +e
+    "$BIN" > "$TMPD/stdout" 2>/dev/null
+    ACTUAL_EXIT=$?
+    set -e
+    # Strip trailing whitespace for comparison (programs may print trailing space before \n)
+    ACTUAL_STDOUT=$(cat "$TMPD/stdout" | sed 's/[[:space:]]*$//')
+    WANT_STDOUT=$(printf '%s' "$WANT_STDOUT" | sed 's/[[:space:]]*$//')
 
-if [ "$ACTUAL_EXIT" != "$WANT_EXIT" ]; then
-    echo "FAIL: exit code $ACTUAL_EXIT (expected $WANT_EXIT)"
-    # ⚠ AND THE STDOUT, because a test whose exit code IS its verdict has already
-    # written WHY on stdout and this check used to throw it away. Purely additive:
-    # nothing about when the test fails changes, only what it tells you when it does.
-    echo "  stdout was:"
-    echo "$ACTUAL_STDOUT"
-    exit 1
-fi
-# ⚠ `HAVE_STDOUT`, NOT `-n "$WANT_STDOUT"`. The old guard skipped the comparison
-# whenever the expectation was the EMPTY STRING, so `stdout:` with nothing after
-# it — a stated expectation that the program prints nothing — passed on a program
-# that printed anything at all. "Stated" and "non-empty" are different facts.
-if [ "$HAVE_STDOUT" = 1 ] && [ "$ACTUAL_STDOUT" != "$WANT_STDOUT" ]; then
-    echo "FAIL: stdout mismatch"
-    echo "  expected: $WANT_STDOUT"
-    echo "  got:      $ACTUAL_STDOUT"
-    exit 1
-fi
+    if [ "$ACTUAL_EXIT" != "$WANT_EXIT" ]; then
+        echo "FAIL: $1exit code $ACTUAL_EXIT (expected $WANT_EXIT)"
+        # ⚠ AND THE STDOUT, because a test whose exit code IS its verdict has already
+        # written WHY on stdout and this check used to throw it away. Purely additive:
+        # nothing about when the test fails changes, only what it tells you when it does.
+        echo "  stdout was:"
+        echo "$ACTUAL_STDOUT"
+        return 1
+    fi
+    # ⚠ `HAVE_STDOUT`, NOT `-n "$WANT_STDOUT"`. The old guard skipped the comparison
+    # whenever the expectation was the EMPTY STRING, so `stdout:` with nothing after
+    # it — a stated expectation that the program prints nothing — passed on a program
+    # that printed anything at all. "Stated" and "non-empty" are different facts.
+    if [ "$HAVE_STDOUT" = 1 ] && [ "$ACTUAL_STDOUT" != "$WANT_STDOUT" ]; then
+        echo "FAIL: $1stdout mismatch"
+        echo "  expected: $WANT_STDOUT"
+        echo "  got:      $ACTUAL_STDOUT"
+        return 1
+    fi
+}
+run_and_compare "" || exit 1
+for dev in ${LOGOS_RUN_DEVICES:-}; do
+    LOGOS_MEM_STORE_DEVICE="$dev" run_and_compare "[$dev] " || exit 1
+done
 
 exit 0

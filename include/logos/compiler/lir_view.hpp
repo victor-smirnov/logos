@@ -1604,6 +1604,9 @@ struct MetaprogTargetView {
     std::string_view trigger() const noexcept {
         return detail::read_string(self, lir_schema::mp_target_keys::TRIGGER.code);
     }
+    std::string_view home() const noexcept {
+        return detail::read_string(self, lir_schema::mp_target_keys::HOME.code);
+    }
 };
 
 // MetacallSite { ast_idx, expr_offset: i64; thunk_name, thunk_source: Varchar;
@@ -1621,6 +1624,9 @@ struct MetacallSiteView {
     }
     std::string_view thunk_source() const noexcept {
         return detail::read_string(self, lir_schema::metacall_keys::THUNK_SOURCE.code);
+    }
+    std::string_view thunk_blob() const noexcept {
+        return detail::read_string(self, lir_schema::metacall_keys::THUNK_BLOB.code);
     }
     lir::MetacallRetTag ret_tag() const noexcept {
         return lir::MetacallRetTag(

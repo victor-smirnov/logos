@@ -15,6 +15,8 @@
 #include <optional>
 #include <set>
 #include <unordered_set>
+#include <unordered_map>
+#include <cctype>
 #include <format>
 #include <string>
 #include "logos/compiler/def_table.hpp"
@@ -1224,6 +1226,13 @@ inline DiagFormat& diag_format_global() noexcept {
     return g;
 }
 
+// A block-local item's hoisted symbol (`main$W`) -> the name its source wrote
+// (`W`). Every phase's diagnostics print the written name, as rustc's do.
+inline std::unordered_map<std::string, std::string>& hoisted_names_global() noexcept {
+    static std::unordered_map<std::string, std::string> g;
+    return g;
+}
+
 // ── Result ─────────────────────────────────────────────────────────────────
 
 struct SemaResult {
@@ -1248,8 +1257,8 @@ struct SemaResult {
             // A spelling's package fold (`$M` + 16 hex, ADR 0030 S9b) is an
             // identity for symbols, not a name: diagnostics print declared names.
             Diag d = d0;
-            d.context = strip_fold_codes(d.context);
-            d.message = strip_fold_codes(d.message);
+            d.context = hoisted_to_written(strip_fold_codes(d.context));
+            d.message = hoisted_to_written(strip_fold_codes(d.message));
             std::string key = std::format("{}|{}|{}|{}",
                 int(d.level), d.file, d.line, d.message);
             if (!g_seen.insert(std::move(key)).second) continue;
@@ -1272,6 +1281,25 @@ struct SemaResult {
             else
                 std::fprintf(fp, "%s [%s]: %s\n", lev, d.context.c_str(), d.message.c_str());
         }
+    }
+
+    // Every whole identifier token that is a hoisted symbol becomes its name.
+    static std::string hoisted_to_written(std::string s) {
+        const auto& names = hoisted_names_global();
+        if (names.empty() || s.find('$') == std::string::npos) return s;
+        auto idc = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '$'; };
+        std::string out;
+        out.reserve(s.size());
+        for (size_t i = 0; i < s.size();) {
+            if (!idc(s[i])) { out += s[i++]; continue; }
+            size_t j = i;
+            while (j < s.size() && idc(s[j])) ++j;
+            std::string tok = s.substr(i, j - i);
+            auto it = names.find(tok);
+            out += it != names.end() ? it->second : tok;
+            i = j;
+        }
+        return out;
     }
 
     static std::string strip_fold_codes(const std::string& s) {

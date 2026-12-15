@@ -1,0 +1,4 @@
+package use_fn_and_local_fn;
+use logos.mem.collections.deque.vecdeque_new;
+fn vecdeque_new() -> i32 { 1 }
+fn main() -> i32 { vecdeque_new() }

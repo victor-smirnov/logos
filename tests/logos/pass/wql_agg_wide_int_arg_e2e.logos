@@ -58,12 +58,11 @@
 // replacement.
 //
 // ── BOTH EMITTERS, BECAUSE THERE ARE TWO OF THEM ────────────────────────────
-// Block E folds the same u64 sum through the INCREMENTAL form
-// (`totals_incremental` / `_epoch` / `_snapshot`), which the emitter derives for
-// this shape without being asked. Before this change `el_addu` had never been
-// emitted into generated code at all — the batch check refused the query first
-// and the batch form is emitted first, so the incremental fold's `u64` arm was
-// unreachable from any query. Blocks A and E are the first two callers it has.
+// Block E folds the same u64 sum through the query's incremental circuit
+// (`TotalsCircuit::step`, ADR 0033 I2; it was the compiled tier's handle until
+// S6): a u64 total adds the row's |w| copies under `el_addu`, so the circuit
+// must agree with the batch fold across ticks and refuse the tick that leaves
+// u64, its state the pre-step one.
 //
 // EXIT CODES: 10-19 the u64 sums, 20-29 usize, 30-39 the signed control,
 // 40-49 the incremental form. All ≤ 122.
@@ -73,7 +72,9 @@
 package test;
 
 use logos.std.wql.wql;
+use logos.std.wql.el;
 use logos.mem.collections.vec;
+use logos.mem.collections.zset;
 use logos.lang.result;
 
 struct Rec  { pub k: i64, pub v: u64 }
@@ -154,24 +155,29 @@ fn main() -> i32 {
     if re.get(0i64).1 != -9223372036854775808i64   { return 37i32; }
     if re.get(0i64).2 != 9223372036854775807i64    { return 38i32; }
 
-    // ══ 40s. THE INCREMENTAL FORM OF THE SAME QUERY ═════════════════════════
-    //     Two epochs of one row each, so the fold crosses the epoch boundary
+    // ══ 40s. THE INCREMENTAL CIRCUIT OF THE SAME QUERY ══════════════════════
+    //     Two ticks of one row each, so the fold crosses the tick boundary
     //     with 2^62 already in the cell — the answer must be the batch's.
-    let e1: [Rec; 1] = [Rec { k: 0i64, v: 4611686018427387904u64 }];
-    let e2: [Rec; 1] = [Rec { k: 0i64, v: 4611686018427387904u64 }];
-    let mut h: TotalsIncr = totals_incremental();
-    match totals_epoch(&mut h, &e1[..]) {
-        Result::Ok(_n) => { } Result::Err(_e) => { return 40i32; } }
-    match totals_epoch(&mut h, &e2[..]) {
-        Result::Ok(_n) => { } Result::Err(_e) => { return 41i32; } }
-    let rs: Vec<u64> = match totals_snapshot(&h) {
-        Result::Ok(v) => { v } Result::Err(_e) => { return 42i32; } };
-    if rs.len() != 1i64                        { return 43i32; }
-    if rs.get(0i64) != 9223372036854775808u64  { return 44i32; }
-    // …and the epoch that leaves u64 RETURNS the error, at the epoch that did it.
-    let e3: [Rec; 1] = [Rec { k: 0i64, v: 18446744073709551615u64 }];
-    match totals_epoch(&mut h, &e3[..]) {
-        Result::Ok(_n) => { return 45i32; } Result::Err(_e) => { } }
+    let mut h: TotalsCircuit = TotalsCircuit::new();
+    let mut e1: TotalsDeltaIn = TotalsDeltaIn::new();
+    e1.src.insert(totals_row_src(&Rec { k: 0i64, v: 4611686018427387904u64 }), 1i64);
+    let mut e2: TotalsDeltaIn = TotalsDeltaIn::new();
+    e2.src.insert(totals_row_src(&Rec { k: 0i64, v: 4611686018427387905u64 }), 1i64);
+    match h.step(&e1) { Result::Ok(_o) => { } Result::Err(_e) => { return 40i32; } }
+    match h.step(&e2) { Result::Ok(_o) => { } Result::Err(_e) => { return 41i32; } }
+    if h.snapshot().len() != 1i64                                 { return 43i32; }
+    if h.snapshot().weight(&9223372036854775809u64) != 1i64       { return 44i32; }
+    // …and the tick that leaves u64 RETURNS the error, at the tick that did it,
+    // with the pre-step total still out
+    let mut e3: TotalsDeltaIn = TotalsDeltaIn::new();
+    e3.src.insert(totals_row_src(&Rec { k: 0i64, v: 18446744073709551615u64 }), 1i64);
+    match h.step(&e3) { Result::Ok(_o) => { return 45i32; } Result::Err(_e) => { } }
+    if h.snapshot().len() != 1i64 || h.snapshot().weight(&9223372036854775809u64) != 1i64 { return 46i32; }
+    // a retraction takes the first row's copy away: 2^62 + 1 is left
+    let mut e4: TotalsDeltaIn = TotalsDeltaIn::new();
+    e4.src.insert(totals_row_src(&Rec { k: 0i64, v: 4611686018427387904u64 }), -1i64);
+    match h.step(&e4) { Result::Ok(_o) => { } Result::Err(_e) => { return 47i32; } }
+    if h.snapshot().len() != 1i64 || h.snapshot().weight(&4611686018427387905u64) != 1i64 { return 48i32; }
 
     return 0i32;
 }

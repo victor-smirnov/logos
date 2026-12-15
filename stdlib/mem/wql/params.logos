@@ -116,6 +116,7 @@ pub struct MacroParams<'d> {
     pub names:    Vec<&'d str>,
     pub tys:      Vec<&'d str>,     // CORE type name (deref/slice-stripped)
     pub is_slice: Vec<bool>,    // `&[T]`-family — a query SOURCE param
+    pub by_val:   Vec<bool>,    // the type is a bare name held by value (no `&`, no compound)
     pub n:        i64,
     // ── rel registry (wql! rel blocks — slices B/C) ──
     pub rel_names: Vec<&'d str>,    // declared rel name ("step")
@@ -402,6 +403,7 @@ pub fn macro_params_new<'d>(tparams: &'d str) -> MacroParams<'d> {
         names: Vec::<&str>::new(),
         tys:   Vec::<&str>::new(),
         is_slice: Vec::<bool>::new(),
+        by_val: Vec::<bool>::new(),
         n: 0i64,
         rel_names: Vec::<&str>::new(),
         rel_srcs:  Vec::<String>::new(),
@@ -1447,6 +1449,7 @@ pub fn parse_macro_params<'d>(p: &'d str, out: &mut MacroParams<'d>) {
         pos = pos + 1i64;
         while pos < len && mp_is_space(str_byte_at(p, pos)) { pos = pos + 1i64; }
         // Leading reference marker: `&mut ` or `&`.
+        let is_rf: bool = pos < len && str_byte_at(p, pos) == 38u8;
         if pos < len && str_byte_at(p, pos) == 38u8 {             // '&'
             pos = pos + 1i64;
             while pos < len && mp_is_space(str_byte_at(p, pos)) { pos = pos + 1i64; }
@@ -1476,6 +1479,9 @@ pub fn parse_macro_params<'d>(p: &'d str, out: &mut MacroParams<'d>) {
         out.names.push(nm);
         out.tys.push(ty);
         out.is_slice.push(is_sl);
+        let mut pk: i64 = pos;
+        while pk < len && mp_is_space(str_byte_at(p, pk)) { pk = pk + 1i64; }
+        out.by_val.push(!is_rf && !is_sl && ty.len() > 0i64 && (pk >= len || str_byte_at(p, pk) == 44u8));
         out.n = out.n + 1i64;
         // Advance past the rest of this param's type to the next top-level comma,
         // honoring bracket/paren/angle nesting so compound types don't mis-split.

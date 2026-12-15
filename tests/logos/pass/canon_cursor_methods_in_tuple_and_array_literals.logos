@@ -1,0 +1,28 @@
+// A Canon cursor's methods inside tuple / array literals: the cursor type is
+// emitted by a factory round, so a non-terminal round must not retain a
+// `(<error>, …)` mismatch for the literal.
+package test;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.collections.vec;
+container P { kind ordered_map; entry { key: u64, val: u64 } measure max(key); }
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s: Arc<dyn Snapshot> = store_fork_arc(&mut st);
+    let mut m = create_ctr::<typeof(P)>(&s, 1u64);
+    m.insert(4u64, 5u64);
+    let cu = m.seek(0u64);
+    let mut out: Vec<(u64, u64)> = Vec::new();
+    out.push((cu.key(), cu.value()));
+    if out[0].0 != 4u64 || out[0].1 != 5u64 { return 1; }
+    let t: (u64, u64) = (cu.key(), cu.value());
+    if t.0 != 4u64 || t.1 != 5u64 { return 2; }
+    let a: [u64; 2] = [cu.key(), cu.value()];
+    if a[0] != 4u64 || a[1] != 5u64 { return 3; }
+    let n: ((u64, u64), u64) = ((cu.key(), cu.value()), cu.key());
+    if (n.0).1 != 5u64 || n.1 != 4u64 { return 4; }
+    return 0;
+}

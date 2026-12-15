@@ -1,0 +1,3 @@
+package prelude_some_is_not_the_local_option;
+enum Option { Nothing, Some(u8) }
+fn main() -> i32 { let o: Option = Some(1); 0 }

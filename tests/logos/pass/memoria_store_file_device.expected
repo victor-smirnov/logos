@@ -1,0 +1,9 @@
+prep publish true
+restored cp1 true
+restored cp1 true
+publish open true
+publish cp3 true
+restored cp3 true
+bounded true true
+shared true true
+blank true

@@ -29,6 +29,15 @@ unsafe fn fake(snp: u64) -> MemBlockPtr {
     return mem_blocks_at(snp).alloc_block(4096u32, 2u32);
 }
 
+// The block plane through MemoryStore's BlockStore (ADR 0039 M7): a stored
+// reference is the store's id encoded in a cell, the sharing arithmetic is the
+// in-memory model's ARC (`node_rc`).
+fn cell(b: MemBlockPtr) -> u64 { let s: MemBlocks = mem_blocks_at(0u64); return s.cell_of(s.id_of(b)); }
+fn share(b: MemBlockPtr) { let s: MemBlocks = mem_blocks_at(0u64); s.share(s.id_of(b)); }
+fn retire(snp: u64, b: MemBlockPtr, level: u32) { let s: MemBlocks = mem_blocks_at(snp); s.retire(s.id_of(b), level); }
+fn drop_tree(snp: u64, b: MemBlockPtr, level: u32) { let s: MemBlocks = mem_blocks_at(snp); s.drop_tree(s.id_of(b), level); }
+unsafe fn rc(b: MemBlockPtr) -> u32 { return node_rc(b.ptr()); }
+
 fn run_all() -> i32 {
     unsafe {
         // ── basic insert + get + count (one leaf) ────────────────────────
@@ -38,50 +47,50 @@ fn run_all() -> i32 {
 
         let r1: MemBlockPtr = fake(1u64);
         let r2: MemBlockPtr = fake(1u64);
-        let s1: DirRoot = dir_set::<MemBlocks>(&mem_blocks_at(1u64), root, level, 100u64, r1.id(), 1u64); root = s1.root; level = s1.level;
-        let s2: DirRoot = dir_set::<MemBlocks>(&mem_blocks_at(1u64), root, level, 200u64, r2.id(), 1u64); root = s2.root; level = s2.level;
+        let s1: DirRoot = dir_set::<MemBlocks>(&mem_blocks_at(1u64), root, level, 100u64, cell(r1), 1u64); root = s1.root; level = s1.level;
+        let s2: DirRoot = dir_set::<MemBlocks>(&mem_blocks_at(1u64), root, level, 200u64, cell(r2), 1u64); root = s2.root; level = s2.level;
 
-        if dir_get::<MemBlocks>(&mem_blocks_at(1u64), root, level, 100u64) != r1.id() { return 1i32; }
-        if dir_get::<MemBlocks>(&mem_blocks_at(1u64), root, level, 200u64) != r2.id() { return 2i32; }
+        if dir_get::<MemBlocks>(&mem_blocks_at(1u64), root, level, 100u64) != cell(r1) { return 1i32; }
+        if dir_get::<MemBlocks>(&mem_blocks_at(1u64), root, level, 200u64) != cell(r2) { return 2i32; }
         if dir_get::<MemBlocks>(&mem_blocks_at(1u64), root, level, 300u64) != 0u64 { return 3i32; }
         if dir_count::<MemBlocks>(&mem_blocks_at(1u64), root, level) != 2u64 { return 4i32; }
-        if r1.rc() != 1u32 { return 5i32; }        // one directory slot owns r1
-        if r2.rc() != 1u32 { return 6i32; }
+        if rc(r1) != 1u32 { return 5i32; }        // one directory slot owns r1
+        if rc(r2) != 1u32 { return 6i32; }
 
         // ── fork: share the directory root, then CoW-mutate under snap 2 ──
-        root.inc_rc();                              // snap A + snap B share `root`
+        share(root);                              // snap A + snap B share `root`
         let rootA: MemBlockPtr = root;  let levelA: u32 = level;
 
         let r3: MemBlockPtr = fake(2u64);
-        let sb: DirRoot = dir_set::<MemBlocks>(&mem_blocks_at(2u64), rootA, levelA, 300u64, r3.id(), 2u64);  // snap B adds C300
+        let sb: DirRoot = dir_set::<MemBlocks>(&mem_blocks_at(2u64), rootA, levelA, 300u64, cell(r3), 2u64);  // snap B adds C300
         let rootB: MemBlockPtr = sb.root;  let levelB: u32 = sb.level;
 
         // The shared leaf was cloned → r1, r2 now referenced by BOTH versions.
-        if r1.rc() != 2u32 { return 7i32; }
-        if r2.rc() != 2u32 { return 8i32; }
-        if r3.rc() != 1u32 { return 9i32; }
+        if rc(r1) != 2u32 { return 7i32; }
+        if rc(r2) != 2u32 { return 8i32; }
+        if rc(r3) != 1u32 { return 9i32; }
         // Isolation: B sees C300, A does not; both share C100/C200.
-        if dir_get::<MemBlocks>(&mem_blocks_at(1u64), rootB, levelB, 300u64) != r3.id() { return 10i32; }
+        if dir_get::<MemBlocks>(&mem_blocks_at(1u64), rootB, levelB, 300u64) != cell(r3) { return 10i32; }
         if dir_get::<MemBlocks>(&mem_blocks_at(1u64), rootA, levelA, 300u64) != 0u64 { return 11i32; }
-        if dir_get::<MemBlocks>(&mem_blocks_at(1u64), rootA, levelA, 100u64) != r1.id() { return 12i32; }
-        if dir_get::<MemBlocks>(&mem_blocks_at(1u64), rootB, levelB, 100u64) != r1.id() { return 13i32; }
+        if dir_get::<MemBlocks>(&mem_blocks_at(1u64), rootA, levelA, 100u64) != cell(r1) { return 12i32; }
+        if dir_get::<MemBlocks>(&mem_blocks_at(1u64), rootB, levelB, 100u64) != cell(r1) { return 13i32; }
 
         // ── repoint C100 in snap B, the memstore way (b): privatize the path,
         // the "engine" releases the displaced root, then dir_set repoints ─────
         let r1b: MemBlockPtr = fake(2u64);
         let pv: DirPriv = dir_privatize::<MemBlocks>(&mem_blocks_at(2u64), rootB, levelB, 100u64, 2u64);
-        { let ov: MemBlockPtr = mem_blocks_at(2u64).resolve(pv.val);
-          mem_blocks_at(2u64).release_block(ov, ov.level()); }   // engine's old-root release
-        let sr: DirRoot = dir_set::<MemBlocks>(&mem_blocks_at(2u64), pv.root, pv.level, 100u64, r1b.id(), 2u64);
+        { let ov: MemBlockPtr = mem_blocks_at(2u64).resolve_at(pv.val);
+          retire(2u64, ov, ov.level()); }   // engine's old-root release
+        let sr: DirRoot = dir_set::<MemBlocks>(&mem_blocks_at(2u64), pv.root, pv.level, 100u64, cell(r1b), 2u64);
         let rootB2: MemBlockPtr = sr.root;  let levelB2: u32 = sr.level;
-        if dir_get::<MemBlocks>(&mem_blocks_at(1u64), rootB2, levelB2, 100u64) != r1b.id() { return 14i32; }
-        if dir_get::<MemBlocks>(&mem_blocks_at(1u64), rootA, levelA, 100u64) != r1.id() { return 15i32; }   // A untouched
-        if r1.rc() != 1u32 { return 16i32; }        // B's slot relinquished r1
-        if r1b.rc() != 1u32 { return 17i32; }
+        if dir_get::<MemBlocks>(&mem_blocks_at(1u64), rootB2, levelB2, 100u64) != cell(r1b) { return 14i32; }
+        if dir_get::<MemBlocks>(&mem_blocks_at(1u64), rootA, levelA, 100u64) != cell(r1) { return 15i32; }   // A untouched
+        if rc(r1) != 1u32 { return 16i32; }        // B's slot relinquished r1
+        if rc(r1b) != 1u32 { return 17i32; }
 
         // ── release both versions — one call each, cascades to all roots ──
-        mem_blocks_at(1u64).release_block(rootB2, levelB2);                  // frees B: r1b, r3 (r2 → A)
-        mem_blocks_at(1u64).release_block(rootA, levelA);                    // frees A: r1, r2
+        drop_tree(1u64, rootB2, levelB2);                  // frees B: r1b, r3 (r2 → A)
+        drop_tree(1u64, rootA, levelA);                    // frees A: r1, r2
         // (valgrind is the oracle for the frees; nothing left to read.)
 
         // ── split stress: many containers force leaf splits (level > 0) ──
@@ -92,9 +101,9 @@ fn run_all() -> i32 {
         let mut i: u64 = 0u64;
         while i < n {
             let f: MemBlockPtr = fake(1u64);
-            roots.push(f.id());
+            roots.push(cell(f));
             let sx: DirRoot = dir_set::<MemBlocks>(&mem_blocks_at(1u64), br, bl,
-                                                   i * 7u64 + 1u64, f.id(), 1u64);
+                                                   i * 7u64 + 1u64, cell(f), 1u64);
             br = sx.root; bl = sx.level;
             i = i + 1u64;
         }
@@ -107,18 +116,18 @@ fn run_all() -> i32 {
             k = k + 1u64;
         }
         // fork the big tree, mutate one key under snap 3, verify isolation
-        br.inc_rc();
+        share(br);
         let bA: MemBlockPtr = br;  let blA: u32 = bl;
         let g: MemBlockPtr = fake(3u64);
         let pg: DirPriv = dir_privatize::<MemBlocks>(&mem_blocks_at(3u64), bA, blA, 1u64, 3u64);       // privatize path to key 1
-        { let og: MemBlockPtr = mem_blocks_at(3u64).resolve(pg.val);
-          mem_blocks_at(3u64).release_block(og, og.level()); }  // engine releases old root
-        let sg: DirRoot = dir_set::<MemBlocks>(&mem_blocks_at(3u64), pg.root, pg.level, 1u64, g.id(), 3u64);   // repoint key 1 in snap 3
-        if dir_get::<MemBlocks>(&mem_blocks_at(1u64), sg.root, sg.level, 1u64) != g.id() { return 21i32; }
+        { let og: MemBlockPtr = mem_blocks_at(3u64).resolve_at(pg.val);
+          retire(3u64, og, og.level()); }  // engine releases old root
+        let sg: DirRoot = dir_set::<MemBlocks>(&mem_blocks_at(3u64), pg.root, pg.level, 1u64, cell(g), 3u64);   // repoint key 1 in snap 3
+        if dir_get::<MemBlocks>(&mem_blocks_at(1u64), sg.root, sg.level, 1u64) != cell(g) { return 21i32; }
         if dir_get::<MemBlocks>(&mem_blocks_at(1u64), bA, blA, 1u64) != roots.get(0i64) { return 22i32; }   // snap-1 view intact
 
-        mem_blocks_at(1u64).release_block(sg.root, sg.level);                // snap 3 version
-        mem_blocks_at(1u64).release_block(bA, blA);                          // snap 1 version — cascades all 600
+        drop_tree(1u64, sg.root, sg.level);                // snap 3 version
+        drop_tree(1u64, bA, blA);                          // snap 1 version — cascades all 600
         return 0i32;
     }
 }

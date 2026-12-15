@@ -35,8 +35,10 @@ use logos.mem.collections.vec;   // Vec — the directory backing (few container
 use logos.mem.string;            // String — named-branch refs + snapshot branch tag
 use logos.lang.str;              // str — branch-name views
 use logos.mem.bt.blockptr;       // MemBlockPtr + trait BlockStore — the block plane
+use logos.mem.bt.device;         // BlockDevice, RamDevice — the device layer (ADR 0040 B2)
 use logos.mem.bt.stream;         // OutStream / InStream — virtualized save/load IO
 use logos.mem.collections.hashmap; // address → block id during serialization
+use logos.mem.collections.set;     // HashSet — a write transaction's born blocks (ADR 0040 B1)
 use logos.lang.mem;              // alloc / dealloc / copy_bytes — the block image buffer
 use logos.mem.bt.dirmap;         // the directory is a CoW container (dir_set/get/…)
 use logos.mem.bt.dump;           // node/tree dumper — debugging the node-data deltas
@@ -46,9 +48,10 @@ use logos.lang.writ.wstatic;     // WritStatic — the family's compile-time sch
 use logos.lang.writ.static_view; // WView2 — the reader handed to Deem/user code
 use logos.lang.any;              // downcast_ref — memory_snapshot_of
 
-// tree_release (generic node lifecycle + the directory's value-ref cascade)
-// lives in logos.mem.bt.node — pure node_* + column walk — so both this store
-// and the directory container (dirmap) reach it without a dependency cycle.
+extern fn getenv(name: *const u8) -> *const u8;   // LOGOS_MEM_STORE_DEVICE (mem sits below std.env)
+
+// The tree release (the ARC walk, with the directory's value-ref cascade) is
+// `MemBlocks::release`: it follows every cell through the store.
 
 // ── directory: ctr_id → (root, level), the snapshot's container registry ─────
 
@@ -58,7 +61,7 @@ use logos.lang.any;              // downcast_ref — memory_snapshot_of
 // `Map<CtrID, root>` whose leaf VALUES are container roots (reference cells).
 // A SnapDesc holds only its `dir_root` (the superblock): fork shares it with one
 // inc_rc (O(1), not an O(D) copy), a lookup is an O(log D) descent, and drop is
-// ONE `tree_release(dir_root)` that cascades to every container root through the
+// ONE release of `dir_root` that cascades to every container root through the
 // leaves' value-ref columns. See logos.mem.bt.dirmap for the rc discipline.
 
 // ── the snapshot DESCRIPTOR + WRAPPER split (Memoria memory_cow model) ──────
@@ -97,26 +100,453 @@ pub struct SnapDesc {
     dir_level: u32,          // its level (grows as the directory splits)
     status: u32,
     wrappers: AtomicI32,     // open MemorySnapshot wrappers for this entry
+    // ADR 0040 B1: the blocks this entry's write transaction allocated and has
+    // not freed — PROVISIONAL until commit publishes them (and clears the set);
+    // an abort frees what the release from the root did not reach.
+    born: HashSet<u64>,
+    // ADR 0040 B5: the entry is in the cold region, and its hold on its
+    // directory root is counted in the cold table.
+    cold: bool,
 }
 
 /// The store's BLOCK PLANE at a given snapshot id — the minimal `BlockStore`
 /// the store itself uses (the directory walks, and the bootstrap allocation in
-/// `fork_desc`, which runs before any snapshot WRAPPER exists). Zero-cost: one
-/// u64. `MemorySnapshot` implements the same trait for container-facing code.
-pub struct MemBlocks { snp: u64 }
+/// `fork_desc`, which runs before any snapshot WRAPPER exists). `d` is the
+/// write transaction the blocks belong to (null: none — a plain tree, an image
+/// being loaded), whose born set every allocation and free keeps current.
+/// `sp` is the store's device space (null: blocks are heap allocations and a
+/// cell is the address). `MemorySnapshot` implements the same trait for
+/// container-facing code by delegating here.
+pub struct MemBlocks { snp: u64, d: *mut SnapDesc, sp: *mut DevSpace }
 
-pub fn mem_blocks_at(snp: u64) -> MemBlocks { return MemBlocks { snp: snp }; }
+/// A heap block plane outside any store (plain trees, a family's frame probe).
+pub fn mem_blocks_at(snp: u64) -> MemBlocks {
+    return MemBlocks { snp: snp, d: 0 as *mut SnapDesc, sp: 0 as *mut DevSpace };
+}
+
+// The born set of `d`'s write transaction, or null outside one.
+unsafe fn mem_born(d: *mut SnapDesc) -> *mut HashSet<u64> {
+    if d == (0 as *mut SnapDesc) { return 0 as *mut HashSet<u64>; }
+    return &mut (*d).born as *mut HashSet<u64>;
+}
+
+/// MemoryStore's block id: the reference cell, behind a wrapper only this
+/// package constructs (ADR 0039 M7). On the heap the cell is the block address
+/// (the id <-> address bijection is the in-memory model's choice, not a
+/// property containers may lean on); on a device it is PHYSICAL (ADR 0040 D3):
+/// the position with the size class in its low bits.
+pub struct MemBlockId { cell: u64 }
+
+impl Copy for MemBlockId {}
+impl Clone for MemBlockId {
+    fn clone(&self) -> MemBlockId { return MemBlockId { cell: self.cell }; }
+}
+impl PartialEq for MemBlockId {
+    fn eq(&self, o: &MemBlockId) -> bool { return self.cell == o.cell; }
+}
+
+// ── the DEVICE SPACE: a store's blocks on a block device (ADR 0040 B2) ───────
+//
+// Blocks are placed in SIZE CLASSES of 256 << c bytes, each at a position
+// aligned to its class size (buddy placement, so any free range decomposes
+// into aligned extents), and none crosses a device segment (the largest class
+// is one segment). A block's id is physical: position | class. The first
+// DEV_RESERVED bytes of the device hold the two header slots publication
+// switches between. Frees go straight back to the per-class free lists; no
+// buddy coalescing yet.
+
+/// The smallest size class, as a shift: 256 bytes.
+pub const DEV_MIN_SHIFT: u32 = 8u32;
+/// The bytes at the front of a device the allocator never hands out.
+pub const DEV_RESERVED: u64 = 4096u64;
+/// The segment size of the RAM device `store_new` builds when
+/// LOGOS_MEM_STORE_DEVICE=ram: 1 MiB, so the largest class is 1 MiB.
+pub const DEV_RAM_SEGMENT: u64 = 1048576u64;
+
+pub struct DevSpace {
+    dev: Box<dyn BlockDevice>,
+    ncls: u32,               // classes 0 .. ncls-1; the last one is a segment
+    free: Vec<Vec<u64>>,     // per class: positions of free extents
+    live: u64,               // blocks placed and not yet freed (the image counts)
+    fresh: HashSet<u64>,     // cells not on the device: placed since the last publication, or born in an open transaction
+    pending: Vec<u64>,       // cells placed before it and freed since: reusable after the next
+    image: u64,              // the current publication's image extent (0: none yet)
+    seq: u64,                // the current publication's sequence number
+    // the CACHE (ADR 0040 B4, layer 4): a block is in memory only while resident
+    res: HashMap<u64, u64>,  // cell -> address of its resident copy
+    rev: HashMap<u64, u64>,  // address -> cell
+    rcs: HashMap<u64, u32>,  // an evicted block's counter (counters never reach the device)
+    resident: u64,           // bytes of resident copies
+    cap: u64,                // the bound on `resident`, held at quiescent points
+    verify: bool,            // check every evicted clean block against the device
+    // the COLD REGION (ADR 0040 B5, D4): a cold block's count of the references
+    // held by cold blocks and cold entries. Published with each image.
+    cold: HashMap<u64, u32>,
+    flog: bool,              // log the cells freed (`store_log_frees`)
+    freed: Vec<u64>,
+}
+
+impl Drop for DevSpace {
+    fn drop(self: &mut DevSpace) {
+        for a in self.res.values() { dealloc(*a as *mut u8); }
+    }
+}
+
+fn dev_class_bytes(c: u32) -> u64 { return 256u64 << (c as u64); }
+
+fn dev_class_of(bytes: u32) -> u32 {
+    let mut c: u32 = 0u32;
+    while dev_class_bytes(c) < (bytes as u64) { c = c + 1u32; }
+    return c;
+}
+
+/// A space over `dev` with nothing free yet (`store_open` fills it from the
+/// published cut).
+fn dev_space_bare(dev: Box<dyn BlockDevice>) -> *mut DevSpace {
+    let seg: u64 = dev.segment();
+    let mut ncls: u32 = 1u32;
+    while dev_class_bytes(ncls - 1u32) < seg { ncls = ncls + 1u32; }
+    assert(dev_class_bytes(ncls - 1u32) == seg, "device space: the segment size is not a size class");
+    let mut free: Vec<Vec<u64>> = vec_new::<Vec<u64>>();
+    let mut c: u32 = 0u32;
+    while c < ncls { free.push(vec_new::<u64>()); c = c + 1u32; }
+    return box_into_raw(box_new(DevSpace {
+        dev: dev, ncls: ncls, free: free, live: 0u64,
+        fresh: hashset_new::<u64>(), pending: vec_new::<u64>(), image: 0u64, seq: 0u64,
+        res: hashmap_new::<u64, u64>(), rev: hashmap_new::<u64, u64>(), rcs: hashmap_new::<u64, u32>(),
+        resident: 0u64, cap: 0xFFFFFFFFFFFFFFFFu64, verify: false,
+        cold: hashmap_new::<u64, u32>(), flog: false, freed: vec_new::<u64>(),
+    }));
+}
+
+/// A space over a fresh `dev`: its first segment present and everything past
+/// the reserved front free.
+fn dev_space_new(dev: Box<dyn BlockDevice>) -> *mut DevSpace {
+    let sp: *mut DevSpace = dev_space_bare(dev);
+    unsafe {
+        if (*sp).dev.size() == 0u64 { assert((*sp).dev.grow(), "device space: the device cannot grow"); }
+        dev_free_range(sp, DEV_RESERVED, (*sp).dev.segment());
+    }
+    return sp;
+}
+
+// Return [a, b) to the free lists as maximal aligned extents.
+unsafe fn dev_free_range(sp: *mut DevSpace, a0: u64, b: u64) {
+    let mut a: u64 = a0;
+    while a < b {
+        let mut c: u32 = (*sp).ncls - 1u32;
+        while a % dev_class_bytes(c) != 0u64 || a + dev_class_bytes(c) > b { c = c - 1u32; }
+        (*(*sp).free.at(c as i64)).push(a);
+        a = a + dev_class_bytes(c);
+    }
+}
+
+// Place an extent of class `c`: the smallest free extent of class >= c, split
+// down (its upper halves stay free); a fresh segment when none is free.
+// Returns the extent's cell (position | class).
+unsafe fn dev_place(sp: *mut DevSpace, c: u32) -> u64 {
+    assert(c < (*sp).ncls, "device space: a block larger than a device segment");
+    let mut k: u32 = c;
+    while k < (*sp).ncls && (*(*sp).free.at(k as i64)).len() == 0i64 { k = k + 1u32; }
+    if k == (*sp).ncls {
+        assert((*sp).dev.grow(), "device space: the device is full");
+        k = (*sp).ncls - 1u32;
+        (*(*sp).free.at(k as i64)).push((*sp).dev.size() - (*sp).dev.segment());
+    }
+    let pos: u64 = match (*(*sp).free.at(k as i64)).pop() {
+        Option::Some(p) => { p }
+        Option::None => { panic("device space: free list emptied under the allocator") }
+    };
+    while k > c {
+        k = k - 1u32;
+        (*(*sp).free.at(k as i64)).push(pos + dev_class_bytes(k));
+    }
+    (*sp).live = (*sp).live + 1u64;
+    let _ = (*sp).fresh.insert(pos | (c as u64));
+    let _ = dev_cache_new(sp, pos | (c as u64));
+    return pos | (c as u64);
+}
+
+// Free the block at `cell`: at once when it was placed since the last
+// publication, otherwise after the next one (the current header may still
+// reach it).
+unsafe fn dev_unplace(sp: *mut DevSpace, cell: u64) {
+    (*sp).live = (*sp).live - 1u64;
+    if (*sp).flog { (*sp).freed.push(cell); }
+    if (*sp).res.contains_key(&cell) { dev_cache_drop(sp, cell); }
+    let _ = (*sp).rcs.remove(&cell);
+    if (*sp).fresh.remove(&cell) { dev_release(sp, cell); } else { (*sp).pending.push(cell); }
+}
+
+// Put the extent `cell` back on its class's free list.
+unsafe fn dev_release(sp: *mut DevSpace, cell: u64) {
+    (*(*sp).free.at((cell & 255u64) as i64)).push(cell & !255u64);
+}
+
+unsafe fn dev_cell_at(sp: *mut DevSpace, p: *mut u8) -> u64 {
+    match (*sp).rev.get(&(p as u64)) {
+        Option::Some(c) => { return *c; }
+        Option::None => { panic("device space: a handle that is not a resident block"); }
+    }
+}
+
+// A resident copy for `cell`, uninitialized: memory for its whole extent.
+unsafe fn dev_cache_new(sp: *mut DevSpace, cell: u64) -> *mut u8 {
+    let n: u64 = dev_class_bytes((cell & 255u64) as u32);
+    let p: *mut u8 = alloc(n as i64);
+    assert(p != (0 as *mut u8), "device cache: out of memory");
+    let _ = (*sp).res.insert(cell, p as u64);
+    let _ = (*sp).rev.insert(p as u64, cell);
+    (*sp).resident = (*sp).resident + n;
+    return p;
+}
+
+// Give up `cell`'s resident copy.
+unsafe fn dev_cache_drop(sp: *mut DevSpace, cell: u64) {
+    let p: u64 = match (*sp).res.remove(&cell) { Option::Some(a) => { a } Option::None => { return; } };
+    let _ = (*sp).rev.remove(&p);
+    let n: u64 = dev_class_bytes((cell & 255u64) as u32);
+    dealloc(p as *mut u8);
+    (*sp).resident = (*sp).resident - n;
+}
+
+// The resident copy of `cell`, read from the device when it is not resident.
+unsafe fn dev_map(sp: *mut DevSpace, cell: u64) -> *mut u8 {
+    match (*sp).res.get(&cell) { Option::Some(a) => { return *a as *mut u8; } Option::None => {} }
+    let p: *mut u8 = dev_cache_new(sp, cell);
+    assert((*sp).dev.read(cell & !255u64, p, dev_class_bytes((cell & 255u64) as u32)), "device cache: a block read failed");
+    let rc: u32 = match (*sp).rcs.remove(&cell) { Option::Some(r) => { r } Option::None => { 0u32 } };
+    node_set_rc(p, rc);
+    return p;
+}
+
+// The copy of a block just placed: always resident, so never read from the
+// device, and no counter is restored (the write plane reaches no counter
+// write through it; `logos_09_rc_seam_hot_path`).
+unsafe fn dev_resident(sp: *mut DevSpace, cell: u64) -> *mut u8 {
+    match (*sp).res.get(&cell) {
+        Option::Some(a) => { return *a as *mut u8; }
+        Option::None => { panic("device cache: a block just placed is not resident"); }
+    }
+}
+
+// A QUIESCENT POINT (ADR 0040 D6): no operation holds a block handle, so the
+// cache sheds resident copies until it is within its bound. Only a
+// descriptor's directory root, which it holds by address, stays. A block not
+// on the device yet is written first, into its own extent: that extent is
+// free at the last cut, so the write is safe whether the block is committed
+// or still an open transaction's. An evicted block keeps its counter in `rcs`.
+unsafe fn dev_evict(g: &mut MemoryStore) {
+    let sp: *mut DevSpace = g.space;
+    if sp == (0 as *mut DevSpace) || (*sp).resident <= (*sp).cap { return; }
+    let mut keep: HashSet<u64> = hashset_new::<u64>();
+    let mut k: i64 = 0i64;
+    while k < g.snaps.len() {
+        let d: *mut SnapDesc = g.snaps.get(k) as *mut SnapDesc;
+        let _ = keep.insert(dev_cell_at(sp, (*d).dir_root.ptr()));
+        k = k + 1i64;
+    }
+    let mut cand: Vec<u64> = vec_new::<u64>();
+    for c in (*sp).res.keys() { if !keep.contains(c) { cand.push(*c); } }
+    k = 0i64;
+    while k < cand.len() && (*sp).resident > (*sp).cap {
+        let c: u64 = cand.get(k);
+        let p: *mut u8 = dev_map(sp, c);
+        if (*sp).fresh.contains(&c) {
+            assert((*sp).dev.write(c & !255u64, p as *const u8, node_block_size(p) as u64), "device cache: a write-back failed");
+        } else if (*sp).verify {
+            let q: *mut u8 = alloc(node_block_size(p) as i64);
+            assert((*sp).dev.read(c & !255u64, q, node_block_size(p) as u64), "device cache: a block read failed");
+            node_set_rc(q, node_rc(p));
+            assert(compare_bytes(p as *const u8, q as *const u8, node_block_size(p) as i64) == 0,
+                   "device cache: a block on the device changed in memory");
+            dealloc(q);
+        }
+        let _ = (*sp).rcs.insert(c, node_rc(p));
+        dev_cache_drop(sp, c);
+        k = k + 1i64;
+    }
+}
+
+// The cells the block `p` references: its child column, then the non-null
+// cells of its value-ref column.
+unsafe fn dev_refs(p: *mut u8) -> Vec<u64> {
+    let mut out: Vec<u64> = vec_new::<u64>();
+    let cs: u32 = node_child_slot(p);
+    if cs != NODE_NO_CHILDREN {
+        let cb: PdtBuf = pdtbuf_adopt((*node_pkd(p)).get::<u8>(cs));
+        let mut i: u64 = 0u64;
+        while i < cb.size() { out.push(cb.get(0u32, i)); i = i + 1u64; }
+    }
+    let vr: u32 = node_value_ref_slot(p);
+    if vr != NODE_NO_CHILDREN {
+        let vb: PdtBuf = pdtbuf_adopt((*node_pkd(p)).get::<u8>(vr));
+        let mut j: u64 = 0u64;
+        while j < vb.size() { let c: u64 = vb.get(0u32, j); if c != 0u64 { out.push(c); } j = j + 1u64; }
+    }
+    return out;
+}
+
+// Set the counter of `cell`: in its resident copy, or in the side table.
+unsafe fn dev_set_rc(sp: *mut DevSpace, cell: u64, n: u32) {
+    match (*sp).res.get(&cell) {
+        Option::Some(a) => { node_set_rc(*a as *mut u8, n); }
+        Option::None => { let _ = (*sp).rcs.insert(cell, n); }
+    }
+}
+
+// One more cold reference on `c`.
+unsafe fn cold_inc(sp: *mut DevSpace, c: u64) {
+    let n: u32 = match (*sp).cold.get(&c) { Option::Some(x) => { *x } Option::None => { 0u32 } };
+    let _ = (*sp).cold.insert(c, n + 1u32);
+}
+
+// One cold reference on `c` given up.
+unsafe fn cold_dec(sp: *mut DevSpace, c: u64) {
+    let n: u32 = match (*sp).cold.get(&c) { Option::Some(x) => { *x } Option::None => { 0u32 } };
+    assert(n > 0u32, "cold table: a cold reference to a block that has none");
+    let _ = (*sp).cold.insert(c, n - 1u32);
+}
+
+// COOLING (ADR 0040 D4): every block the tree at `cell` reaches that is not
+// cold yet enters the cold table, and each reference such a block holds counts
+// on its target. The walk stops at cold blocks, whose references were counted
+// when they cooled, so the cold set stays closed under references.
+unsafe fn cold_enter(bs: &MemBlocks, cell: u64) {
+    let _ = (*bs.sp).cold.insert(cell, 0u32);
+    let rs: Vec<u64> = dev_refs(bs.resolve_at(cell).ptr());
+    let mut i: i64 = 0i64;
+    while i < rs.len() {
+        if !(*bs.sp).cold.contains_key(&rs.get(i)) { cold_enter(bs, rs.get(i)); }
+        cold_inc(bs.sp, rs.get(i));
+        i = i + 1i64;
+    }
+}
+
+// The block `p` at `cell` is being freed: a cold one leaves the table, and the
+// references it held are given up there too, before its children are released.
+unsafe fn cold_forget(sp: *mut DevSpace, cell: u64, p: *mut u8) {
+    match (*sp).cold.remove(&cell) {
+        Option::Some(n) => { assert(n == 0u32, "cold table: a cold block freed while cold references remain"); }
+        Option::None => { return; }
+    }
+    let rs: Vec<u64> = dev_refs(p);
+    let mut i: i64 = 0i64;
+    while i < rs.len() { cold_dec(sp, rs.get(i)); i = i + 1i64; }
+}
+
+// The in-memory model's block plane, shared by both of its `BlockStore`s:
+// version lifetime is ARC over the whole store (the intrusive rc), so `share`
+// counts and `retire` / `drop_tree` release.
+impl MemBlocks {
+    fn heap(self: &MemBlocks) -> bool { return self.sp == (0 as *mut DevSpace); }
+
+    // ARC over the whole store: give up ONE stored reference to the tree at
+    // `p` (height `level`). At rc 0 its children — and, for a directory leaf,
+    // the container roots it references, each at the level stamped in its own
+    // header — are given up too, and the block returns to the store through
+    // `free_block` (which keeps the transaction's born set current). Every
+    // cell is followed through the store, never cast.
+    unsafe fn release(self: &MemBlocks, p: *mut u8, level: u32) {
+        if node_dec_rc(p) != 0u32 { return; }
+        if !self.heap() { cold_forget(self.sp, dev_cell_at(self.sp, p), p); }
+        if level > 0u32 {
+            let cs: u32 = node_child_slot(p);
+            assert(cs != NODE_NO_CHILDREN, "tree release: a branch node never declared its child slot");
+            let ch: PdtBuf = pdtbuf_adopt((*node_pkd(p)).get::<u8>(cs));
+            let n: u64 = ch.size();
+            let mut i: u64 = 0u64;
+            while i < n { self.release(self.resolve_at(ch.get(0u32, i)).ptr(), level - 1u32); i = i + 1u64; }
+        }
+        let vrs: u32 = node_value_ref_slot(p);
+        if vrs != NODE_NO_CHILDREN {
+            let vc: PdtBuf = pdtbuf_adopt((*node_pkd(p)).get::<u8>(vrs));
+            let m: u64 = vc.size();
+            let mut j: u64 = 0u64;
+            while j < m {
+                let c: u64 = vc.get(0u32, j);
+                if c != 0u64 { let r: *mut u8 = self.resolve_at(c).ptr(); self.release(r, node_level(r)); }
+                j = j + 1u64;
+            }
+        }
+        self.free_block(self.id_of(block_from_addr(p)));
+    }
+}
 
 impl BlockStore for MemBlocks {
-    fn resolve(self: &MemBlocks, id: u64) -> MemBlockPtr {
-        return block_from_addr(id as *mut u8);   // MemoryStore: the id IS the address
+    type BlockId = MemBlockId;
+    fn id_at(self: &MemBlocks, cell: u64) -> MemBlockId { return MemBlockId { cell: cell }; }
+    fn cell_of(self: &MemBlocks, id: MemBlockId) -> u64 { return id.cell; }
+    fn id_of(self: &MemBlocks, bp: MemBlockPtr) -> MemBlockId {
+        if self.heap() { return MemBlockId { cell: bp.ptr() as u64 }; }
+        return MemBlockId { cell: unsafe { dev_cell_at(self.sp, bp.ptr()) } };
+    }
+    fn resolve(self: &MemBlocks, id: MemBlockId) -> MemBlockPtr {
+        if self.heap() { return block_from_addr(id.cell as *mut u8); }
+        return block_from_addr(unsafe { dev_map(self.sp, id.cell) });
     }
     fn alloc_block(self: &MemBlocks, block_size: u32, nslots: u32) -> MemBlockPtr {
-        return block_from_addr(unsafe { node_alloc(block_size, nslots, self.snp) });
+        unsafe {
+            let mut p: *mut u8 = 0 as *mut u8;
+            let mut cell: u64 = 0u64;
+            if self.heap() {
+                p = node_alloc(block_size, nslots, self.snp);
+                cell = p as u64;
+            } else {
+                cell = dev_place(self.sp, dev_class_of(block_size));
+                p = dev_resident(self.sp, cell);
+                node_init(p, block_size, nslots, self.snp);
+            }
+            let born: *mut HashSet<u64> = mem_born(self.d);
+            if born != (0 as *mut HashSet<u64>) { let _ = (*born).insert(cell); }
+            return block_from_addr(p);
+        }
     }
-    fn release_block(self: &MemBlocks, bp: MemBlockPtr, level: u32) {
-        unsafe { tree_release(bp.ptr(), level); }   // disposal delegate: free()
+    fn free_block(self: &MemBlocks, id: MemBlockId) {
+        unsafe {
+            let born: *mut HashSet<u64> = mem_born(self.d);
+            if born != (0 as *mut HashSet<u64>) { let _ = (*born).remove(&id.cell); }
+            if self.heap() { node_free(id.cell as *mut u8); } else { dev_unplace(self.sp, id.cell); }
+        }
     }
+    fn resize_block(self: &MemBlocks, id: MemBlockId, total: u32) -> MemBlockPtr {
+        unsafe {
+            let mut q: *mut u8 = 0 as *mut u8;
+            let mut nc: u64 = 0u64;
+            if self.heap() {
+                q = node_grow(id.cell as *mut u8, total);
+                nc = q as u64;
+            } else {
+                let p: *mut u8 = dev_map(self.sp, id.cell);
+                let c: u32 = dev_class_of(total);
+                if total <= node_block_size(p) {
+                    return block_from_addr(p);
+                } else if c == ((id.cell & 255u64) as u32) {
+                    node_set_extent(p, total);     // the extent already has room
+                    return block_from_addr(p);
+                }
+                nc = dev_place(self.sp, c);
+                q = dev_resident(self.sp, nc);
+                copy_bytes(q, p as *const u8, node_block_size(p) as i64);
+                node_set_extent(q, total);
+                dev_unplace(self.sp, id.cell);
+            }
+            let born: *mut HashSet<u64> = mem_born(self.d);
+            if born != (0 as *mut HashSet<u64>) && nc != id.cell && (*born).remove(&id.cell) {
+                let _ = (*born).insert(nc);
+            }
+            return block_from_addr(q);
+        }
+    }
+    fn is_provisional(self: &MemBlocks, id: MemBlockId) -> bool {
+        unsafe {
+            let born: *mut HashSet<u64> = mem_born(self.d);
+            return born != (0 as *mut HashSet<u64>) && (*born).contains(&id.cell);
+        }
+    }
+    fn share(self: &MemBlocks, id: MemBlockId) { unsafe { node_inc_rc(self.resolve(id).ptr()); } }
+    fn retire(self: &MemBlocks, id: MemBlockId, level: u32) { unsafe { self.release(self.resolve(id).ptr(), level); } }
+    fn drop_tree(self: &MemBlocks, id: MemBlockId, level: u32) { unsafe { self.release(self.resolve(id).ptr(), level); } }
 }
 
 /// A named branch: a mutable ref pointing at its head (tip) snapshot id, git's
@@ -175,22 +605,22 @@ impl MemorySnapshot {
     /// Allocate a fresh node block — a `nslots`-slot PkdAlloc region of
     /// `pkd_bytes`, stamped with this snapshot's id (the CoW skip key) and rc=1.
     pub fn node_alloc(self: &MemorySnapshot, pkd_bytes: u32, nslots: u32) -> *mut u8 {
-        return unsafe { node_alloc(pkd_bytes, nslots, (*self.d()).id) };
+        return self.blocks().alloc_block(pkd_bytes, nslots).ptr();
     }
 
     /// A BRANCH node: same block, plus the declaration of which slot carries
     /// its child refs. Every branch must go through this — a branch allocated
-    /// as a plain node trips tree_release's assert rather than leaking.
+    /// as a plain node trips the tree release's assert rather than leaking.
     pub fn branch_alloc(self: &MemorySnapshot, pkd_bytes: u32, nslots: u32,
                         child_slot: u32) -> *mut u8 {
         unsafe {
-            let b: *mut u8 = node_alloc(pkd_bytes, nslots, (*self.d()).id);
+            let b: *mut u8 = self.node_alloc(pkd_bytes, nslots);
             node_set_child_slot(b, child_slot);
             return b;
         }
     }
     /// Release a node block (its children are released by the caller).
-    pub fn node_free(self: &MemorySnapshot, h: *mut u8) { unsafe { node_free(h); } }
+    pub fn node_free(self: &MemorySnapshot, h: *mut u8) { block_free(&self.blocks(), h); }
 
     /// Bump / drop a node's structural-sharing refcount; `dec_rc` returns the
     /// new value (0 = the caller must `node_free`).
@@ -201,11 +631,10 @@ impl MemorySnapshot {
         return unsafe { node_dec_rc(h) };
     }
 
-    // MemoryStore has no direct block mapping: a `u64` child ref IS the block
-    // address, resolved by a plain cast (a disk store reads the same u64 column
-    // as a BlockID through its block mapping instead).
-    pub fn get_child(self: &MemorySnapshot, cref: u64) -> *mut u8 { return cref as *mut u8; }
-    pub fn child_ref_of(self: &MemorySnapshot, h: *mut u8) -> u64 { return h as u64; }
+    // A `u64` child ref is a store cell: followed and minted through the
+    // block plane, never cast.
+    pub fn get_child(self: &MemorySnapshot, cref: u64) -> *mut u8 { return self.blocks().resolve_at(cref).ptr(); }
+    pub fn child_ref_of(self: &MemorySnapshot, h: *mut u8) -> u64 { return block_cell(&self.blocks(), h); }
 
     // — the BLOCK POINTER plane (Memoria SharedBlockPtr): a container resolves
     //   a stored id into a handle THROUGH its store and hands blocks back to it
@@ -216,12 +645,18 @@ impl MemorySnapshot {
     /// This snapshot's BLOCK PLANE — the `BlockStore` its directory walks (and
     /// any store-agnostic engine) resolve/allocate/dispose through.
     pub fn blocks(self: &MemorySnapshot) -> MemBlocks {
-        return mem_blocks_at(unsafe { (*self.d()).id });
+        return MemBlocks { snp: unsafe { (*self.d()).id }, d: self.desc, sp: (*self.store).space };
     }
 
-    /// Resolve a stored block id into a handle.
-    pub fn resolve(self: &MemorySnapshot, id: u64) -> MemBlockPtr {
-        return block_from_addr(id as *mut u8);
+    /// The cell of this snapshot's directory root.
+    pub fn directory_cell(self: &MemorySnapshot) -> u64 {
+        return unsafe { block_cell(&self.blocks(), (*self.d()).dir_root.ptr()) };
+    }
+
+    /// How many blocks this snapshot's write transaction has allocated and not
+    /// freed (ADR 0040 B1) — 0 once committed.
+    pub fn born_count(self: &MemorySnapshot) -> u64 {
+        return unsafe { (*self.d()).born.len() as u64 };
     }
 
     /// Allocate a fresh block as a handle, stamped with this snapshot's id.
@@ -233,12 +668,6 @@ impl MemorySnapshot {
     pub fn alloc_branch_block(self: &MemorySnapshot, block_size: u32, nslots: u32,
                               child_slot: u32) -> MemBlockPtr {
         return block_from_addr(self.branch_alloc(block_size, nslots, child_slot));
-    }
-
-    /// Hand a block's SUBTREE back to the store: one structural share dropped,
-    /// disposal at zero (here free, via the container-agnostic walk).
-    pub fn release_block(self: &MemorySnapshot, bp: MemBlockPtr, level: u32) {
-        unsafe { tree_release(bp.ptr(), level); }
     }
 
     /// ADR 0039 law 1 (row M2g): a committed or dropped snapshot never changes.
@@ -270,7 +699,7 @@ impl MemorySnapshot {
             let root: u64 = dir_get::<MemBlocks>(&self.blocks(), (*self.d()).dir_root,
                                                 (*self.d()).dir_level, ctr_id);
             assert(root != 0u64, "directory: unknown container id");
-            let rp: *mut u8 = root as *mut u8;
+            let rp: *mut u8 = self.blocks().resolve_at(root).ptr();
             return DirEntry { ctr_id: ctr_id, root: rp, level: node_level(rp) };
         }
     }
@@ -290,7 +719,7 @@ impl MemorySnapshot {
             (*self.d()).dir_root = p.root;
             (*self.d()).dir_level = p.level;
             assert(p.val != 0u64, "directory: unknown container id");
-            let rp: *mut u8 = p.val as *mut u8;
+            let rp: *mut u8 = self.blocks().resolve_at(p.val).ptr();
             return DirEntry { ctr_id: ctr_id, root: rp, level: node_level(rp) };
         }
     }
@@ -308,7 +737,7 @@ impl MemorySnapshot {
             node_set_level(root, level);
             let cur: u64 = (*self.d()).id;
             let nr: DirRoot = dir_set::<MemBlocks>(&self.blocks(), (*self.d()).dir_root,
-                                                  (*self.d()).dir_level, ctr_id, root as u64, cur);
+                                                  (*self.d()).dir_level, ctr_id, block_cell(&self.blocks(), root), cur);
             (*self.d()).dir_root = nr.root;
             (*self.d()).dir_level = nr.level;
         }
@@ -332,7 +761,7 @@ impl MemorySnapshot {
     /// directory is pointed at the address it returns.
     pub fn set_root_meta(self: &MemorySnapshot, ctr_id: u64, root: *mut u8, level: u32,
                          doc: *const u8) {
-        let r: *mut u8 = ctr_publish_meta(root, doc);
+        let r: *mut u8 = ctr_publish_meta(self, root, doc);
         self.set_root(ctr_id, r, level);
     }
 
@@ -353,8 +782,8 @@ impl MemorySnapshot {
             let e: DirEntry = self.root_of_mut(ctr_id);
             // A metadata write is a MUTATION: privatize the root first, or the
             // document lands in a block a frozen snapshot is still reading.
-            let p: *mut u8 = node_privatize(e.root, e.level, cur);
-            let r: *mut u8 = user_meta_write(p, doc, writ_static_size(doc));
+            let p: *mut u8 = block_privatize(self, e.root, e.level, cur);
+            let r: *mut u8 = user_meta_write(self, p, doc, writ_static_size(doc));
             self.set_root(ctr_id, r, e.level);
         }
     }
@@ -404,25 +833,25 @@ impl MemorySnapshot {
     /// after an operation and compare to SEE what it changed.
     pub fn dump_ctr(self: &MemorySnapshot, ctr_id: u64) -> String {
         let e: DirEntry = self.root_of(ctr_id);
-        return tree_dump_string(e.root, e.level);
+        return tree_dump_string(&self.blocks(), e.root, e.level);
     }
 
     /// A structured-text dump of the snapshot's DIRECTORY tree itself (the
     /// `CtrID → root` map); leaf value-refs are the container roots (hex).
     pub fn dump_dir(self: &MemorySnapshot) -> String {
-        unsafe { return tree_dump_string((*self.d()).dir_root.ptr(), (*self.d()).dir_level); }
+        unsafe { return tree_dump_string(&self.blocks(), (*self.d()).dir_root.ptr(), (*self.d()).dir_level); }
     }
 
     /// The root→leaf SPINE toward `key` in container `ctr_id` (`keep` = leaf +
     /// keep-1 ancestors, 0 = whole path). The focused view for a mutation.
     pub fn dump_ctr_path(self: &MemorySnapshot, ctr_id: u64, key: u64, keep: u32) -> String {
         let e: DirEntry = self.root_of(ctr_id);
-        return path_dump_string(e.root, e.level, key, keep);
+        return path_dump_string(&self.blocks(), e.root, e.level, key, keep);
     }
 
     /// The directory's root→leaf spine toward `ctr_id` (which dir leaf routes it).
     pub fn dump_dir_path(self: &MemorySnapshot, ctr_id: u64, keep: u32) -> String {
-        unsafe { return path_dump_string((*self.d()).dir_root.ptr(), (*self.d()).dir_level, ctr_id, keep); }
+        unsafe { return path_dump_string(&self.blocks(), (*self.d()).dir_root.ptr(), (*self.d()).dir_level, ctr_id, keep); }
     }
 
     /// Verify container `ctr_id`'s tree invariants; returns a report string
@@ -430,26 +859,26 @@ impl MemorySnapshot {
     /// node). Clean tree ⇒ "check: 0 violation(s)".
     pub fn check_ctr(self: &MemorySnapshot, ctr_id: u64) -> String {
         let e: DirEntry = self.root_of(ctr_id);
-        return check_tree_report(e.root, e.level);
+        return check_tree_report(&self.blocks(), e.root, e.level);
     }
 
     /// Verify the DIRECTORY tree's own invariants (the `CtrID → root` map).
     pub fn check_dir(self: &MemorySnapshot) -> String {
-        unsafe { return check_tree_report((*self.d()).dir_root.ptr(), (*self.d()).dir_level); }
+        unsafe { return check_tree_report(&self.blocks(), (*self.d()).dir_root.ptr(), (*self.d()).dir_level); }
     }
 
     /// The directory's violation COUNT (0 = well-formed) — for gating a check
     /// into a test without parsing the report.
     pub fn check_dir_count(self: &MemorySnapshot) -> u64 {
         let mut s: String = String::new();
-        return unsafe { check_tree((*self.d()).dir_root.ptr(), (*self.d()).dir_level, &mut s) };
+        return unsafe { check_tree(&self.blocks(), (*self.d()).dir_root.ptr(), (*self.d()).dir_level, &mut s) };
     }
 
     /// Container `ctr_id`'s violation COUNT (0 = well-formed).
     pub fn check_ctr_count(self: &MemorySnapshot, ctr_id: u64) -> u64 {
         let e: DirEntry = self.root_of(ctr_id);
         let mut s: String = String::new();
-        return unsafe { check_tree(e.root, e.level, &mut s) };
+        return unsafe { check_tree(&self.blocks(), e.root, e.level, &mut s) };
     }
 
     // — lifecycle lives on `impl Snapshot for MemorySnapshot` below (the PUBLIC
@@ -471,7 +900,13 @@ impl Drop for MemorySnapshot {
             // Active (uncommitted dies with its last wrapper) or Dropped
             // (marked): release this version's directory tree — ONE cascade
             // that frees every container root through the leaves' value-refs.
-            tree_release((*self.desc).dir_root.ptr(), (*self.desc).dir_level);
+            // An Active entry is an ABORT (ADR 0040 B1): the cascade frees the
+            // blocks the transaction made that its tree still reaches, and
+            // gives back its shares of older blocks; what is left in the born
+            // set was allocated and never linked, and is freed by the set.
+            let bs: MemBlocks = self.blocks();
+            (*self.store).release_desc(&bs, self.desc);
+            mem_free_unreached(&bs);
             // LOCK POINT (v1): descriptor unlink vs concurrent find().
             let g: &mut MemoryStore = unsafe { store_mut(&self.store) };
             g.forget(self.desc);
@@ -483,15 +918,22 @@ impl Drop for MemorySnapshot {
 // want to stay store-agnostic take `&S: BlockStore` instead of a concrete
 // snapshot, and the disk store implements the same three calls over its cache.
 impl BlockStore for MemorySnapshot {
-    fn resolve(self: &MemorySnapshot, id: u64) -> MemBlockPtr {
-        return block_from_addr(id as *mut u8);
-    }
+    type BlockId = MemBlockId;
+    fn id_at(self: &MemorySnapshot, cell: u64) -> MemBlockId { return MemBlockId { cell: cell }; }
+    fn cell_of(self: &MemorySnapshot, id: MemBlockId) -> u64 { return id.cell; }
+    fn id_of(self: &MemorySnapshot, bp: MemBlockPtr) -> MemBlockId { return self.blocks().id_of(bp); }
+    fn resolve(self: &MemorySnapshot, id: MemBlockId) -> MemBlockPtr { return self.blocks().resolve(id); }
     fn alloc_block(self: &MemorySnapshot, block_size: u32, nslots: u32) -> MemBlockPtr {
-        return block_from_addr(self.node_alloc(block_size, nslots));
+        return self.blocks().alloc_block(block_size, nslots);
     }
-    fn release_block(self: &MemorySnapshot, bp: MemBlockPtr, level: u32) {
-        unsafe { tree_release(bp.ptr(), level); }
+    fn free_block(self: &MemorySnapshot, id: MemBlockId) { self.blocks().free_block(id); }
+    fn resize_block(self: &MemorySnapshot, id: MemBlockId, total: u32) -> MemBlockPtr {
+        return self.blocks().resize_block(id, total);
     }
+    fn is_provisional(self: &MemorySnapshot, id: MemBlockId) -> bool { return self.blocks().is_provisional(id); }
+    fn share(self: &MemorySnapshot, id: MemBlockId) { self.blocks().share(id); }
+    fn retire(self: &MemorySnapshot, id: MemBlockId, level: u32) { self.blocks().retire(id, level); }
+    fn drop_tree(self: &MemorySnapshot, id: MemBlockId, level: u32) { self.blocks().drop_tree(id, level); }
 }
 
 // The PUBLIC tier (logos.mem.bt.map): the id plane + lifecycle. This vtable is
@@ -595,16 +1037,21 @@ pub struct MemoryStore {
     next_id: u64,
     snaps: Vec<u64>,           // live SnapDesc* (Box-stable), the history table
     branches: Vec<BranchRef>,  // named refs; `master` always present
+    space: *mut DevSpace,      // the device space (ADR 0040 B2), null: the heap
 }
 
 impl MemoryStore {
+    // The store's own block plane, outside any write transaction: releasing
+    // history entries, reading and restoring images.
+    fn blocks(self: &MemoryStore) -> MemBlocks { return MemBlocks { snp: 0u64, d: 0 as *mut SnapDesc, sp: self.space }; }
+
     // (internal) the bare store value — the public constructor is store_new(),
     // which wraps it in the Arc every parent hold clones. Born with an empty
     // `master` branch (tip 0 = no commit yet).
     static fn new_guts() -> MemoryStore {
         let mut brs: Vec<BranchRef> = vec_new::<BranchRef>();
         brs.push(BranchRef { name: String::from(MASTER_BRANCH), tip: 0u64 });
-        return MemoryStore { next_id: 1u64, snaps: vec_new::<u64>(), branches: brs };
+        return MemoryStore { next_id: 1u64, snaps: vec_new::<u64>(), branches: brs, space: 0 as *mut DevSpace };
     }
 
     // ── branch table (linear scan; branches are few) ──────────────────────
@@ -666,27 +1113,30 @@ impl MemoryStore {
     // copy happens lazily, per touched leaf, on the first mutation). Returns it
     // with its first wrapper slot accounted.
     fn fork_desc(self: &mut MemoryStore, parent: u64, branch: &str) -> *mut SnapDesc {
+        unsafe { dev_evict(self); }   // a quiescent point (ADR 0040 D6)
         let id: u64 = self.next_id;
         self.next_id = self.next_id + 1u64;
         let mut dr: MemBlockPtr = block_null();
         let mut dl: u32 = 0u32;
         let mut pd: *mut SnapDesc = 0 as *mut SnapDesc;
         if parent != 0u64 { pd = self.desc_of(parent); }
-        if pd == (0 as *mut SnapDesc) {
-            let dn: DirRoot = unsafe { dir_new::<MemBlocks>(&mem_blocks_at(id)) };
-            dr = dn.root; dl = dn.level;
-        } else {
-            unsafe {
-                dr = (*pd).dir_root;
-                dl = (*pd).dir_level;
-                dr.inc_rc();                     // share the parent's directory tree
-            }
-        }
         let d: *mut SnapDesc = box_into_raw(box_new(SnapDesc {
             id: id, parent: parent, merged: vec_new::<u64>(), label: String::new(),
             branch: String::from(branch), dir_root: dr, dir_level: dl,
-            status: SNAP_ACTIVE, wrappers: atomic_i32_new(1),
+            status: SNAP_ACTIVE, wrappers: atomic_i32_new(1), born: hashset_new::<u64>(), cold: false,
         }));
+        unsafe {
+            if pd == (0 as *mut SnapDesc) {
+                // a root: a fresh directory, born in this transaction
+                let dn: DirRoot = dir_new::<MemBlocks>(&MemBlocks { snp: id, d: d, sp: self.space });
+                (*d).dir_root = dn.root; (*d).dir_level = dn.level;
+            } else {
+                (*d).dir_root = (*pd).dir_root;
+                (*d).dir_level = (*pd).dir_level;
+                let bs: MemBlocks = self.blocks();
+                bs.share(bs.id_of((*d).dir_root));   // share the parent's directory tree
+            }
+        }
         // LOCK POINT (v1): history-table insert vs concurrent find().
         self.snaps.push(d as u64);
         return d;
@@ -735,6 +1185,7 @@ impl MemoryStore {
     fn commit(self: &mut MemoryStore, snap: &MemorySnapshot) {
         unsafe {
             (*snap.desc).status = SNAP_COMMITTED;
+            (*snap.desc).born.clear();           // the transaction's blocks are published
             let id: u64 = (*snap.desc).id;
             let br: &str = (*snap.desc).branch.as_str();
             self.set_branch_tip(br, id);
@@ -754,7 +1205,8 @@ impl MemoryStore {
             let d: *mut SnapDesc = self.snaps.get(k) as *mut SnapDesc;
             unsafe {
                 if (*d).wrappers.load() == 0i32 {
-                    tree_release((*d).dir_root.ptr(), (*d).dir_level);
+                    // a device store's blocks go with its device, unwalked
+                    if self.space == (0 as *mut DevSpace) { self.blocks().release((*d).dir_root.ptr(), (*d).dir_level); }
                     self.snaps.remove(k);
                     let _ = box_from_raw(d);
                 } else {
@@ -769,7 +1221,22 @@ impl MemoryStore {
 impl Drop for MemoryStore {
     fn drop(self: &mut MemoryStore) {
         self.eol_release();
+        if self.space != (0 as *mut DevSpace) {
+            let _ = unsafe { box_from_raw(self.space) };   // the device goes with it
+        }
     }
+}
+
+// Free the blocks left in `d`'s born set: allocated by its transaction and
+// not reached by the release from its root. Their references are not walked
+// (a node's level is not stamped in every header), so a share such a block
+// took is leaked — a counter left too high — and nothing is corrupted.
+unsafe fn mem_free_unreached(bs: &MemBlocks) {
+    let mut left: Vec<u64> = vec_new::<u64>();
+    for a in (*bs.d).born.iter() { left.push(*a); }
+    let n: i64 = left.len();
+    let mut i: i64 = 0i64;
+    while i < n { bs.free_block(bs.id_at(left.get(i))); i = i + 1i64; }
 }
 
 // The store is shared by every hold on it (Arc has no DerefMut, as in Rust)
@@ -790,8 +1257,63 @@ unsafe fn store_mut(st: &Arc<MemoryStore>) -> &mut MemoryStore {
 // holds its own receiver (no shared_from_this; the C++ side uses exactly
 // that in snp_make_shared_init).
 
+// Whether the C string `v` is `s`.
+fn env_is(v: *const u8, s: &str) -> bool {
+    let mut i: i64 = 0i64;
+    for b in s.bytes() { if unsafe { v[i] } != b { return false; } i = i + 1i64; }
+    return unsafe { v[i] } == 0u8;
+}
+
+/// A fresh store. Its blocks are heap allocations, unless the environment
+/// sets LOGOS_MEM_STORE_DEVICE=ram: then they live on a RAM device with
+/// physical ids (ADR 0040 B2) — the switch that runs the unchanged store
+/// fixtures on a store whose cells are not addresses. `ram-evict` bounds the
+/// cache at zero bytes (B4): every quiescent point evicts every block it may,
+/// checking each clean one against the device.
 pub fn store_new() -> Arc<MemoryStore> {
-    return arc_new(MemoryStore::new_guts());
+    let mut name: String = String::new();
+    name.push_str("LOGOS_MEM_STORE_DEVICE"); name.push_u8(0 as u8);
+    let v: *const u8 = unsafe { getenv(name.as_ptr()) };
+    if v == (0 as *const u8) { return arc_new(MemoryStore::new_guts()); }
+    let evict: bool = env_is(v, "ram-evict");
+    assert(evict || env_is(v, "ram"), "LOGOS_MEM_STORE_DEVICE: the device is `ram` or `ram-evict`");
+    let dev: Box<dyn BlockDevice> = box_new(ram_device_new(DEV_RAM_SEGMENT));
+    let st: Arc<MemoryStore> = store_new_on(dev);
+    let sp: *mut DevSpace = (*st).space;
+    if evict { unsafe { (*sp).cap = 0u64; (*sp).verify = true; } }
+    return st;
+}
+
+/// A fresh store whose blocks live on `dev` (ADR 0040 B2): placed by the
+/// store in size classes, referenced by physical ids.
+pub fn store_new_on(dev: Box<dyn BlockDevice>) -> Arc<MemoryStore> {
+    let mut g: MemoryStore = MemoryStore::new_guts();
+    g.space = dev_space_new(dev);
+    return arc_new(g);
+}
+
+/// Bound the store's block cache to `bytes` of resident blocks (ADR 0040 B4),
+/// held at every quiescent point from now on: a fork, a find, a publication.
+/// A snapshot's directory root is never evicted, so the roots may hold it
+/// above the bound.
+pub fn store_set_cache(st: &mut Arc<MemoryStore>, bytes: u64) {
+    let sp: *mut DevSpace = (**st).space;
+    assert(sp != (0 as *mut DevSpace), "store_set_cache: a heap store has no cache");
+    unsafe { (*sp).cap = bytes; }
+}
+
+/// The bytes of the store's resident blocks (0 on the heap).
+pub fn store_cache_bytes(st: &Arc<MemoryStore>) -> u64 {
+    let sp: *mut DevSpace = (**st).space;
+    if sp == (0 as *mut DevSpace) { return 0u64; }
+    return unsafe { (*sp).resident };
+}
+
+/// The blocks placed on the store's device and not freed (0 on the heap).
+pub fn store_device_blocks(st: &Arc<MemoryStore>) -> u64 {
+    let sp: *mut DevSpace = (**st).space;
+    if sp == (0 as *mut DevSpace) { return 0u64; }
+    return unsafe { (*sp).live };
 }
 
 /// Opens a fresh mutable snapshot as a child of the `master` tip (the default
@@ -819,6 +1341,7 @@ pub fn store_fork_arc(st: &mut Arc<MemoryStore>) -> Arc<dyn Snapshot> {
 /// findable.
 pub fn store_find(st: &mut Arc<MemoryStore>, id: u64) -> Option<Arc<dyn Snapshot>> {
     let g: &mut MemoryStore = unsafe { store_mut(&*st) };
+    unsafe { dev_evict(g); }   // a quiescent point (ADR 0040 D6)
     let d: *mut SnapDesc = g.find_desc(id);
     if d == (0 as *mut SnapDesc) {
         return Option::None;
@@ -1198,7 +1721,7 @@ pub fn store_pack(st: &mut Arc<MemoryStore>) -> i64 {
             }
             if reclaim {
                 unsafe {
-                    tree_release((*d).dir_root.ptr(), (*d).dir_level);
+                    g.release_desc(&g.blocks(), d);
                     g.snaps.remove(k);
                     let _ = box_from_raw(d);
                 }
@@ -1212,7 +1735,158 @@ pub fn store_pack(st: &mut Arc<MemoryStore>) -> i64 {
     return reclaimed;
 }
 
+/// Truncation (ADR 0040 G6): remove the committed snapshot `id` from the
+/// history although later snapshots descend from it. Its children take its
+/// parent as theirs, and a merge commit drops it from its further parents.
+/// Its tree is released at once: what no other snapshot reaches is freed (on
+/// a device, reusable after the next publication). False, and nothing done,
+/// if `id` is a branch tip or has an open wrapper.
+pub fn store_truncate(st: &mut Arc<MemoryStore>, id: u64) -> bool {
+    let g: &mut MemoryStore = unsafe { store_mut(&*st) };
+    let d: *mut SnapDesc = g.desc_of(id);
+    assert(d != (0 as *mut SnapDesc), "store_truncate: unknown snapshot id");
+    unsafe {
+        assert((*d).status == SNAP_COMMITTED, "store_truncate: only a committed snapshot can be truncated");
+        if (*d).wrappers.load() != 0i32 || g.is_branch_tip(id) { return false; }
+        let up: u64 = (*d).parent;
+        let mut k: i64 = 0i64;
+        while k < g.snaps.len() {
+            let e: *mut SnapDesc = g.snaps.get(k) as *mut SnapDesc;
+            if (*e).parent == id { (*e).parent = up; }
+            let mut j: i64 = 0i64;
+            while j < (*e).merged.len() {
+                if (*e).merged.get(j) == id { let _ = (*e).merged.remove(j); } else { j = j + 1i64; }
+            }
+            k = k + 1i64;
+        }
+        g.release_desc(&g.blocks(), d);
+        g.forget(d);
+    }
+    return true;
+}
+
+/// Cool the committed snapshot `id` into the cold region (ADR 0040 D4): the
+/// blocks it reaches that are not cold yet get their counts in the cold
+/// table, which every publication carries, so an open reads no cold block to
+/// rebuild counters. A device store only.
+pub fn store_cool(st: &mut Arc<MemoryStore>, id: u64) {
+    let g: &mut MemoryStore = unsafe { store_mut(&*st) };
+    assert(g.space != (0 as *mut DevSpace), "store_cool: a heap store has no cold region");
+    let d: *mut SnapDesc = g.desc_of(id);
+    assert(d != (0 as *mut SnapDesc), "store_cool: unknown snapshot id");
+    unsafe {
+        assert((*d).status == SNAP_COMMITTED, "store_cool: only a committed snapshot can cool");
+        if (*d).cold { return; }
+        let bs: MemBlocks = g.blocks();
+        let c: u64 = block_cell(&bs, (*d).dir_root.ptr());
+        if !(*g.space).cold.contains_key(&c) { cold_enter(&bs, c); }
+        cold_inc(g.space, c);
+        (*d).cold = true;
+    }
+}
+
+/// Whether snapshot `id` is in the cold region.
+pub fn store_is_cold(st: &Arc<MemoryStore>, id: u64) -> bool {
+    let d: *mut SnapDesc = (**st).desc_of(id);
+    return d != (0 as *mut SnapDesc) && unsafe { (*d).cold };
+}
+
+/// The cold table as (cell, count) pairs, flattened (empty for a heap store).
+pub fn store_cold_table(st: &Arc<MemoryStore>) -> Vec<u64> {
+    let sp: *mut DevSpace = (**st).space;
+    let mut out: Vec<u64> = vec_new::<u64>();
+    if sp == (0 as *mut DevSpace) { return out; }
+    unsafe {
+        for c in (*sp).cold.keys() {
+            out.push(*c);
+            out.push(match (*sp).cold.get(c) { Option::Some(n) => { *n as u64 } Option::None => { 0u64 } });
+        }
+    }
+    return out;
+}
+
+/// Start (`on`) or stop logging the cells a device store frees, and return
+/// those freed since the last call.
+pub fn store_log_frees(st: &mut Arc<MemoryStore>, on: bool) -> Vec<u64> {
+    let sp: *mut DevSpace = (**st).space;
+    assert(sp != (0 as *mut DevSpace), "store_log_frees: a heap store has no device");
+    unsafe {
+        (*sp).flog = on;
+        return replace_ref(&mut (*sp).freed, vec_new::<u64>());
+    }
+}
+
+/// Recount every counter from the snapshots' roots (ADR 0040 C4) and compare:
+/// each block's counter with its references plus the entries rooted at it,
+/// and each cold count with the references held by cold blocks plus the cold
+/// entries rooted there. True when all agree and the cold set is closed under
+/// references. Reads every live block.
+pub fn store_verify_counters(st: &mut Arc<MemoryStore>) -> bool {
+    let g: &mut MemoryStore = unsafe { store_mut(&*st) };
+    let sp: *mut DevSpace = g.space;
+    assert(sp != (0 as *mut DevSpace), "store_verify_counters: a heap store keeps no rebuildable counters");
+    unsafe {
+        let bs: MemBlocks = g.blocks();
+        let mut seen: HashSet<u64> = hashset_new::<u64>();
+        let mut order: Vec<u64> = vec_new::<u64>();
+        let mut rc: HashMap<u64, u32> = hashmap_new::<u64, u32>();
+        let mut cc: HashMap<u64, u32> = hashmap_new::<u64, u32>();
+        let mut k: i64 = 0i64;
+        while k < g.snaps.len() {
+            let d: *mut SnapDesc = g.snaps.get(k) as *mut SnapDesc;
+            let c: u64 = block_cell(&bs, (*d).dir_root.ptr());
+            dev_walk(&bs, c, &mut seen, &mut order, false);
+            count_one(&mut rc, c);
+            if (*d).cold { count_one(&mut cc, c); }
+            k = k + 1i64;
+        }
+        k = 0i64;
+        while k < order.len() {
+            let rs: Vec<u64> = dev_refs(bs.resolve_at(order.get(k)).ptr());
+            let cold: bool = (*sp).cold.contains_key(&order.get(k));
+            let mut i: i64 = 0i64;
+            while i < rs.len() {
+                count_one(&mut rc, rs.get(i));
+                if cold {
+                    if !(*sp).cold.contains_key(&rs.get(i)) { return false; }
+                    count_one(&mut cc, rs.get(i));
+                }
+                i = i + 1i64;
+            }
+            k = k + 1i64;
+        }
+        k = 0i64;
+        while k < order.len() {
+            let c: u64 = order.get(k);
+            if node_rc(bs.resolve_at(c).ptr()) != count_of(&rc, c) { return false; }
+            k = k + 1i64;
+        }
+        for c in (*sp).cold.keys() {
+            if !seen.contains(c) { return false; }
+            let n: u32 = match (*sp).cold.get(c) { Option::Some(x) => { *x } Option::None => { 0u32 } };
+            if n != count_of(&cc, *c) { return false; }
+        }
+        return true;
+    }
+}
+
+fn count_one(m: &mut HashMap<u64, u32>, c: u64) {
+    let n: u32 = count_of(m, c);
+    let _ = m.insert(c, n + 1u32);
+}
+
+fn count_of(m: &HashMap<u64, u32>, c: u64) -> u32 {
+    return match m.get(&c) { Option::Some(x) => { *x } Option::None => { 0u32 } };
+}
+
 impl MemoryStore {
+    // Give up `d`'s hold on its directory tree; a cold entry's hold is counted
+    // in the cold table as well (ADR 0040 B5).
+    unsafe fn release_desc(self: &MemoryStore, bs: &MemBlocks, d: *mut SnapDesc) {
+        if (*d).cold { cold_dec(self.space, block_cell(bs, (*d).dir_root.ptr())); }
+        bs.release((*d).dir_root.ptr(), (*d).dir_level);
+    }
+
     fn has_committed_child(self: &MemoryStore, id: u64) -> bool {
         let n: i64 = self.snaps.len();
         let mut i: i64 = 0i64;
@@ -1266,12 +1940,12 @@ impl Store for MemoryStore {}
 pub const STORE_MAGIC:   u64 = 0x4C4F474F534D454Du64;   // "LOGOSMEM"
 pub const STORE_FORMAT:  u32 = 2u32;   // 2: merge parents + label per snapshot
 
-// Walk from `bp`, assigning a dense id to every block on first visit. Purely
-// slot-driven: a node DECLARES where its refs are, so this needs no level and
-// no container knowledge.
-unsafe fn ser_walk(bp: MemBlockPtr, ids: *mut HashMap<u64, u64>, order: &mut Vec<u64>) {
-    let a: u64 = bp.id();
+// Walk from the block at `cell`, assigning a dense id to every block on first
+// visit (keyed by its store cell). Purely slot-driven: a node DECLARES where
+// its refs are, so this needs no level and no container knowledge.
+unsafe fn ser_walk(bs: &MemBlocks, a: u64, ids: *mut HashMap<u64, u64>, order: &mut Vec<u64>) {
     if (*ids).contains_key(&a) { return; }
+    let bp: MemBlockPtr = bs.resolve_at(a);
     order.push(a);
     (*ids).insert(a, order.len() as u64);          // ids are 1-based (0 = none)
     let cs: u32 = bp.child_slot();
@@ -1279,7 +1953,7 @@ unsafe fn ser_walk(bp: MemBlockPtr, ids: *mut HashMap<u64, u64>, order: &mut Vec
         let cb: PdtBuf = pdtbuf_adopt((*bp.pkd()).get::<u8>(cs));
         let n: u64 = cb.size();
         let mut i: u64 = 0u64;
-        while i < n { ser_walk(block_from_addr(cb.get(0u32, i) as *mut u8), ids, order); i = i + 1u64; }
+        while i < n { ser_walk(bs, cb.get(0u32, i), ids, order); i = i + 1u64; }
     }
     let vr: u32 = bp.value_ref_slot();
     if vr != NODE_NO_CHILDREN {
@@ -1288,16 +1962,16 @@ unsafe fn ser_walk(bp: MemBlockPtr, ids: *mut HashMap<u64, u64>, order: &mut Vec
         let mut j: u64 = 0u64;
         while j < m {
             let r: u64 = vb.get(0u32, j);
-            if r != 0u64 { ser_walk(block_from_addr(r as *mut u8), ids, order); }
+            if r != 0u64 { ser_walk(bs, r, ids, order); }
             j = j + 1u64;
         }
     }
 }
 
-// Rewrite an IMAGE's ref columns in place, mapping each cell through `f`
-// (address→id when saving, id→address when loading). Slot-driven, so it works
-// on a detached image exactly as on a live block.
-unsafe fn ser_map_refs(img: *mut u8, ids: *mut HashMap<u64, u64>, to_id: bool,
+// Rewrite an IMAGE's ref columns in place (cell→id when saving, id→cell when
+// loading — `addrs` holds the restored blocks' cells). Slot-driven, so it
+// works on a detached image exactly as on a live block.
+unsafe fn ser_map_refs(bs: &MemBlocks, img: *mut u8, ids: *mut HashMap<u64, u64>, to_id: bool,
                        addrs: &Vec<u64>) {
     let slots: Vec<u32> = {
         let mut s: Vec<u32> = vec_new::<u32>();
@@ -1324,9 +1998,9 @@ unsafe fn ser_map_refs(img: *mut u8, ids: *mut HashMap<u64, u64>, to_id: bool,
                 } else {
                     assert(cell >= 1u64 && cell <= (addrs.len() as u64),
                            "store_load: block id out of range");
-                    let addr: u64 = addrs.get((cell - 1u64) as i64);
-                    b.set(0u32, i, addr);
-                    node_inc_rc(addr as *mut u8);   // rc recomputed from the graph
+                    let c: u64 = addrs.get((cell - 1u64) as i64);
+                    b.set(0u32, i, c);
+                    node_inc_rc(bs.resolve_at(c).ptr());   // rc recomputed from the graph
                 }
             }
             i = i + 1u64;
@@ -1335,12 +2009,92 @@ unsafe fn ser_map_refs(img: *mut u8, ids: *mut HashMap<u64, u64>, to_id: bool,
     }
 }
 
+// One history entry: id, parent, status, the root reference `root` (a dense
+// image id in a stream image, a physical cell in a device image), level,
+// branch, merge parents, label.
+unsafe fn ser_write_desc<W: OutStream>(out: &mut W, d: *mut SnapDesc, root: u64) -> bool {
+    if !(out.write_u64((*d).id) && out.write_u64((*d).parent) && out.write_u32((*d).status)
+         && out.write_u64(root) && out.write_u32((*d).dir_level)) { return false; }
+    if !ser_write_str(out, (*d).branch.as_str()) { return false; }
+    if !out.write_u32((*d).merged.len() as u32) { return false; }
+    let mut j: i64 = 0i64;
+    while j < (*d).merged.len() {
+        if !out.write_u64((*d).merged.get(j)) { return false; }
+        j = j + 1i64;
+    }
+    return ser_write_str(out, (*d).label.as_str());
+}
+
+fn ser_write_str<W: OutStream>(out: &mut W, t: &str) -> bool {
+    return out.write_u32(t.len() as u32) && out.write_all(t.as_ptr(), t.len());
+}
+
+fn ser_read_str<R: InStream>(inp: &mut R) -> Option<String> {
+    let n: u32 = inp.read_u32();
+    let mut out: String = String::new();
+    let tmp: *mut u8 = alloc(n as i64 + 1i64);
+    if !inp.read_all(tmp, n as i64) { dealloc(tmp); return Option::None; }
+    unsafe { out.push_bytes(tmp as *const u8, n as i64); }
+    dealloc(tmp);
+    return Option::Some(out);
+}
+
+/// A history entry as an image holds it (`ser_write_desc`).
+struct DescRec {
+    id: u64, parent: u64, status: u32, root: u64, level: u32,
+    branch: String, merged: Vec<u64>, label: String,
+}
+
+fn ser_read_desc<R: InStream>(inp: &mut R) -> Option<DescRec> {
+    let id: u64 = inp.read_u64();
+    let parent: u64 = inp.read_u64();
+    let status: u32 = inp.read_u32();
+    let root: u64 = inp.read_u64();
+    let level: u32 = inp.read_u32();
+    let branch: String = match ser_read_str(inp) { Option::Some(x) => { x } Option::None => { return Option::None; } };
+    let mcount: u32 = inp.read_u32();
+    let mut merged: Vec<u64> = vec_new::<u64>();
+    let mut j: u32 = 0u32;
+    while j < mcount { merged.push(inp.read_u64()); j = j + 1u32; }
+    let label: String = match ser_read_str(inp) { Option::Some(x) => { x } Option::None => { return Option::None; } };
+    return Option::Some(DescRec { id: id, parent: parent, status: status, root: root, level: level,
+                                  branch: branch, merged: merged, label: label });
+}
+
+// The branch refs and the id sequence.
+fn ser_write_refs<W: OutStream>(out: &mut W, g: &MemoryStore) -> bool {
+    if !out.write_u64(g.branches.len() as u64) { return false; }
+    let mut i: i64 = 0i64;
+    while i < g.branches.len() {
+        if !ser_write_str(out, g.branches.borrow(i).name.as_str()) { return false; }
+        if !out.write_u64(g.branches.borrow(i).tip) { return false; }
+        i = i + 1i64;
+    }
+    return out.write_u64(g.next_id);
+}
+
+// The branch refs (replacing `g`'s) and the id sequence.
+fn ser_read_refs<R: InStream>(inp: &mut R, g: &mut MemoryStore) -> bool {
+    let brs: u64 = inp.read_u64();
+    g.branches = vec_new::<BranchRef>();
+    let mut i: u64 = 0u64;
+    while i < brs {
+        let nm: String = match ser_read_str(inp) { Option::Some(x) => { x } Option::None => { return false; } };
+        let tip: u64 = inp.read_u64();
+        g.branches.push(BranchRef { name: nm, tip: tip });
+        i = i + 1u64;
+    }
+    g.next_id = inp.read_u64();
+    return true;
+}
+
 /// Serialize the whole store — committed history, branches, and every block
 /// reachable from it — into `out`. Uncommitted (ACTIVE) snapshots are working
 /// state and are not written, matching Memoria.
 pub fn store_save<W: OutStream>(st: &Arc<MemoryStore>, out: &mut W) -> bool {
     unsafe {
         let g: &MemoryStore = &**st;
+        let bs: MemBlocks = g.blocks();
         // committed entries, in history order
         let mut descs: Vec<u64> = vec_new::<u64>();
         {
@@ -1359,7 +2113,7 @@ pub fn store_save<W: OutStream>(st: &Arc<MemoryStore>, out: &mut W) -> bool {
             let mut i: i64 = 0i64;
             while i < descs.len() {
                 let d: *mut SnapDesc = descs.get(i) as *mut SnapDesc;
-                ser_walk((*d).dir_root, &mut ids, &mut order);
+                ser_walk(&bs, block_cell(&bs, (*d).dir_root.ptr()), &mut ids, &mut order);
                 i = i + 1i64;
             }
         }
@@ -1374,11 +2128,11 @@ pub fn store_save<W: OutStream>(st: &Arc<MemoryStore>, out: &mut W) -> bool {
             let empty: Vec<u64> = vec_new::<u64>();
             let mut i: i64 = 0i64;
             while i < order.len() {
-                let src: *mut u8 = order.get(i) as *mut u8;
+                let src: *mut u8 = bs.resolve_at(order.get(i)).ptr();
                 let bsz: u32 = node_block_size(src);
                 let img: *mut u8 = alloc(bsz as i64);
                 copy_bytes(img, src as *const u8, bsz as i64);
-                ser_map_refs(img, &mut ids, true, &empty);
+                ser_map_refs(&bs, img, &mut ids, true, &empty);
                 let ok: bool = out.write_u32(bsz) && out.write_all(img as *const u8, bsz as i64);
                 dealloc(img);
                 if !ok { return false; }
@@ -1391,43 +2145,16 @@ pub fn store_save<W: OutStream>(st: &Arc<MemoryStore>, out: &mut W) -> bool {
             let mut i: i64 = 0i64;
             while i < descs.len() {
                 let d: *mut SnapDesc = descs.get(i) as *mut SnapDesc;
-                let rid: u64 = match ids.get(&(*d).dir_root.id()) {
+                let rid: u64 = match ids.get(&block_cell(&bs, (*d).dir_root.ptr())) {
                     Option::Some(r) => { *r }
                     Option::None => { panic("store_save: snapshot root unvisited"); }
                 };
-                if !out.write_u64((*d).id) { return false; }
-                if !out.write_u64((*d).parent) { return false; }
-                if !out.write_u32((*d).status) { return false; }
-                if !out.write_u64(rid) { return false; }
-                if !out.write_u32((*d).dir_level) { return false; }
-                let bn: &str = (*d).branch.as_str();
-                if !out.write_u32(bn.len() as u32) { return false; }
-                if !out.write_all(bn.as_ptr(), bn.len()) { return false; }
-                if !out.write_u32((*d).merged.len() as u32) { return false; }
-                let mut j: i64 = 0i64;
-                while j < (*d).merged.len() {
-                    if !out.write_u64((*d).merged.get(j)) { return false; }
-                    j = j + 1i64;
-                }
-                let lb: &str = (*d).label.as_str();
-                if !out.write_u32(lb.len() as u32) { return false; }
-                if !out.write_all(lb.as_ptr(), lb.len()) { return false; }
+                if !ser_write_desc(out, d, rid) { return false; }
                 i = i + 1i64;
             }
         }
         // pass 4 — branch refs + the id sequence
-        if !out.write_u64(g.branches.len() as u64) { return false; }
-        {
-            let mut i: i64 = 0i64;
-            while i < g.branches.len() {
-                let nm: &str = g.branches.borrow(i).name.as_str();
-                if !out.write_u32(nm.len() as u32) { return false; }
-                if !out.write_all(nm.as_ptr(), nm.len()) { return false; }
-                if !out.write_u64(g.branches.borrow(i).tip) { return false; }
-                i = i + 1i64;
-            }
-        }
-        return out.write_u64(g.next_id);
+        return ser_write_refs(out, g);
     }
 }
 
@@ -1443,7 +2170,7 @@ pub fn store_load<R: InStream>(inp: &mut R) -> Option<Arc<MemoryStore>> {
         let mut st: Arc<MemoryStore> = store_new();
         let blocks: u64 = inp.read_u64();
         let mut addrs: Vec<u64> = vec_new::<u64>();
-        let bs: MemBlocks = mem_blocks_at(0u64);   // images carry their own snap stamp
+        let bs: MemBlocks = (*st).blocks();   // images carry their own snap stamp
         // pass 1 — materialize every block image (refs still ids), rc zeroed
         {
             let mut i: u64 = 0u64;
@@ -1456,7 +2183,7 @@ pub fn store_load<R: InStream>(inp: &mut R) -> Option<Arc<MemoryStore>> {
                 copy_bytes(bp.ptr(), tmp as *const u8, bsz as i64);
                 dealloc(tmp);
                 node_set_rc(bp.ptr(), 0u32);       // recomputed from the graph below
-                addrs.push(bp.id());
+                addrs.push(block_cell(&bs, bp.ptr()));
                 i = i + 1u64;
             }
         }
@@ -1465,7 +2192,7 @@ pub fn store_load<R: InStream>(inp: &mut R) -> Option<Arc<MemoryStore>> {
             let mut dummy: HashMap<u64, u64> = hashmap_new::<u64, u64>();
             let mut i: i64 = 0i64;
             while i < addrs.len() {
-                ser_map_refs(addrs.get(i) as *mut u8, &mut dummy, false, &addrs);
+                ser_map_refs(&bs, bs.resolve_at(addrs.get(i)).ptr(), &mut dummy, false, &addrs);
                 i = i + 1i64;
             }
         }
@@ -1475,64 +2202,350 @@ pub fn store_load<R: InStream>(inp: &mut R) -> Option<Arc<MemoryStore>> {
             let g: &mut MemoryStore = unsafe { store_mut(&st) };
             let mut i: u64 = 0u64;
             while i < snaps {
-                let id: u64 = inp.read_u64();
-                let parent: u64 = inp.read_u64();
-                let status: u32 = inp.read_u32();
-                let rid: u64 = inp.read_u64();
-                let dlv: u32 = inp.read_u32();
-                let blen: u32 = inp.read_u32();
-                let mut bname: String = String::new();
-                {
-                    let tmp: *mut u8 = alloc(blen as i64 + 1i64);
-                    if !inp.read_all(tmp, blen as i64) { dealloc(tmp); return Option::None; }
-                    bname.push_bytes(tmp as *const u8, blen as i64);
-                    dealloc(tmp);
-                }
-                let mcount: u32 = inp.read_u32();
-                let mut merged: Vec<u64> = vec_new::<u64>();
-                let mut j: u32 = 0u32;
-                while j < mcount { merged.push(inp.read_u64()); j = j + 1u32; }
-                let llen: u32 = inp.read_u32();
-                let mut label: String = String::new();
-                {
-                    let tmp: *mut u8 = alloc(llen as i64 + 1i64);
-                    if !inp.read_all(tmp, llen as i64) { dealloc(tmp); return Option::None; }
-                    label.push_bytes(tmp as *const u8, llen as i64);
-                    dealloc(tmp);
-                }
+                let rec: DescRec = match ser_read_desc(inp) { Option::Some(x) => { x } Option::None => { return Option::None; } };
+                let rid: u64 = rec.root;
                 assert(rid >= 1u64 && rid <= (addrs.len() as u64), "store_load: bad root id");
-                let root: MemBlockPtr = block_from_addr(addrs.get((rid - 1u64) as i64) as *mut u8);
-                root.inc_rc();                      // the snapshot's own hold
+                let root: MemBlockPtr = bs.resolve_at(addrs.get((rid - 1u64) as i64));
+                bs.share(bs.id_of(root));           // the snapshot's own hold
                 let d: *mut SnapDesc = box_into_raw(box_new(SnapDesc {
-                    id: id, parent: parent, merged: merged, label: label, branch: bname,
-                    dir_root: root, dir_level: dlv,
-                    status: status, wrappers: atomic_i32_new(0),
+                    id: rec.id, parent: rec.parent, merged: rec.merged, label: rec.label, branch: rec.branch,
+                    dir_root: root, dir_level: rec.level,
+                    status: rec.status, wrappers: atomic_i32_new(0), born: hashset_new::<u64>(), cold: false,
                 }));
                 g.snaps.push(d as u64);
                 i = i + 1u64;
             }
         }
         // pass 4 — branches (replacing the fresh store's default master) + ids
-        {
-            let g: &mut MemoryStore = unsafe { store_mut(&st) };
-            let brs: u64 = inp.read_u64();
-            g.branches = vec_new::<BranchRef>();
-            let mut i: u64 = 0u64;
-            while i < brs {
-                let nlen: u32 = inp.read_u32();
-                let mut nm: String = String::new();
-                {
-                    let tmp: *mut u8 = alloc(nlen as i64 + 1i64);
-                    if !inp.read_all(tmp, nlen as i64) { dealloc(tmp); return Option::None; }
-                    nm.push_bytes(tmp as *const u8, nlen as i64);
-                    dealloc(tmp);
-                }
-                let tip: u64 = inp.read_u64();
-                g.branches.push(BranchRef { name: nm, tip: tip });
-                i = i + 1u64;
-            }
-            g.next_id = inp.read_u64();
-        }
+        if !ser_read_refs(inp, unsafe { store_mut(&st) }) { return Option::None; }
         return Option::Some(st);
     }
+}
+
+// ── PUBLICATION: two header slots that ping-pong (ADR 0040 B2) ─────────────
+//
+// A device store's committed state reaches the device by ONE header switch:
+//   0. every block not yet on the device (`fresh`) is written to it (B3);
+//   1. the IMAGE — the committed history (each snapshot's directory root as a
+//      physical cell), the branches, the id sequence, and the ALLOCATION STATE
+//      AT THE CUT (the device size and every extent free in it) — is written
+//      into a freshly placed extent, then a barrier;
+//   2. the header slot NOT holding the current publication is overwritten with
+//      (seq + 1, the image's cell and length, the device size, a check word),
+//      then a barrier. A torn header fails its check word and the other slot
+//      stands.
+// The allocator is TRANSACTIONAL across this cut: a block placed before the
+// last publication and freed after it may still be read through the current
+// header, so its extent waits (`pending`) until the next switch; only blocks
+// placed since the switch (`fresh`) are reused at once. Uncommitted work never
+// reaches an image: a write transaction's born blocks are free in it.
+
+pub const DEV_HDR_MAGIC: u64 = 0x4C4F474F53484452u64;   // "LOGOSHDR"
+pub const DEV_IMG_MAGIC: u64 = 0x4C4F474F53494D47u64;   // "LOGOSIMG"
+pub const DEV_IMG_FORMAT: u32 = 2u32;
+/// Bytes per header slot: slot k lives at position k * DEV_HDR_SLOT.
+pub const DEV_HDR_SLOT: u64 = 2048u64;
+const DEV_HDR_WORDS: i64 = 6i64;
+
+struct DevHeader { seq: u64, image: u64, len: u64, size: u64 }
+
+// The header's check word: an FNV-1a fold of its fields.
+fn dev_fold(x: u64, w: u64) -> u64 { return (x ^ w).wrapping_mul(0x100000001B3u64); }
+fn dev_hdr_check(h: &DevHeader) -> u64 {
+    let x: u64 = dev_fold(dev_fold(0xCBF29CE484222325u64, DEV_HDR_MAGIC), h.seq);
+    return dev_fold(dev_fold(dev_fold(x, h.image), h.len), h.size);
+}
+
+unsafe fn dev_write_header(sp: *mut DevSpace, h: &DevHeader) -> bool {
+    let mut w: MemStream = mem_stream_new();
+    let _ = w.write_u64(DEV_HDR_MAGIC) && w.write_u64(h.seq) && w.write_u64(h.image)
+            && w.write_u64(h.len) && w.write_u64(h.size) && w.write_u64(dev_hdr_check(h));
+    return (*sp).dev.write((h.seq % 2u64) * DEV_HDR_SLOT, w.ptr() as *const u8, (DEV_HDR_WORDS * 8i64) as u64);
+}
+
+// The valid header in slot `k`, if any.
+fn dev_read_header(dev: &mut Box<dyn BlockDevice>, k: u64) -> Option<DevHeader> {
+    let buf: *mut u8 = alloc(DEV_HDR_WORDS * 8i64);
+    if !dev.read(k * DEV_HDR_SLOT, buf, (DEV_HDR_WORDS * 8i64) as u64) { dealloc(buf); return Option::None; }
+    let mut r: MemStream = mem_stream_over(buf, DEV_HDR_WORDS * 8i64);
+    let magic: u64 = r.read_u64();
+    let h: DevHeader = DevHeader { seq: r.read_u64(), image: r.read_u64(), len: r.read_u64(), size: r.read_u64() };
+    let chk: u64 = r.read_u64();
+    dealloc(buf);
+    if magic != DEV_HDR_MAGIC || chk != dev_hdr_check(&h) || h.seq % 2u64 != k { return Option::None; }
+    return Option::Some(h);
+}
+
+// Every extent free at the cut: the free lists, the extents waiting for this
+// switch, the born blocks of open write transactions, and the image the
+// switch retires. The image being written is placed already.
+unsafe fn dev_cut_free(g: &mut MemoryStore, sp: *mut DevSpace) -> Vec<u64> {
+    let mut out: Vec<u64> = vec_new::<u64>();
+    let mut c: u32 = 0u32;
+    while c < (*sp).ncls {
+        let fl: *mut Vec<u64> = (*sp).free.at(c as i64);
+        let mut i: i64 = 0i64;
+        while i < (*fl).len() { out.push((*fl).get(i) | (c as u64)); i = i + 1i64; }
+        c = c + 1u32;
+    }
+    let mut i: i64 = 0i64;
+    while i < (*sp).pending.len() { out.push((*sp).pending.get(i)); i = i + 1i64; }
+    let mut k: i64 = 0i64;
+    while k < g.snaps.len() {
+        let d: *mut SnapDesc = g.snaps.get(k) as *mut SnapDesc;
+        if (*d).status == SNAP_ACTIVE { for b in (*d).born.iter() { out.push(*b); } }
+        k = k + 1i64;
+    }
+    if (*sp).image != 0u64 { out.push((*sp).image); }
+    return out;
+}
+
+/// Publish the store's committed state on its device by a header switch
+/// (ADR 0040 B2). After it returns, `store_open` on the same device yields
+/// exactly the committed history as of this call — later commits, uncommitted
+/// work and later frees do not reach it until the next publication.
+pub fn store_publish(st: &mut Arc<MemoryStore>) -> bool {
+    let g: &mut MemoryStore = unsafe { store_mut(&*st) };
+    let sp: *mut DevSpace = g.space;
+    assert(sp != (0 as *mut DevSpace), "store_publish: a heap store has no device");
+    unsafe {
+        let bs: MemBlocks = g.blocks();
+        let mut img: MemStream = mem_stream_new();
+        let _ = img.write_u64(DEV_IMG_MAGIC) && img.write_u32(DEV_IMG_FORMAT);
+        let mut descs: Vec<u64> = vec_new::<u64>();
+        let mut k: i64 = 0i64;
+        while k < g.snaps.len() {
+            let d: *mut SnapDesc = g.snaps.get(k) as *mut SnapDesc;
+            if (*d).status == SNAP_COMMITTED { descs.push(d as u64); }
+            k = k + 1i64;
+        }
+        let _ = img.write_u64(descs.len() as u64);
+        k = 0i64;
+        while k < descs.len() {
+            let d: *mut SnapDesc = descs.get(k) as *mut SnapDesc;
+            if !ser_write_desc(&mut img, d, block_cell(&bs, (*d).dir_root.ptr())) { return false; }
+            k = k + 1i64;
+        }
+        if !ser_write_refs(&mut img, g) { return false; }
+        // the cold region: its entries, then the cold table (ADR 0040 B5)
+        let mut colds: Vec<u64> = vec_new::<u64>();
+        k = 0i64;
+        while k < descs.len() {
+            let d: *mut SnapDesc = descs.get(k) as *mut SnapDesc;
+            if (*d).cold { colds.push((*d).id); }
+            k = k + 1i64;
+        }
+        let _ = img.write_u64(colds.len() as u64);
+        k = 0i64;
+        while k < colds.len() { let _ = img.write_u64(colds.get(k)); k = k + 1i64; }
+        let _ = img.write_u64((*sp).cold.len() as u64);
+        for c in (*sp).cold.keys() {
+            let _ = img.write_u64(*c) && img.write_u32(match (*sp).cold.get(c) { Option::Some(n) => { *n } Option::None => { 0u32 } });
+        }
+        // Every block placed since the last switch reaches the device before
+        // the image that may reach it; one no longer resident was written
+        // when it was evicted. Each lies in an extent free at the last cut, so
+        // no published block is overwritten.
+        let mut out: Vec<u64> = vec_new::<u64>();
+        for f in (*sp).fresh.iter() { if (*sp).res.contains_key(f) { out.push(*f); } }
+        k = 0i64;
+        while k < out.len() {
+            let p: *mut u8 = dev_map(sp, out.get(k));
+            if !(*sp).dev.write(out.get(k) & !255u64, p as *const u8, node_block_size(p) as u64) { return false; }
+            k = k + 1i64;
+        }
+        // Place the image's extent BEFORE listing the free extents, so the
+        // list describes the device with the image in it; size it by a bound
+        // (placing can split one extent per class, adding at most ncls).
+        let bound: i64 = img.len() + 16i64 + 8i64 * ((dev_cut_free(g, sp).len() as i64) + ((*sp).ncls as i64) + 1i64);
+        let c: u32 = dev_class_of(bound as u32);
+        assert(c < (*sp).ncls, "store_publish: the image outgrows a device segment");
+        let icell: u64 = dev_place(sp, c);
+        let cut: Vec<u64> = dev_cut_free(g, sp);
+        let _ = img.write_u64((*sp).dev.size()) && img.write_u64(cut.len() as u64);
+        k = 0i64;
+        while k < cut.len() { let _ = img.write_u64(cut.get(k)); k = k + 1i64; }
+        assert(img.len() <= (dev_class_bytes(c) as i64), "store_publish: the image outgrew its bound");
+        let h: DevHeader = DevHeader { seq: (*sp).seq + 1u64, image: icell, len: img.len() as u64, size: (*sp).dev.size() };
+        if !(*sp).dev.write(icell & !255u64, img.ptr() as *const u8, img.len() as u64) { return false; }
+        if !(*sp).dev.barrier() { return false; }
+        if !dev_write_header(sp, &h) { return false; }
+        if !(*sp).dev.barrier() { return false; }
+        // The switch is done: what the previous publication still needed is
+        // reusable now, and every block placed so far is published or free.
+        while (*sp).pending.len() > 0i64 {
+            let p: u64 = match (*sp).pending.pop() { Option::Some(x) => { x } Option::None => { 0u64 } };
+            dev_release(sp, p);
+        }
+        if (*sp).image != 0u64 { dev_release(sp, (*sp).image); (*sp).live = (*sp).live - 1u64; }
+        (*sp).fresh.clear();
+        // An open write transaction's blocks are free in this image: they
+        // stay unpublished, to be written by the switch that commits them.
+        k = 0i64;
+        while k < g.snaps.len() {
+            let d: *mut SnapDesc = g.snaps.get(k) as *mut SnapDesc;
+            if (*d).status == SNAP_ACTIVE { for b in (*d).born.iter() { let _ = (*sp).fresh.insert(*b); } }
+            k = k + 1i64;
+        }
+        (*sp).image = icell;
+        (*sp).seq = h.seq;
+        dev_evict(g);
+        return true;
+    }
+}
+
+/// Open the store last published on `dev` (ADR 0040 B2): the header with the
+/// highest valid sequence wins, its image restores the committed history and
+/// the allocation state at that cut, and reference counts are rebuilt by
+/// traversal from the published roots (ADR 0040 D4: crash correctness never
+/// depends on counters). None when the device holds no publication. A
+/// published block found inside an extent the cut lists as free, or two
+/// published blocks that overlap, is a corrupt device: the open panics.
+pub fn store_open(dev0: Box<dyn BlockDevice>) -> Option<Arc<MemoryStore>> {
+    let mut dev: Box<dyn BlockDevice> = dev0;
+    let mut best: Option<DevHeader> = dev_read_header(&mut dev, 0u64);
+    match dev_read_header(&mut dev, 1u64) {
+        Option::Some(h1) => {
+            let newer: bool = match best { Option::Some(ref h0) => { h1.seq > h0.seq } Option::None => { true } };
+            if newer { best = Option::Some(h1); }
+        }
+        Option::None => {}
+    }
+    let h: DevHeader = match best { Option::Some(x) => { x } Option::None => { return Option::None; } };
+    unsafe {
+        let buf: *mut u8 = alloc(h.len as i64);
+        if !dev.read(h.image & !255u64, buf, h.len) { dealloc(buf); return Option::None; }
+        let mut r: MemStream = mem_stream_over(buf, h.len as i64);
+        if r.read_u64() != DEV_IMG_MAGIC || r.read_u32() != DEV_IMG_FORMAT { dealloc(buf); return Option::None; }
+        let mut g: MemoryStore = MemoryStore::new_guts();
+        let sp: *mut DevSpace = dev_space_bare(dev);
+        g.space = sp;
+        let bs: MemBlocks = g.blocks();
+        let nd: u64 = r.read_u64();
+        let mut i: u64 = 0u64;
+        while i < nd {
+            let rec: DescRec = match ser_read_desc(&mut r) { Option::Some(x) => { x } Option::None => { dealloc(buf); return Option::None; } };
+            let d: *mut SnapDesc = box_into_raw(box_new(SnapDesc {
+                id: rec.id, parent: rec.parent, merged: rec.merged, label: rec.label, branch: rec.branch,
+                dir_root: bs.resolve_at(rec.root), dir_level: rec.level,
+                status: rec.status, wrappers: atomic_i32_new(0), born: hashset_new::<u64>(), cold: false,
+            }));
+            g.snaps.push(d as u64);
+            i = i + 1u64;
+        }
+        if !ser_read_refs(&mut r, &mut g) { dealloc(buf); return Option::None; }
+        let ncold: u64 = r.read_u64();
+        i = 0u64;
+        while i < ncold {
+            let d: *mut SnapDesc = g.desc_of(r.read_u64());
+            if d == (0 as *mut SnapDesc) { dealloc(buf); return Option::None; }
+            (*d).cold = true;
+            i = i + 1u64;
+        }
+        let nct: u64 = r.read_u64();
+        i = 0u64;
+        while i < nct { let c: u64 = r.read_u64(); let _ = (*sp).cold.insert(c, r.read_u32()); i = i + 1u64; }
+        let size_at_cut: u64 = r.read_u64();
+        let nfree: u64 = r.read_u64();
+        let mut units: Vec<u64> = dev_units_new((*sp).dev.size());
+        i = 0u64;
+        while i < nfree {
+            let c: u64 = r.read_u64();
+            dev_mark(&mut units, c, "store_open: two free extents overlap");
+            (*(*sp).free.at((c & 255u64) as i64)).push(c & !255u64);
+            i = i + 1u64;
+        }
+        dealloc(buf);
+        dev_free_range(sp, size_at_cut, (*sp).dev.size());   // segments added after the cut
+        // Counters: a cold block's start from the cold table, and the hot
+        // region is traced from the published roots, stopping at cold blocks
+        // (ADR 0040 D4): each reference a hot block holds, and each hot
+        // entry's hold, adds one. No cold block is read but a cold root.
+        let mut seen: HashSet<u64> = hashset_new::<u64>();
+        let mut order: Vec<u64> = vec_new::<u64>();
+        let mut cnt: HashMap<u64, u32> = hashmap_new::<u64, u32>();
+        for c in (*sp).cold.keys() { let _ = cnt.insert(*c, count_of(&(*sp).cold, *c)); }
+        let mut k: i64 = 0i64;
+        while k < g.snaps.len() {
+            let d: *mut SnapDesc = g.snaps.get(k) as *mut SnapDesc;
+            let c: u64 = block_cell(&bs, (*d).dir_root.ptr());
+            dev_walk(&bs, c, &mut seen, &mut order, true);
+            if !(*d).cold { count_one(&mut cnt, c); }
+            k = k + 1i64;
+        }
+        dev_mark(&mut units, h.image, "store_open: the image lies in a free extent");
+        k = 0i64;
+        while k < order.len() {
+            dev_mark(&mut units, order.get(k), "store_open: a published block lies in a free extent or overlaps another");
+            let rs: Vec<u64> = dev_refs(bs.resolve_at(order.get(k)).ptr());
+            let mut j: i64 = 0i64;
+            while j < rs.len() { count_one(&mut cnt, rs.get(j)); j = j + 1i64; }
+            k = k + 1i64;
+        }
+        for c in (*sp).cold.keys() { dev_mark(&mut units, *c, "store_open: a cold block lies in a free extent or overlaps another"); }
+        for c in cnt.keys() { dev_set_rc(sp, *c, count_of(&cnt, *c)); }
+        (*sp).live = (order.len() as u64) + ((*sp).cold.len() as u64) + 1u64;
+        (*sp).image = h.image;
+        (*sp).seq = h.seq;
+        dev_evict(&mut g);
+        return Option::Some(arc_new(g));
+    }
+}
+
+/// Close `st` and open what its device last published — a restart within
+/// the process: everything not published is gone. The caller holds the last
+/// hold on the store (every snapshot and container closed).
+pub fn store_reopen(st: Arc<MemoryStore>) -> Option<Arc<MemoryStore>> {
+    assert(Arc::strong_count(&st) == 1i64, "store_reopen: the store is still held");
+    let sp: *mut DevSpace = (*st).space;
+    assert(sp != (0 as *mut DevSpace), "store_reopen: a heap store has no device");
+    let gone: Box<dyn BlockDevice> = box_new(DetachedDevice {});
+    let dev: Box<dyn BlockDevice> = unsafe { replace_ref(&mut (*sp).dev, gone) };
+    { let _old: Arc<MemoryStore> = st; }   // the old store closes here, unwalked
+    return store_open(dev);
+}
+
+// What a closing store holds once its device moved on (`store_reopen`).
+struct DetachedDevice {}
+impl BlockDevice for DetachedDevice {
+    fn segment(self: &DetachedDevice) -> u64 { return DEV_RAM_SEGMENT; }
+    fn size(self: &DetachedDevice) -> u64 { return 0u64; }
+    fn grow(self: &mut DetachedDevice) -> bool { return false; }
+    fn read(self: &mut DetachedDevice, pos: u64, dst: *mut u8, len: u64) -> bool { return false; }
+    fn write(self: &mut DetachedDevice, pos: u64, src: *const u8, len: u64) -> bool { return false; }
+    fn barrier(self: &mut DetachedDevice) -> bool { return false; }
+}
+
+// One bit per 256-byte unit of a device of `size` bytes.
+fn dev_units_new(size: u64) -> Vec<u64> {
+    let mut v: Vec<u64> = vec_new::<u64>();
+    let n: u64 = (size / 256u64 + 63u64) / 64u64;
+    let mut i: u64 = 0u64;
+    while i < n { v.push(0u64); i = i + 1u64; }
+    return v;
+}
+
+// Mark the units of extent `cell`; panic with `msg` if any is marked already.
+fn dev_mark(units: &mut Vec<u64>, cell: u64, msg: &str) {
+    let u0: u64 = (cell & !255u64) / 256u64;
+    let n: u64 = dev_class_bytes((cell & 255u64) as u32) / 256u64;
+    let mut u: u64 = u0;
+    while u < u0 + n {
+        let w: i64 = (u / 64u64) as i64;
+        let bit: u64 = 1u64 << (u % 64u64);
+        if units.get(w) & bit != 0u64 { panic(msg); }
+        units.set(w, units.get(w) | bit);
+        u = u + 1u64;
+    }
+}
+
+// Every block reachable from `cell`, once, in `order`; with `stop_cold` the
+// walk stops at cold blocks (ADR 0040 L1: no cold block references a hot one).
+unsafe fn dev_walk(bs: &MemBlocks, cell: u64, seen: &mut HashSet<u64>, order: &mut Vec<u64>, stop_cold: bool) {
+    if stop_cold && (*bs.sp).cold.contains_key(&cell) { return; }
+    if !seen.insert(cell) { return; }
+    order.push(cell);
+    let rs: Vec<u64> = dev_refs(bs.resolve_at(cell).ptr());
+    let mut i: i64 = 0i64;
+    while i < rs.len() { dev_walk(bs, rs.get(i), seen, order, stop_cold); i = i + 1i64; }
 }

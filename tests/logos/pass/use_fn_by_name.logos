@@ -1,0 +1,13 @@
+package use_fn_by_name;
+// `use pkg.path.f;` binds the function under its own name (Rust's
+// `use std::mem::swap;`); the package itself stays un-imported.
+use logos.mem.collections.deque.VecDeque;
+use logos.mem.collections.deque.vecdeque_new;
+fn main() -> i32 {
+    let mut d: VecDeque<i32> = vecdeque_new::<i32>();
+    d.push_back(6);
+    d.push_front(4);
+    let a = match d.pop_front() { Some(x) => x, None => 0 };
+    let b = match d.pop_front() { Some(x) => x, None => 0 };
+    a * 10 + b
+}

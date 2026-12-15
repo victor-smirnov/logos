@@ -44,7 +44,7 @@ impl<K: Hash + Eq> HashSet<K> {
     } }
 
     /// Returns `true` if `key` is present in the set.
-    pub fn contains(&mut self, key: &K) -> bool { unsafe {
+    pub fn contains(&self, key: &K) -> bool { unsafe {
         return self.inner.contains_key(key);
     } }
 

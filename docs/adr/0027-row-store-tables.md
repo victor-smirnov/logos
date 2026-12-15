@@ -1,6 +1,6 @@
 # ADR 0027 — row-store tables and indexes: Memoria as an OLTP engine
 
-Status: PARTIALLY IMPLEMENTED (checked 2026-10-11). Accepted as direction 2026-08-17 (Victor + Claude PAIR); OPEN-1 resolved 2026-08-18 by `WritObjectData` (3dfbfa91c). Landed: S1 `WRow` (e4563ce91, `writ/row.logos`), S3 `RowRef`/`RowBuf` (9167660b1), S4 relation widening (#322 closed: dfc32bbc6, 0f3063975; `nullable` became an `Option<T>` column), S4.5 (3dfbfa91c). Not started (no code in the tree): S2, S5–S9, S11–S13; OPEN-2 (canonical key bytes) still open (`objdata.logos` comment).
+Status: PARTIALLY IMPLEMENTED (checked). Accepted as direction (User + Claude PAIR); OPEN-1 resolved by `WritObjectData` (3dfbfa91c). Landed: S1 `WRow` (e4563ce91, `writ/row.logos`), S3 `RowRef`/`RowBuf` (9167660b1), S4 relation widening (#322 closed: dfc32bbc6, 0f3063975; `nullable` became an `Option<T>` column), S4.5 (3dfbfa91c). S2 `TableMetadata`. Not started (no code in the tree): S5–S9, S11–S13; S5 decided (see the re-derivation); OPEN-2 (canonical key bytes) still open (`objdata.logos` comment).
 Scope: two new container kinds (clustered and heap tables), the `Row` /
 `TableMetadata` pair they store, the container-registry and dispatch extensions
 they need, and the Deem-side consequences. Builds on ADR 0020 (container plane),
@@ -544,7 +544,7 @@ groups marked ∥ are independent of each other.
 | # | slice | depends on | note |
 |---|---|---|---|
 | S1 | `Row` object type + popcount access | — | ✅ LANDED (e4563ce91, `WRow`) — format only; no container |
-| S2 | `TableMetadata` as a Writ container | — ∥ | ordinary document; column IDs monotone |
+| S2 | `TableMetadata` as a Writ container | — ∥ | ✅ LANDED (5f1f7e644, ledger c5d3330c0): `logos.mem.writ.table`, fixture `writ_table_metadata`; row-end corpus run 1124 (12227 passed, 4 disabled), `logos_09_*` run 1125 (5031 passed). See note S2 |
 | S3 | `RowRef` / `RowBuf` + the assembly path | S1 | ✅ LANDED — D11; borrow-carrying; residency is the holder's own borrow (the §7 pin ladder still has no caller) |
 | S4 | relation widening (`entry(c1..cN)`, `unique`, `nullable`) | — ∥ | ✅ LANDED (#322 closed; `nullable` = `Option<T>` column) — closed 0026 F8; F6 (`order` on BTreeMap) still open |
 | S4.5 | `WritObjectData` (tagless run + external tag) | — | ✅ LANDED with OPEN-1's resolution |
@@ -556,6 +556,34 @@ groups marked ∥ are independent of each other.
 | S11 | mutation protocol reconciliation | S3, S6/S7 | the real work |
 | S12 | indexes | S6, S7 | D12; `key -> identity`, two descents |
 | S13 | instance pool (`CtrID -> wrapper`) + metadata cache | S2 | D6; per snapshot |
+
+## Re-derivation (after ADR 0039 / 0040)
+
+The slices were written before Canon, the store vocabulary and the block level. Checked against the tree at f5da11af8:
+
+| slice | as written | now |
+|---|---|---|
+| S2 | valid | a Writ document in the container's user-metadata slot (`MemorySnapshot::set_ctr_user_meta`, mode 1 of D5). LANDED, see note S2 |
+| S5 | premise moved; DECIDED (User): a key always fits one block. A value bounded by the block (a block may be large, 1 MB and more) is a `Map<K, V>` over BTSS, today's Writ cell. A value of unbounded size is a `Map<K, V>` over BTFL whose value is a variable-length byte array crossing block boundaries; a large object is written into it. A Writ value then has no zero-copy read: its bytes are assembled into one contiguous buffer (`RowBuf`) first. A type that admits chunking may keep a zero-copy read per chunk. Steps: (a) BTFL: a key's value bytes continue across blocks (v0 asserts "spanning inserts land later in 8a2"), with remove and merge over the byte stream; (b) the factory chooses BTFL for an unbounded value at the same branch point that chooses BTSS; (c) Writ over it: write the run, read by assembly; (d) a cursor and a Deem source; (e) keys other than `u64` | the Writ value plane landed on BTSS, not BTFL: an `ordered_map` with `val: WritObjectData` is a `str`-value family whose cell is the type tag plus the tagless run (`lcm/canon/writcell.logos`), bounded by `frame_limit()` (a quarter of an empty leaf's free space), not by a u16 frame. The Canon `multimap` family over BTFL holds two `u64` streams only. A row larger than `frame_limit` therefore needs one of: a BTFL value stream (D1 as written), or BTSS cells that span leaves. Keys: `logos.mem.collections.rowkey` (ADR 0039 M8/M9) is an ordered, canonical encoding of integers, bool, strings and tuples of them, so OPEN-2 remains open only for map- and array-valued keys. The tag is per cell, not one fact per column (OPEN-1); the column's domain in `TableMetadata` is the INSERT gate's input either way |
+| S6, S7 | valid | library wrappers over S5; the handle is `Arc<dyn Snapshot>` (Workspace is implemented only by the reference model) |
+| S8 | valid | user metadata is mode 1 only, capped by `META_MAX_BLOCK`; promotion must also be in the device publication image (ADR 0040 B2/B5) |
+| S9 | premise moved | the registry is `mem/bt/dirmap.logos`, a hand-written two-column CoW map (`DIR_KEY`, `DIR_REF`), not a Canon `ordered_map`; a `top_level` bit is a dirmap node and publication-format change, not a lift of the emitter's two-column rule |
+| S11 | valid | `insert_obj` re-serializes a whole cell; no in-leaf row edit exists |
+| S12 | valid | index keys can be `RowKey` bytes |
+| S13 | valid | nothing landed; `create_ctr_rc` / `open_ctr_rc` still allocate per call; `ctr_meta` / `ctr_user_meta` are inherent `MemorySnapshot` methods, so the pool is per snapshot of that store |
+
+### Note S2: TableMetadata
+
+- **Where.** `logos.mem.writ.table` (`mem`: it holds a `Vec` and `String`s). `TableMetadata { kind, columns, next_oid }`; a column is `{ name, ty, nullable, live }` and its ID is its index.
+- **IDs (D3).** `add_column` allocates the next ID and refuses a duplicate live name or an empty one; the ID space is capped at 65535 (`WRow`'s span field). `drop_column` marks a column dead and keeps it; `retype` drops and re-adds the name under a NEW ID. IDs are never reused.
+- **Types.** A column's type is a value DOMAIN (`int`, `bool`, `float`, `string`, `array`, `map`, `row`), not a Writ type code: an `int` value is an inline i56 or a boxed i64/u64, a `float` a boxed f32/f64, so one code per column (OPEN-1's sketch) would refuse half of an `int` column.
+- **Reads.** `get(row, id)` is null for a dead or unknown column and for a column absent from the row.
+- **INSERT gate.** `check(row)`: every present live column holds a value of its domain; a present null only where the column is `nullable`; no bit past the ID space. Bits of dead columns are ignored (D3's stale bits).
+- **OID (D1).** `take_oid` on a heap table returns the next identity from metadata (from 1, monotone); a clustered table refuses it.
+- **Document.** `{ table, next_oid, columns: [ { name, type, nullable, live } ] }`. `to_writ` builds it, `from_writ` reads it from any root and refuses a missing or ill-typed field, an unknown kind or type, a non-positive `next_oid`, a duplicate live name. `blob()` writes the store's `[u64 size][root word][tag][run]` currency from `wod_serialize`, the first producer of a run-time document for the metadata slots (every earlier caller passed an `@`-literal).
+- **Acceptance.** `writ_table_metadata`: IDs, the gate's admissions and three refusals, drop / retype / stale bits, heap OIDs, document round trip, the blob through a Memoria container's user slot (the frozen parent does not see it), eight documents read or refused.
+- **Controls** (each red, tree restored): K1 the domain check removed; K2 `drop_column` does not mark the column dead; K3 `blob` writes no tag.
+- **Not covered.** The table does not yet own a container (S5-S7); metadata past `META_MAX_BLOCK` (S8); the pool (S13).
 
 ## What this ADR does not do
 

@@ -52,10 +52,14 @@ inline DefNs def_ns(DefKind k) noexcept {
     }
 }
 
+// Rust's visibility of an item; `Module` is `pub(module)` / `pub(crate)`.
+enum class DefVis : uint8_t { Private, Module, Pub };
+
 struct DefEntry {
     DefKind     kind{};
     std::string package;   // empty: a package-less file (the root)
     std::string name;
+    DefVis      vis = DefVis::Private;   // recorded for consts and statics
 };
 
 class DefTable {
@@ -75,6 +79,9 @@ public:
     DefId find(DefNs ns, std::string_view package, std::string_view name) const {
         DefId id = hash_of(ns, package, name);
         return entries_.count(id.v) ? id : DefId{};
+    }
+    void set_vis(DefId id, DefVis vis) {
+        if (auto it = entries_.find(id.v); it != entries_.end()) it->second.vis = vis;
     }
     const DefEntry& operator[](DefId id) const {
         static const DefEntry kNone{};

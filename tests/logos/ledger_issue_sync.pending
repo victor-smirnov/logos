@@ -1,0 +1,49 @@
+# ledger_issue_sync.pending — what victor-smirnov/logos issues must mirror once the
+# public repo is unfrozen (ledgers are hand-maintained meanwhile). One
+# line per action; `scripts/issues-to-ledger.py --write` refuses while any remain.
+# Mirror each, delete its line, and when the file is empty, `--write` and compare.
+#
+# <action> <issue-or-row-id> <evidence>
+close #743 7d3158d4a (metaprog handler helper fns)
+close #742 ae2b50a3e (if-let chain drops before else)
+close #740 d5524c4bc (fixed earlier), locked by 3bdcfca6f
+close #733 measured closed; locked by 4e7fbf8dc (quote_deem_pkg inline &rs[1..])
+close #730 902e0df10 (index writes through &mut [T; N] bounds-checked)
+close #731 c68215610
+close-row squeue loop_local_move_closure_shares_slot_wrong measured fixed (prints a=0 b=10); lock pass/loop_local_move_closure_keeps_own_capture
+add-row backlog gendir_dump_does_not_reparse gendir_wstatic_typearg_reparses_as_writ_map gendir_item_count_differs gendir_expr_quote_antiquote_lands_in_name gendir_let_pat_enum_lit_singles (ADR 0030 R0 D1 measurement)
+add-row backlog drop_table_noentry (ADR 0030 S9b drop-table shadow)
+add-row squeue where_concrete_self_generic_trait_arg_static_call_refused (tier 3, found probing S9b row 2)
+add-row squeue static_annotated_local_store_admitted static_annotated_tup_store_admitted static_annotated_arr_store_admitted (tier 1, found with the &'static field store bound)
+add-row backlog block_local_type_and_const_items_unparsed (Rust-parity gap, deem heads-up, measured)
+add-row backlog variadic_impl_method_call_on_tuple_refused (parity, found in S9b row 2 tuple == conversion)
+close-row backlog drop_table_noentry mono emits every enum instance mlir drops (instance names fold the declaring package; template by pkg+name), the scan is an ICE; lock pass/enum_instance_by_owner_identity, pass/enum_instance_drop_by_owner_identity
+add-row backlog bc_drop_types_by_bare_name (identity, seen closing drop_table_noentry)
+close-row backlog bc_drop_types_by_bare_name the borrow checker asks has-Drop by identity (pkg::Name) at all four consumers (needs_drop, enum_is_move, move-out-of-Drop, BIR dropck projection); a user Drop-less String beside the stdlib's was refused; lock pass/bc_drop_impl_by_owner_identity, fail/bc_drop_impl_by_owner_identity_fail
+close-row backlog dyn_vtable_bare_key_miscompile the vtable is keyed by (trait identity, trait args, concrete type) and mono answers each slot from the impl C-OBL selects (879ba2606, ef49709e5); dyn_vtable_methods_ is deleted; lock pass/coex_dyn_bare_key (red at cccc3157, green since)
+add-row backlog qualified_trait_path_in_bound_dyn_impl_header_unparsed (parity, found writing coex_trait_homonym_bound)
+add-row backlog stdlib_unit_call_resolved_by_global_scope (diagnostic, found building ADR 0039 M7 seam S1d)
+close-row backlog stdlib_unit_call_resolved_by_global_scope not a scope rule: the metaprog round's sema defers 'undefined function' and mlir_gen lowered a func.call to the missing symbol; a dangling call in a metaprog round is now a loud trap and the final pass refuses it with its location (final gen: R2 sink); lock logos_09_mround_dangling (red on the binary before the fix)
+add-row backlog emit_module_user_derive_emitted_twice (defect, found writing mround_dangling)
+close-row backlog qualified_trait_path_in_bound_dyn_impl_header_unparsed every trait slot (impl header, bound, where, supertrait, dyn, impl Trait) takes `pkg.path.Tr` (TRAIT_QUAL_SEG, trait_slot_name_); an impl target `pkg.path.S` keys as S where S denotes it; lock pass/qualified_trait_path_slots, pass/coex_trait_qualified_path
+add-row backlog qualified_impl_target_shadowed (parity, found closing qualified trait paths)
+add-row backlog impl_target_switch_two_copies (defect, found closing qualified trait paths)
+add-row backlog impl_for_unsized_slice_alias_refused (parity, found closing qualified trait paths)
+close-row backlog impl_target_switch_two_copies one function, impl_target_, keys a target and binds Self for collect_impl and lower_impl_block; the three divergent arms take collect's behaviour, and a slice ALIAS target binds Self (it read `&<error>` and was refused); lock pass/impl_target_one_switch (red on the binary before)
+add-row backlog impl_for_ref_slice_bound_dispatch_ice (defect, found writing impl_target_one_switch)
+close-row backlog impl_for_ref_slice_bound_dispatch_ice the LIR impl's Self (mono's C-OBL fact) is the written `&[T]` of an `impl … for &[T]`, as sema's obl table keys it (it carried the unsized `[T]`, so `T = &[T]` passed sema's bound and found no impl in mono); lock pass/impl_ref_slice_bound_dispatch (ICE on the binary before)
+add-row backlog impl_for_ref_and_mut_ref_slice_one_key (parity, found closing impl_for_ref_slice_bound_dispatch_ice)
+close-row backlog impl_for_ref_and_mut_ref_slice_one_key `&[T]` and `&mut [T]` are two impl targets: `$mut_slice$<elem>` key, C-OBL unifies a slice's mutability, the probe matches a method's written `&[T]`/`&mut [T]` to the receiver's, and the symbol spelling of `&mut [T]` is `mslice_` (one generic instance served both, the second call running the first's impl); the permissive half (a method or bound of one answering for the other) closed with it; lock pass/impl_ref_and_mut_ref_slice_two_types + fail/impl_ref_slice_method_on_mut_ref_slice_fail, impl_ref_slice_bound_at_mut_ref_slice_fail, impl_mut_ref_slice_method_on_ref_slice_fail (all red on the binary before)
+close-row backlog impl_for_unsized_slice_alias_refused fixed: alias RHS `[T]` resolves unsized; E0277 by-value check covers any bare `[T]` (pass/impl_for_unsized_slice_alias, fail/unsized_slice_alias_by_value_*)
+close-row backlog variadic_impl_method_call_on_tuple_refused fixed: the probe takes `impl<A...> Tr for (A...)` at any tuple, the call binds the pack to the elements (pass/variadic_impl_method_call_on_tuple)
+edit-row backlog block_local_type_and_const_items_unparsed attributes on a block-local type or impl go through the module walk's attribute door (pass/block_local_type_attributes, pass/block_local_impl_attribute, fail/block_local_repr_transparent_fail); still open: a handler trigger on a local type (fail/block_local_derive_trigger_fail)
+add-row backlog repr_un_enum_layout_ignores_backing (defect, found probing block-local repr)
+add-row backlog local_type_diagnostic_shows_hoisted_symbol (diagnostics, found probing block-local repr)
+close-row backlog qualified_impl_target_shadowed an enum target keys by its name folded with its package (Self = the enum), a qualified generic / lifetime-carrying target likewise (Self = the resolved type); lock pass/qualified_impl_target_shadowed_enum, renamed_impl_target_shadowed_enum, qualified_generic_impl_target_shadowed, qualified_generic_enum_impl_target_shadowed, qualified_lifetime_impl_target_shadowed (red on the binary before), renamed_generic_impl_target_shadowed (green before); a qualified target its package lacks is E0412 (fail/qualified_generic_impl_target_unknown_fail)
+close-row backlog block_local_type_and_const_items_unparsed a handler trigger on a block-local type runs there: target HOME, dispatcher stamps SemaOptions::ast_home on the emitted docs, collect_homed_items_ collects their impls in the block; `W<>` impl target naming a local type keys by it; lock pass/block_local_derive, pass/block_local_derive_homonym (red on the binary before); fail/block_local_trigger_on_fn_fail
+close-row backlog gendir_dump_does_not_reparse the renderer prints `T::Assoc` / `<T as Tr>::Assoc` / `T::A<B>`, field doc comments, a resolved `<type:T>`, `deem` items, `instantiate`, `let <pattern>`; skips `$...` junk in struct literals; the grammar takes `W<>` as Rust does; 372 -> 0 over the 467 metaprogramming pass fixtures
+close-row backlog gendir_wstatic_typearg_reparses_as_writ_map sema lowers LIT_WSTATIC {VALUE} at expression position as its VALUE (sema_expr's LIT_WSTATIC case); the round-trip comparison unwraps it
+close-row backlog gendir_item_count_differs the dropped items were `deem` queries and `instantiate` decls (now rendered)
+close-row backlog gendir_expr_quote_antiquote_lands_in_name one slot table (antiquote_ident_slot) for the item quote's scalar and repeat paths and the expression quote; `#f(args)` -> CALLEE with bare ARGS everywhere
+close-row backlog gendir_let_pat_enum_lit_singles LET_PAT rendered; ENUM_LIT_DATA from a computed-variant quote equals the STATIC_CALL the same text parses to (sema lowers both)
+close-row backlog local_type_diagnostic_shows_hoisted_symbol every phase's diagnostics print a block-local item's written name, not its hoisted symbol (hoisted_names_global, applied in SemaResult::print beside strip_fold_codes; message and context); lock fail/block_local_type_written_name_fail, fail/block_local_field_read_written_name_fail, fail/nested_fn_context_written_name_fail. Neighbour found on the way: a nested fn's own local type / const / fn lost to the enclosing fn's homonym (the enclosing body's HIR pass resolved names inside the item); lock pass/nested_fn_local_type_shadows_outer, pass/nested_items_shadow_outer_items

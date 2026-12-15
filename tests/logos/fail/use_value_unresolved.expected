@@ -1,0 +1,1 @@
+unresolved import `logos.lang.cmp.slice_eqq`: package `logos.lang.cmp` declares no `slice_eqq` (E0432)

@@ -93,6 +93,9 @@ struct MetaprogDispatchOpts {
     // disables unit attribution (every fn lands in Common — the pre-arc
     // behaviour, which is why slice 1 changes nothing).
     std::vector<std::string>* ast_unit_key = nullptr;
+    // SemaOptions::ast_home, GROWN here: a doc a handler emits for a
+    // block-local target gets that target's home. Null disables.
+    std::vector<std::string>* ast_home = nullptr;
     // UnitGraph §1.4: WHERE THE ORDER EDGES COME FROM. metacall_sites is a
     // WORKLIST this loop drains — a case-1 site exists only in the round that
     // dispatched it, and the final post-sema program has none. Handing the

@@ -298,7 +298,7 @@ pub trait BtLeaf<K, VIn, VOut> {
     /// sibling. SELF-relative on purpose: a multistream leaf's shape is not
     /// recoverable from a static call (the single-stream generated nodes bake
     /// their shape and simply ignore `self`).
-    fn new_sibling(self: &Self, snp: u64) -> Self;
+    fn new_sibling<S: BlockStore>(self: &Self, s: &S, snp: u64) -> Self;
     fn block(self: &Self) -> *mut u8;
     fn count(self: &Self) -> u32;
     fn key_at(self: &Self, i: u32) -> K;
@@ -319,9 +319,9 @@ pub trait BtLeaf<K, VIn, VOut> {
     /// Move the upper half of `self`'s entries into `dst` (`dst` starts empty).
     fn split_into(self: &mut Self, dst: &mut Self);
     /// A deep copy of `self`'s entries into a fresh block stamped `snp` (CoW).
-    fn cow_clone(self: &Self, snp: u64) -> Self;
-    /// Release the block. Consumes `self` — no further use after this call.
-    fn free(self: Self);
+    fn cow_clone<S: BlockStore>(self: &Self, s: &S, snp: u64) -> Self;
+    /// Return the block to the store `s`. Consumes `self` — no further use after this call.
+    fn free<S: BlockStore>(self: Self, s: &S);
 }
 
 /// A branch node: `child_count()` separator/subtree-counts/child-ref rows,
@@ -341,12 +341,13 @@ pub trait BtBranch<K, const N: u32> {
     fn adopt(mem: *mut u8) -> Self;
     /// A fresh empty branch shaped LIKE `self` (the split sibling) — see
     /// BtLeaf::new_sibling for why this is self-relative.
-    fn new_sibling(self: &Self, snp: u64) -> Self;
+    fn new_sibling<S: BlockStore>(self: &Self, s: &S, snp: u64) -> Self;
     fn block(self: &Self) -> *mut u8;
     fn child_count(self: &Self) -> u32;
     fn sep_at(self: &Self, i: u32) -> K;
-    fn child_addr(self: &Self, i: u32) -> *mut u8;
-    fn set_child_addr(self: &mut Self, i: u32, ptr: *mut u8);
+    /// The reference cell of child `i` (resolved through the store: ADR 0039 M7).
+    fn child_cell(self: &Self, i: u32) -> u64;
+    fn set_child_cell(self: &mut Self, i: u32, cell: u64);
     /// The last (= largest) separator; the branch's own subtree-max key.
     fn max_sep(self: &Self) -> K;
     /// Sum of every child's stream-0 count (the entry count for N = 1).
@@ -366,8 +367,8 @@ pub trait BtBranch<K, const N: u32> {
     /// Index of the child whose subtree may contain `key` (clamped to the last
     /// child when `key` exceeds every separator; `0` when the branch is empty).
     fn find_child(self: &Self, key: K) -> u32;
-    fn push_row(self: &mut Self, sep: K, cnt: &[u64; N], ptr: *mut u8);
-    fn insert_row(self: &mut Self, pos: u32, sep: K, cnt: &[u64; N], ptr: *mut u8);
+    fn push_row(self: &mut Self, sep: K, cnt: &[u64; N], cell: u64);
+    fn insert_row(self: &mut Self, pos: u32, sep: K, cnt: &[u64; N], cell: u64);
     fn update_row(self: &mut Self, i: u32, sep: K, cnt: &[u64; N]);
     /// `true` iff one more `(sep, counts, ptr)` row fits without a split.
     /// (The *_row methods are DISTINCT names from the concrete nodes' inherent
@@ -378,9 +379,10 @@ pub trait BtBranch<K, const N: u32> {
     fn can_insert_child(self: &Self) -> bool;
     /// Move the upper half of `self`'s children into `dst`; returns `self`'s new `max_sep()`.
     fn split_into(self: &mut Self, dst: &mut Self) -> K;
-    /// A shallow copy: fresh block, same children (CoW — caller inc_rc's each child).
-    fn cow_clone(self: &Self, snp: u64) -> Self;
+    /// A shallow copy: fresh block, same child cells (CoW — the caller reports a
+    /// `share` of each child to the store).
+    fn cow_clone<S: BlockStore>(self: &Self, s: &S, snp: u64) -> Self;
     /// Release just this block (children are NOT touched — the caller walks them,
     /// e.g. `bt_tree_free`'s explicit recursion or memstore's `tree_release`).
-    fn free_block(self: Self);
+    fn free_block<S: BlockStore>(self: Self, s: &S);
 }

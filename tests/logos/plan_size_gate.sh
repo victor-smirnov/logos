@@ -22,14 +22,24 @@ set -euo pipefail
 
 LOGOSC="$1"
 TEST_LOGOS="$2"
+FACTS="${3:?facts root}"
+TWIN="$(dirname "$TEST_LOGOS")/wql_join_ndv_order_e2e.logos"
+# The fixtures' own tests (run_test.sh -> facts_emit.sh) already compiled both
+# with the plan trace on and their emitted source kept; the gate reads those
+# facts rather than compiling again (one_scheduler_lint: lt is the only scheduler).
+# shellcheck source=facts_fold.sh
+. "$(dirname "$0")/facts_fold.sh"
+facts_require "$FACTS" "$LOGOSC" plan_size "$TEST_LOGOS" "$TWIN"
 
 TMPD=$(mktemp -d)
 trap 'rm -rf "$TMPD"' EXIT
 
-if ! LOGOS_TRACE_PLAN=1 "$LOGOSC" "$TEST_LOGOS" --gen-dir "$TMPD/gen" \
-        -o "$TMPD/test.o" 2>"$TMPD/err"; then
-    echo "FAIL: logosc failed:"; cat "$TMPD/err"; exit 1
+F1="$FACTS/$(basename "$TEST_LOGOS" .logos)"
+if [ "$(cat "$F1/rc")" != 0 ]; then
+    echo "FAIL: logosc failed:"; cat "$F1/plan.err"; exit 1
 fi
+cp "$F1/plan.err" "$TMPD/err"
+ln -s "$F1/gen" "$TMPD/gen"
 
 fail=0
 
@@ -76,10 +86,11 @@ fi
 
 # THE ADMIT TWIN: a prepared join order reads the sizes. Every `__sz_<r>`
 # binding of that fixture sits in a `_prepare` fn and is read there.
-TWIN="$(dirname "$TEST_LOGOS")/wql_join_ndv_order_e2e.logos"
-if ! "$LOGOSC" "$TWIN" --gen-dir "$TMPD/gen2" -o "$TMPD/twin.o" 2>"$TMPD/err2"; then
-    echo "FAIL: logosc failed on $TWIN:"; cat "$TMPD/err2"; exit 1
+F2="$FACTS/$(basename "$TWIN" .logos)"
+if [ "$(cat "$F2/rc")" != 0 ]; then
+    echo "FAIL: logosc failed on $TWIN:"; cat "$F2/plan.err"; exit 1
 fi
+ln -s "$F2/gen" "$TMPD/gen2"
 read -r nb np nr < <(awk '
     /^ *(pub )?fn [A-Za-z0-9_]+/ { fn = $0 }
     match($0, /let __sz_[a-z0-9_]+/) {

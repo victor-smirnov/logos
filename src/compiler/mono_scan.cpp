@@ -1734,11 +1734,7 @@ void Mono::drain_method_worklist() {
         // Specialization: a non-generic `impl Foo<Concrete>` lowers to a
         // free-fn under this exact mangled name. Don't clone the blanket
         // body — the passthrough free-fn path emits the correct one.
-        for (auto& fn : in_.functions) {
-            if (!fn.type_params_empty()) continue;
-            if (fn.name() == dest_name) { exists = true; break; }
-        }
-        if (exists) continue;
+        if (in_fn_index_now_().nongeneric.count(dest_name)) continue;
 
         complete_impl_subst_(tmpl, item.subst);
         if (!method_bound_ok(tmpl, item.subst)) continue;

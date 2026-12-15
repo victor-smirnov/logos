@@ -2,6 +2,7 @@ package beta;
 
 use logos.mem.collections.vec;
 use logos.lang.any;
+use alpha.Tz;
 
 pub fn shared(x: i32) -> i32 { return x + 100; }
 pub fn beta_only() -> i32 { return 11; }
@@ -21,6 +22,9 @@ pub fn beta_ping_tid() -> u64 { return type_id_of::<Ping>().lo; }
 // G156-1 sibling: beta's LIMIT (distinct value) coexists with alpha's.
 pub const LIMIT: i32 = 20;
 pub fn beta_limit() -> i32 { return LIMIT; }
+// Same-named statics in two packages: each package reads its own.
+pub static COUNT: i32 = 5;
+pub fn beta_count() -> i32 { return COUNT; }
 pub fn beta_is_limit(x: i32) -> bool {
     match x {
         LIMIT => { return true; }
@@ -64,3 +68,11 @@ pub fn beta_sack_trip(v: i64) -> i64 {
         Sack::Nul    => { return -1i64; }
     }
 }
+
+// ── coex_trait_homonym_bound carrier ───────────────────────────
+// beta's half: its own `Tg`, implemented for alpha's `Tz`. See alpha.logos.
+pub trait Tg { fn tg(&self) -> i64; }
+impl Tg for Tz { fn tg(&self) -> i64 { return self.v + 1000; } }
+pub fn beta_tg(z: &Tz) -> i64 { return z.tg(); }
+fn beta_tg_gen<T: Tg>(t: &T) -> i64 { return t.tg(); }
+pub fn beta_tg_via_gen(z: &Tz) -> i64 { return beta_tg_gen(z); }

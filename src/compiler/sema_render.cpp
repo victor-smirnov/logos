@@ -225,7 +225,7 @@ std::string SemaChecker::render_expr_src(TinyMapView node) {
         // Grammar: `Buffer::<u64>::new()` parses to RECEIVER=Buffer,
         // TYPE_PARAMS=<u64>, NAME=new, ARGS=…  — turbofish BEFORE the
         // method name.
-        std::string s(str_of(node.get(la::RECEIVER.code)));
+        std::string s = std::string(str_of(node.get(la::RECEIVER.code))) + qual_suffix_(node);
         if (node.has_key(la::TYPE_PARAMS)) {
             auto tplist = map_of(node.get(la::TYPE_PARAMS.code));
             if (tplist.has_key(la::ITEMS)) {
@@ -415,10 +415,11 @@ std::string SemaChecker::render_expr_src(TinyMapView node) {
         if (node.has_key(la::ITEMS)) {
             auto items = arr_of(node.get(la::ITEMS.code));
             for (uint64_t i = 0; i < items.size(); ++i) {
-                if (!first) s += ", ";
-                first = false;
                 auto fi = map_of(items.get(i));
                 int32_t fc = code_of(fi);
+                if (fc < 0) continue;   // `$...` junk (a turbofish's type list)
+                if (!first) s += ", ";
+                first = false;
                 if (fc == la::FIELD_INIT) {
                     s += std::string(str_of(fi.get(la::NAME.code)));
                     s += ": ";
@@ -503,10 +504,11 @@ std::string SemaChecker::render_expr_src(TinyMapView node) {
             if (node.has_key(la::ITEMS)) {
                 auto items = arr_of(node.get(la::ITEMS.code));
                 for (uint64_t i = 0; i < items.size(); ++i) {
-                    if (!first_f) s += ", ";
-                    first_f = false;
                     auto fi = map_of(items.get(i));
                     int32_t fc = code_of(fi);
+                    if (fc < 0) continue;   // `$...` junk (a turbofish's type list)
+                    if (!first_f) s += ", ";
+                    first_f = false;
                     if (fc == la::FIELD_INIT) {
                         s += std::string(str_of(fi.get(la::NAME.code)));
                         s += ": ";
@@ -680,7 +682,7 @@ std::string SemaChecker::render_expr_src(TinyMapView node) {
         // `<type:T>` — a Logos type embedded in a Writ literal. When T is a
         // type-param BOUND in the current scope (a generic const's value doc
         // being re-resolved per instantiation, ADR 0021 Phase 4a), render the
-        // SUBSTITUTED type: the captured wstatic_sources text must match the
+        // SUBSTITUTED type: the factory spelling (wstatic_cfg_doc_) must match the
         // hash walk, which hashes `type_str(resolve_type(T))` — a raw `K`
         // under a concrete hash would hand the factory an unresolvable slot.
         if (node.has_key(la::TYPE)) {
@@ -701,6 +703,8 @@ std::string SemaChecker::render_expr_src(TinyMapView node) {
             }
             return "<type:" + (sub.empty() ? render_type_src(tnode) : sub) + ">";
         }
+        // The resolved form a WritStatic carries (VALUE = the spelling).
+        if (node.has_key(la::VALUE)) return "<type:" + std::string(str_of(node.get(la::VALUE.code))) + ">";
         return "<type:>";
     }
     case la::CFG_SLOT_TYPE: {
@@ -1031,6 +1035,13 @@ std::string SemaChecker::render_stmt_src(TinyMapView node) {
         }
         s += ";";
         return s;
+    }
+    case la::LET_PAT: {   // `let <pattern>[: T] = expr;`
+        if (!node.has_key(la::PAT) || !node.has_key(la::VALUE))
+            return std::format("/* render_stmt: unsupported AST code {} */;", c);
+        std::string s = "let " + render_pat_src(map_of(node.get(la::PAT.code)));
+        if (node.has_key(la::TYPE)) s += ": " + render_type_src(map_of(node.get(la::TYPE.code)));
+        return s + " = " + render_expr_src(map_of(node.get(la::VALUE.code))) + ";";
     }
 
     case la::RETURN: {
@@ -1542,13 +1553,24 @@ std::string SemaChecker::render_type_param_src_(TinyMapView node) {
     return s;
 }
 
+// A trait slot's path as written: `Tr`, or `pkg.path.Tr` (ADR 0030 Q1).
+std::string SemaChecker::render_trait_slot_(TinyMapView node) {
+    std::string s(str_of(node.get(la::NAME.code)));
+    if (node.has_key(la::QUAL_PARTS)) {
+        auto parts = arr_of(node.get(la::QUAL_PARTS.code));
+        for (uint64_t i = 0; i < parts.size(); ++i)
+            s += "." + std::string(str_of(map_of(parts.get(i)).get(la::NAME.code)));
+    }
+    return s;
+}
+
 std::string SemaChecker::render_trait_bound_src_(TinyMapView node) {
     std::string s;
     if (node.is_null()) return s;
     // HRTB binders (`for<'a> Fn(&'a T)`) are not reconstructed here —
     // no reconstruction consumer admits HRTB bounds yet.
     if (flag_set(node, la::RELAXED)) s += "?";
-    if (node.has_key(la::NAME)) s += std::string(str_of(node.get(la::NAME.code)));
+    if (node.has_key(la::NAME)) s += render_trait_slot_(node);
     if (node.has_key(la::TYPE_PARAMS)) {
         auto tl = map_of(node.get(la::TYPE_PARAMS.code));
         if (!tl.is_null() && tl.has_key(la::ITEMS)) {
@@ -1799,8 +1821,13 @@ std::string SemaChecker::render_item_src(TinyMapView node) {
         s += " {\n";
         auto fields = arr_of(node.get(la::FIELDS.code));
         for (uint64_t i = 0; i < fields.size(); ++i) {
+            auto f = map_of(fields.get(i));
             s += "    ";
-            s += render_field_def_src_(map_of(fields.get(i)));
+            if (code_of(f) == la::DOC_LINE_LIT || code_of(f) == la::DOC_BLOCK_LIT) {   // a field's doc comment
+                s += std::string(str_of(f.get(la::VALUE.code))) + "\n";
+                continue;
+            }
+            s += render_field_def_src_(f);
             s += ",\n";
         }
         // Inherent methods stored alongside (ITEMS) — render INLINE in the
@@ -1846,7 +1873,7 @@ std::string SemaChecker::render_item_src(TinyMapView node) {
             s += render_type_param_list_(map_of(node.get(la::IMPL_TYPE_PARAMS.code)));
         if (node.has_key(la::NAME)) {
             s += " ";
-            s += std::string(str_of(node.get(la::NAME.code)));
+            s += render_trait_slot_(node);
             if (node.has_key(la::TYPE_PARAMS))
                 s += render_type_param_list_(map_of(node.get(la::TYPE_PARAMS.code)));
             s += " for ";
@@ -1878,7 +1905,8 @@ std::string SemaChecker::render_item_src(TinyMapView node) {
                     || cc == la::TUPLE_TYPE.code
                     || cc == la::IMPL_TYPE.code || cc == la::DYN_TYPE.code
                     || cc == la::FN_PTR_TYPE.code
-                    || cc == la::TRAIT_BOUND.code || cc == la::TYPE_PARAM.code) continue;
+                    || cc == la::TRAIT_BOUND.code || cc == la::TYPE_PARAM.code
+                    || cc == la::TRAIT_QUAL_SEG.code) continue;
                 auto sub = render_item_src(child);
                 if (sub.empty()) continue;
                 std::string indented;
@@ -2077,6 +2105,24 @@ std::string SemaChecker::render_item_src(TinyMapView node) {
         s += "}";
         return s;
     }
+
+    case la::DEEM_DEF: {
+        // `pub? deem name<T>?(params) { <query> }` — the query body verbatim.
+        if (!node.has_key(la::NAME) || !node.has_key(la::RAW_TEXT))
+            return std::format("/* render_item: unsupported AST code {} */", c);
+        std::string s = render_vis_prefix_(node);
+        s += node.has_key(la::REL_KW) ? std::string(str_of(node.get(la::REL_KW.code))) : std::string("deem");
+        s += " " + std::string(str_of(node.get(la::NAME.code)));
+        if (node.has_key(la::TYPE_PARAMS))
+            s += render_type_param_list_(map_of(node.get(la::TYPE_PARAMS.code)));
+        s += render_param_list_(map_of(node.get(la::PARAMS.code)));
+        s += " {" + std::string(str_of(node.get(la::RAW_TEXT.code))) + "}";
+        return s;
+    }
+
+    case la::INSTANTIATE_DECL:   // `pub? instantiate T;`
+        if (!node.has_key(la::TYPE)) return std::format("/* render_item: unsupported AST code {} */", c);
+        return render_vis_prefix_(node) + "instantiate " + render_type_src(map_of(node.get(la::TYPE.code))) + ";";
 
     case la::REL_SIG:
     case la::REL_DEF: {
@@ -2308,13 +2354,15 @@ std::string SemaChecker::render_writ_val_inner_(TinyMapView node) {
             TypeRef vt = resolve_type(tnode);
             // ADR 0021 C1: an unsized/VLE value column canonicalizes to the
             // string tag ("str"), byte-identical to the concrete-decl doc's
-            // WRIT_STR — so the captured CFG source (wstatic_sources → factory
+            // WRIT_STR — so the captured CFG source (wstatic_cfgs → factory
             // + CtrFamily impl) is one representation regardless of arrival
             // path. Sized types keep the `<type:T>` form.
             std::string tag = cfg_str_tag_(vt);
             if (!tag.empty()) return "\"" + tag + "\"";
             return "<type:" + (vt ? type_str(vt) : render_type_src(tnode)) + ">";
         }
+        // The resolved form a WritStatic carries (VALUE = the spelling).
+        if (node.has_key(la::VALUE)) return "<type:" + std::string(str_of(node.get(la::VALUE.code))) + ">";
         return "<type:>";
     }
     case la::CFG_SLOT_TYPE: {
@@ -2406,10 +2454,13 @@ std::string SemaChecker::render_type_src_syntactic_(TinyMapView node) {
 
     switch (c) {
     case la::TYPE_REF: {
-        if (node.has_key(la::NAME)) return std::string(str_of(node.get(la::NAME.code)));
+        if (node.has_key(la::NAME)) return std::string(str_of(node.get(la::NAME.code))) + qual_suffix_(node);
         if (node.has_key(la::NAME_VAR)) return "<antiquot>";
         return "_";
     }
+    case la::QUAL_TYPE:
+        return std::string(str_of(node.get(la::NAME.code))) + qual_suffix_(node) + "." +
+               recur(map_of(node.get(la::TYPE.code)));
     case la::GENERIC_INST: {
         std::string s;
         if (node.has_key(la::NAME)) s = std::string(str_of(node.get(la::NAME.code)));
@@ -2448,9 +2499,11 @@ std::string SemaChecker::render_type_src_syntactic_(TinyMapView node) {
         std::string lt;
         if (node.has_key(la::LIFETIME) && !node.get(la::LIFETIME.code).is_null()) {
             std::string n(str_of(node.get(la::LIFETIME.code)));
-            if (!n.empty() && n != "_" && n != "'_") lt = (n[0] == '\'' ? n : "'" + n) + " ";
+            if (!n.empty()) lt = (n[0] == '\'' ? n : "'" + n) + " ";
         }
-        return "&" + lt + recur(inner);
+        // `& &T`, not `&&T`: the latter parses as one DOUBLE_REF_TYPE node.
+        std::string in = recur(inner);
+        return "&" + lt + (lt.empty() && !in.empty() && in[0] == '&' ? " " : "") + in;
     }
     case la::MUT_REF_TYPE: {
         auto inner = node.has_key(la::POINTEE) ? map_of(node.get(la::POINTEE.code))
@@ -2458,7 +2511,7 @@ std::string SemaChecker::render_type_src_syntactic_(TinyMapView node) {
         std::string lt;
         if (node.has_key(la::LIFETIME) && !node.get(la::LIFETIME.code).is_null()) {
             std::string n(str_of(node.get(la::LIFETIME.code)));
-            if (!n.empty() && n != "_" && n != "'_") lt = (n[0] == '\'' ? n : "'" + n) + " ";
+            if (!n.empty()) lt = (n[0] == '\'' ? n : "'" + n) + " ";
         }
         return "&" + lt + "mut " + recur(inner);
     }
@@ -2490,7 +2543,7 @@ std::string SemaChecker::render_type_src_syntactic_(TinyMapView node) {
         std::string lt;
         if (node.has_key(la::LIFETIME) && !node.get(la::LIFETIME.code).is_null()) {
             std::string n(str_of(node.get(la::LIFETIME.code)));
-            if (!n.empty() && n != "_" && n != "'_") lt = (n[0] == '\'' ? n : "'" + n) + " ";
+            if (!n.empty()) lt = (n[0] == '\'' ? n : "'" + n) + " ";
         }
         return "&" + lt + "[" + recur(map_of(node.get(la::TYPE.code))) + "]";
     }
@@ -2512,7 +2565,7 @@ std::string SemaChecker::render_type_src_syntactic_(TinyMapView node) {
     }
     case la::IMPL_TYPE: {
         std::string s = "impl ";
-        if (node.has_key(la::NAME)) s += std::string(str_of(node.get(la::NAME.code)));
+        if (node.has_key(la::NAME)) s += render_trait_slot_(node);
         return s;
     }
     case la::DYN_TYPE: {
@@ -2550,7 +2603,7 @@ std::string SemaChecker::render_type_src_syntactic_(TinyMapView node) {
                 }
             }
         }
-        if (node.has_key(la::NAME)) s += std::string(str_of(node.get(la::NAME.code)));
+        if (node.has_key(la::NAME)) s += render_trait_slot_(node);
         // On the Fn-family alts `$...` re-collects the arg-type list (a
         // CODE-less TOM) and the `-> R` node into ITEMS as well; PARAMS and
         // RET_TYPE are the authoritative copies, so take the args from there
@@ -2565,6 +2618,7 @@ std::string SemaChecker::render_type_src_syntactic_(TinyMapView node) {
                 auto it = map_of(items.get(i));
                 int32_t ic = it.is_null() ? -1 : code_of(it);
                 if (ic < 0) continue;   // HRTB binder / arg-list TOM — no CODE
+                if (ic == la::TRAIT_QUAL_SEG.code) continue;   // the trait's path
                 if (ic == la::AUTO_TRAIT_BOUND.code || ic == la::AUTO_LIFE_BOUND.code) {
                     bounds += " + ";
                     if (it.has_key(la::NAME))
@@ -2620,7 +2674,7 @@ std::string SemaChecker::render_type_src_syntactic_(TinyMapView node) {
     case la::TRAIT_BOUND: {
         // `Trait` or `Trait<T1, T2>` — appears in type-param bounds.
         std::string s;
-        if (node.has_key(la::NAME)) s += std::string(str_of(node.get(la::NAME.code)));
+        if (node.has_key(la::NAME)) s += render_trait_slot_(node);
         if (node.has_key(la::TYPE_PARAMS)) {
             auto tp = map_of(node.get(la::TYPE_PARAMS.code));
             if (tp.has_key(la::ITEMS)) {
@@ -2665,6 +2719,21 @@ std::string SemaChecker::render_type_src_syntactic_(TinyMapView node) {
     case la::PAREN_TYPE:   // `(T)`
         return node.has_key(la::TYPE) ? "(" + recur(map_of(node.get(la::TYPE.code))) + ")"
                                       : std::string("()");
+    case la::ASSOC_TYPE_REF: {   // `R::F`, `R::F<A>`, `<R as Tr>::F`
+        std::string r = node.has_key(la::RECEIVER) ? recur(map_of(node.get(la::RECEIVER.code))) : "_";
+        if (node.has_key(la::NAME)) r = "<" + r + " as " + recur(map_of(node.get(la::NAME.code))) + ">";
+        std::string s = r + "::" + std::string(str_of(node.get(la::FIELD.code)));
+        if (node.has_key(la::TYPE_PARAMS) && map_of(node.get(la::TYPE_PARAMS.code)).has_key(la::ITEMS)) {
+            auto items = arr_of(map_of(node.get(la::TYPE_PARAMS.code)).get(la::ITEMS.code));
+            s += "<";
+            for (uint64_t i = 0; i < items.size(); ++i) {
+                if (i) s += ", ";
+                s += recur(map_of(items.get(i)));
+            }
+            s += ">";
+        }
+        return s;
+    }
     default:
         return std::format("<ty:{}>", c);
     }

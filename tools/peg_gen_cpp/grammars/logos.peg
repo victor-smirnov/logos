@@ -354,6 +354,8 @@
     MAPPING_DEF_DONE            = 265   // a CONSUMED mapping item (its thunk ran; per-rel fns emitted). Distinct from FN_MACRO_CALL_ITEM_DONE so a consumer compiling against the ARCHIVE can still recognize the node and register the mapping (name/params/rels/bodies all survive the flip — only CODE changes) for cross-module fusion.
     REL_SIG                     = 262   // ADR 0016 §6: a `rel` member of a TRAIT — `rel edge(parent: i64, …);`. REL_KW = contextual lead ident (must be "rel"); NAME = rel name; PARAMS = typed column list (PARAM array). Declares the relational vocabulary a source-trait carries.
     REL_OP                      = 270   // ADR 0024 S6: an `op` member of an IMPL — `op entry.key eq = __ctr_at_Hs…, exact;`. REL_KW = lead ident (must be "op"); TYPE_NAME = the rel; FIELD = the column; OP = the comparison class this op answers (eq/ge/le/gt/lt, a captured IDENT); NAME = the implementing fn — NAME because the antiquote substituter writes a resolved `#ident` there by convention, so anything else in that slot is clobbered; RET_TYPE = the optional exactness flag (reuses the RET_TYPE slot — a rel op has no return type). Declares ONE access operation of a source, so a planner matches a demand against what the source SAYS instead of against names it knows by convention.
+    QUAL_TYPE                   = 272   // ADR 0030 Q1: a package-qualified generic type `pkg.path.Type<A>`. NAME = the first package segment; QUAL_PARTS = the other package segments (absent for a one-segment package); TYPE = the GENERIC_INST (NAME = the type, ITEMS = its arguments).
+    TRAIT_QUAL_SEG              = 273   // ADR 0030 Q1: one `.Seg` of a package-qualified trait path in a trait slot (impl header, bound, `dyn`, `impl Trait`) — `logos.lang.clone.Clone`. The slot's NAME = the first segment, QUAL_PARTS = these (empty for a bare trait); the LAST segment is the trait. A REP inside a `$...` alt also lands in ITEMS: readers of ITEMS skip this code.
     LABELED_BLOCK               = 271   // ADR 0030: `'label: { … }` — LABEL, BODY (the BLOCK). The HIR pass lowers it to `'label: loop { break 'label { … } }`; `continue 'label` to it is E0696, an unlabeled break / continue inside it E0695.
     REL_BIND                    = 263  // ADR 0016 §6 / ADR 0024 S4: a lead-ident member of an IMPL with the shape `<lead> <name> = <fn>;`. REL_KW = the lead ident, which is DATA and tells the members apart: `rel edge = writ_graph_edges;` binds one trait rel to its native materializer, `size entry = btree_len;` names the fn reporting how many rows the relation holds (asked once, at run time). NAME = rel name; VALUE = the fn ident. ⚠ The AST→source renderer must print REL_KW, not the constant "rel" — under `-g` the dump is reparsed.
     DEEM_DEF                    = 264   // ADR 0016: `pub? deem q<V: Bound>?(g: &Writ, …) { <query> }` — a deem QUERY as a language item (the item form of `resource q = deem!(…){…}`; same handler, same seam). DEEM_KW = contextual lead ident (must be "deem" — a keyword would break `use logos.std.deem`); NAME; TYPE_PARAMS = optional type-param list (re-emitted verbatim onto the generated fn heads — one query per container FAMILY); PARAMS = real param list; RAW_TEXT = the query body (balanced braces); IS_PUB/VIS as usual.
@@ -566,6 +568,8 @@
     // `use_module` is the target (bare name or quoted string for hyphenated ids).
     pub_use_decl :group mod: <- KW_PUB KW_USE IDENT path_dot_ident* IDENT use_module SEMI
                  => { CODE: USE, IS_PUB: 1, NAME: $3, PATH_PARTS: $4, FROM_KW: $5, FROM_MODULE: $6 }
+                              / KW_PUB KW_USE IDENT path_dot_ident* KW_AS IDENT SEMI
+                 => { CODE: USE, IS_PUB: 1, NAME: $3, PATH_PARTS: $4, ALIAS: $6 }
                               / KW_PUB KW_USE IDENT path_dot_ident* SEMI
                  => { CODE: USE, IS_PUB: 1, NAME: $3, PATH_PARTS: $4 }
 
@@ -574,11 +578,15 @@
     // name; the brace-list holds the variants to bring into bare scope.
     // `pub use …` re-exports the variants (Rust: `pub use` re-exports every
     // namespace; the prelude brings Option's and Result's variants this way).
-    use_variants_decl :group mod: <- KW_PUB KW_USE IDENT path_dot_ident* DOT IDENT DOT LBRACE variant_name (COMMA variant_name)* COMMA? RBRACE SEMI
-                      => { CODE: USE_VARIANTS, IS_PUB: 1, NAME: $3, PATH_PARTS: $4, TYPE_NAME: $6, VARIANTS: $... }
-                                   / KW_USE IDENT path_dot_ident* DOT IDENT DOT LBRACE variant_name (COMMA variant_name)* COMMA? RBRACE SEMI
-                      => { CODE: USE_VARIANTS, NAME: $2, PATH_PARTS: $3, TYPE_NAME: $5, VARIANTS: $... }
+    // VARIANTS is the brace list's own node `{ITEMS: [...]}`: a `$...` in this
+    // alternative would also collect the path segments.
+    use_variants_decl :group mod: <- KW_PUB KW_USE IDENT path_dot_ident* DOT IDENT DOT LBRACE variant_name_list RBRACE SEMI
+                      => { CODE: USE_VARIANTS, IS_PUB: 1, NAME: $3, PATH_PARTS: $4, TYPE_NAME: $6, VARIANTS: $9 }
+                                   / KW_USE IDENT path_dot_ident* DOT IDENT DOT LBRACE variant_name_list RBRACE SEMI
+                      => { CODE: USE_VARIANTS, NAME: $2, PATH_PARTS: $3, TYPE_NAME: $5, VARIANTS: $8 }
 
+    variant_name_list <- variant_name (COMMA variant_name)* COMMA?
+                      => { ITEMS: $... }
 
     variant_name <- IDENT
                   => { NAME: $1 }
@@ -615,6 +623,19 @@
     // greedy `path_dot_ident*` would eat the type name.
     path_dot_ident <- DOT IDENT !(DOT LBRACE)
                    => { NAME: $2 }
+
+    // One segment of a qualified trait path (TRAIT_QUAL_SEG). A trait slot is never
+    // followed by `.`, so the REP is greedy without a lookahead.
+    trait_qual_seg <- DOT IDENT
+                   => { CODE: TRAIT_QUAL_SEG, NAME: $2 }
+
+    // A qualified generic type `pkg.path.Type<A>`: the package segments (each
+    // followed by another `.`), then the generic tail as its own node, so the
+    // tail's `$...` collects only the type arguments.
+    qual_pkg_seg <- DOT IDENT &DOT
+                 => { NAME: $2 }
+    qual_generic_tail <- DOT IDENT LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE
+                      => { CODE: GENERIC_INST, NAME: $2, ITEMS: $... }
 
     item <- inner_doc_decl / inner_doc_block_decl / inner_annotation / doc_line_decl / doc_block_decl / template_decl / annotation / const_def / type_alias / pub_enum_def / enum_def / pub_datatype_def / datatype_def / pub_datatype_inst / datatype_inst / pub_trait_inst / trait_inst / pub_struct_unit / struct_unit / pub_struct_inst / struct_inst / pub_instantiate_decl / instantiate_decl / metacall_item_decl / resource_item_decl / fn_macro_item_decl / pub_deem_def / deem_def / pub_schema_enum_def / schema_enum_def / pub_schema_def / schema_def / pub_mapping_def / mapping_def / pub_container_def / container_def / pub_struct_def / struct_def / pub_union_def / union_def / pub_trait_def / trait_def / impl_block / extern_block / extern_fn_def / pub_fn_def / fn_def
 
@@ -1114,49 +1135,49 @@
     // B67: each alt admits an optional `where_clause?` between the impl
     // target type and the opening brace, captured into WHERE (slot 38,
     // shared with fn-level WHERE).
-    impl_block <- KW_UNSAFE KW_IMPL type_param_list IDENT LT type_arg_list GT_TYPE KW_FOR simple_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, IS_UNSAFE: 1, IMPL_TYPE_PARAMS: $3, NAME: $4, TYPE_PARAMS: $6, TYPE: $9, WHERE: $10, ITEMS: $... }
-                / KW_UNSAFE KW_IMPL type_param_list IDENT KW_FOR ptr_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, IS_UNSAFE: 1, IMPL_TYPE_PARAMS: $3, NAME: $4, TYPE: $6, WHERE: $7, ITEMS: $... }
-                / KW_UNSAFE KW_IMPL type_param_list IDENT KW_FOR ref_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, IS_UNSAFE: 1, IMPL_TYPE_PARAMS: $3, NAME: $4, TYPE: $6, WHERE: $7, ITEMS: $... }
-                / KW_UNSAFE KW_IMPL type_param_list IDENT KW_FOR simple_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, IS_UNSAFE: 1, IMPL_TYPE_PARAMS: $3, NAME: $4, TYPE: $6, WHERE: $7, ITEMS: $... }
-                / KW_UNSAFE KW_IMPL IDENT LT type_arg_list GT_TYPE KW_FOR simple_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, IS_UNSAFE: 1, NAME: $3, TYPE_PARAMS: $5, TYPE: $8, WHERE: $9, ITEMS: $... }
-                / KW_UNSAFE KW_IMPL IDENT KW_FOR ptr_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, IS_UNSAFE: 1, NAME: $3, TYPE: $5, WHERE: $6, ITEMS: $... }
-                / KW_UNSAFE KW_IMPL IDENT KW_FOR ref_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, IS_UNSAFE: 1, NAME: $3, TYPE: $5, WHERE: $6, ITEMS: $... }
-                / KW_UNSAFE KW_IMPL IDENT KW_FOR simple_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, IS_UNSAFE: 1, NAME: $3, TYPE: $5, WHERE: $6, ITEMS: $... }
+    impl_block <- KW_UNSAFE KW_IMPL type_param_list IDENT trait_qual_seg* LT type_arg_list GT_TYPE KW_FOR simple_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, IS_UNSAFE: 1, IMPL_TYPE_PARAMS: $3, NAME: $4, QUAL_PARTS: $5, TYPE_PARAMS: $7, TYPE: $10, WHERE: $11, ITEMS: $... }
+                / KW_UNSAFE KW_IMPL type_param_list IDENT trait_qual_seg* KW_FOR ptr_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, IS_UNSAFE: 1, IMPL_TYPE_PARAMS: $3, NAME: $4, QUAL_PARTS: $5, TYPE: $7, WHERE: $8, ITEMS: $... }
+                / KW_UNSAFE KW_IMPL type_param_list IDENT trait_qual_seg* KW_FOR ref_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, IS_UNSAFE: 1, IMPL_TYPE_PARAMS: $3, NAME: $4, QUAL_PARTS: $5, TYPE: $7, WHERE: $8, ITEMS: $... }
+                / KW_UNSAFE KW_IMPL type_param_list IDENT trait_qual_seg* KW_FOR simple_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, IS_UNSAFE: 1, IMPL_TYPE_PARAMS: $3, NAME: $4, QUAL_PARTS: $5, TYPE: $7, WHERE: $8, ITEMS: $... }
+                / KW_UNSAFE KW_IMPL IDENT trait_qual_seg* LT type_arg_list GT_TYPE KW_FOR simple_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, IS_UNSAFE: 1, NAME: $3, QUAL_PARTS: $4, TYPE_PARAMS: $6, TYPE: $9, WHERE: $10, ITEMS: $... }
+                / KW_UNSAFE KW_IMPL IDENT trait_qual_seg* KW_FOR ptr_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, IS_UNSAFE: 1, NAME: $3, QUAL_PARTS: $4, TYPE: $6, WHERE: $7, ITEMS: $... }
+                / KW_UNSAFE KW_IMPL IDENT trait_qual_seg* KW_FOR ref_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, IS_UNSAFE: 1, NAME: $3, QUAL_PARTS: $4, TYPE: $6, WHERE: $7, ITEMS: $... }
+                / KW_UNSAFE KW_IMPL IDENT trait_qual_seg* KW_FOR simple_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, IS_UNSAFE: 1, NAME: $3, QUAL_PARTS: $4, TYPE: $6, WHERE: $7, ITEMS: $... }
                 / KW_UNSAFE KW_IMPL type_param_list simple_type where_clause? LBRACE impl_item_or_doc* RBRACE
                => { CODE: IMPL_BLOCK, IS_UNSAFE: 1, TYPE_PARAMS: $3, TYPE: $4, WHERE: $5, ITEMS: $... }
                 / KW_UNSAFE KW_IMPL simple_type where_clause? LBRACE impl_item_or_doc* RBRACE
                => { CODE: IMPL_BLOCK, IS_UNSAFE: 1, TYPE: $3, WHERE: $4, ITEMS: $... }
                 // Negative impls: `impl !Trait for Type {}` (empty body).
-                / KW_IMPL type_param_list BANG IDENT KW_FOR simple_type where_clause? LBRACE RBRACE
-               => { CODE: IMPL_BLOCK, IS_NEGATIVE: 1, IMPL_TYPE_PARAMS: $2, NAME: $4, TYPE: $6, WHERE: $7 }
-                / KW_IMPL type_param_list BANG IDENT KW_FOR ptr_type where_clause? LBRACE RBRACE
-               => { CODE: IMPL_BLOCK, IS_NEGATIVE: 1, IMPL_TYPE_PARAMS: $2, NAME: $4, TYPE: $6, WHERE: $7 }
-                / KW_IMPL type_param_list BANG IDENT KW_FOR ref_type where_clause? LBRACE RBRACE
-               => { CODE: IMPL_BLOCK, IS_NEGATIVE: 1, IMPL_TYPE_PARAMS: $2, NAME: $4, TYPE: $6, WHERE: $7 }
-                / KW_IMPL BANG IDENT KW_FOR simple_type where_clause? LBRACE RBRACE
-               => { CODE: IMPL_BLOCK, IS_NEGATIVE: 1, NAME: $3, TYPE: $5, WHERE: $6 }
-                / KW_IMPL BANG IDENT KW_FOR ptr_type where_clause? LBRACE RBRACE
-               => { CODE: IMPL_BLOCK, IS_NEGATIVE: 1, NAME: $3, TYPE: $5, WHERE: $6 }
-                / KW_IMPL BANG IDENT KW_FOR ref_type where_clause? LBRACE RBRACE
-               => { CODE: IMPL_BLOCK, IS_NEGATIVE: 1, NAME: $3, TYPE: $5, WHERE: $6 }
-                / KW_IMPL type_param_list IDENT LT type_arg_list GT_TYPE KW_FOR simple_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, IMPL_TYPE_PARAMS: $2, NAME: $3, TYPE_PARAMS: $5, TYPE: $8, WHERE: $9, ITEMS: $... }
-                / KW_IMPL type_param_list IDENT LT type_arg_list GT_TYPE KW_FOR ref_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, IMPL_TYPE_PARAMS: $2, NAME: $3, TYPE_PARAMS: $5, TYPE: $8, WHERE: $9, ITEMS: $... }
-                / KW_IMPL type_param_list IDENT KW_FOR ptr_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, IMPL_TYPE_PARAMS: $2, NAME: $3, TYPE: $5, WHERE: $6, ITEMS: $... }
-                / KW_IMPL type_param_list IDENT KW_FOR ref_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, IMPL_TYPE_PARAMS: $2, NAME: $3, TYPE: $5, WHERE: $6, ITEMS: $... }
-                / KW_IMPL type_param_list IDENT KW_FOR simple_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, IMPL_TYPE_PARAMS: $2, NAME: $3, TYPE: $5, WHERE: $6, ITEMS: $... }
+                / KW_IMPL type_param_list BANG IDENT trait_qual_seg* KW_FOR simple_type where_clause? LBRACE RBRACE
+               => { CODE: IMPL_BLOCK, IS_NEGATIVE: 1, IMPL_TYPE_PARAMS: $2, NAME: $4, QUAL_PARTS: $5, TYPE: $7, WHERE: $8 }
+                / KW_IMPL type_param_list BANG IDENT trait_qual_seg* KW_FOR ptr_type where_clause? LBRACE RBRACE
+               => { CODE: IMPL_BLOCK, IS_NEGATIVE: 1, IMPL_TYPE_PARAMS: $2, NAME: $4, QUAL_PARTS: $5, TYPE: $7, WHERE: $8 }
+                / KW_IMPL type_param_list BANG IDENT trait_qual_seg* KW_FOR ref_type where_clause? LBRACE RBRACE
+               => { CODE: IMPL_BLOCK, IS_NEGATIVE: 1, IMPL_TYPE_PARAMS: $2, NAME: $4, QUAL_PARTS: $5, TYPE: $7, WHERE: $8 }
+                / KW_IMPL BANG IDENT trait_qual_seg* KW_FOR simple_type where_clause? LBRACE RBRACE
+               => { CODE: IMPL_BLOCK, IS_NEGATIVE: 1, NAME: $3, QUAL_PARTS: $4, TYPE: $6, WHERE: $7 }
+                / KW_IMPL BANG IDENT trait_qual_seg* KW_FOR ptr_type where_clause? LBRACE RBRACE
+               => { CODE: IMPL_BLOCK, IS_NEGATIVE: 1, NAME: $3, QUAL_PARTS: $4, TYPE: $6, WHERE: $7 }
+                / KW_IMPL BANG IDENT trait_qual_seg* KW_FOR ref_type where_clause? LBRACE RBRACE
+               => { CODE: IMPL_BLOCK, IS_NEGATIVE: 1, NAME: $3, QUAL_PARTS: $4, TYPE: $6, WHERE: $7 }
+                / KW_IMPL type_param_list IDENT trait_qual_seg* LT type_arg_list GT_TYPE KW_FOR simple_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, IMPL_TYPE_PARAMS: $2, NAME: $3, QUAL_PARTS: $4, TYPE_PARAMS: $6, TYPE: $9, WHERE: $10, ITEMS: $... }
+                / KW_IMPL type_param_list IDENT trait_qual_seg* LT type_arg_list GT_TYPE KW_FOR ref_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, IMPL_TYPE_PARAMS: $2, NAME: $3, QUAL_PARTS: $4, TYPE_PARAMS: $6, TYPE: $9, WHERE: $10, ITEMS: $... }
+                / KW_IMPL type_param_list IDENT trait_qual_seg* KW_FOR ptr_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, IMPL_TYPE_PARAMS: $2, NAME: $3, QUAL_PARTS: $4, TYPE: $6, WHERE: $7, ITEMS: $... }
+                / KW_IMPL type_param_list IDENT trait_qual_seg* KW_FOR ref_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, IMPL_TYPE_PARAMS: $2, NAME: $3, QUAL_PARTS: $4, TYPE: $6, WHERE: $7, ITEMS: $... }
+                / KW_IMPL type_param_list IDENT trait_qual_seg* KW_FOR simple_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, IMPL_TYPE_PARAMS: $2, NAME: $3, QUAL_PARTS: $4, TYPE: $6, WHERE: $7, ITEMS: $... }
                 // Antiquot trait-name in impl-position (`impl<G> #Trait for T`);
                 // NAME_VAR holds the ident-placeholder resolved at splice time.
                 // Only legal inside quote_item! bodies (sema gates). Placed after
@@ -1171,48 +1192,48 @@
                 // `dyn Trait` (legacy DYN_TYPE). These alts come BEFORE the
                 // simple_type fallback so bare-bracket/dyn shapes match here
                 // instead of being mis-parsed as IDENTs.
-                / KW_IMPL type_param_list IDENT KW_FOR arr_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, IMPL_TYPE_PARAMS: $2, NAME: $3, TYPE: $5, WHERE: $6, ITEMS: $... }
-                / KW_IMPL type_param_list IDENT KW_FOR dyn_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, IMPL_TYPE_PARAMS: $2, NAME: $3, TYPE: $5, WHERE: $6, ITEMS: $... }
+                / KW_IMPL type_param_list IDENT trait_qual_seg* KW_FOR arr_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, IMPL_TYPE_PARAMS: $2, NAME: $3, QUAL_PARTS: $4, TYPE: $6, WHERE: $7, ITEMS: $... }
+                / KW_IMPL type_param_list IDENT trait_qual_seg* KW_FOR dyn_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, IMPL_TYPE_PARAMS: $2, NAME: $3, QUAL_PARTS: $4, TYPE: $6, WHERE: $7, ITEMS: $... }
                 // The same targets under a trait WITH type arguments —
                 // `impl<T> Tr<T> for [T]`, `impl<T> Tr<T> for [T; 3]`,
                 // `impl<A, B> Tr<A> for (A, B)`, `impl Tr<i64> for [i64; 2]`
                 // (Rust accepts every one; they were syntax errors).
-                / KW_IMPL type_param_list IDENT LT type_arg_list GT_TYPE KW_FOR arr_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, IMPL_TYPE_PARAMS: $2, NAME: $3, TYPE_PARAMS: $5, TYPE: $8, WHERE: $9, ITEMS: $... }
-                / KW_IMPL type_param_list IDENT LT type_arg_list GT_TYPE KW_FOR dyn_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, IMPL_TYPE_PARAMS: $2, NAME: $3, TYPE_PARAMS: $5, TYPE: $8, WHERE: $9, ITEMS: $... }
-                / KW_IMPL type_param_list IDENT LT type_arg_list GT_TYPE KW_FOR tuple_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, IMPL_TYPE_PARAMS: $2, NAME: $3, TYPE_PARAMS: $5, TYPE: $8, WHERE: $9, ITEMS: $... }
-                / KW_IMPL IDENT LT type_arg_list GT_TYPE KW_FOR arr_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, NAME: $2, TYPE_PARAMS: $4, TYPE: $7, WHERE: $8, ITEMS: $... }
-                / KW_IMPL IDENT LT type_arg_list GT_TYPE KW_FOR tuple_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, NAME: $2, TYPE_PARAMS: $4, TYPE: $7, WHERE: $8, ITEMS: $... }
+                / KW_IMPL type_param_list IDENT trait_qual_seg* LT type_arg_list GT_TYPE KW_FOR arr_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, IMPL_TYPE_PARAMS: $2, NAME: $3, QUAL_PARTS: $4, TYPE_PARAMS: $6, TYPE: $9, WHERE: $10, ITEMS: $... }
+                / KW_IMPL type_param_list IDENT trait_qual_seg* LT type_arg_list GT_TYPE KW_FOR dyn_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, IMPL_TYPE_PARAMS: $2, NAME: $3, QUAL_PARTS: $4, TYPE_PARAMS: $6, TYPE: $9, WHERE: $10, ITEMS: $... }
+                / KW_IMPL type_param_list IDENT trait_qual_seg* LT type_arg_list GT_TYPE KW_FOR tuple_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, IMPL_TYPE_PARAMS: $2, NAME: $3, QUAL_PARTS: $4, TYPE_PARAMS: $6, TYPE: $9, WHERE: $10, ITEMS: $... }
+                / KW_IMPL IDENT trait_qual_seg* LT type_arg_list GT_TYPE KW_FOR arr_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, NAME: $2, QUAL_PARTS: $3, TYPE_PARAMS: $5, TYPE: $8, WHERE: $9, ITEMS: $... }
+                / KW_IMPL IDENT trait_qual_seg* LT type_arg_list GT_TYPE KW_FOR tuple_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, NAME: $2, QUAL_PARTS: $3, TYPE_PARAMS: $5, TYPE: $8, WHERE: $9, ITEMS: $... }
                 // SL-sl-08: tuple impl target — `impl<A,B> Debug for (A,B)`.
-                / KW_IMPL type_param_list IDENT KW_FOR tuple_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, IMPL_TYPE_PARAMS: $2, NAME: $3, TYPE: $5, WHERE: $6, ITEMS: $... }
-                / KW_IMPL IDENT KW_FOR tuple_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, NAME: $2, TYPE: $4, WHERE: $5, ITEMS: $... }
+                / KW_IMPL type_param_list IDENT trait_qual_seg* KW_FOR tuple_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, IMPL_TYPE_PARAMS: $2, NAME: $3, QUAL_PARTS: $4, TYPE: $6, WHERE: $7, ITEMS: $... }
+                / KW_IMPL IDENT trait_qual_seg* KW_FOR tuple_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, NAME: $2, QUAL_PARTS: $3, TYPE: $5, WHERE: $6, ITEMS: $... }
                 // G149-6: fn-pointer impl target — `impl<A,B,C> MyTrait for fn(A,B)->C`.
-                / KW_IMPL type_param_list IDENT KW_FOR fn_ptr_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, IMPL_TYPE_PARAMS: $2, NAME: $3, TYPE: $5, WHERE: $6, ITEMS: $... }
-                / KW_IMPL IDENT KW_FOR fn_ptr_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, NAME: $2, TYPE: $4, WHERE: $5, ITEMS: $... }
-                / KW_IMPL IDENT LT type_arg_list GT_TYPE KW_FOR simple_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, NAME: $2, TYPE_PARAMS: $4, TYPE: $7, WHERE: $8, ITEMS: $... }
-                / KW_IMPL IDENT LT type_arg_list GT_TYPE KW_FOR ref_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, NAME: $2, TYPE_PARAMS: $4, TYPE: $7, WHERE: $8, ITEMS: $... }
-                / KW_IMPL IDENT KW_FOR ptr_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, NAME: $2, TYPE: $4, WHERE: $5, ITEMS: $... }
-                / KW_IMPL IDENT KW_FOR ref_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, NAME: $2, TYPE: $4, WHERE: $5, ITEMS: $... }
-                / KW_IMPL IDENT KW_FOR arr_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, NAME: $2, TYPE: $4, WHERE: $5, ITEMS: $... }
-                / KW_IMPL IDENT KW_FOR dyn_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, NAME: $2, TYPE: $4, WHERE: $5, ITEMS: $... }
-                / KW_IMPL IDENT KW_FOR simple_type where_clause? LBRACE impl_item_or_doc* RBRACE
-               => { CODE: IMPL_BLOCK, NAME: $2, TYPE: $4, WHERE: $5, ITEMS: $... }
+                / KW_IMPL type_param_list IDENT trait_qual_seg* KW_FOR fn_ptr_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, IMPL_TYPE_PARAMS: $2, NAME: $3, QUAL_PARTS: $4, TYPE: $6, WHERE: $7, ITEMS: $... }
+                / KW_IMPL IDENT trait_qual_seg* KW_FOR fn_ptr_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, NAME: $2, QUAL_PARTS: $3, TYPE: $5, WHERE: $6, ITEMS: $... }
+                / KW_IMPL IDENT trait_qual_seg* LT type_arg_list GT_TYPE KW_FOR simple_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, NAME: $2, QUAL_PARTS: $3, TYPE_PARAMS: $5, TYPE: $8, WHERE: $9, ITEMS: $... }
+                / KW_IMPL IDENT trait_qual_seg* LT type_arg_list GT_TYPE KW_FOR ref_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, NAME: $2, QUAL_PARTS: $3, TYPE_PARAMS: $5, TYPE: $8, WHERE: $9, ITEMS: $... }
+                / KW_IMPL IDENT trait_qual_seg* KW_FOR ptr_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, NAME: $2, QUAL_PARTS: $3, TYPE: $5, WHERE: $6, ITEMS: $... }
+                / KW_IMPL IDENT trait_qual_seg* KW_FOR ref_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, NAME: $2, QUAL_PARTS: $3, TYPE: $5, WHERE: $6, ITEMS: $... }
+                / KW_IMPL IDENT trait_qual_seg* KW_FOR arr_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, NAME: $2, QUAL_PARTS: $3, TYPE: $5, WHERE: $6, ITEMS: $... }
+                / KW_IMPL IDENT trait_qual_seg* KW_FOR dyn_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, NAME: $2, QUAL_PARTS: $3, TYPE: $5, WHERE: $6, ITEMS: $... }
+                / KW_IMPL IDENT trait_qual_seg* KW_FOR simple_type where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, NAME: $2, QUAL_PARTS: $3, TYPE: $5, WHERE: $6, ITEMS: $... }
                 // Antiquot trait-name, non-generic impl (`impl #Trait for T`).
                 // where_clause omitted (NAME_VAR shares slot 38 with WHERE).
                 / KW_IMPL HASH IDENT KW_FOR simple_type LBRACE impl_item_or_doc* RBRACE
@@ -1619,30 +1640,30 @@
     // syntax (no redundant `extern` keyword, matching Rust). The
     // produced EXTERN_FN node has no VALUE — sema_collect splices it
     // with the block's ABI inherited at the splice site.
-    extern_block_item <- KW_FN IDENT LPAREN param_list COMMA DOTDOTDOT RPAREN ARROW type_ref SEMI
-                     => { CODE: EXTERN_FN, NAME: $2, PARAMS: $4, RET_TYPE: $9, IS_VARARG: true }
-                      / KW_FN IDENT LPAREN param_list? RPAREN ARROW type_ref SEMI
-                     => { CODE: EXTERN_FN, NAME: $2, PARAMS: $4, RET_TYPE: $7 }
-                      / KW_FN IDENT LPAREN param_list? RPAREN SEMI
-                     => { CODE: EXTERN_FN, NAME: $2, PARAMS: $4 }
-                      / KW_STATIC KW_MUT IDENT COLON type_ref SEMI
-                     => { CODE: STATIC_DEF, IS_MUT: 1, NAME: $3, TYPE: $5 }
+    extern_block_item <- pub_vis? KW_FN IDENT LPAREN param_list COMMA DOTDOTDOT RPAREN ARROW type_ref SEMI
+                     => { CODE: EXTERN_FN, VIS: $1, NAME: $3, PARAMS: $5, RET_TYPE: $10, IS_VARARG: true }
+                      / pub_vis? KW_FN IDENT LPAREN param_list? RPAREN ARROW type_ref SEMI
+                     => { CODE: EXTERN_FN, VIS: $1, NAME: $3, PARAMS: $5, RET_TYPE: $8 }
+                      / pub_vis? KW_FN IDENT LPAREN param_list? RPAREN SEMI
+                     => { CODE: EXTERN_FN, VIS: $1, NAME: $3, PARAMS: $5 }
+                      / pub_vis? KW_STATIC KW_MUT IDENT COLON type_ref SEMI
+                     => { CODE: STATIC_DEF, VIS: $1, IS_MUT: 1, NAME: $4, TYPE: $6 }
                       // Extern immutable static: STATIC_DEF with no VALUE —
                       // sema marks is_extern (external global, no initializer).
-                      / KW_STATIC IDENT COLON type_ref SEMI
-                     => { CODE: STATIC_DEF, NAME: $2, TYPE: $4 }
-    extern_fn_def <- KW_EXTERN STRING KW_FN IDENT LPAREN param_list COMMA DOTDOTDOT RPAREN ARROW type_ref SEMI
-                  => { CODE: EXTERN_FN, NAME: $4, PARAMS: $6, RET_TYPE: $11, VALUE: $2, IS_VARARG: true }
-                   / KW_EXTERN STRING KW_FN IDENT LPAREN param_list? RPAREN ARROW type_ref SEMI
-                  => { CODE: EXTERN_FN, NAME: $4, PARAMS: $6, RET_TYPE: $9, VALUE: $2 }
-                   / KW_EXTERN STRING KW_FN IDENT LPAREN param_list? RPAREN SEMI
-                  => { CODE: EXTERN_FN, NAME: $4, PARAMS: $6, VALUE: $2 }
-                   / KW_EXTERN KW_FN IDENT LPAREN param_list COMMA DOTDOTDOT RPAREN ARROW type_ref SEMI
-                  => { CODE: EXTERN_FN, NAME: $3, PARAMS: $5, RET_TYPE: $10, IS_VARARG: true }
-                   / KW_EXTERN KW_FN IDENT LPAREN param_list? RPAREN ARROW type_ref SEMI
-                  => { CODE: EXTERN_FN, NAME: $3, PARAMS: $5, RET_TYPE: $8 }
-                   / KW_EXTERN KW_FN IDENT LPAREN param_list? RPAREN SEMI
-                  => { CODE: EXTERN_FN, NAME: $3, PARAMS: $5 }
+                      / pub_vis? KW_STATIC IDENT COLON type_ref SEMI
+                     => { CODE: STATIC_DEF, VIS: $1, NAME: $3, TYPE: $5 }
+    extern_fn_def <- pub_vis? KW_EXTERN STRING KW_FN IDENT LPAREN param_list COMMA DOTDOTDOT RPAREN ARROW type_ref SEMI
+                  => { CODE: EXTERN_FN, VIS: $1, NAME: $5, PARAMS: $7, RET_TYPE: $12, VALUE: $3, IS_VARARG: true }
+                   / pub_vis? KW_EXTERN STRING KW_FN IDENT LPAREN param_list? RPAREN ARROW type_ref SEMI
+                  => { CODE: EXTERN_FN, VIS: $1, NAME: $5, PARAMS: $7, RET_TYPE: $10, VALUE: $3 }
+                   / pub_vis? KW_EXTERN STRING KW_FN IDENT LPAREN param_list? RPAREN SEMI
+                  => { CODE: EXTERN_FN, VIS: $1, NAME: $5, PARAMS: $7, VALUE: $3 }
+                   / pub_vis? KW_EXTERN KW_FN IDENT LPAREN param_list COMMA DOTDOTDOT RPAREN ARROW type_ref SEMI
+                  => { CODE: EXTERN_FN, VIS: $1, NAME: $4, PARAMS: $6, RET_TYPE: $11, IS_VARARG: true }
+                   / pub_vis? KW_EXTERN KW_FN IDENT LPAREN param_list? RPAREN ARROW type_ref SEMI
+                  => { CODE: EXTERN_FN, VIS: $1, NAME: $4, PARAMS: $6, RET_TYPE: $9 }
+                   / pub_vis? KW_EXTERN KW_FN IDENT LPAREN param_list? RPAREN SEMI
+                  => { CODE: EXTERN_FN, VIS: $1, NAME: $4, PARAMS: $6 }
 
     // where T: Trait, U: Trait2
     where_clause <- KW_WHERE where_pred (COMMA where_pred)* COMMA?
@@ -1790,7 +1811,13 @@
                / param (COMMA param)* (COMMA !DOTDOTDOT)?
               => { ITEMS: $... }
 
-    param <- annotation+ param
+    // A quote repetition `#( #n: #t ),*` — one parameter per cursor element
+    // (as `field_def`'s); `HASH LPAREN` never begins a plain parameter.
+    param <- HASH LPAREN param RPAREN COMMA STAR
+          => { CODE: REPEAT_GROUP, VALUE: $3, OP: 1 }
+           / HASH LPAREN param RPAREN STAR
+          => { CODE: REPEAT_GROUP, VALUE: $3, OP: 0 }
+           / annotation+ param
            / KW_REF IDENT COLON type_ref
           => { CODE: PARAM, NAME: $2, TYPE: $4, IS_REF: true }
            // `fn f(mut x: T)` — the parameter is a *mutable local binding*
@@ -1861,26 +1888,26 @@
                     / trait_bound
     impl_more <- (PLUS impl_more_item)+
               => { ITEMS: $... }
-    impl_type <- KW_IMPL IDENT LT bound_arg_list GT_TYPE impl_more
-              => { CODE: IMPL_TYPE, NAME: $2, TYPE_PARAMS: $4, SUPERS: $6 }
-               / KW_IMPL IDENT LPAREN closure_type_args RPAREN ARROW type_ref impl_more
-              => { CODE: IMPL_TYPE, NAME: $2, PARAMS: $4, RET_TYPE: $7, SUPERS: $8 }
-               / KW_IMPL IDENT LPAREN RPAREN ARROW type_ref impl_more
-              => { CODE: IMPL_TYPE, NAME: $2, RET_TYPE: $6, SUPERS: $7 }
-               / KW_IMPL IDENT impl_more
-              => { CODE: IMPL_TYPE, NAME: $2, SUPERS: $3 }
-               / KW_IMPL IDENT LT bound_arg_list GT_TYPE
-              => { CODE: IMPL_TYPE, NAME: $2, TYPE_PARAMS: $4 }
-               / KW_IMPL IDENT LPAREN closure_type_args RPAREN ARROW type_ref
-              => { CODE: IMPL_TYPE, NAME: $2, PARAMS: $4, RET_TYPE: $7 }
-               / KW_IMPL IDENT LPAREN RPAREN ARROW type_ref
-              => { CODE: IMPL_TYPE, NAME: $2, RET_TYPE: $6 }
-               / KW_IMPL IDENT LPAREN closure_type_args RPAREN
-              => { CODE: IMPL_TYPE, NAME: $2, PARAMS: $4 }
-               / KW_IMPL IDENT LPAREN RPAREN
-              => { CODE: IMPL_TYPE, NAME: $2 }
-               / KW_IMPL IDENT
-              => { CODE: IMPL_TYPE, NAME: $2 }
+    impl_type <- KW_IMPL IDENT trait_qual_seg* LT bound_arg_list GT_TYPE impl_more
+              => { CODE: IMPL_TYPE, NAME: $2, QUAL_PARTS: $3, TYPE_PARAMS: $5, SUPERS: $7 }
+               / KW_IMPL IDENT trait_qual_seg* LPAREN closure_type_args RPAREN ARROW type_ref impl_more
+              => { CODE: IMPL_TYPE, NAME: $2, QUAL_PARTS: $3, PARAMS: $5, RET_TYPE: $8, SUPERS: $9 }
+               / KW_IMPL IDENT trait_qual_seg* LPAREN RPAREN ARROW type_ref impl_more
+              => { CODE: IMPL_TYPE, NAME: $2, QUAL_PARTS: $3, RET_TYPE: $7, SUPERS: $8 }
+               / KW_IMPL IDENT trait_qual_seg* impl_more
+              => { CODE: IMPL_TYPE, NAME: $2, QUAL_PARTS: $3, SUPERS: $4 }
+               / KW_IMPL IDENT trait_qual_seg* LT bound_arg_list GT_TYPE
+              => { CODE: IMPL_TYPE, NAME: $2, QUAL_PARTS: $3, TYPE_PARAMS: $5 }
+               / KW_IMPL IDENT trait_qual_seg* LPAREN closure_type_args RPAREN ARROW type_ref
+              => { CODE: IMPL_TYPE, NAME: $2, QUAL_PARTS: $3, PARAMS: $5, RET_TYPE: $8 }
+               / KW_IMPL IDENT trait_qual_seg* LPAREN RPAREN ARROW type_ref
+              => { CODE: IMPL_TYPE, NAME: $2, QUAL_PARTS: $3, RET_TYPE: $7 }
+               / KW_IMPL IDENT trait_qual_seg* LPAREN closure_type_args RPAREN
+              => { CODE: IMPL_TYPE, NAME: $2, QUAL_PARTS: $3, PARAMS: $5 }
+               / KW_IMPL IDENT trait_qual_seg* LPAREN RPAREN
+              => { CODE: IMPL_TYPE, NAME: $2, QUAL_PARTS: $3 }
+               / KW_IMPL IDENT trait_qual_seg*
+              => { CODE: IMPL_TYPE, NAME: $2, QUAL_PARTS: $3 }
 
     // wstatic_lit_type intentionally absent: `@{...}` is a WritStatic *value*,
     // not a type. At type-arg position (`Foo<@{...}>`) it goes through
@@ -1996,101 +2023,101 @@
     // AMP; IS_REF (slot 45) is otherwise unused on a DYN_TYPE.
     dyn_auto_bound <- PLUS IDENT    => { CODE: AUTO_TRAIT_BOUND, NAME: $2 }
                    / PLUS LIFETIME => { CODE: AUTO_LIFE_BOUND,  NAME: $2 }
-    dyn_type <- AMP LIFETIME KW_MUT KW_DYN IDENT LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $5, LIFETIME: $2, IS_MUT: true, ITEMS: $..., IS_REF: true }
-              / AMP LIFETIME KW_MUT KW_DYN IDENT dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $5, LIFETIME: $2, IS_MUT: true, ITEMS: $..., IS_REF: true }
-              / AMP LIFETIME KW_DYN IDENT LPAREN closure_type_args RPAREN ARROW type_ref dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $4, LIFETIME: $2, PARAMS: $6, RET_TYPE: $9, ITEMS: $..., IS_REF: true }
-              / AMP LIFETIME KW_DYN IDENT LPAREN RPAREN ARROW type_ref dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $4, LIFETIME: $2, RET_TYPE: $8, ITEMS: $..., IS_REF: true }
-              / AMP LIFETIME KW_DYN IDENT LPAREN closure_type_args RPAREN dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $4, LIFETIME: $2, PARAMS: $6, ITEMS: $..., IS_REF: true }
-              / AMP LIFETIME KW_DYN IDENT LPAREN RPAREN dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $4, LIFETIME: $2, ITEMS: $..., IS_REF: true }
-              / AMP LIFETIME KW_DYN IDENT LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $4, LIFETIME: $2, ITEMS: $..., IS_REF: true }
-              / AMP LIFETIME KW_DYN IDENT dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $4, LIFETIME: $2, ITEMS: $..., IS_REF: true }
-              / AMP KW_MUT KW_DYN hrtb_binder IDENT LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $5, IS_MUT: true, HRTB_BINDERS: $4, ITEMS: $..., IS_REF: true }
-              / AMP KW_MUT KW_DYN hrtb_binder IDENT LPAREN closure_type_args RPAREN ARROW type_ref dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $5, IS_MUT: true, HRTB_BINDERS: $4, PARAMS: $7, RET_TYPE: $10, ITEMS: $..., IS_REF: true }
-              / AMP KW_MUT KW_DYN hrtb_binder IDENT LPAREN RPAREN ARROW type_ref dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $5, IS_MUT: true, HRTB_BINDERS: $4, RET_TYPE: $9, ITEMS: $..., IS_REF: true }
-              / AMP KW_MUT KW_DYN hrtb_binder IDENT LPAREN closure_type_args RPAREN dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $5, IS_MUT: true, HRTB_BINDERS: $4, PARAMS: $7, ITEMS: $..., IS_REF: true }
-              / AMP KW_MUT KW_DYN hrtb_binder IDENT LPAREN RPAREN dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $5, IS_MUT: true, HRTB_BINDERS: $4, ITEMS: $..., IS_REF: true }
-              / AMP KW_MUT KW_DYN hrtb_binder IDENT dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $5, IS_MUT: true, HRTB_BINDERS: $4, ITEMS: $..., IS_REF: true }
-              / AMP KW_DYN hrtb_binder IDENT LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $4, HRTB_BINDERS: $3, ITEMS: $..., IS_REF: true }
-              / AMP KW_DYN hrtb_binder IDENT LPAREN closure_type_args RPAREN ARROW type_ref dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $4, HRTB_BINDERS: $3, PARAMS: $6, RET_TYPE: $9, ITEMS: $..., IS_REF: true }
-              / AMP KW_DYN hrtb_binder IDENT LPAREN RPAREN ARROW type_ref dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $4, HRTB_BINDERS: $3, RET_TYPE: $8, ITEMS: $..., IS_REF: true }
-              / AMP KW_DYN hrtb_binder IDENT LPAREN closure_type_args RPAREN dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $4, HRTB_BINDERS: $3, PARAMS: $6, ITEMS: $..., IS_REF: true }
-              / AMP KW_DYN hrtb_binder IDENT LPAREN RPAREN dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $4, HRTB_BINDERS: $3, ITEMS: $..., IS_REF: true }
-              / AMP KW_DYN hrtb_binder IDENT dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $4, HRTB_BINDERS: $3, ITEMS: $..., IS_REF: true }
-              / AMP KW_MUT KW_DYN IDENT LPAREN closure_type_args RPAREN ARROW type_ref dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $4, IS_MUT: true, PARAMS: $6, RET_TYPE: $9, ITEMS: $..., IS_REF: true }
-              / AMP KW_MUT KW_DYN IDENT LPAREN RPAREN ARROW type_ref dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $4, IS_MUT: true, RET_TYPE: $8, ITEMS: $..., IS_REF: true }
-              / AMP KW_MUT KW_DYN IDENT LPAREN closure_type_args RPAREN dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $4, IS_MUT: true, PARAMS: $6, ITEMS: $..., IS_REF: true }
-              / AMP KW_MUT KW_DYN IDENT LPAREN RPAREN dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $4, IS_MUT: true, ITEMS: $..., IS_REF: true }
-              / AMP KW_MUT KW_DYN IDENT LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $4, IS_MUT: true, ITEMS: $..., IS_REF: true }
-              / AMP KW_MUT KW_DYN IDENT dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $4, IS_MUT: true, ITEMS: $..., IS_REF: true }
-              / AMP KW_DYN IDENT LPAREN closure_type_args RPAREN ARROW type_ref dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $3, PARAMS: $5, RET_TYPE: $8, ITEMS: $..., IS_REF: true }
-              / AMP KW_DYN IDENT LPAREN RPAREN ARROW type_ref dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $3, RET_TYPE: $7, ITEMS: $..., IS_REF: true }
-              / AMP KW_DYN IDENT LPAREN closure_type_args RPAREN dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $3, PARAMS: $5, ITEMS: $..., IS_REF: true }
-              / AMP KW_DYN IDENT LPAREN RPAREN dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $3, ITEMS: $..., IS_REF: true }
-              / AMP KW_DYN IDENT LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $3, ITEMS: $..., IS_REF: true }
-              / AMP KW_DYN IDENT dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $3, ITEMS: $..., IS_REF: true }
+    dyn_type <- AMP LIFETIME KW_MUT KW_DYN IDENT trait_qual_seg* LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $5, QUAL_PARTS: $6, LIFETIME: $2, IS_MUT: true, ITEMS: $..., IS_REF: true }
+              / AMP LIFETIME KW_MUT KW_DYN IDENT trait_qual_seg* dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $5, QUAL_PARTS: $6, LIFETIME: $2, IS_MUT: true, ITEMS: $..., IS_REF: true }
+              / AMP LIFETIME KW_DYN IDENT trait_qual_seg* LPAREN closure_type_args RPAREN ARROW type_ref dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, LIFETIME: $2, PARAMS: $7, RET_TYPE: $10, ITEMS: $..., IS_REF: true }
+              / AMP LIFETIME KW_DYN IDENT trait_qual_seg* LPAREN RPAREN ARROW type_ref dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, LIFETIME: $2, RET_TYPE: $9, ITEMS: $..., IS_REF: true }
+              / AMP LIFETIME KW_DYN IDENT trait_qual_seg* LPAREN closure_type_args RPAREN dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, LIFETIME: $2, PARAMS: $7, ITEMS: $..., IS_REF: true }
+              / AMP LIFETIME KW_DYN IDENT trait_qual_seg* LPAREN RPAREN dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, LIFETIME: $2, ITEMS: $..., IS_REF: true }
+              / AMP LIFETIME KW_DYN IDENT trait_qual_seg* LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, LIFETIME: $2, ITEMS: $..., IS_REF: true }
+              / AMP LIFETIME KW_DYN IDENT trait_qual_seg* dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, LIFETIME: $2, ITEMS: $..., IS_REF: true }
+              / AMP KW_MUT KW_DYN hrtb_binder IDENT trait_qual_seg* LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $5, QUAL_PARTS: $6, IS_MUT: true, HRTB_BINDERS: $4, ITEMS: $..., IS_REF: true }
+              / AMP KW_MUT KW_DYN hrtb_binder IDENT trait_qual_seg* LPAREN closure_type_args RPAREN ARROW type_ref dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $5, QUAL_PARTS: $6, IS_MUT: true, HRTB_BINDERS: $4, PARAMS: $8, RET_TYPE: $11, ITEMS: $..., IS_REF: true }
+              / AMP KW_MUT KW_DYN hrtb_binder IDENT trait_qual_seg* LPAREN RPAREN ARROW type_ref dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $5, QUAL_PARTS: $6, IS_MUT: true, HRTB_BINDERS: $4, RET_TYPE: $10, ITEMS: $..., IS_REF: true }
+              / AMP KW_MUT KW_DYN hrtb_binder IDENT trait_qual_seg* LPAREN closure_type_args RPAREN dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $5, QUAL_PARTS: $6, IS_MUT: true, HRTB_BINDERS: $4, PARAMS: $8, ITEMS: $..., IS_REF: true }
+              / AMP KW_MUT KW_DYN hrtb_binder IDENT trait_qual_seg* LPAREN RPAREN dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $5, QUAL_PARTS: $6, IS_MUT: true, HRTB_BINDERS: $4, ITEMS: $..., IS_REF: true }
+              / AMP KW_MUT KW_DYN hrtb_binder IDENT trait_qual_seg* dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $5, QUAL_PARTS: $6, IS_MUT: true, HRTB_BINDERS: $4, ITEMS: $..., IS_REF: true }
+              / AMP KW_DYN hrtb_binder IDENT trait_qual_seg* LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, HRTB_BINDERS: $3, ITEMS: $..., IS_REF: true }
+              / AMP KW_DYN hrtb_binder IDENT trait_qual_seg* LPAREN closure_type_args RPAREN ARROW type_ref dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, HRTB_BINDERS: $3, PARAMS: $7, RET_TYPE: $10, ITEMS: $..., IS_REF: true }
+              / AMP KW_DYN hrtb_binder IDENT trait_qual_seg* LPAREN RPAREN ARROW type_ref dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, HRTB_BINDERS: $3, RET_TYPE: $9, ITEMS: $..., IS_REF: true }
+              / AMP KW_DYN hrtb_binder IDENT trait_qual_seg* LPAREN closure_type_args RPAREN dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, HRTB_BINDERS: $3, PARAMS: $7, ITEMS: $..., IS_REF: true }
+              / AMP KW_DYN hrtb_binder IDENT trait_qual_seg* LPAREN RPAREN dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, HRTB_BINDERS: $3, ITEMS: $..., IS_REF: true }
+              / AMP KW_DYN hrtb_binder IDENT trait_qual_seg* dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, HRTB_BINDERS: $3, ITEMS: $..., IS_REF: true }
+              / AMP KW_MUT KW_DYN IDENT trait_qual_seg* LPAREN closure_type_args RPAREN ARROW type_ref dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, IS_MUT: true, PARAMS: $7, RET_TYPE: $10, ITEMS: $..., IS_REF: true }
+              / AMP KW_MUT KW_DYN IDENT trait_qual_seg* LPAREN RPAREN ARROW type_ref dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, IS_MUT: true, RET_TYPE: $9, ITEMS: $..., IS_REF: true }
+              / AMP KW_MUT KW_DYN IDENT trait_qual_seg* LPAREN closure_type_args RPAREN dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, IS_MUT: true, PARAMS: $7, ITEMS: $..., IS_REF: true }
+              / AMP KW_MUT KW_DYN IDENT trait_qual_seg* LPAREN RPAREN dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, IS_MUT: true, ITEMS: $..., IS_REF: true }
+              / AMP KW_MUT KW_DYN IDENT trait_qual_seg* LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, IS_MUT: true, ITEMS: $..., IS_REF: true }
+              / AMP KW_MUT KW_DYN IDENT trait_qual_seg* dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $4, QUAL_PARTS: $5, IS_MUT: true, ITEMS: $..., IS_REF: true }
+              / AMP KW_DYN IDENT trait_qual_seg* LPAREN closure_type_args RPAREN ARROW type_ref dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $3, QUAL_PARTS: $4, PARAMS: $6, RET_TYPE: $9, ITEMS: $..., IS_REF: true }
+              / AMP KW_DYN IDENT trait_qual_seg* LPAREN RPAREN ARROW type_ref dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $3, QUAL_PARTS: $4, RET_TYPE: $8, ITEMS: $..., IS_REF: true }
+              / AMP KW_DYN IDENT trait_qual_seg* LPAREN closure_type_args RPAREN dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $3, QUAL_PARTS: $4, PARAMS: $6, ITEMS: $..., IS_REF: true }
+              / AMP KW_DYN IDENT trait_qual_seg* LPAREN RPAREN dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $3, QUAL_PARTS: $4, ITEMS: $..., IS_REF: true }
+              / AMP KW_DYN IDENT trait_qual_seg* LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $3, QUAL_PARTS: $4, ITEMS: $..., IS_REF: true }
+              / AMP KW_DYN IDENT trait_qual_seg* dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $3, QUAL_PARTS: $4, ITEMS: $..., IS_REF: true }
               // B63.3: HRTB-quantified `dyn for<'a> Trait<&'a T>` and Fn-family
               // variants. Binders captured into HRTB_BINDERS for future region
               // inference; sema currently treats them as plain bound forms.
-              / KW_DYN hrtb_binder IDENT LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $3, HRTB_BINDERS: $2, ITEMS: $... }
-              / KW_DYN hrtb_binder IDENT LPAREN closure_type_args RPAREN ARROW type_ref dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $3, HRTB_BINDERS: $2, PARAMS: $5, RET_TYPE: $8, ITEMS: $... }
-              / KW_DYN hrtb_binder IDENT LPAREN RPAREN ARROW type_ref dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $3, HRTB_BINDERS: $2, RET_TYPE: $7, ITEMS: $... }
-              / KW_DYN hrtb_binder IDENT LPAREN closure_type_args RPAREN dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $3, HRTB_BINDERS: $2, PARAMS: $5, ITEMS: $... }
-              / KW_DYN hrtb_binder IDENT LPAREN RPAREN dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $3, HRTB_BINDERS: $2, ITEMS: $... }
-              / KW_DYN hrtb_binder IDENT dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $3, HRTB_BINDERS: $2, ITEMS: $... }
+              / KW_DYN hrtb_binder IDENT trait_qual_seg* LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $3, QUAL_PARTS: $4, HRTB_BINDERS: $2, ITEMS: $... }
+              / KW_DYN hrtb_binder IDENT trait_qual_seg* LPAREN closure_type_args RPAREN ARROW type_ref dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $3, QUAL_PARTS: $4, HRTB_BINDERS: $2, PARAMS: $6, RET_TYPE: $9, ITEMS: $... }
+              / KW_DYN hrtb_binder IDENT trait_qual_seg* LPAREN RPAREN ARROW type_ref dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $3, QUAL_PARTS: $4, HRTB_BINDERS: $2, RET_TYPE: $8, ITEMS: $... }
+              / KW_DYN hrtb_binder IDENT trait_qual_seg* LPAREN closure_type_args RPAREN dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $3, QUAL_PARTS: $4, HRTB_BINDERS: $2, PARAMS: $6, ITEMS: $... }
+              / KW_DYN hrtb_binder IDENT trait_qual_seg* LPAREN RPAREN dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $3, QUAL_PARTS: $4, HRTB_BINDERS: $2, ITEMS: $... }
+              / KW_DYN hrtb_binder IDENT trait_qual_seg* dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $3, QUAL_PARTS: $4, HRTB_BINDERS: $2, ITEMS: $... }
               // Fn-family forms with parens — `dyn Fn(T1,…) -> R` / `dyn FnMut()` /
               // `dyn FnOnce()`. Arg-type list goes into PARAMS; optional `-> R`
               // into RET_TYPE. Optional `+ 'lt` lifetime bound accepted and
               // ignored by sema (Logos's lifetime model is elision-based).
-              / KW_DYN IDENT LPAREN closure_type_args RPAREN ARROW type_ref dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $2, PARAMS: $4, RET_TYPE: $7, ITEMS: $... }
-              / KW_DYN IDENT LPAREN RPAREN ARROW type_ref dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $2, RET_TYPE: $6, ITEMS: $... }
-              / KW_DYN IDENT LPAREN closure_type_args RPAREN dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $2, PARAMS: $4, ITEMS: $... }
-              / KW_DYN IDENT LPAREN RPAREN dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $2, ITEMS: $... }
-              / KW_DYN IDENT LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $2, ITEMS: $... }
-              / KW_DYN IDENT dyn_auto_bound*
-             => { CODE: DYN_TYPE, NAME: $2, ITEMS: $... }
+              / KW_DYN IDENT trait_qual_seg* LPAREN closure_type_args RPAREN ARROW type_ref dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $2, QUAL_PARTS: $3, PARAMS: $5, RET_TYPE: $8, ITEMS: $... }
+              / KW_DYN IDENT trait_qual_seg* LPAREN RPAREN ARROW type_ref dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $2, QUAL_PARTS: $3, RET_TYPE: $7, ITEMS: $... }
+              / KW_DYN IDENT trait_qual_seg* LPAREN closure_type_args RPAREN dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $2, QUAL_PARTS: $3, PARAMS: $5, ITEMS: $... }
+              / KW_DYN IDENT trait_qual_seg* LPAREN RPAREN dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $2, QUAL_PARTS: $3, ITEMS: $... }
+              / KW_DYN IDENT trait_qual_seg* LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $2, QUAL_PARTS: $3, ITEMS: $... }
+              / KW_DYN IDENT trait_qual_seg* dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $2, QUAL_PARTS: $3, ITEMS: $... }
 
     // &[T] and &mut [T] — slice types (fat pointer: ptr + len).
     // L2: with explicit lifetime — `&'a [T]` / `&'a mut [T]`. Lifetime
@@ -2351,12 +2378,17 @@
                  // the type; sema (resolve_type) derives it from QUAL_PARTS. Placed
                  // before the bare-IDENT alts so the dotted form is claimed whole
                  // (else `IDENT` matches just the first segment). The generic form
-                 // `pkg.path.Type<A>` is a residual (use `use`+short-name) — `$...`
-                 // would slurp the path segments into the type-arg ITEMS list.
+                 // `pkg.path.Type<A>` comes first (QUAL_TYPE).
+                 / IDENT qual_pkg_seg* qual_generic_tail
+                => { CODE: QUAL_TYPE, NAME: $1, QUAL_PARTS: $2, TYPE: $3 }
                  / IDENT path_dot_ident+
                 => { CODE: TYPE_REF, NAME: $1, QUAL_PARTS: $2 }
                  / IDENT LT_TYPE type_or_lt_arg (COMMA type_or_lt_arg)* COMMA? GT_TYPE
                 => { CODE: GENERIC_INST, NAME: $1, ITEMS: $... }
+                 // `W<>`: an empty argument list, as Rust accepts (what a quote
+                 // with empty generics renders).
+                 / IDENT LT_TYPE GT_TYPE
+                => { CODE: GENERIC_INST, NAME: $1 }
                  / LPAREN RPAREN
                 => { CODE: TUPLE_TYPE }
                  / IDENT
@@ -2444,11 +2476,16 @@
     nested_deem_stmt <- IDENT IDENT type_param_list? LPAREN param_list? RPAREN RAW_GROUP_BRACE
                      => { CODE: DEEM_DEF, REL_KW: $1, NAME: $2, TYPE_PARAMS: $3, PARAMS: $5, RAW_TEXT: $7 }
 
-    // ── Block-local const (`const N: T = v;` at stmt position) ──
+    // ── Block-local const / static (`const N: T = v;` at stmt position) ──
     // Rust's block-scoped item: sema registers it under `<outer>$N` and binds
-    // `N` in the enclosing body (shadowing a module const of the name).
+    // `N` in the enclosing body (shadowing a module const of the name); a
+    // static is one global of that symbol.
     nested_const_stmt <- KW_CONST IDENT COLON type_ref ASSIGN expr SEMI
                       => { CODE: CONST_DEF, NAME: $2, TYPE: $4, VALUE: $6 }
+                       / KW_STATIC KW_MUT IDENT COLON type_ref ASSIGN expr SEMI
+                      => { CODE: STATIC_DEF, IS_MUT: 1, NAME: $3, TYPE: $5, VALUE: $7 }
+                       / KW_STATIC IDENT COLON type_ref ASSIGN expr SEMI
+                      => { CODE: STATIC_DEF, NAME: $2, TYPE: $4, VALUE: $6 }
 
     // ── Statements ───────────────────────────────────────────────
     stmt <- HASH LPAREN stmt RPAREN STAR
@@ -2456,6 +2493,19 @@
           / nested_fn_stmt
           / nested_const_stmt
           / nested_deem_stmt
+          // A block-local struct / enum / type alias / trait (Rust's
+          // block-scoped items): sema hoists it under `<outer>$Name` and names
+          // it so in the enclosing body; a block-local impl is collected and
+          // lowered with its module's items.
+          / struct_unit
+          / struct_def
+          / enum_def
+          / type_alias
+          / trait_def
+          / impl_block
+          / pub_use_decl
+          / use_variants_decl
+          / use_decl
           / labeled_loop_stmt
           / let_else_stmt
           / let_stmt
@@ -2805,6 +2855,23 @@
         => { CODE: PAT_WRIT_ARR, ITEMS: $3 }
         / AT LBRACKET RBRACKET
         => { CODE: PAT_WRIT_ARR }
+        // A pattern head through a package path — `pkg.path.E::V(..)`,
+        // `pkg.path.E::V { .. }`, `pkg.path.E::V`, `pkg.path.S(..)`,
+        // `pkg.path.S { .. }`; the last QUAL_PARTS segment is the type.
+        / IDENT path_dot_ident+ COLONCOLON IDENT LPAREN pat_variant_args? RPAREN
+        => { CODE: PAT_VARIANT_DATA, NAME: $1, QUAL_PARTS: $2, FIELD: $4, ARGS: $6 }
+        / IDENT path_dot_ident+ COLONCOLON IDENT LBRACE pat_field_list RBRACE
+        => { CODE: PAT_VARIANT_DATA, NAME: $1, QUAL_PARTS: $2, FIELD: $4, IS_STRUCT_SHAPE: 1, ITEMS: $6 }
+        / IDENT path_dot_ident+ COLONCOLON IDENT LBRACE RBRACE
+        => { CODE: PAT_VARIANT_DATA, NAME: $1, QUAL_PARTS: $2, FIELD: $4, IS_STRUCT_SHAPE: 1 }
+        / IDENT path_dot_ident+ COLONCOLON IDENT
+        => { CODE: PAT_VARIANT, NAME: $1, QUAL_PARTS: $2, FIELD: $4 }
+        / IDENT path_dot_ident+ LPAREN pat_variant_args RPAREN
+        => { CODE: PAT_VARIANT_DATA, NAME: $1, QUAL_PARTS: $2, ARGS: $4 }
+        / IDENT path_dot_ident+ LBRACE pat_field_list RBRACE
+        => { CODE: PAT_STRUCT, NAME: $1, QUAL_PARTS: $2, ITEMS: $4 }
+        / IDENT path_dot_ident+ LBRACE RBRACE
+        => { CODE: PAT_STRUCT, NAME: $1, QUAL_PARTS: $2 }
         / IDENT COLONCOLON IDENT LPAREN pat_variant_args? RPAREN
         => { CODE: PAT_VARIANT_DATA, NAME: $1, FIELD: $3, ARGS: $5 }
         // P4-pm-01: struct-shape variant pattern `E::V { x, y: pat, .. }`.
@@ -3495,6 +3562,7 @@
                   / generic_struct_update_lit // IDENT::<T> { fields, ..base } — before generic_struct_lit
                   / generic_struct_lit // IDENT::<T> { fields } — before struct_lit
                   / struct_update_lit  // IDENT { fields, ..base } — before struct_lit
+                  / qual_struct_lit  // pkg.path.S { fields } — before struct_lit
                   / struct_lit       // IDENT { fields }  — before plain IDENT
                   / list_comp        // [expr for x in iter (if p)?] — before arr_fill_lit/arr_lit
                   / map_comp         // {k: v for x in iter (if p)?} — before struct_lit (no IDENT prefix, but keep early)
@@ -3657,6 +3725,18 @@
                       => { CODE: STRUCT_LIT, NAME: $1, BASE: $4, ITEMS: $... }
                        / IDENT LBRACE DOTDOT expr RBRACE
                       => { CODE: STRUCT_LIT, NAME: $1, BASE: $4 }
+
+    // A struct literal through a package path, `pkg.path.S { .. }`; the last
+    // QUAL_PARTS segment is the struct. ITEMS also holds the path segments
+    // (`$...` collects every rule capture), which carry no field code.
+    qual_struct_lit <- IDENT path_dot_ident+ LBRACE field_init (COMMA field_init)* COMMA DOTDOT expr RBRACE
+                    => { CODE: STRUCT_LIT, NAME: $1, QUAL_PARTS: $2, ITEMS: $..., BASE: $8 }
+                     / IDENT path_dot_ident+ LBRACE DOTDOT expr COMMA field_init (COMMA field_init)* COMMA? RBRACE
+                    => { CODE: STRUCT_LIT, NAME: $1, QUAL_PARTS: $2, BASE: $5, ITEMS: $... }
+                     / IDENT path_dot_ident+ LBRACE DOTDOT expr RBRACE
+                    => { CODE: STRUCT_LIT, NAME: $1, QUAL_PARTS: $2, BASE: $5 }
+                     / IDENT path_dot_ident+ LBRACE (field_init (COMMA field_init)* COMMA?)? RBRACE
+                    => { CODE: STRUCT_LIT, NAME: $1, QUAL_PARTS: $2, ITEMS: $... }
 
     struct_lit <- HASH LPAREN expr RPAREN LBRACE (field_init (COMMA field_init)* COMMA?)? RBRACE
                => { CODE: STRUCT_LIT, NAME_VAR: $3, ITEMS: $... }
@@ -3955,34 +4035,34 @@
     // anything other than `?Sized`.
     trait_bound <- QUESTION IDENT
                 => { CODE: TRAIT_BOUND, NAME: $2, RELAXED: true }
-                 / hrtb_binder IDENT LT_TYPE bound_arg_list GT_TYPE
-                => { CODE: TRAIT_BOUND, NAME: $2, HRTB_BINDERS: $1, TYPE_PARAMS: $4 }
-                 / hrtb_binder IDENT LPAREN closure_type_args RPAREN ARROW type_ref
-                => { CODE: TRAIT_BOUND, NAME: $2, HRTB_BINDERS: $1, PARAMS: $4, RET_TYPE: $7 }
-                 / hrtb_binder IDENT LPAREN RPAREN ARROW type_ref
-                => { CODE: TRAIT_BOUND, NAME: $2, HRTB_BINDERS: $1, RET_TYPE: $6 }
-                 / hrtb_binder IDENT LPAREN closure_type_args RPAREN
-                => { CODE: TRAIT_BOUND, NAME: $2, HRTB_BINDERS: $1, PARAMS: $4 }
-                 / hrtb_binder IDENT LPAREN RPAREN
-                => { CODE: TRAIT_BOUND, NAME: $2, HRTB_BINDERS: $1 }
-                 / hrtb_binder IDENT
-                => { CODE: TRAIT_BOUND, NAME: $2, HRTB_BINDERS: $1 }
-                 / IDENT LT_TYPE bound_arg_list GT_TYPE
-                => { CODE: TRAIT_BOUND, NAME: $1, TYPE_PARAMS: $3 }
+                 / hrtb_binder IDENT trait_qual_seg* LT_TYPE bound_arg_list GT_TYPE
+                => { CODE: TRAIT_BOUND, NAME: $2, QUAL_PARTS: $3, HRTB_BINDERS: $1, TYPE_PARAMS: $5 }
+                 / hrtb_binder IDENT trait_qual_seg* LPAREN closure_type_args RPAREN ARROW type_ref
+                => { CODE: TRAIT_BOUND, NAME: $2, QUAL_PARTS: $3, HRTB_BINDERS: $1, PARAMS: $5, RET_TYPE: $8 }
+                 / hrtb_binder IDENT trait_qual_seg* LPAREN RPAREN ARROW type_ref
+                => { CODE: TRAIT_BOUND, NAME: $2, QUAL_PARTS: $3, HRTB_BINDERS: $1, RET_TYPE: $7 }
+                 / hrtb_binder IDENT trait_qual_seg* LPAREN closure_type_args RPAREN
+                => { CODE: TRAIT_BOUND, NAME: $2, QUAL_PARTS: $3, HRTB_BINDERS: $1, PARAMS: $5 }
+                 / hrtb_binder IDENT trait_qual_seg* LPAREN RPAREN
+                => { CODE: TRAIT_BOUND, NAME: $2, QUAL_PARTS: $3, HRTB_BINDERS: $1 }
+                 / hrtb_binder IDENT trait_qual_seg*
+                => { CODE: TRAIT_BOUND, NAME: $2, QUAL_PARTS: $3, HRTB_BINDERS: $1 }
+                 / IDENT trait_qual_seg* LT_TYPE bound_arg_list GT_TYPE
+                => { CODE: TRAIT_BOUND, NAME: $1, QUAL_PARTS: $2, TYPE_PARAMS: $4 }
                  // Fn-family parenthesized form: `Fn(T1, ...) -> R` /
                  // `FnMut(T)` / `FnOnce()`. The arg-type list lives in
                  // PARAMS (parallel to IDENT<...>'s TYPE_PARAMS slot)
                  // and the optional `-> R` in RET_TYPE.
-                 / IDENT LPAREN closure_type_args RPAREN ARROW type_ref
-                => { CODE: TRAIT_BOUND, NAME: $1, PARAMS: $3, RET_TYPE: $6 }
-                 / IDENT LPAREN RPAREN ARROW type_ref
-                => { CODE: TRAIT_BOUND, NAME: $1, RET_TYPE: $5 }
-                 / IDENT LPAREN closure_type_args RPAREN
-                => { CODE: TRAIT_BOUND, NAME: $1, PARAMS: $3 }
-                 / IDENT LPAREN RPAREN
-                => { CODE: TRAIT_BOUND, NAME: $1 }
-                 / IDENT
-                => { CODE: TRAIT_BOUND, NAME: $1 }
+                 / IDENT trait_qual_seg* LPAREN closure_type_args RPAREN ARROW type_ref
+                => { CODE: TRAIT_BOUND, NAME: $1, QUAL_PARTS: $2, PARAMS: $4, RET_TYPE: $7 }
+                 / IDENT trait_qual_seg* LPAREN RPAREN ARROW type_ref
+                => { CODE: TRAIT_BOUND, NAME: $1, QUAL_PARTS: $2, RET_TYPE: $6 }
+                 / IDENT trait_qual_seg* LPAREN closure_type_args RPAREN
+                => { CODE: TRAIT_BOUND, NAME: $1, QUAL_PARTS: $2, PARAMS: $4 }
+                 / IDENT trait_qual_seg* LPAREN RPAREN
+                => { CODE: TRAIT_BOUND, NAME: $1, QUAL_PARTS: $2 }
+                 / IDENT trait_qual_seg*
+                => { CODE: TRAIT_BOUND, NAME: $1, QUAL_PARTS: $2 }
 
     // ONE ELEMENT of a TYPE-PARAMETER bound list. Rust's bound lists are
     // MIXED — `T: Tr + 'a`, `T: 'a + Tr` — and this rule is the mixed element:
@@ -4092,10 +4172,14 @@
     // (this is what disambiguates same-named free fns across packages — e.g.
     // `logos.lang.mem::replace` vs `logos.lang.ptr::replace`). Tried before the
     // single-IDENT `::` alts; the mandatory `.`-segment makes it unambiguous.
-    call_expr <- IDENT path_dot_ident+ COLONCOLON IDENT COLONCOLON LT_TYPE type_arg_list GT_TYPE LPAREN call_arg_list? RPAREN
+    call_expr <- IDENT path_dot_ident+ COLONCOLON IDENT_ANY COLONCOLON LT_TYPE type_arg_list GT_TYPE LPAREN call_arg_list? RPAREN
               => { CODE: GENERIC_CALL, CALLEE: $4, RECEIVER: $1, QUAL_PARTS: $2, TYPE_PARAMS: $7, ARGS: $10 }
-               / IDENT path_dot_ident+ COLONCOLON IDENT LPAREN call_arg_list? RPAREN
+               / IDENT path_dot_ident+ COLONCOLON IDENT_ANY LPAREN call_arg_list? RPAREN
               => { CODE: CALL, CALLEE: $4, RECEIVER: $1, QUAL_PARTS: $2, ARGS: $6 }
+               // `pkg.path.Type::<T>::m(args)` — turbofish on a qualified type;
+               // the last QUAL_PARTS segment is the type.
+               / IDENT path_dot_ident+ COLONCOLON LT_TYPE type_arg_list GT_TYPE COLONCOLON IDENT_ANY LPAREN call_arg_list? RPAREN
+              => { CODE: STATIC_CALL, RECEIVER: $1, QUAL_PARTS: $2, TYPE_PARAMS: $5, NAME: $8, ARGS: $10 }
                / IDENT COLONCOLON LT_TYPE type_arg_list GT_TYPE COLONCOLON IDENT_ANY LPAREN call_arg_list? RPAREN
               => { CODE: STATIC_CALL, RECEIVER: $1, TYPE_PARAMS: $4, NAME: $7, ARGS: $9 }
                / IDENT COLONCOLON LT_TYPE type_arg_list GT_TYPE COLONCOLON KW_NEW LPAREN call_arg_list? RPAREN

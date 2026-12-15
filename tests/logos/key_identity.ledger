@@ -418,7 +418,10 @@
 # 2026-10-04, ADR 0030 S9 row 4: sema_collect.cpp 40 -> 39, roster 0f9e28cc -> 6d1adfc6 — check_type_bounds'
 # satisfaction half is deleted (C-OBL answers); its `PartialEq`/`PartialOrd` -> `Eq`/`Ord` spelling alias went
 # with it (SL-sl-02 is the solver's, by lang identity).
-#SCAN sema_collect.cpp 37 98c3f805
+#, ADR 0030 S9b row 2: sema_collect.cpp 37 -> 36, roster 98c3f805 -> 70bff282 — collect_fn's
+#   G156-5b Drop-collision check compared `trait_name == "Drop"`; it asks lang_item("drop") (name AND package)
+#   now, and the clash test compares the two methods' traits by identity (trait_name + trait_package).
+#SCAN sema_collect.cpp 36 70bff282
 #SCAN sema_decl.cpp 2 ce09ff69
 # sema_expr.cpp 162 -> 160, 2026-09-10h. The Deref/DerefMut bound-autoderef
 # fallback (`lower_method_call`) is the LAST lang-item trait decision in this
@@ -489,7 +492,10 @@
 #   `callee == "slice_from_raw" / "slice_from_raw_mut"` tests (three, dead since Q1 prelude resolution)
 #   became the two of `slice_from_raw_intrinsic_`, shared by lower_call and lower_type_intrinsic;
 #   include_bytes!'s literal type reads the one `include_bytes` test its route already makes.
-#SCAN sema_expr.cpp 133 7a6475a2
+#, prelude variants pinned to their lang item: 133 -> 129, roster 7a6475a2 -> c6294ece —
+#   `prelude_variant_enum_`'s four comparisons moved into sema_impl.hpp (below) so the pattern routes
+#   read the same table; no comparison added or dropped.
+#SCAN sema_expr.cpp 129 c6294ece
 # sema_impl.hpp 29 -> 32, 2026-09-07s. THREE new comparisons of a trait name
 # against a literal, all inside `typevar_only_fn_once` / `callable_is_fn_once`,
 # the predicate that answers "is this callable consumed by its call?":
@@ -534,7 +540,12 @@
 # resolve_type_path_ (the HIR's type resolver) answers "not an item" for `Self` and `_` — the
 # keyword and the inferred-type hole, sentinels of the grammar, not entity names; nothing can
 # declare a second one.
-#SCAN sema_impl.hpp 36 ca95a36d
+#: sema_impl.hpp 36 -> 40, roster ca95a36d -> 1882801e. `prelude_variant_enum_` moved
+# here from sema_expr.cpp (its four `None`/`Some`/`Ok`/`Err` tests): the prelude's variant
+# names, the one place they are spelled. Its answer is a lang name, and every route pins
+# that name to its lang item (`prelude_pin_`), so a homonym `enum Option` in scope cannot
+# capture `Some` (Rust: a local `Option` shadows the type name only).
+#SCAN sema_impl.hpp 40 1882801e
 # 2026-09-06d, -4 (15 -> 11), roster fa9e12e1 -> 1ff7800a: four `nm == "_"`
 # discard-name tests vanished with mark_match_scrutinee_moved's AST re-derivation
 # (the move question is now read off the LIR pattern by `pattern_moves_out`, whose
@@ -613,6 +624,7 @@
 # `emit_nested_variant_lets`) went, and with them their wildcard-keyword tests (`n != "_"` before
 # defining a synth's names). Nothing replaced them: the tester binds those sub-patterns.
 #SCAN sema_stmt.cpp 20 01487839
+borrow_bir.inc	const_packs_	D	1	v.var_name()
 borrow_check.cpp	fnfam_tvs_	D	1	std::string(t.type_var_name())
 mlir_gen_dyn.cpp	all_struct_defs_	O	1	std::string(TypeRef(cur_t).struct_name())
 mlir_gen_dyn.cpp	struct_types_	B#98	1	concrete_struct_name(tv)
@@ -760,8 +772,9 @@ sema_impl.hpp	current_type_bounds_	D	1	std::string(TypeRef(tv).type_var_name())
 #ARGSCAN make_typevar 3 7a506430
 #ARGSCAN mk 1 bd8ed301
 #ARGSCAN pick 1 616dd64d
-#ARGSCAN prelude_remap 4 c4d77dbf
-#ARGSCAN remap 2 22dd1906
+#: prelude_remap 4 -> 0, remap 2 -> 0 — RETIRED. The pattern builders and the
+#   exhaustiveness matrix read `prelude_variant_enum_` (the enum is its answer, not a literal at
+#   the call), under `prelude_pin_`, which pins that name to the lang item.
 # 2026-09-19, #438 step 3: resolve_trait IS the name resolver — the one place a
 # written trait name is turned into an identity, in the scope the name was
 # written in (current package, then imports, then the prelude). Its argument is
@@ -793,7 +806,9 @@ sema_impl.hpp	current_type_bounds_	D	1	std::string(TypeRef(tv).type_var_name())
 # 2026-10-07, ADR 0030 S9b row 2: impl_key 7 -> 1, roster 37c1f856 -> 3e679cff. The Index / IndexMut
 # (place, read, write) and Deref (target type) probes ask the impl index by the TYPE's identity and the
 # lang trait's identity (find_lang_impl_ / impls_for_lang_) — no bare trait name, no spelled target.
-#ARGSCAN impl_key 1 3e679cff
+#, ADR 0030 S9b row 2: impl_key 1 -> RETIRED. E0184 (compute_auto_copy_types) asks the
+# Drop impl of the Copy impl's own Self by the lang item's identity (find_lang_impl_) — no spelled
+# target, no package wildcard.
 # 2026-09-19, steps 6 + 8: impl_trait_id 2 -> 6, roster ec08d4b9 -> 052a7a0c.
 # The four new arguments are the lang-item spellings the auto-trait engine
 # resolves ("Send", "Sync", "Unpin", "Fst") — the one place each is turned into

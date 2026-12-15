@@ -202,6 +202,7 @@ I  |mlir_gen.cpp|lazy reach = %zu/%zu kept (%zu pruned)
 I  |mlir_gen.cpp|LEDGERED (%s) — compile CONTINUES; the ledger suspends
 II |mlir_gen.cpp|module verification failed
 I  |mlir_gen.cpp|module written to %s (%zu lines) — 
+III|mlir_gen.cpp|warning: metaprog round — deferred to a trap: %s
 III|mlir_gen.cpp|warning: undefined '%s'
 III|mlir_gen.cpp|warning: undefined '%s'
 I  |mlir_gen.cpp|%zu functions total, %zu binary-skip
@@ -232,6 +233,11 @@ ROSTER
 #   mlir_gen_impl.hpp warning: metaprog round       — struct_reg_fail; a metaprog
 #       fixpoint round is a SNAPSHOT (#61) and the FINAL gen re-measures. In all
 #       four fixtures that emit it the final round answers clean, 0 lines.
+#   mlir_gen.cpp  warning: metaprog round — deferred to a trap — a func.call no
+#       symbol declares, in a metaprog round only (its sema defers "undefined
+#       function"); the FINAL pass refuses the call with its location and the
+#       final gen counts the same shape in the sink. Locked by
+#       logos_09_mround_dangling.
 #   mlir_gen_types.cpp warning: no MLIR type for …  — logos_to_mlir is a TOTAL
 #       QUERY; nullptr is its ANSWER, and the caller that needed a type reports
 #       (register_struct now routes through struct_reg_fail → the sink).
@@ -337,8 +343,12 @@ fi
 # receiver reaches the struct path with no struct now reports (bug_null) where
 # it returned null and the call vanished with its statement (a blanket impl's
 # method on `&mut <closure>`, exit 0). mlir_gen_expr.cpp 16 -> 17.
+#, moved DELIBERATELY in the ADDING direction: a func.call no symbol
+# of the module declares now reports in the final gen (bug_raw) where it reached
+# the verifier with no location; in a metaprog round it is a loud trap (cell III
+# row above). mlir_gen.cpp 5 -> 6.
 REPORT_PIN=$(cat <<'REPORTS'
-mlir_gen.cpp 5
+mlir_gen.cpp 6
 mlir_gen_dyn.cpp 1
 mlir_gen_expr.cpp 17
 mlir_gen_impl.hpp 11

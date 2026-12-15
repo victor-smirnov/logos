@@ -1,0 +1,17 @@
+// AN IMPL TARGET WRITTEN THROUGH A RENAMED IMPORT IS KEYED BY ITS IDENTITY
+// ALSO WHERE THE TYPE'S OWN NAME IS IN SCOPE (ADR 0030 Q1): `use alpha;` and
+// `use alpha.Tz as ATz`, `impl Tr for ATz`, the receiver written `Tz`. Before,
+// the impl keyed as the name `ATz` and `Tz` had no method `g`.
+// rustc 1.98.1 (`use alpha::*; use alpha::Tz as ATz;`): exit 0.
+package renamed_impl_target_with_bare_import;
+use alpha;
+use alpha.Tz as ATz;
+trait Tr { fn g(&self) -> i64; }
+impl Tr for ATz { fn g(&self) -> i64 { return self.v + 1000; } }
+fn via<T: Tr>(t: &T) -> i64 { return t.g(); }
+fn main() -> i32 {
+    let a = Tz { v: 5 };
+    if a.g() != 1005 { return 1; }
+    if via(&a) != 1005 { return 3; }
+    return 0;
+}

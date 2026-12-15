@@ -5,6 +5,7 @@
 #include <logos/compiler/source_map.hpp>
 #include "logos_parser.hpp"
 #include <chrono>
+#include <map>
 #include <cstdlib>
 
 #include <logos/compiler/ast.hpp>
@@ -87,7 +88,8 @@ static bool file_opts_out_of_implicit_prelude(const writ::WritView& ast) {
 // named by `use pkg from <module>;` (empty = no `from` → default resolution).
 using UseRef = std::pair<std::string, std::string>;
 static std::vector<UseRef> extract_uses(const writ::WritView& ast,
-                                        std::string_view implicit_prelude = {}) {
+                                        std::string_view implicit_prelude = {},
+                                        bool scan_bodies = true) {
     std::vector<UseRef> result;
     auto holder = ast.holder();
     auto root = ast.root_object().as_tiny_map();
@@ -104,13 +106,39 @@ static std::vector<UseRef> extract_uses(const writ::WritView& ast,
         return std::move(result);
     };
 
-    if (!root.has_key(la::USES)) return finalize();
-    AnyVal uses_av = root.get(la::USES);
-    if (uses_av.is_null() || !uses_av.is_pointer()) return finalize();
+    std::vector<AnyVal> use_avs;
+    if (AnyVal uses_av = root.has_key(la::USES) ? root.get(la::USES) : AnyVal{};
+        !uses_av.is_null() && uses_av.is_pointer()) {
+        auto uses = ArrayView(uses_av, holder);
+        for (uint64_t i = 0; i < uses.size(); ++i) use_avs.push_back(uses.get(i));
+    }
+    // A `use` in a fn body (a block-local import) loads its package too; a
+    // quote body's imports are its emitted items'.
+    std::function<void(AnyVal, int)> body_uses = [&](AnyVal v, int depth) {
+        if (depth > 256 || v.is_null() || !v.is_pointer()) return;
+        const auto tc = writ::TypeTag::read_before(v.resolve()).type_code();
+        if (tc == writ::type_hash::Array) {
+            auto a = ArrayView(v, holder);
+            for (uint64_t i = 0; i < a.size(); ++i) body_uses(a.get(i), depth + 1);
+            return;
+        }
+        if (tc != writ::type_hash::TinyObjectMap) return;
+        auto n = TinyMapView(v, holder);
+        int32_t c = -1;
+        if (AnyVal cv = n.has_key(la::CODE) ? n.get(la::CODE) : AnyVal{}; !cv.is_null() && !cv.is_pointer())
+            c = cv.as_value<int32_t>();
+        if (c == la::QUOTE_ITEM.code || c == la::QUOTE_EXPR.code || c == la::QUOTE_TY.code ||
+            c == la::REPEAT_GROUP.code)
+            return;
+        if (c == la::USE.code || c == la::USE_VARIANTS.code) { use_avs.push_back(v); return; }
+        const uint64_t bits = n.bitmap();
+        for (uint8_t k = 0; k < writ::TinyObjectMap::MAX_KEYS; ++k)
+            if ((bits & (1ull << k)) && k != la::CODE.code) body_uses(n.get(k), depth + 1);
+    };
+    if (scan_bodies && root.has_key(la::ITEMS)) body_uses(root.get(la::ITEMS), 0);
+    if (use_avs.empty()) return finalize();
 
-    auto uses = ArrayView(uses_av, holder);
-    for (uint64_t i = 0; i < uses.size(); ++i) {
-        AnyVal use_av = uses.get(i);
+    for (AnyVal use_av : use_avs) {
         if (use_av.is_null() || !use_av.is_pointer()) continue;
         auto use_node = TinyMapView(use_av, holder);
 
@@ -181,6 +209,8 @@ static std::vector<UseRef> extract_uses(const writ::WritView& ast,
                         ? tn : (dotted + "." + tn);
                     if (use_node.has_key(la::VARIANTS)) {
                         AnyVal vlist_av = use_node.get(la::VARIANTS);
+                        if (!vlist_av.is_null() && vlist_av.is_pointer())
+                            vlist_av = TinyMapView(vlist_av, holder).get(la::ITEMS);
                         if (!vlist_av.is_null() && vlist_av.is_pointer()) {
                             auto vlist = ArrayView(vlist_av, holder);
                             for (uint64_t vi = 0; vi < vlist.size(); ++vi) {
@@ -276,7 +306,9 @@ topo_sort_modules(std::vector<ParsedModule> in,
             const auto& pkg = in[i].package;
             std::string_view ip = in[i].from_binary_module
                 ? std::string_view{} : implicit_prelude;
-            auto uses = extract_uses(in[i].ast, ip);
+            // A precompiled module's packages are ordered by their item-level
+            // uses; walking every stdlib body here cost ~13% of a small compile.
+            auto uses = extract_uses(in[i].ast, ip, !in[i].from_binary_module);
             size_t u = rank[pkg];
             for (auto& used_ref : uses) {
                 const std::string& used = used_ref.first;  // §B-coex: (pkg, from)
@@ -574,46 +606,40 @@ unwrap_lwrit(const std::vector<uint8_t>& data) {
 static std::vector<std::vector<uint8_t>>
 ar_read_members_raw(const std::string& archive_path,
                     const std::string& member_suffix) {
+    // Headers are read and the members skipped by seeking: only the matching
+    // members' bytes are read (liblogos-mem.a is ~50 MB, its `.wr0` most of it).
     std::vector<std::vector<uint8_t>> result;
-    std::ifstream f(archive_path, std::ios::binary | std::ios::ate);
+    std::ifstream f(archive_path, std::ios::binary);
     if (!f) return result;
-    auto file_size = static_cast<size_t>(f.tellg());
-    f.seekg(0);
-    std::vector<uint8_t> raw(file_size);
-    if (!f.read(reinterpret_cast<char*>(raw.data()), file_size)) return result;
-
-    const uint8_t* p = raw.data();
-    const uint8_t* end = p + file_size;
-    if (file_size < 8 || std::memcmp(p, "!<arch>\n", 8) != 0) return result;
-    p += 8;
+    char magic[8];
+    if (!f.read(magic, 8) || std::memcmp(magic, "!<arch>\n", 8) != 0) return result;
     // GNU ar long-name table: a member named "//" whose payload holds long
     // names separated by "/\n". A member's 16-byte name field then holds
     // "/<decimal-offset>" pointing into this table.
-    const uint8_t* longnames     = nullptr;
-    size_t         longnames_sz  = 0;
-    while (p + 60 <= end) {
-        const uint8_t* hdr = p;
+    std::vector<uint8_t> longnames;
+    uint8_t hdr[60];
+    while (f.read(reinterpret_cast<char*>(hdr), 60)) {
         std::string raw_name(reinterpret_cast<const char*>(hdr), 16);
         while (!raw_name.empty() && raw_name.back() == ' ')
             raw_name.pop_back();
         char size_str[11] = {};
         std::memcpy(size_str, hdr + 48, 10);
         long long member_size = std::atoll(size_str);
-        if (member_size < 0 || p + 60 + member_size > end) break;
+        if (member_size < 0) break;
         if (hdr[58] != '`' || hdr[59] != '\n') break;
-        const uint8_t* data_start = hdr + 60;
+        const std::streamoff next = static_cast<std::streamoff>(f.tellg()) + member_size + (member_size & 1);
 
         std::string name;
         if (raw_name == "//") {
             // Long-name table — record and skip.
-            longnames    = data_start;
-            longnames_sz = (size_t)member_size;
+            longnames.resize((size_t)member_size);
+            if (!f.read(reinterpret_cast<char*>(longnames.data()), member_size)) break;
         } else if (!raw_name.empty() && raw_name[0] == '/' &&
                    raw_name.size() > 1 && std::isdigit((unsigned char)raw_name[1])) {
             size_t off = (size_t)std::atoll(raw_name.c_str() + 1);
-            if (longnames && off < longnames_sz) {
-                const uint8_t* s = longnames + off;
-                const uint8_t* e = longnames + longnames_sz;
+            if (off < longnames.size()) {
+                const uint8_t* s = longnames.data() + off;
+                const uint8_t* e = longnames.data() + longnames.size();
                 const uint8_t* q = s;
                 // Long names terminate with '/' then '\n'.
                 while (q < e && *q != '/') ++q;
@@ -627,21 +653,30 @@ ar_read_members_raw(const std::string& archive_path,
         bool match = !name.empty() && name.size() >= member_suffix.size() &&
                      name.compare(name.size() - member_suffix.size(),
                                   member_suffix.size(), member_suffix) == 0;
-        if (match)
-            result.emplace_back(data_start, data_start + member_size);
-        p = data_start + member_size + (member_size & 1);
+        if (match) {
+            std::vector<uint8_t> m((size_t)member_size);
+            if (!f.read(reinterpret_cast<char*>(m.data()), member_size)) break;
+            result.push_back(std::move(m));
+        }
+        if (!f.seekg(next)) break;
     }
     return result;
 }
 
 // Wrapper: read archive members and unwrap each ELF-wrapped `.lwrit`
 // section, falling through to raw bytes for legacy archives.
-static std::vector<std::vector<uint8_t>>
+static const std::vector<std::vector<uint8_t>>&
 ar_read_members(const std::string& archive_path,
                 const std::string& member_suffix) {
-    auto raw = ar_read_members_raw(archive_path, member_suffix);
-    for (auto& m : raw) m = unwrap_lwrit(m);
-    return raw;
+    // An archive does not change during a compile; three loader passes read
+    // the same `.wr0`.
+    static std::map<std::pair<std::string, std::string>, std::vector<std::vector<uint8_t>>> cache;
+    auto [it, fresh] = cache.try_emplace({archive_path, member_suffix});
+    if (fresh) {
+        it->second = ar_read_members_raw(archive_path, member_suffix);
+        for (auto& m : it->second) m = unwrap_lwrit(m);
+    }
+    return it->second;
 }
 
 
@@ -661,8 +696,8 @@ static std::vector<ParsedModule> parse_writ0(const std::vector<uint8_t>& data,
     }
     uint32_t version   = read_le_u32(p + 8);
     uint32_t num_files = read_le_u32(p + 12);
-    if (version != 2 && version != 3) {
-        std::fprintf(stderr, "module_loader: %s: unsupported .writ0 version %u (want 2 or 3)\n",
+    if (version < 2 || version > 4) {
+        std::fprintf(stderr, "module_loader: %s: unsupported .writ0 version %u (want 2 to 4)\n",
                      archive_path.c_str(), version);
         return {};
     }
@@ -684,7 +719,10 @@ static std::vector<ParsedModule> parse_writ0(const std::vector<uint8_t>& data,
         uint64_t ast_len = read_le_u64(p); p += 8;
         if (p + ast_len > end) { std::fprintf(stderr, "module_loader: .writ0 truncated ast\n"); return {}; }
 
-        auto decoded = writ::binary_decode(p, static_cast<size_t>(ast_len));
+        // v4: an arena image, copied into a never-move arena (HIR stamps grow it).
+        auto decoded = version >= 4
+            ? writ::WritCtr::from_bytes(p, static_cast<size_t>(ast_len), writ::ArenaMode::MultiChunk)
+            : writ::binary_decode(p, static_cast<size_t>(ast_len));
         p += ast_len;
 
         if (!decoded) {
@@ -698,7 +736,7 @@ static std::vector<ParsedModule> parse_writ0(const std::vector<uint8_t>& data,
     // here — consumers needing the exports pull them via
     // extract_writ0_exports() on the same blob. v2 has no trailer.
     bool is_lazy = false;
-    if (version == 3 && p + 8 <= end) {
+    if (version >= 3 && p + 8 <= end) {
         uint64_t exports_len = read_le_u64(p);
         p += 8;
         if (p + exports_len > end) {
@@ -749,7 +787,7 @@ StdlibExportsOpt extract_writ0_exports(const std::vector<uint8_t>& data,
     uint32_t version   = read_le_u32(p + 8);
     uint32_t num_files = read_le_u32(p + 12);
     if (version == 2) return r;  // no trailer in v2
-    if (version != 3) return r;
+    if (version != 3 && version != 4) return r;
     p += 16;
     // Skip file table — entries store path + pkg + ast_len-prefixed bytes.
     for (uint32_t i = 0; i < num_files; ++i) {
@@ -914,7 +952,7 @@ LirBlobOpt extract_writ0_lir_blob(const std::vector<uint8_t>& data,
     if (data.size() < 16 || std::memcmp(p, "WRITAST0", 8) != 0) return r;
     uint32_t version   = read_le_u32(p + 8);
     uint32_t num_files = read_le_u32(p + 12);
-    if (version != 3) return r;
+    if (version != 3 && version != 4) return r;
     p += 16;
     // Skip file table.
     for (uint32_t i = 0; i < num_files; ++i) {
@@ -956,7 +994,7 @@ LirBlobOpt extract_writ0_lir_blob(const std::vector<uint8_t>& data,
 StdlibExports load_archive_exports(const std::vector<std::string>& archive_paths) {
     StdlibExports merged;
     for (const auto& archive_path : archive_paths) {
-        auto members = ar_read_members(archive_path, ".wr0");
+        const auto& members = ar_read_members(archive_path, ".wr0");
         for (auto& m : members) {
             auto opt = extract_writ0_exports(m, archive_path);
             if (!opt.present) continue;
@@ -1013,7 +1051,7 @@ writ0_packages(const std::vector<uint8_t>& data) {
     if (data.size() < 16 || std::memcmp(p, "WRITAST0", 8) != 0) return {};
     uint32_t version   = read_le_u32(p + 8);
     uint32_t num_files = read_le_u32(p + 12);
-    if (version != 2 && version != 3) return {};
+    if (version < 2 || version > 4) return {};
     p += 16;
 
     std::vector<std::string> pkgs;
@@ -1238,7 +1276,7 @@ build_binary_index(const std::vector<std::string>& search_paths,
                 continue;
             }
             // Fallback: legacy archive without .pkgi — scan .wr0 the slow way.
-            auto members = ar_read_members(archive, ".wr0");
+            const auto& members = ar_read_members(archive, ".wr0");
             for (auto& member : members) {
                 bytes_read += member.size();
                 for (auto& pkg : writ0_packages(member))
@@ -1353,7 +1391,7 @@ std::vector<ParsedModule> load_modules(
             continue;
         }
         auto archive = fs::weakly_canonical(f, ec).string();
-        auto members = ar_read_members(archive, ".wr0");
+        const auto& members = ar_read_members(archive, ".wr0");
         for (auto& member : members) {
             auto pkgs = writ0_packages(member);
             for (auto& pkg : pkgs) {
@@ -1509,7 +1547,7 @@ std::vector<ParsedModule> load_modules(
             if (trace)
                 std::fprintf(stderr, "module_loader: loading binary module from %s\n",
                              archive_path.c_str());
-            auto members = ar_read_members(archive_path, ".wr0");
+            const auto& members = ar_read_members(archive_path, ".wr0");
             if (members.empty()) {
                 std::fprintf(stderr, "module_loader: no .writ0 in %s\n", archive_path.c_str());
                 binary_cache[cache_key].clear();
@@ -1645,7 +1683,7 @@ std::vector<ParsedModule> load_modules(
         std::vector<UseRef> pkg_uses;
         for (auto& pm : cit->second) {
             if (!wanted(pm.package)) continue;
-            auto uses = extract_uses(pm.ast);
+            auto uses = extract_uses(pm.ast, {}, /*scan_bodies=*/false);   // see the in[] sort
             for (auto& u : uses) pkg_uses.push_back(std::move(u));
         }
         for (const auto& u : pkg_uses) visit_package(u.first, u.second);
@@ -1709,6 +1747,15 @@ std::vector<ParsedModule> load_modules(
             return;
         }
 
+        // `use pkg.path.Item;` names an item: load its package (sema binds
+        // the item, and reports one its package lacks).
+        if (auto dot = pkg.rfind('.'); dot != std::string::npos) {
+            const std::string owner = pkg.substr(0, dot);
+            if (index.count(owner) || binary_index.count(owner)) {
+                visit_package(owner, from_module);
+                return;
+            }
+        }
         std::fprintf(stderr, "module_loader: cannot find package '%s'\n", pkg.c_str());
         had_error = true;
     };

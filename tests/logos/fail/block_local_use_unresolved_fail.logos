@@ -1,0 +1,5 @@
+package block_local_use_unresolved_fail;
+fn main() -> i32 {
+    use beta.nope;
+    return 0;
+}

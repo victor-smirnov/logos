@@ -1,0 +1,12 @@
+exit: 0
+stdout:
+drop 51
+else-temp
+then 52
+drop 52
+m_
+drop 53
+drop 54
+else-val
+w 2
+end

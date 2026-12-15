@@ -1,0 +1,27 @@
+// `T: Clone` at a fat borrow (`&str`, `&[i64]`) and `&'a T` with `T: ?Sized`
+// at one: the result's region is the borrow's `'a`, not the `&self` autoref
+// of the local `elem` (#731). Before: "borrowed data escapes: 'elem'", and
+// `first(keep, t.as_str())` held `t` too.
+package generic_clone_at_fat_borrow;
+use logos.mem.string;
+
+fn cl<T: Clone>(elem: T) -> T { return elem.clone(); }
+fn id<'a, T: ?Sized>(x: &'a T) -> &'a T { return x; }
+fn first<'a, 'b, T: ?Sized>(x: &'a T, y: &'b T) -> &'a T { return x; }
+
+fn main() -> i32 {
+    let s: &str = cl("abc");
+    if s.len() != 3 { return 1; }
+    let xs: [i64; 3] = [1, 2, 9];
+    let sl: &[i64] = cl(&xs[..]);
+    if sl[2] != 9 { return 2; }
+    let sl2: &[i64] = id(&xs[1..]);
+    if sl2[0] != 2 { return 3; }
+    let s2: &str;
+    {
+        let t: String = String::from("hello");
+        let keep: &str = "ab";
+        s2 = first(keep, t.as_str());
+    }
+    return (s.len() + sl[2] + s2.len()) as i32;
+}

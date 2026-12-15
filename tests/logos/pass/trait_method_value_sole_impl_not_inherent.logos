@@ -1,0 +1,10 @@
+// A trait method path as a value (`Tr::foo`, the sole impl's Self) is that
+// impl's own item, by its declaration — not the method a composed
+// `<Concrete>__foo` names, which is the inherent `foo` (ADR 0030 S9b row 2).
+// rustc: exit 2.
+package trait_method_value_sole_impl_not_inherent;
+trait Tr { fn foo(&self) -> i32; }
+struct S { x: i32 }
+impl S { fn foo(&self) -> i32 { 1 } }
+impl Tr for S { fn foo(&self) -> i32 { 2 } }
+fn main() -> i32 { let f = Tr::foo; let s = S { x: 0 }; f(&s) }

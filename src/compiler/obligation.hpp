@@ -116,12 +116,22 @@ class ImplTable {
 public:
     void add(ImplFact f);
     const std::vector<uint32_t>& of(std::string_view trait) const;
+    // The facts of `trait` whose Self pattern can unify with `self`, ascending:
+    // those whose head (kind, a nominal's declared name) is self's, those whose
+    // Self is a type variable, and for a `&[E]` the `&T` ones (unify_self).
+    void of_head(std::string_view trait, TypeRef self, std::vector<uint32_t>& out) const;
     const ImplFact& at(uint32_t i) const { return facts_[i]; }
     size_t size() const { return facts_.size(); }
+    void truncate(size_t n);   // drop the facts added after the first n
 
 private:
+    struct OfTrait {
+        std::vector<uint32_t> all, wild;
+        std::unordered_map<std::string, std::vector<uint32_t>> by_head;
+    };
+    static std::string head_key(TypeRef t);   // empty: matches by variable
     std::vector<ImplFact> facts_;
-    std::unordered_map<std::string, std::vector<uint32_t>> by_trait_;
+    std::unordered_map<std::string, OfTrait> by_trait_;
 };
 
 // Unify a concrete (or partly generic) type with an impl pattern, binding the

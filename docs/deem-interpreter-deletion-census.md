@@ -821,7 +821,7 @@ Victor decides this. Each entry is a shipped capability with no static counterpa
 * **L2 — budgeted / anytime fixpoint** (§3). `set_budget_steps`/`set_budget_ns`, `TruncatedTail`,
   resume-from-watermark. Witness: `query_incr_budget_e2e`.
 * **L3 — control atoms + journal + I2 boundary** (§4). Witness: `query_incr_ctl_journal_e2e`.
-* **L4 — R4 provenance / `IncrRec::explain`** — witness-chain reconstruction. Witness: `query_incr_prov_e2e`.
+* **L4 — R4 provenance / `IncrRec::explain`** — witness-chain reconstruction. Witness: `query_incr_prov_e2e`. RESTORED on the circuit path (ADR 0033 I9): `explain_<rel>` on `<Q>Circuit`, witness `deem_circuit_explain_e2e`.
 * **L5 — `FactStore` / `FactHistory`**: content-keyed presence set, `take_delta`, the append-only journal
   and `replay_fresh`. `stdlib/lcm/deem/facthistory.logos` goes with it. Witnesses:
   `query_incr_factstore_e2e_{join,rec}`, `query_incr_journal_replay`.
@@ -7010,9 +7010,101 @@ GONE-FILE  stdlib/lcm/deem/facthistory.logos  deleted at P5: FactHistory, the ep
 #                ALL 12316 -> 12321 (+5), NOIMPORTED 7757 -> 7762 (+5), TIERCOMMIT 162 -> 162 (+0) — 2026-10-18: E0659 + use-as: pass import_glob_ambiguous_unused_admitted, use_as_trait_rename_impl_and_bound; 3 fail twins.
 #                ALL 12321 -> 12323 (+2), NOIMPORTED 7762 -> 7764 (+2), TIERCOMMIT 162 -> 162 (+0) — 2026-10-18: trait-object identity: renamed trait names a dyn; owning trait object is not its trait.
 #                ALL 12323 -> 12325 (+2), NOIMPORTED 7764 -> 7766 (+2), TIERCOMMIT 162 -> 162 (+0) — 2026-10-18: merge origin/deem 660c7a2c1 (ADR 0039 M1w S1, M5, M6 part 1) into main after trait-object identity.
-REGISTRY-ALL         12325
-REGISTRY-NOIMPORTED  7766
-REGISTRY-TIERCOMMIT  162
+#                ALL 12325 -> 12326 (+1), NOIMPORTED 7766 -> 7767 (+1), TIERCOMMIT 162 -> 162 (+0) — Canon cursor methods in tuple/array literals.
+#                ALL 12326 -> 12330 (+4), NOIMPORTED 7767 -> 7771 (+4), TIERCOMMIT 162 -> 163 (+1) — merge origin/deem 48fdbccf0 (ADR 0039 M9/M1w, ADR 0033 I0) after the cursor-tuple fix.
+#                ALL 12330 -> 12333 (+3), NOIMPORTED 7771 -> 7774 (+3), TIERCOMMIT 163 -> 163 (+0) — after the qualified-path + type-rename fixtures.
+#                ALL 12333 -> 12337 (+4), NOIMPORTED 7774 -> 7778 (+4), TIERCOMMIT 163 -> 163 (+0) — after the qualified generic-type fixtures.
+#                ALL 12337 -> 12342 (+5), NOIMPORTED 7778 -> 7783 (+5), TIERCOMMIT 163 -> 163 (+0) — qualified pattern/literal heads.
+#                ALL 12342 -> 12345 (+3), NOIMPORTED 7783 -> 7786 (+3), TIERCOMMIT 163 -> 163 (+0) — prelude variants pinned to lang items.
+#                ALL 12345 -> 12348 (+3), NOIMPORTED 7786 -> 7789 (+3), TIERCOMMIT 163 -> 163 (+0) — qualified tuple-struct ctor, param repetition.
+#                ALL 12323 -> 12327 (+4), NOIMPORTED 7764 -> 7768 (+4), TIERCOMMIT 162 -> 162 (+0) — merge main 1fc043382 onto deem: deem's memoria_delta_laws, memoria_ctr_frame_limit, memoria_ctr_writ_cells, version_laws_memory over main's trait-object line.
+#                ALL 12327 -> 12328 (+1), NOIMPORTED 7768 -> 7769 (+1), TIERCOMMIT 162 -> 162 (+0) — memoria_zset_rows (ADR 0039 M9: a persistent Z-set of struct rows).
+#                ALL 12328 -> 12329 (+1), NOIMPORTED 7769 -> 7770 (+1), TIERCOMMIT 162 -> 163 (+1) — logos_00_incr_tier_census (ADR 0033 I0 gate, tier_commit).
+#                ALL 12329 -> 12330 (+1), NOIMPORTED 7770 -> 7771 (+1), TIERCOMMIT 163 -> 163 (+0) — zset_normal_form (ADR 0033 I1: ZSet<T> / Delta<T>).
+#                ALL 12330 -> 12333 (+3), NOIMPORTED 7771 -> 7774 (+3), TIERCOMMIT 163 -> 164 (+1) — ADR 0033 I2: deem_circuit_matrix, deem_circuit_linear_e2e, logos_09_circuit_shape (tier_commit).
+#                ALL 12348 -> 12352 (+4), NOIMPORTED 7789 -> 7793 (+4), TIERCOMMIT 163 -> 164 (+1) — merge origin/deem e36cfacce (ADR 0033 I1/I2/O1).
+#                ALL 12352 -> 12356 (+4), NOIMPORTED 7793 -> 7797 (+4), TIERCOMMIT 164 -> 164 (+0) — use pkg.Item; / use pkg.{A, B};.
+#                ALL 12356 -> 12359 (+3), NOIMPORTED 7797 -> 7800 (+3), TIERCOMMIT 164 -> 164 (+0) — use pkg.f; value imports, E0255.
+#                ALL 12359 -> 12363 (+4), NOIMPORTED 7800 -> 7804 (+4), TIERCOMMIT 164 -> 164 (+0) — re-export/rename/one-segment-call fix.
+#                ALL 12363 -> 12370 (+7), NOIMPORTED 7804 -> 7811 (+7), TIERCOMMIT 164 -> 164 (+0) — extern + const/static visibility fix.
+#                ALL 12370 -> 12374 (+4), NOIMPORTED 7811 -> 7815 (+4), TIERCOMMIT 164 -> 164 (+0) — qualified const/static paths + const identity carry.
+#                ALL 12374 -> 12375 (+1), NOIMPORTED 7815 -> 7816 (+1), TIERCOMMIT 164 -> 164 (+0) — static identity keying.
+#                ALL 12370 -> 12372 (+2), NOIMPORTED 7811 -> 7813 (+2), TIERCOMMIT 164 -> 164 (+0) — ADR 0033 I2 S3: deem_circuit_join_e2e (glob) + std_hashmap_tombstone_churn (nonglob).
+#                ALL 12375 -> 12377 (+2), NOIMPORTED 7816 -> 7818 (+2), TIERCOMMIT 164 -> 164 (+0) — merge of deem bdd37afdf (ADR 0033 I2 S3).
+#                ALL 12377 -> 12378 (+1), NOIMPORTED 7818 -> 7819 (+1), TIERCOMMIT 164 -> 164 (+0) — metaprog_handler_helper_fns (#743).
+#                ALL 12378 -> 12381 (+3), NOIMPORTED 7819 -> 7822 (+3), TIERCOMMIT 164 -> 164 (+0) — let_chain_drops_before_else, if_let_inner_scrutinee_temp_drops_before_else (#742), closure_returns_iter_item_projection_data (#740).
+#                ALL 12381 -> 12385 (+4), NOIMPORTED 7822 -> 7826 (+4), TIERCOMMIT 164 -> 164 (+0) — Pins after #730 fixtures: corpus 4871 = 277 + 4594, registry 12385/7826/164.
+#                ALL 12385 -> 12390 (+5), NOIMPORTED 7826 -> 7831 (+5), TIERCOMMIT 164 -> 164 (+0) — Pins after #731 fixtures: corpus 4873 = 277 + 4596, registry 12390/7831/164.
+#                ALL 12390 -> 12391 (+1), NOIMPORTED 7831 -> 7832 (+1), TIERCOMMIT 164 -> 164 (+0) — merge of deem e25c2278e (ADR 0033 I2 S4): deem_circuit_set_e2e (glob).
+#                ALL 12391 -> 12391 (+0), NOIMPORTED 7832 -> 7832 (+0), TIERCOMMIT 164 -> 163 (-1) — Pins after the loop_local squeue closure: corpus 4875 = 278 + 4597, registry 12391/7832/163.
+#                ALL 12391 -> 12392 (+1), NOIMPORTED 7832 -> 7833 (+1), TIERCOMMIT 163 -> 163 (+0) — merge of deem 0dd2736ea (ADR 0033 I2 S4 rels): deem_circuit_rel_e2e (glob).
+#                ALL 12392 -> 12393 (+1), NOIMPORTED 7833 -> 7834 (+1), TIERCOMMIT 163 -> 163 (+0) — metacall_block_thunk_as_ast (M2).
+#                ALL 12393 -> 12396 (+3), NOIMPORTED 7834 -> 7837 (+3), TIERCOMMIT 163 -> 163 (+0) — D1: fail fixture quote_vis_empty_const_private_fail + GENDIR_CASES adv_rec_tc, wql_chain_wide_e2e.
+#                ALL 12392 -> 12393 (+1), NOIMPORTED 7833 -> 7834 (+1), TIERCOMMIT 163 -> 163 (+0) — ADR 0033 I2 S5: deem_circuit_group_e2e (glob).
+#                ALL 12396 -> 12397 (+1), NOIMPORTED 7837 -> 7838 (+1), TIERCOMMIT 163 -> 163 (+0) — merge of deem 11413c1ae (deem_circuit_group_e2e) over D1.
+#                ALL 12397 -> 12398 (+1), NOIMPORTED 7838 -> 7839 (+1), TIERCOMMIT 163 -> 163 (+0) — ADR 0033 I2 S5b: deem_circuit_env_e2e (glob).
+#                ALL 12398 -> 12400 (+2), NOIMPORTED 7839 -> 7841 (+2), TIERCOMMIT 163 -> 163 (+0) — M3 metacall_value_import_args + metacall_block_str_ret (merged over S5b).
+#                ALL 12400 -> 12401 (+1), NOIMPORTED 7841 -> 7842 (+1), TIERCOMMIT 163 -> 163 (+0) — ADR 0033 I2 S5c: deem_circuit_usum_e2e (glob), merged over M3.
+#                ALL 12401 -> 12402 (+1), NOIMPORTED 7842 -> 7843 (+1), TIERCOMMIT 163 -> 163 (+0) — ADR 0033 I2 outer joins: deem_circuit_outer_e2e (glob).
+#                ALL 12402 -> 12404 (+2), NOIMPORTED 7843 -> 7845 (+2), TIERCOMMIT 163 -> 163 (+0) — M7 deem_class_source_fn_type_arg (glob) + deem_class_source_fn_type_arity_fail.
+#                ALL 12404 -> 12405 (+1), NOIMPORTED 7845 -> 7846 (+1), TIERCOMMIT 163 -> 163 (+0) — ADR 0033 I2 traversal steps: deem_circuit_trav_e2e (glob).
+#                ALL 12405 -> 12410 (+5), NOIMPORTED 7846 -> 7851 (+5), TIERCOMMIT 163 -> 163 (+0) — merge of deem c03a8640f (deem_circuit_trav_e2e, glob) over S9b row 2 (+1 pass trait_method_value_sole_impl_not_inherent, +4 fail trait_impl_missing_method_*).
+#                ALL 12410 -> 12413 (+3), NOIMPORTED 7851 -> 7854 (+3), TIERCOMMIT 163 -> 163 (+0) — BC 'static borrow carries no loan (+1 pass bc_static_field_result_no_arg_loan, +1 fail bc_option_mut_result_keeps_arg_loan_fail) + squeue where_concrete_self_generic_trait_arg_static_call_refused.
+#                ALL 12413 -> 12418 (+5), NOIMPORTED 7854 -> 7859 (+5), TIERCOMMIT 163 -> 167 (+4) — Pins after BC 'static fixes.
+#                ALL 12418 -> 12420 (+2), NOIMPORTED 7859 -> 7861 (+2), TIERCOMMIT 167 -> 167 (+0) — ADR 0033 I2 S6: deem_circuit_str_e2e (glob) + deem_circuit_row_noeq_fail. (merge of main 20eb365be)
+#                ALL 12420 -> 12421 (+1), NOIMPORTED 7861 -> 7862 (+1), TIERCOMMIT 167 -> 167 (+0) — ADR 0033 I3 min/max: deem_circuit_minmax_e2e (glob).
+#                ALL 12421 -> 12423 (+2), NOIMPORTED 7862 -> 7864 (+2), TIERCOMMIT 167 -> 167 (+0) — merge of deem 4eaaf9308 (deem_circuit_minmax_e2e, glob) over S9b row 2 by-node (+1 pass, +1 fail).
+#                ALL 12423 -> 12424 (+1), NOIMPORTED 7864 -> 7865 (+1), TIERCOMMIT 167 -> 167 (+0) — S9b row 2: tuple == by owner identity (+1 pass fixture).
+#                ALL 12424 -> 12426 (+2), NOIMPORTED 7865 -> 7867 (+2), TIERCOMMIT 167 -> 167 (+0) — auto_trait_impl_by_owner_identity.
+#                ALL 12426 -> 12425 (-1), NOIMPORTED 7867 -> 7866 (-1), TIERCOMMIT 167 -> 165 (-2) — merge of deem af83d8d2e (ADR 0033 I4: deem_circuit_rec_e2e glob +1; tier_commit gates incr_scc_driver_count, incr_mutrec_refusal deleted -2) over auto_trait_impl_by_owner_identity.
+#                ALL 12425 -> 12426 (+1), NOIMPORTED 7866 -> 7867 (+1), TIERCOMMIT 165 -> 165 (+0) — e0184_generic_impl_pair.
+#                ALL 12426 -> 12429 (+3), NOIMPORTED 7867 -> 7870 (+3), TIERCOMMIT 165 -> 165 (+0) — merge of deem d441445bc (ADR 0033 I6 S1: deem_circuit_recompute_e2e glob +1) over enum_instance_{,drop_}by_owner_identity (+2 pass).
+#                ALL 12429 -> 12430 (+1), NOIMPORTED 7870 -> 7871 (+1), TIERCOMMIT 165 -> 165 (+0) — tuple_eq_refmut_element.
+#                ALL 12430 -> 12432 (+2), NOIMPORTED 7871 -> 7873 (+2), TIERCOMMIT 165 -> 165 (+0) — merge of deem e62006bc6 (ADR 0033 I7: deem_circuit_lattice_e2e, deem_circuit_lattice_negcycle glob +2).
+#                ALL 12432 -> 12434 (+2), NOIMPORTED 7873 -> 7875 (+2), TIERCOMMIT 165 -> 165 (+0) — bc_drop_impl_by_owner_identity (+1 pass, +1 fail).
+#                ALL 12434 -> 12435 (+1), NOIMPORTED 7875 -> 7876 (+1), TIERCOMMIT 165 -> 165 (+0) — merge of deem 61e60d73d (ADR 0033 I9: deem_circuit_explain_e2e glob +1).
+#                ALL 12435 -> 12436 (+1), NOIMPORTED 7876 -> 7877 (+1), TIERCOMMIT 165 -> 165 (+0) — coex_trait_homonym_bound (+1 pass).
+#                ALL 12436 -> 12437 (+1), NOIMPORTED 7877 -> 7878 (+1), TIERCOMMIT 165 -> 166 (+1) — merge of deem 5ccbc2fb6 (ADR 0039 M7 seam S1a-S1d: tier_commit lint logos_00_blockstore_seam +1).
+#                ALL 12437 -> 12438 (+1), NOIMPORTED 7878 -> 7879 (+1), TIERCOMMIT 166 -> 167 (+1) — logos_09_mround_dangling (tier_commit gate +1).
+#                ALL 12438 -> 12441 (+3), NOIMPORTED 7879 -> 7882 (+3), TIERCOMMIT 167 -> 167 (+0) — qualified trait paths: pass/qualified_trait_path_slots, pass/coex_trait_qualified_path, fail/qualified_impl_target_shadowed (+2 pass, +1 fail).
+#                ALL 12441 -> 12442 (+1), NOIMPORTED 7882 -> 7883 (+1), TIERCOMMIT 167 -> 167 (+0) — : pass/use_as_renamed_trait_slots_homonym (+1 pass, nonglob).
+#                ALL 12442 -> 12444 (+2), NOIMPORTED 7883 -> 7885 (+2), TIERCOMMIT 167 -> 168 (+1) — : merge of deem 64cb6417f (ADR 0040 B1: pass/memoria_store_abort_born +1 pass nonglob; tier_commit logos_09_store_abort_born_valgrind +1).
+#                ALL 12444 -> 12446 (+2), NOIMPORTED 7885 -> 7887 (+2), TIERCOMMIT 168 -> 168 (+0) — : pass/bc_box_dyn_field_static_bound_admits (+1 pass, nonglob), fail/bc_box_dyn_field_borrow_escape_fail (+1 fail).
+#                ALL 12446 -> 12447 (+1), NOIMPORTED 7887 -> 7888 (+1), TIERCOMMIT 168 -> 168 (+0) — : pass/impl_target_one_switch (+1 pass, nonglob).
+#                ALL 12447 -> 12448 (+1), NOIMPORTED 7888 -> 7889 (+1), TIERCOMMIT 168 -> 168 (+0) — : pass/impl_ref_slice_bound_dispatch (+1 pass, nonglob)..
+#                ALL 12448 -> 12544 (+96), NOIMPORTED 7889 -> 7985 (+96), TIERCOMMIT 168 -> 168 (+0) — : merge of deem 769fb6921 (ADR 0040 B2: tier_full family logos_09_devstore_* +95; pass/memoria_store_device_publish +1 pass nonglob)..
+#                ALL 12544 -> 12548 (+4), NOIMPORTED 7985 -> 7989 (+4), TIERCOMMIT 168 -> 168 (+0) — : pass/impl_ref_and_mut_ref_slice_two_types (+1 pass, nonglob), fail/impl_ref_slice_method_on_mut_ref_slice_fail, impl_ref_slice_bound_at_mut_ref_slice_fail, impl_mut_ref_slice_method_on_ref_slice_fail (+3 fail)..
+#                ALL 12548 -> 12550 (+2), NOIMPORTED 7989 -> 7991 (+2), TIERCOMMIT 168 -> 169 (+1) — : merge of deem 396f2e8e8 (ADR 0040 B3: pass/memoria_store_file_device +1 pass nonglob; tier_commit logos_09_store_file_device_crash +1)..
+#                ALL 12550 -> 12554 (+4), NOIMPORTED 7991 -> 7995 (+4), TIERCOMMIT 169 -> 169 (+0) — +1 pass, +3 fail: unsized slice alias.
+#                ALL 12554 -> 12556 (+2), NOIMPORTED 7995 -> 7997 (+2), TIERCOMMIT 169 -> 169 (+0) — +2 pass: impl target keyed by struct identity.
+#                ALL 12556 -> 12558 (+2), NOIMPORTED 7997 -> 7999 (+2), TIERCOMMIT 169 -> 169 (+0) — +1 pass, +1 fail: qualified generic impl target.
+#                ALL 12558 -> 12559 (+1), NOIMPORTED 7999 -> 8000 (+1), TIERCOMMIT 169 -> 169 (+0) — +1 pass: variadic impl method call on tuple.
+#                ALL 12559 -> 12560 (+1), NOIMPORTED 8000 -> 8001 (+1), TIERCOMMIT 169 -> 169 (+0) — +1 pass: renamed impl target with bare import.
+#                ALL 12560 -> 12564 (+4), NOIMPORTED 8001 -> 8005 (+4), TIERCOMMIT 169 -> 169 (+0) — +2 pass, +2 fail: block-local struct.
+#                ALL 12564 -> 12565 (+1), NOIMPORTED 8005 -> 8006 (+1), TIERCOMMIT 169 -> 169 (+0) — +1 pass: block-local enum and alias.
+#                ALL 12565 -> 12660 (+95), NOIMPORTED 8006 -> 8101 (+95), TIERCOMMIT 169 -> 169 (+0) — merge deem 46b7141c8 (B4): +95 logos_09_devcache_*.
+#                ALL 12660 -> 12664 (+4), NOIMPORTED 8101 -> 8105 (+4), TIERCOMMIT 169 -> 169 (+0) — block-local impls: +3 pass, +1 fail.
+#                ALL 12664 -> 12668 (+4), NOIMPORTED 8105 -> 8109 (+4), TIERCOMMIT 169 -> 169 (+0) — block-local impls + block-scoped local items.
+#                ALL 12668 -> 12669 (+1), NOIMPORTED 8109 -> 8110 (+1), TIERCOMMIT 169 -> 169 (+0) — after merge of deem 22c831f5e (B5).
+#                ALL 12669 -> 12673 (+4), NOIMPORTED 8110 -> 8114 (+4), TIERCOMMIT 169 -> 169 (+0) — block-local use.
+#                ALL 12673 -> 12678 (+5), NOIMPORTED 8114 -> 8119 (+5), TIERCOMMIT 169 -> 169 (+0) — block-local static.
+#                ALL 12678 -> 12682 (+4), NOIMPORTED 8119 -> 8123 (+4), TIERCOMMIT 169 -> 169 (+0) — block-local trait.
+#                ALL 12682 -> 12686 (+4), NOIMPORTED 8123 -> 8127 (+4), TIERCOMMIT 169 -> 169 (+0) — block-local shadowing.
+#                ALL 12686 -> 12688 (+2), NOIMPORTED 8127 -> 8129 (+2), TIERCOMMIT 169 -> 169 (+0) — block pub use.
+#                ALL 12688 -> 12691 (+3), NOIMPORTED 8129 -> 8132 (+3), TIERCOMMIT 169 -> 169 (+0) — merge of deem 17f7a4a85 (ADR 0039 M8): +memoria_circuit_stored (pass + devcache + devstore).
+#                ALL 12691 -> 12501 (-190), NOIMPORTED 8132 -> 7942 (-190), TIERCOMMIT 169 -> 169 (+0) — merge of deem 9d8a012ed: one registry entry per device fixture (45171ab13), three plan gates fold facts (6298caa5c), I8 fixtures.
+#                ALL 12501 -> 12502 (+1), NOIMPORTED 7942 -> 7943 (+1), TIERCOMMIT 169 -> 170 (+1) — logos_09_clean_compile_no_diagnostics.
+#                ALL 12502 -> 12505 (+3), NOIMPORTED 7943 -> 7946 (+3), TIERCOMMIT 170 -> 170 (+0) — block-local attributes (+2 fail, +1 pass; impl_attribute fail -> pass).
+#                ALL 12505 -> 12506 (+1), NOIMPORTED 7946 -> 7947 (+1), TIERCOMMIT 170 -> 170 (+0) — merge of deem 27e7e2053 (ADR 0039 M0): +memory_model_describe.
+#                ALL 12506 -> 12511 (+5), NOIMPORTED 7947 -> 7952 (+5), TIERCOMMIT 170 -> 170 (+0) — shadowed impl targets by identity (+6 pass, +1 fail, -2 fail).
+#                ALL 12511 -> 12513 (+2), NOIMPORTED 7952 -> 7954 (+2), TIERCOMMIT 170 -> 170 (+0) — handler triggers on block-local types (+2 pass, +1 fail, -1 fail).
+#                ALL 12513 -> 12520 (+7), NOIMPORTED 7954 -> 7961 (+7), TIERCOMMIT 170 -> 170 (+0) — GENDIR_CASES += 7 (the D1 rows' representatives).
+#                ALL 12520 -> 12525 (+5), NOIMPORTED 7961 -> 7966 (+5), TIERCOMMIT 170 -> 170 (+0) — block-local items' written names (+2 pass, +3 fail).
+#                ALL 12525 -> 12526 (+1), NOIMPORTED 7966 -> 7967 (+1), TIERCOMMIT 170 -> 170 (+0) — merge of deem 47ec147d7 (ADR 0027 S2): +pass/writ_table_metadata.
+#                ALL 12526 -> 12527 (+1), NOIMPORTED 7967 -> 7968 (+1), TIERCOMMIT 170 -> 170 (+0) — ADR 0028 S7, the BIR checks every corpus fn (+1 fail).
+REGISTRY-ALL         12527
+REGISTRY-NOIMPORTED  7968
+REGISTRY-TIERCOMMIT  170
 RENAMED-FIXTURE  tests/imported/admit/regions/outlives-with-missing.logos  tests/imported/fail/regions/outlives-with-missing.logos  2026-09-13f: the bc_admits row it carried (lifereg.R17) was CLOSED, so the program leaves the admit shelf and becomes an ordinary fail fixture pinning the undeclared where SUBJECT refused as an unknown type
 RENAMED-FIXTURE  tests/imported/admit/lifetimes/constructor-lifetime-early-binding-error.logos  tests/imported/fail/lifetimes/constructor-lifetime-early-binding-error.logos  2026-09-13f: the bc_admits row it carried (lifereg.R17) was CLOSED, so the program leaves the admit shelf and becomes an ordinary fail fixture pinning a constructor turbofish's lifetime-argument count
 RENAMED-FIXTURE  tests/imported/admit/nll/trait-associated-constant.logos  tests/imported/fail/nll/trait-associated-constant.logos  2026-09-13f: the bc_admits row it carried (nllmoves.R18) was CLOSED, so the program leaves the admit shelf and becomes an ordinary fail fixture pinning an associated const's regions against the trait's
@@ -10259,6 +10351,8 @@ CUT-SYMBOL  deem_state_controls
 
 # Files the population rule finds whose every match is a COMMENT or a ledger row.
 # Measured: with `sed 's://.*::'` applied, none of these matches a CUT-SYMBOL.
+# ADR 0033 I3: deem_incr_join_e2e dropped — its port to the circuit
+# `step` rewrote the header that mentioned a cut symbol; ten files remain.
 # ⚠ RE-MEASURED AFTER THE CUT AND UNCHANGED — same eleven files. That is not a
 # coincidence worth glossing: the twenty surviving fixtures that mention a cut
 # symbol do so in their own P5 notes and are LIVE ROWS, so they are accounted for
@@ -10268,7 +10362,6 @@ NOT-AFFECTED  tests/logos/incr_eligibility_gate.sh                     comment-o
 NOT-AFFECTED  tests/logos/pass/wql_domain_static_ordw_origin.logos     comment-only
 NOT-AFFECTED  tests/logos/pass/wql_incr_eligibility_matrix.logos       comment-only
 NOT-AFFECTED  tests/logos/fail/wql_domain_layer_map_param_u8_fail.logos comment-only
-NOT-AFFECTED  tests/logos/pass/deem_incr_join_e2e.logos                 comment-only
 NOT-AFFECTED  tests/logos/pass/wql_alias_element_e2e.logos              comment-only
 NOT-AFFECTED  tests/logos/pass/wql_incr_rel_dred_mutrec_full.logos      comment-only
 NOT-AFFECTED  tests/logos/pass/wql_source_trait_e2e.logos               comment-only

@@ -1,0 +1,9 @@
+// The bindings of a qualified struct pattern take its field types (they were silently error-typed).
+package qualified_struct_pattern_binds_field_types;
+fn main() -> i32 {
+    let t = logos.lang.any.TypeId { lo: 1, hi: 2 };
+    let logos.lang.any.TypeId { lo, hi } = t;
+    let z: bool = lo;
+    match t { logos.lang.any.TypeId { lo: a, hi: _ } => { let y: bool = a; } }
+    0
+}

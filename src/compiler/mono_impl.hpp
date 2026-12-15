@@ -365,28 +365,15 @@ private:
         return !p.empty() && pkg_names_.count(std::string(p)) != 0;
     }
     StrMap<lir_view::EnumView>     enum_templates_;   // Stage E: decl mirrors
-    // Keyed BOTH bare (last-wins, back-compat) and `pkg.Name`, mirroring
-    // struct_templates_. The pkg-qualified index forecloses the
-    // same-bare-name-in-two-packages collision that `templates_by_name`
-    // already guards for structs (sema.cpp).
+    // ADR 0030 S9b: a generic enum's template by its identity — the declaring
+    // package the demand's TypeRef carries, and its name.
     std::optional<lir_view::EnumView>
-    find_enum_template_bare(std::string_view base) const noexcept {
-        if (auto it = enum_templates_.find(std::string(base));
+    find_enum_template(std::string_view pkg, std::string_view base) const noexcept {
+        if (auto it = enum_templates_.find(std::string(pkg) + "\x1f" + std::string(base));
             it != enum_templates_.end())
             return it->second;
         return std::nullopt;
     }
-    // NOT PROVIDED: a `find_enum_template_pkg_first(pkg, base)`.
-    // MEASURED (tests/logos/pass/for_in_iter.logos): the package carried on an
-    // enum TypeRef is NOT the declaring package of the enum the program is
-    // actually using. That file declares its own `enum Option<T> { None, Some(T) }`
-    // in package `for_in_iter`, yet every demand for it arrives with
-    // pkg_name() == "logos.lang.option" (the prelude's `Option`, whose variant
-    // ORDER is the opposite). Selecting by that package clones the stdlib
-    // template against sema's user-enum discriminants and the program silently
-    // returns 0 instead of 6. Until the declaring package is CARRIED rather
-    // than attributed by name resolution, a pkg-keyed enum lookup is a guess
-    // dressed as a fact — which is the very class this file is being fixed for.
     // The base name of a demanded generic-enum instance is a FACT the recorder
     // holds (`tr.enum_name()`); recovering it later by splitting `cname` at the
     // first "__" cuts INSIDE any base ending in '_' (`foo_<i64>` → cname
@@ -398,6 +385,7 @@ private:
         std::string          pkg;    // tr.pkg_name()   — CARRIED
         std::vector<TypeRef> args;
         int                  depth;
+        TypeRef              tr;     // the demanded instance type (drop selection)
     };
     StrMap<EnumInst> needed_enum_insts_;
     StrSet enum_done_;
@@ -716,6 +704,18 @@ private:
     // free_fn_index_ maps every non-generic free fn's name to its template;
     // enqueue_free_fn pushes a name once; drain_free_fn_queue clones each.
     std::unordered_map<std::string, lir_view::FunctionView> free_fn_index_;
+    // in_.functions by name, for the lookups made once per instance: the
+    // non-generic fns' names (and bare names), and the generic fns' bare
+    // names sorted (a prefix is a range).
+    struct InFnIndex {
+        size_t n = SIZE_MAX;
+        StrSet nongeneric, nongeneric_bare;
+        std::vector<std::pair<std::string, size_t>> generic_bare_sorted;
+        // The generic fns whose bare name starts with `prefix`, in input order.
+        std::vector<size_t> generic_with_prefix(const std::string& prefix) const;
+    };
+    InFnIndex in_fn_index_;
+    const InFnIndex& in_fn_index_now_();
     std::vector<std::string> free_fn_queue_;
     StrSet free_fn_queued_;
     void enqueue_free_fn(const std::string& name);
@@ -950,7 +950,7 @@ private:
             }
             needed_enum_insts_[cname] = EnumInst{std::string(tr.enum_name()),
                                                  std::string(tr.pkg_name()),
-                                                 tr.type_args(), depth_ + 1};
+                                                 tr.type_args(), depth_ + 1, tr};
         }
     }
 
@@ -968,13 +968,12 @@ public:
     //
     // A generic enum instance is named as a generic struct instance is (`$G<n>$`
     // and each argument's type_symbol_code) — one composer for every instance
-    // name (ADR 0030 S9 row 8). Without the module fold: it depends on the
-    // phase-scoped ambiguous-name set, and mlir registers no folded enum alias
-    // (structs have one) — a residue of the mangler step.
+    // name (ADR 0030 S9 row 8), the declaring package folded in (S9b): a user
+    // `Option<i64>` and the prelude's are two instances.
     static std::string enum_instance_name(std::string_view base, const std::vector<TypeRef>& args,
-                                          std::string_view /*pkg*/ = {}) {
+                                          std::string_view pkg = {}) {
         if (args.empty()) return std::string(base);
-        return concrete_struct_name_raw(base, args, {});
+        return concrete_struct_name_raw(base, args, pkg);
     }
     static std::string enum_instance_name(TypeRef tr) {
         auto ta = TypeRef(tr).type_args();
@@ -1537,6 +1536,8 @@ private:
 
     // ── Struct/enum needs collection (defined in mono_clone.cpp) ────
     void collect_struct_needs_from_output();
+    // collect_struct_needs_from_output's progress: the output is append-only.
+    size_t csn_fns_ = 0, csn_structs_ = 0, csn_enums_ = 0, csn_consts_ = 0;
     void collect_struct_needs_from_block(lir_view::BlockRef b);
     void collect_struct_needs_from_stmt(lir_view::StmtRef s);
     void collect_struct_needs_from_expr(lir_view::ExprRef e);

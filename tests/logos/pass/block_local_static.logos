@@ -1,0 +1,23 @@
+package block_local_static;
+fn bump() -> i32 {
+    static mut N: i32 = 0;
+    unsafe {
+        N += 1;
+        return N;
+    }
+}
+fn addr() -> bool {
+    static S: i32 = 7;
+    let a: &i32 = &S;
+    let b: &i32 = &S;
+    return a as *const i32 == b as *const i32 && *a == 7;
+}
+const K: i32 = 1000;
+fn main() -> i32 {
+    static K: i32 = 40;
+    bump();
+    bump();
+    let r = bump();
+    let e = if addr() { 1 } else { 0 };
+    return K + r + e;
+}

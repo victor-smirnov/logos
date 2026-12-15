@@ -1,0 +1,14 @@
+exit: 0
+stdout:
+heap deltas true
+heap ticks true
+heap checkpoint true
+heap catch-up true
+heap scratch true
+heap fork true true
+device deltas true
+device ticks true
+device checkpoint true
+device catch-up true
+device scratch true
+device fork true true

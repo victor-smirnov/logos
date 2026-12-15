@@ -50,7 +50,7 @@ logos::expected<Arena> Arena::make(ArenaMode mode, size_t initial_capacity) noex
     return arena;
 }
 
-logos::expected<Arena> Arena::from_bytes(const void* data, size_t size) noexcept {
+logos::expected<Arena> Arena::from_bytes(const void* data, size_t size, ArenaMode mode) noexcept {
     auto chunk_exp = Chunk::make(size ? size : 1);
     if (!chunk_exp) [[unlikely]]
         return std::unexpected(std::move(chunk_exp.error()));
@@ -58,7 +58,7 @@ logos::expected<Arena> Arena::from_bytes(const void* data, size_t size) noexcept
     chunk_exp->used = size;
 
     Arena arena;
-    arena.mode_ = ArenaMode::GrowableSingleChunk;
+    arena.mode_ = mode;
     arena.chunks_.push_back(std::move(*chunk_exp));
     return arena;
 }

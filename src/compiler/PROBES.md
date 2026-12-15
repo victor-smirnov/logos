@@ -25156,7 +25156,7 @@ verdict: FUND, BY DELEGATION, AND CARRY IS_MUT. `lower_let_pat` refuses everythi
         reaches it. That is a missing implementation, not a missing fact.
 
 ## dropq0
-site: src/compiler/mlir_gen_impl.hpp::resolve_method_symbol
+site: src/compiler/mono_clone.cpp::drop_symbol_   (successor: resolve_method_symbol was deleted, ADR 0030 S9b — the destructor is the `Drop` lang item's impl mono selects by identity; no name scan remains to measure)
 build: 6dd76d6d10202933
 measured: 2026-09-05
 fires: 29666
@@ -25175,7 +25175,7 @@ note: skips the qualified `<T>__Drop__drop` pre-search that 163f043bc added ahea
   HEAD median 31.19 s (30.47-31.37), armed 16.43 s (16.21-16.58).
 
 ## dropmemo
-site: src/compiler/mlir_gen_impl.hpp::resolve_method_symbol
+site: src/compiler/mono_clone.cpp::drop_symbol_   (successor: resolve_method_symbol was deleted, ADR 0030 S9b — the destructor is the `Drop` lang item's impl mono selects by identity; no name scan remains to measure)
 build: 6dd76d6d10202933
 measured: 2026-09-05
 fires: 29666
@@ -25196,7 +25196,7 @@ note: the lookup is a pure function of (struct_name, method_name, pkg) over an
   or `fail` columns, which `-L bc` does not contain.
 
 ## rmscan
-site: src/compiler/mlir_gen_impl.hpp::resolve_method_symbol
+site: src/compiler/mono_clone.cpp::drop_symbol_   (successor: resolve_method_symbol was deleted, ADR 0030 S9b — the destructor is the `Drop` lang item's impl mono selects by identity; no name scan remains to measure)
 build: 6dd76d6d10202933
 measured: 2026-09-05
 fires: 29666
@@ -25212,7 +25212,7 @@ note: `rms.arrive` 29 666 / `rms.dropkey` 29 666 / `rms.qsearch` 29 666 /
   unchanged, and it is the measurement that separates phenomenon A from B.
 
 ## dropmemo (LANDED 2026-09-06)
-site: src/compiler/mlir_gen_impl.hpp::resolve_method_symbol
+site: src/compiler/mono_clone.cpp::drop_symbol_   (successor: resolve_method_symbol was deleted, ADR 0030 S9b — the destructor is the `Drop` lang item's impl mono selects by identity; no name scan remains to measure)
 build: 596f7b385e46f0fe
 measured: 2026-09-06
 fires: 813818
@@ -25277,7 +25277,7 @@ counter-examples: five shapes written BEFORE the edit, plus the two narrowing
   queue rows below. Sources: src/compiler/probes/2026-09-06-dropmemo/ce/.
 
 ## rmsclass — THE CLASS, ENUMERATED BY THE PROPERTY
-site: src/compiler/mlir_gen_impl.hpp::resolve_method_symbol
+site: src/compiler/mono_clone.cpp::drop_symbol_   (successor: resolve_method_symbol was deleted, ADR 0030 S9b — the destructor is the `Drop` lang item's impl mono selects by identity; no name scan remains to measure)
 build: 596f7b385e46f0fe
 measured: 2026-09-06
 fires: 171
@@ -49534,3 +49534,12 @@ verdict as the standing instruction requires.
     statements of one fact, and moving only the first is the recorded failure mode.
   * Left behind for the coordinator, same reason: `build-ordcmp` (935 M, from the previous round) and
     `build-ordcmp2` (654 M, the one-configure pair this round measured in).
+
+## bc_fallback_census
+site: src/compiler/borrow_check.cpp::borrow_check
+build: logosc 0.85.0-preview+main-g4de4870f-dirty (r1: the same base before the fixes)
+measured:
+fires: r1 152 (137 "call: a place for a reference parameter without a borrow node", instances; 15 "expr:PackExpand", templates), r3 0
+ceiling: n/a
+cost: 0 (every one of the 11674 corpus files exits with the same code in r1 and r3: 8443 rc 0, 3101 rc 1, 130 rc 4)
+verdict: ADR 0028 S7 — with LOGOS_BC_FALLBACK_LOG set, every function the old checker still answers is logged. The 137 were mono's operator call (`a == b` / `a <= b` over a tuple, enum or struct instance, 99 of them WQL `apply_in`) and the Fn-family call on a struct instance (`f(x)` -> `call` / `call_mut`), both passing the aggregate bare to a `&self` / `&mut self` parameter; the 15 were `args...` / `N...` in variadic templates. After the fixes the old checker answers no function of the corpus. Driver: ~/.claude/jobs/3202196e/tools/s7/census.sh (compile only, -P16, 300 s per file).

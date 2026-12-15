@@ -1,0 +1,1 @@
+`use logos.mem.bt.storecfg.MEM_STORE_NODE as NODE;`: renaming a constant or static is not supported

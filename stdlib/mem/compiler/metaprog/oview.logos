@@ -29,11 +29,11 @@ use logos.lang.str;
 // `logos_get_module_ast_oview` fills (holder, base, size) from the trigger's
 // AST document and bumps the holder RC by one (OView Drop releases it).
 
-extern fn logos_get_module_ast_oview(out_holder: *mut *mut u8,
+pub extern fn logos_get_module_ast_oview(out_holder: *mut *mut u8,
                                      out_base:   *mut *const u8,
                                      out_size:   *mut u64) -> ();
 
-extern fn logos_holder_release(holder: *mut u8) -> ();
+pub extern fn logos_holder_release(holder: *mut u8) -> ();
 
 // ── Borrowed string bytes (was logos.lang.writ.view::SView) ──────────
 /// Borrowed, non-owning `(ptr, len)` view of UTF-8 string bytes.

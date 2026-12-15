@@ -1,0 +1,15 @@
+{
+    model: "x86-host",
+    levels: [
+        { name: "ram", addressing: "byte", domain: "host", coherence: "coherent",
+          agents: "all", visible: "immediate", volatile: true, atomicity: "line",
+          latency: "ns", bandwidth: "GB/s" },
+        { name: "storage", addressing: "block", domain: "io", coherence: "single-agent",
+          agents: "one", visible: "fence", volatile: false, atomicity: "block",
+          latency: "us", bandwidth: "GB/s" }
+    ],
+    edges: [
+        { from: "storage", to: "ram", movement: "copy", guarantee: "none" },
+        { from: "ram", to: "storage", movement: "copy", guarantee: "none" }
+    ]
+}

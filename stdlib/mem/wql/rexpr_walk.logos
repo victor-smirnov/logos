@@ -1832,7 +1832,7 @@ fn ix_lex_gt_frag(k: i64, nidx: i64) -> ExprBlob {
 /// common case: the cast exists to bridge a type to its REPR, so it is derived from
 /// the pair rather than from the key alone. `el_norm_cast(tn)` alone would have
 /// wrapped a `u32` key in `as i64` while the vector was declared `Vec<u32>`.
-fn key_norm_body(body: &str, tn: &str, kv: &str) -> String {
+pub fn key_norm_body(body: &str, tn: &str, kv: &str) -> String {
     let mut out: String = String::new();
     if str_eq(tn, kv) { out.push_str(body); return out; }
     let mut cast: &str = el_norm_cast(tn);
@@ -1891,7 +1891,7 @@ fn key_ord_frag(key_ty: &str, e: ExprBlob) -> ExprBlob {
 // `a < b` / `a == b` in the key's order. An `Option` key (a column of an
 // outer join's optional side) compares as Rust's `Option` — `None` before
 // every `Some` — over its payload's key (`key_ord_frag`).
-fn key_lt_frag(key_ty: &str, a: ExprBlob, b: ExprBlob) -> ExprBlob {
+pub fn key_lt_frag(key_ty: &str, a: ExprBlob, b: ExprBlob) -> ExprBlob {
     let ka: ExprBlob = key_ord_frag(key_ty, a);
     let kb: ExprBlob = key_ord_frag(key_ty, b);
     return quote_expr! { (#(ka)) < (#(kb)) };
@@ -7138,7 +7138,7 @@ fn emit_incremental(ch: &DNest, ty: &ElTypes, aggs: &RAggArr, acount: i64,
     if sens {
         let mut rty: String = String::new();
         let mut rex: String = String::new();
-        if incr_rowid_text(ty, ch.base_ty, ch.base_var, &mut rty, &mut rex, &mut fp_owned) {
+        if incr_rowid_text(ty, ch.base_ty, ch.base_var, &mut rty, &mut rex, &mut fp_owned, false) {
             fpty.push_str(string_as_str(&rty));
             fpex.push_str(string_as_str(&rex));
             rowid = true;

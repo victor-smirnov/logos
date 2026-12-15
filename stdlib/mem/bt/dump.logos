@@ -18,6 +18,7 @@ use logos.mem.pkd.pdtbuf;         // PdtBuf, PdtDim
 use logos.mem.pkd.sseq;           // PkdSsrle — the nested symbol sequence
 use logos.mem.pkd.ssrle;          // SsrleRun, ssrle_bps_for_alphabet
 use logos.mem.bt.node;            // node_* accessors
+use logos.mem.bt.blockptr;        // BlockStore — child cells are followed through the store
 use logos.mem.bt.meta;            // the container SCHEMA document in the root
 use logos.mem.string;             // String
 use logos.mem.collections.vec;
@@ -293,7 +294,7 @@ pub fn node_dump(node: *mut u8, out: &mut String, ind: u32) {
 /// (the declared child_slot column) indented under it. A directory leaf's
 /// value-ref column (foreign container roots) is shown as hex but NOT recursed
 /// into (those are separate containers).
-pub fn tree_dump(root: *mut u8, level: u32, out: &mut String, ind: u32) {
+pub fn tree_dump<S: BlockStore>(s: &S, root: *mut u8, level: u32, out: &mut String, ind: u32) {
     node_dump(root, out, ind);
     if level > 0u32 {
         unsafe {
@@ -304,7 +305,7 @@ pub fn tree_dump(root: *mut u8, level: u32, out: &mut String, ind: u32) {
                 let n: u64 = ch.size();
                 let mut i: u64 = 0u64;
                 while i < n {
-                    tree_dump(ch.get(0u32, i) as *mut u8, level - 1u32, out, ind + 2u32);
+                    tree_dump(s, s.resolve_at(ch.get(0u32, i)).ptr(), level - 1u32, out, ind + 2u32);
                     i = i + 1u64;
                 }
             }
@@ -313,10 +314,10 @@ pub fn tree_dump(root: *mut u8, level: u32, out: &mut String, ind: u32) {
 }
 
 /// Convenience: a fresh String holding the whole tree dump.
-pub fn tree_dump_string(root: *mut u8, level: u32) -> String {
-    let mut s: String = String::new();
-    tree_dump(root, level, &mut s, 0u32);
-    return s;
+pub fn tree_dump_string<S: BlockStore>(s: &S, root: *mut u8, level: u32) -> String {
+    let mut o: String = String::new();
+    tree_dump(s, root, level, &mut o, 0u32);
+    return o;
 }
 
 // ── PATH dump: the root→leaf spine toward a key ──────────────────────────────
@@ -346,7 +347,7 @@ unsafe fn generic_child_index(node: *mut u8, key: u64) -> u32 {
 /// many nodes from the LEAF up are shown (leaf + keep-1 ancestors); `keep == 0`
 /// dumps the whole path. Nodes print root-first within the kept window, each
 /// indented one level deeper.
-pub fn path_dump(root: *mut u8, level: u32, key: u64, keep: u32, out: &mut String) {
+pub fn path_dump<S: BlockStore>(s: &S, root: *mut u8, level: u32, key: u64, keep: u32, out: &mut String) {
     unsafe {
         let mut path: Vec<u64> = vec_new::<u64>();
         let mut node: *mut u8 = root;
@@ -359,7 +360,7 @@ pub fn path_dump(root: *mut u8, level: u32, key: u64, keep: u32, out: &mut Strin
             let cs: u32 = node_child_slot(node);
             if cs == NODE_NO_CHILDREN { break; }
             let cb: PdtBuf = pdtbuf_adopt((*a).get::<u8>(cs));
-            node = cb.get(0u32, ci as u64) as *mut u8;
+            node = s.resolve_at(cb.get(0u32, ci as u64)).ptr();
             lvl = lvl - 1u32;
         }
         let total: i64 = path.len();
@@ -374,8 +375,8 @@ pub fn path_dump(root: *mut u8, level: u32, key: u64, keep: u32, out: &mut Strin
 }
 
 /// Convenience: the path dump as a fresh String.
-pub fn path_dump_string(root: *mut u8, level: u32, key: u64, keep: u32) -> String {
-    let mut s: String = String::new();
-    path_dump(root, level, key, keep, &mut s);
-    return s;
+pub fn path_dump_string<S: BlockStore>(s: &S, root: *mut u8, level: u32, key: u64, keep: u32) -> String {
+    let mut o: String = String::new();
+    path_dump(s, root, level, key, keep, &mut o);
+    return o;
 }

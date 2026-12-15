@@ -1,0 +1,13 @@
+// A user `enum Option<T>` over `String` beside the prelude's `Option<String>`:
+// each instance drops its own payloads (ADR 0030 S9b, drop table by identity).
+package enum_instance_drop_by_owner_identity;
+enum Option<T> { Two(T, T), None, Some(T) }
+fn total(o: &Option<String>) -> i32 {
+    match o { Option::Two(a, b) => { return (a.len() + b.len()) as i32; } Option::Some(a) => { return a.len() as i32; } Option::None => { return 0; } }
+}
+fn main() -> i32 {
+    let mine: Option<String> = Option::Two(String::from("abc"), String::from("defgh"));
+    let theirs: logos.lang.option.Option<String> = logos.lang.option.Option::Some(String::from("xy"));
+    let n = match theirs { logos.lang.option.Option::Some(s) => s.len() as i32, logos.lang.option.Option::None => 50 };
+    return total(&mine) * 10 + n;
+}

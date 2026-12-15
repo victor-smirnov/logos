@@ -1,0 +1,17 @@
+// Rust 2024 if-let: a scrutinee temporary (mkh(N).get()) drops before the else block (stmt and value forms); a match keeps it to the end of the match. Expected output = rustc 1.98.1 --edition 2024.
+package if_let_inner_scrutinee_temp_drops_before_else;
+use logos.std.fmt;
+use logos.lang.option;
+struct D { id: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop {}", self.id); } }
+struct H { d: D }
+impl H { fn get(&self) -> Option<i64> { Some(self.d.id) } }
+fn mkh(i: i64) -> H { H { d: D { id: i } } }
+fn main() {
+    if let Some(0) = mkh(51).get() { println!("no"); } else { println!("else-temp"); }
+    if let Some(n) = mkh(52).get() { println!("then {}", n); } else { println!("no"); }
+    match mkh(53).get() { Some(0) => println!("m0"), _ => println!("m_") }
+    let w = if let Some(0) = mkh(54).get() { 1 } else { println!("else-val"); 2 };
+    println!("w {}", w);
+    println!("end");
+}

@@ -1,0 +1,12 @@
+package block_local_generic_trait;
+fn main() -> i32 {
+    trait Base { fn base(&self) -> i32; }
+    trait Conv<T>: Base { fn conv(&self, t: T) -> i32; fn both(&self, t: T) -> i32 { return self.conv(t) + self.base(); } }
+    struct S { k: i32 }
+    impl Base for S { fn base(&self) -> i32 { return self.k; } }
+    impl Conv<i32> for S { fn conv(&self, t: i32) -> i32 { return t * self.k; } }
+    impl Conv<bool> for S { fn conv(&self, t: bool) -> i32 { return if t { 100 } else { 0 }; } }
+    fn go<X: Conv<i32>>(x: &X) -> i32 { return x.both(5); }
+    let s = S { k: 3 };
+    return go(&s) + s.both(true);
+}

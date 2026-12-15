@@ -1,0 +1,3 @@
+package qualified_tuple_struct_constructor_not_the_local_homonym;
+struct Reverse(u8);
+fn main() -> i32 { let l: Reverse = logos.lang.cmp::Reverse(1 as u8); 0 }

@@ -63,7 +63,7 @@ check deem_source_size \
 # `order by` the column a stdlib map's walk arrives sorted by (ADR 0026 F6).
 check deem_btreemap_order_e2e \
   '[facts] m mode rule=ordered held=[iter,ordered] failed=[desc,drain]'
-# ── may the query have an incremental handle (E3): the FIRST FAILED antecedent ──
+# ── the merge join (ADR 0026 F9) and the circuit's translation (ADR 0033 D1) ──
 # The matrix fixture names its queries after the shape they test; the rule must agree.
 # ADR 0026 F9 — the merge join: admitted over two ordered walks (the plain,
 # the repeated-key base, the ordinal-walked drained step, under an `order by`),
@@ -73,15 +73,39 @@ check deem_merge_join_e2e '[facts] mj_both_runs merge rule=admit'
 check deem_merge_join_e2e '[facts] mj_drained merge rule=admit'
 check deem_merge_join_e2e '[facts] hj_val merge rule=not_order_col'
 check deem_merge_join_e2e '[facts] mj_order merge rule=admit'
-check wql_incr_eligibility_matrix '[facts] ok_join incremental rule=emit_join'
-check wql_incr_eligibility_matrix '[facts] no_join_self incremental rule=self_join'
-check wql_incr_eligibility_matrix '[facts] no_join_outer incremental rule=join_outer'
-check wql_incr_eligibility_matrix '[facts] no_where incremental rule=pre_where'
-check wql_incr_eligibility_matrix '[facts] no_rel_agg incremental rule=rel_not_incr'
-# ── may the handle run backwards (E3) ──
-check wql_incr_eligibility_matrix '[facts] no_retract_avg retraction rule=float_acc'
-check wql_incr_eligibility_matrix '[facts] ok_rel_rec retraction rule=rec_rel'
-check wql_incr_eligibility_matrix '[facts] ok_join retraction rule=exact'
+# ADR 0033 I2 (S6): admission is the translation succeeding (D1), so the fact is
+# the circuit's: translated, or the node whose rule is missing and the row that
+# brings it. The compiled tier's `incremental rule=` / `retraction rule=` lines
+# (an admission list and a retraction class) were these checks until S6; the
+# shapes it refused (self join, outer join, pre-group where, a str key) translate.
+check wql_incr_eligibility_matrix '[facts] ok_join circuit rule=translated out=Project'
+check wql_incr_eligibility_matrix '[facts] no_join_self circuit rule=translated out=Project'
+check wql_incr_eligibility_matrix '[facts] no_join_outer circuit rule=translated out=Project'
+check wql_incr_eligibility_matrix '[facts] no_where circuit rule=translated out=Project'
+check wql_incr_eligibility_matrix '[facts] no_strkey circuit rule=translated out=Project'
+check wql_incr_eligibility_matrix '[facts] no_rel_agg circuit rule=translated out=Project'
+check wql_incr_eligibility_matrix '[facts] no_rel_agg circuit scc=dist rule=nested lattice=[dist]'
+check wql_incr_eligibility_matrix '[facts] no_retract_avg circuit rule=gap at=Group row=I3'
+check wql_incr_eligibility_matrix '[facts] ok_rel_rec circuit rule=translated out=Project'
+# ── each SCC's translation, the planner's choice and its ground (I6); `runs` lists
+# the rels whose SCC driver an EMITTED step calls again (no_rel_agg is not emitted, O1) ──
+check wql_incr_eligibility_matrix '[facts] ok_rel_rec circuit scc=path rule=nested'
+check deem_circuit_recompute_e2e '[facts] p1 circuit scc=p rule=recompute runs=[p] ground="a subsumptive rel: dominance has no Δ-rule"'
+# ── a recursive min/max rel is a LATTICE member of nested time (I7, D4): its
+# Distinct decides whole keys per round, so no Recompute ground is left for it ──
+check deem_circuit_recompute_e2e '[facts] p2 circuit scc=d rule=nested lattice=[d]'
+check deem_circuit_recompute_e2e '[facts] p3 circuit scc=d rule=nested lattice=[d]'
+check deem_circuit_lattice_e2e '[facts] s1 circuit scc=d rule=nested lattice=[d]'
+check deem_circuit_lattice_e2e '[facts] s2 circuit scc=b rule=nested lattice=[b]'
+check deem_circuit_lattice_e2e '[facts] s3 circuit scc=p rule=nested lattice=[p]'
+check deem_circuit_lattice_negcycle '[facts] sp circuit scc=d rule=nested lattice=[d]'
+# ── provenance (I9, D8): a witness walk per SCC, or the gap that refuses it ──
+check deem_circuit_explain_e2e '[facts] x1 explain scc=path rule=witness'
+check deem_circuit_explain_e2e '[facts] x2 explain scc=tc rule=witness'
+check deem_circuit_explain_e2e '[facts] x3 explain scc=even rule=witness'
+check deem_circuit_explain_e2e '[facts] x4 explain scc=reach rule=witness'
+check deem_circuit_explain_e2e '[facts] x5 explain scc=d rule=witness'
+check deem_circuit_explain_e2e '[facts] x6 explain scc=far rule=gap why="a traversal, outer join, group or inner rel in a member'"'"'s rule"'
 # ── the DRed driver and the aggregate's group-frame class (E3) ──
 check wql_incr_rel_dred_driver '[facts] tc dred rule=emit'
 check wql_aggregate_e2e '[facts] dept_stats aggclass rule=PURE'
@@ -101,6 +125,10 @@ for f in "${!seen[@]}"; do
         fail=1
     fi
 done
+# A module that names no `explain_` gets no explain walk, and so no line.
+if grep -q '^\[facts\] [a-z0-9_]* explain ' "$FACTS/deem_circuit_lattice_e2e/plan.err"; then
+    echo "FAIL: deem_circuit_lattice_e2e calls no explain_, yet an explain line was printed"; fail=1
+fi
 # The channel-off control (see the header).
 CTL=deem_source_size
 LOGOS_TRACE_PLAN=1 "$LOGOSC" "$SRC/$CTL.logos" -o "$TMPD/ctl.o" 2>"$TMPD/ctl.err" >/dev/null

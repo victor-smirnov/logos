@@ -111,7 +111,7 @@ bool Lowering::is_surface(TinyMapView n) noexcept {
 
 AnyVal Lowering::lower_body(AnyVal node, bool stmt, bool fragment) {
     fragment_ = fragment;
-    loops_.clear(); barriers_.clear(); labeled_body_ = false; valued_loops_.clear();
+    loops_.clear(); barriers_.clear(); item_depth_ = 0; labeled_body_ = false; valued_loops_.clear();
     bound_.clear();
     collect_binders(node);
     return lower(node, stmt ? Ctx::Stmt : Ctx::Expr);
@@ -137,7 +137,8 @@ void Lowering::collect_binders(AnyVal v) {
     } else if (c == la::PAT_FIELD.code) {
         if (!n.has_key(la::VALUE)) name = text_of(n, la::NAME.code);
     } else if (c == la::LET.code || c == la::PARAM.code || c == la::NESTED_FN.code ||
-               c == la::DEEM_DEF.code || c == la::FN_MACRO_CALL_ITEM_DONE.code || c == la::CONST_DEF.code) {
+               c == la::DEEM_DEF.code || c == la::FN_MACRO_CALL_ITEM_DONE.code || c == la::CONST_DEF.code ||
+               c == la::STATIC_DEF.code) {
         name = text_of(n, la::NAME.code);
     }
     if (!name.empty()) bound_.emplace(name);
@@ -191,7 +192,8 @@ AnyVal Lowering::lower_map(AnyVal v, Ctx ctx) {
                          c == la::FOR_EACH.code;
     const bool labeled_block = c == la::LABELED_BLOCK.code;
     const bool labeled = c == la::LABELED_LOOP.code || labeled_block;
-    const bool barrier = c == la::CLOSURE_EXPR.code || c == la::NESTED_FN.code;
+    const bool barrier = c == la::CLOSURE_EXPR.code || c == la::NESTED_FN.code || c == la::IMPL_BLOCK.code ||
+                         c == la::TRAIT_DEF.code;
     bool own_scope = false;
     LoopScope mine;
     if (labeled) {
@@ -206,6 +208,8 @@ AnyVal Lowering::lower_map(AnyVal v, Ctx ctx) {
         labeled_body_ = false;
     }
     if (barrier) barriers_.push_back({loops_.size(), c == la::CLOSURE_EXPR.code});
+    const bool item = barrier && c != la::CLOSURE_EXPR.code;
+    if (item) ++item_depth_;
     auto inside = [&](uint8_t k) {
         if (c == la::FOR.code) return k != la::LHS.code && k != la::RHS.code;
         if (c == la::FOR_EACH.code) return k != la::ITER.code;
@@ -215,6 +219,8 @@ AnyVal Lowering::lower_map(AnyVal v, Ctx ctx) {
     AnyVal vals[writ::TinyObjectMap::MAX_KEYS];
     bool changed = false;
     const uint64_t bits = n.bitmap();
+    const bool block_scope = c == la::BLOCK.code && block_scope_ && !item_depth_;
+    if (block_scope) block_scope_(n, true);
     for (uint8_t k = 0; k < writ::TinyObjectMap::MAX_KEYS; ++k) {
         if (!(bits & (1ull << k))) continue;
         AnyVal cv = n.get(k);
@@ -241,7 +247,9 @@ AnyVal Lowering::lower_map(AnyVal v, Ctx ctx) {
         if (!same(cv, nv)) changed = true;
         vals[k] = nv;
     }
+    if (block_scope) block_scope_(n, false);
     if (barrier) barriers_.pop_back();
+    if (item) --item_depth_;
     bool valued = own_scope && mine.valued;
     if (labeled) {
         valued = loops_.back().valued;
@@ -261,16 +269,17 @@ AnyVal Lowering::lower_map(AnyVal v, Ctx ctx) {
         cur = resolve_exit(cur);
     // Q1 row 3: a written type name resolves here, once (a qualified one, with
     // its package path, waits for the qualified-path step).
-    if (c == la::TYPE_REF.code && type_res_ && n.has_key(la::NAME) && !n.has_key(la::QUAL_PARTS) &&
+    if (c == la::TYPE_REF.code && type_res_ && !item_depth_ && n.has_key(la::NAME) && !n.has_key(la::QUAL_PARTS) &&
         !n.has_key(la::RES)) {
         std::string path = type_res_(text_of(n, la::NAME.code));
         if (!path.empty()) cur = with_res(cur, path);
     }
     // Q1 row 3, values: a bare value name no binding of the body (or around
-    // it) can shadow — a variable reference, a plain call's callee.
-    if (val_res_ && !n.has_key(la::RES) &&
+    // it) can shadow — a variable reference, a plain or turbofish call's callee.
+    if (val_res_ && !item_depth_ && !n.has_key(la::RES) &&
         (c == la::VAR_REF.code ||
-         (c == la::CALL.code && !n.has_key(la::RECEIVER) && !n.has_key(la::QUAL_PARTS)))) {
+         ((c == la::CALL.code || c == la::GENERIC_CALL.code) && !n.has_key(la::RECEIVER) &&
+          !n.has_key(la::QUAL_PARTS)))) {
         std::string_view name = text_of(n, c == la::VAR_REF.code ? la::NAME.code : la::CALLEE.code);
         // A callee an antiquote substituted lands in NAME (as lower_call reads it).
         if (name.empty() && c == la::CALL.code) name = text_of(n, la::NAME.code);

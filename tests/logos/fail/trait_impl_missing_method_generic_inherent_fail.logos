@@ -1,0 +1,10 @@
+// An impl must declare every required trait method itself: the completeness
+// check reads THIS impl's items, so a same-named method elsewhere on the
+// target does not answer it (ADR 0030 S9b row 2; rustc: E0046).
+// Variant: a generic target's inherent method.
+package trait_impl_missing_method_generic_inherent_fail;
+trait Tr { fn foo(&self) -> i32; }
+struct G<T> { x: T }
+impl<T> G<T> { fn foo(&self) -> i32 { 3 } }
+impl<T> Tr for G<T> {}
+fn main() -> i32 { let g = G { x: 1 }; g.foo() }

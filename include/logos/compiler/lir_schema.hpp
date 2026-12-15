@@ -516,6 +516,7 @@ namespace mp_target_keys {
 inline constexpr Key AST_IDX     {"AST_IDX",     1};  // i64
 inline constexpr Key ITEM_OFFSET {"ITEM_OFFSET", 2};  // i64
 inline constexpr Key TRIGGER     {"TRIGGER",     3};  // Varchar
+inline constexpr Key HOME        {"HOME",        4};  // Varchar: block-local target "<ast>:<offset>"
 } // namespace mp_target_keys
 
 // ── MetacallSite (Code::MetacallSite) decl keys — OWN key space ──────────────
@@ -531,6 +532,9 @@ inline constexpr Key CALLEE_NAME  {"CALLEE_NAME",  6};  // Varchar
 // right there. Without it the provider side of a Metacall edge is unknown.
 inline constexpr Key DEF_AST_IDX     {"DEF_AST_IDX",     7};  // i64 (sparse: -1 = unknown)
 inline constexpr Key DEF_SOURCE_FILE {"DEF_SOURCE_FILE", 8};  // Varchar
+// The thunk as a compacted module AST (bytes), when it carries the site's own
+// block / expression subtree instead of source text (R0 M2).
+inline constexpr Key THUNK_BLOB      {"THUNK_BLOB",      9};  // Varchar (bytes)
 } // namespace metacall_keys
 
 // ── ModuleInnerDoc (Code::ModuleInnerDoc) decl keys — OWN key space ──────────

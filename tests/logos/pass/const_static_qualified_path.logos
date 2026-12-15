@@ -1,0 +1,10 @@
+package const_static_qualified_path;
+// `pkg.path::C` and `pkg::C` / `pkg::S` name a const or static of that package
+// (Rust's `std::f64::consts::PI`).
+use mylib;
+use logos.lang.writ.anyval;
+fn main() -> i32 {
+    let c: i32 = mylib::MYLIB_CONST - 1234;
+    let s: i32 = mylib::MYLIB_STATIC - 5678;
+    logos.lang.writ.anyval::W_DECIMAL as i32 + c + s
+}

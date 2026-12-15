@@ -1,0 +1,26 @@
+// A METHOD OF `impl<A...> Tr for (A...)` IS CALLABLE ON A TUPLE (ADR 0030 S9b).
+// `a.eq(&b)` / `a.ne(&c)` reach the stdlib's variadic `PartialEq for (A...)`
+// with the pack bound to the tuple's elements, as the `==` desugar binds it;
+// through `&` and `&&` receivers too, and at arity 2, 3 and 1. Each check has
+// its own bit. rustc 1.98.1: exit 127.
+package variadic_impl_method_call_on_tuple;
+
+fn main() -> i32 {
+    let a = (1i32, 2i64);
+    let b = (1i32, 2i64);
+    let c = (1i32, 3i64);
+    let mut r = 0;
+    if a.eq(&b) { r += 1; }
+    if a.ne(&c) { r += 2; }
+    if !a.eq(&c) { r += 4; }
+    let s = (1i32, "x");
+    if s.eq(&(1i32, "x")) && s.ne(&(1i32, "y")) { r += 8; }
+    let ra = &a;
+    if ra.eq(&b) { r += 16; }
+    let rra = &ra;
+    if rra.ne(&&c) { r += 32; }
+    let t3 = (1u8, true, 'z');
+    let one = (5i64,);
+    if t3.eq(&(1u8, true, 'z')) && one.ne(&(6i64,)) { r += 64; }
+    return r;
+}

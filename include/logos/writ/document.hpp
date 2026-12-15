@@ -44,8 +44,8 @@ public:
     // Load a document from a rigid single-segment blob (a compactify() dump). The
     // DocumentHeader is at offset 0 of the blob.
     [[nodiscard]] static logos::expected<WritCtr>
-    from_bytes(const void* data, size_t size) noexcept {
-        LOGOS_TRY(auto* h, MemHolder::from_bytes(data, size));   // refcount 1
+    from_bytes(const void* data, size_t size, ArenaMode mode = ArenaMode::GrowableSingleChunk) noexcept {
+        LOGOS_TRY(auto* h, MemHolder::from_bytes(data, size, mode));   // refcount 1
         auto* hdr = reinterpret_cast<DocumentHeader*>(h->arena().head().data());
         return WritCtr(h, hdr);
     }

@@ -1,0 +1,14 @@
+// #730: an index write through a `&mut [T; N]` value past N traps (Rust panics; Logos traps per A13/A7). Before: it wrote past the array.
+package index_oob_array_ref_value_write_traps;
+fn at(x: i64) -> i64 { return x; }
+fn put(a: &mut [i64; 8], i: i64) { a[i] = 5; }
+fn pick(a: &mut [i64; 8]) -> &mut [i64; 8] { return a; }
+fn main() -> i32 {
+    let mut a: [i64; 8] = [0i64; 8];
+    let mut n: i64 = 0i64;
+    put(&mut a, at(7));
+    pick(&mut a)[at(6)] = 1;
+    if a[7] + a[6] != 6 { return 1; }
+    pick(&mut a)[at(8)] = 5;
+    return n as i32;
+}

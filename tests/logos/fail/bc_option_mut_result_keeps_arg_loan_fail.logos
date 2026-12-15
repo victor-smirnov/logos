@@ -1,0 +1,13 @@
+// The abuse direction of bc_static_field_result_no_arg_loan: an enum instance's
+// reference payload comes from its type argument, and `Option<&mut Lcg>` keeps
+// the `&mut` argument's loan — the second borrow is refused (rustc: E0499).
+package bc_option_mut_result_keeps_arg_loan_fail;
+struct Lcg { s: u64 }
+fn hold(rng: &mut Lcg) -> Option<&mut Lcg> { return Some(rng); }
+fn main() -> i32 {
+    let mut rng = Lcg { s: 0u64 };
+    let a = hold(&mut rng);
+    let b = hold(&mut rng);
+    if a.is_some() && b.is_some() { return 0; }
+    return 1;
+}

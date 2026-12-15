@@ -1,0 +1,11 @@
+// SOUNDNESS QUEUE row static_annotated_local_store_admitted (tier 1, `admits`). Found with the BC store bound for fields declared `&'static`.
+// `let x: &'static str = sas(s)` stores a parameter's borrow into a place the program ANNOTATED `'static`; rustc refuses it
+// ("lifetime may not live long enough"). Logos admits it: BIR sees only the local's inferred type, whose regions
+// are not claims (`SplitPat<'static, char>`, a literal's `&'static str`), so only a struct field's DECLARED type
+// is bounded (fail/bc_static_place_store_field_refused_fail). Needs the annotation carried into BIR.
+package static_annotated_local_store_admitted;
+use logos.mem.string;
+pub struct W { pub a: &'static str }
+pub fn sas(s: &String) -> &str { return s.as_str(); }
+pub fn f(s: &String) -> i64 { let x: &'static str = sas(s); return x.len(); }
+fn main() -> i32 { let s = String::from("ab"); return f(&s) as i32; }

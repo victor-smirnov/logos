@@ -1,0 +1,17 @@
+// ADR 0030 S9b row 2: an impl's own facts come from ITS node, not from the last-wins
+// `Trait::Target` entry (two `Tr<_>` impls of one type). The first impl's `'b: 'a` makes
+// `self.b` usable at `'a`; the sibling declares no bound. rustc: exit 33.
+package impl_own_outlives_beside_sibling_impl;
+pub trait Tr<T> { fn get(&self, x: T) -> i64; }
+pub struct H<'a, 'b> { pub a: &'a i64, pub b: &'b i64 }
+impl<'a, 'b: 'a> Tr<i32> for H<'a, 'b> {
+    fn get(&self, x: i32) -> i64 { let r: &'a i64 = self.b; return *r + x as i64; }
+}
+impl<'a, 'b> Tr<i64> for H<'a, 'b> {
+    fn get(&self, x: i64) -> i64 { return *self.a + x; }
+}
+fn main() -> i32 {
+    let p: i64 = 10; let q: i64 = 20;
+    let h: H = H { a: &p, b: &q };
+    return (h.get(1i32) + h.get(2i64)) as i32;
+}

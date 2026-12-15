@@ -162,6 +162,16 @@ pub fn key_caps_of(g: &JoinGround) -> KeyCaps {
                      eq:   held(g, JA_EQUALITY()) };
 }
 
+/// Whether a key of this type can index an incremental circuit's arrangement
+/// (ADR 0033 S3b): the `hash` row without the key-store conjunct. An arrangement
+/// stores a CLONE of each key, so a key the one-shot index cannot borrow from the
+/// row (`String`) still keys it.
+pub fn circuit_key_hashable(name: &str) -> bool {
+    let mut g: JoinGround = jg_new(name);
+    join_key_facts(name, &mut g);
+    return held(&g, JA_HASH()) && held(&g, JA_EQ()) && held(&g, JA_SELF_IDENT());
+}
+
 pub fn join_key_caps_named(name: &str) -> KeyCaps {
     let mut g: JoinGround = jg_new(name);
     join_key_facts(name, &mut g);

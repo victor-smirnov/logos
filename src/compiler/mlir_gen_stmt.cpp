@@ -671,7 +671,7 @@ bool MLIRGenImpl::value_needs_drop(TypeRef ty) {
     }
     if (k == K::Enum) {
         std::string ename(TypeRef(ty).enum_name());
-        if (!resolve_drop_symbol(ename, TypeRef(ty).pkg_name()).empty()) return true;
+        if (!resolve_drop_symbol(enum_drop_key_(ty), TypeRef(ty).pkg_name()).empty()) return true;
         if (auto* te = resolve_tagged_enum(ename, ty))
             for (auto& vp : te->variants)
                 for (auto ft : vp.logos_types) if (value_needs_drop(ft)) return true;
@@ -1168,7 +1168,7 @@ void MLIRGenImpl::gen_drop_value(mlir::Value value_ptr, TypeRef ty, bool run_use
         // otherwise fall straight through to the variant-switched payload
         // recursion (G158-4 fix).
         if (run_user_drop)
-            if (auto ds = resolve_drop_symbol(ename, TypeRef(ty).pkg_name()); !ds.empty())
+            if (auto ds = resolve_drop_symbol(enum_drop_key_(ty), TypeRef(ty).pkg_name()); !ds.empty())
                 if (auto fn = find_func_op(mod, ds))  // chokepoint: bare→qualified
                     builder_.create<mlir::func::CallOp>(loc_, fn, mlir::ValueRange{value_ptr});
         auto* te = resolve_tagged_enum(ename, ty);
@@ -1415,109 +1415,14 @@ void MLIRGenImpl::gen_stmt_kind(lir_view::SDropView v) {
         if (gen_drop_box_after_deref_move(it->second, bt, moved)) return;
     }
 
-    // 1. Call user's explicit drop function (if any).
-    //    mono_clone re-mangles drop_fn to the bare `<concrete>__drop` form;
-    //    after unconditional pkg-mangling the actual symbol is
-    //    `pkg.<concrete>__drop__[fg]__sig`. Bridge via resolve_method_symbol.
+    // 1. Call the value's own destructor, if it has one. mono selected it by
+    //    identity (ADR 0030 S9b, drop_symbol_); a name no function defines is
+    //    a malfunction (UNRESOLVED ⇒ ICE).
     std::string drop_fn(v.drop_fn());
-    // ⚠ THE DROP SYMBOL IS INVENTED, NOT LOOKED UP. For a `let _x: T = p[i]`
-    // move-and-drop inside a monomorphised generic body (Vec::drop, Vec::clear,
-    // VecIntoIter::drop — the stdlib's element-drop idiom), mono_clone's
-    // `__typevar_pending__drop` arm writes `drop_fn = concrete_struct_name(ty)
-    // + "__drop"` UNCONDITIONALLY: it never asks whether the substituted type
-    // has a Drop impl, and the name it writes is BARE. find_func_op's canonical
-    // fallback then strips the package off both sides (ffo_canonical) and binds
-    // that bare name to whatever package defines one — so a user
-    // `struct String { a: i64 }` in a `Vec<String>` had its elements dropped by
-    // `logos.mem.string.String__drop__f__String`, which read the i64 as a heap
-    // pointer and called free() on it. MEASURED SIGSEGV, 5 lines, no unsafe
-    // (fixture mlirgen_odr_drop_glue_homonym; gdb: `__GI___libc_free(mem=0x5)`).
-    //
-    // The var's TypeRef carries the package the invented symbol dropped, so ask
-    // resolve_method_symbol PACKAGE-SCOPED before the pkg-blind chokepoint runs.
-    // Its `owns` out-param is the authoritative negative: the package really
-    // defines this struct and it really has no drop → emit NO call. Every other
-    // answer (no package in hand, package doesn't define it, a drop found) falls
-    // through to the historic path unchanged, so this cannot silence a
-    // destructor that used to run for a type that actually has one.
     if (!drop_fn.empty()) {
-        TypeRef vt = v.type(pool_impl());
-        auto vk = vt ? TypeRef(vt).kind() : LogosType::Kind::Error;
-        if (vt && (vk == LogosType::Kind::Struct || vk == LogosType::Kind::ZonedStruct) &&
-            !TypeRef(vt).pkg_name().empty()) {
-            std::string_view dfn = drop_fn;
-            if (auto dot = dfn.rfind('.'); dot != std::string_view::npos)
-                dfn = dfn.substr(dot + 1);
-            // S9b row 3: mono's identity-selected destructor, when it has one
-            // for this struct ("" = none) — the name protocol below otherwise.
-            const std::string* tab = nullptr;
-            if (auto p = dfn.find("__drop"); p != std::string_view::npos)
-                tab = drop_table_lookup_(dfn.substr(0, p), TypeRef(vt).pkg_name());
-            if (tab) {
-                drop_fn = *tab;
-            } else if (auto p = dfn.find("__drop"); p != std::string_view::npos) {
-                bool owns = false;
-                auto rs = resolve_method_symbol(dfn.substr(0, p), "drop",
-                                                TypeRef(vt).pkg_name(), &owns);
-                if (owns && rs != std::string(dfn.substr(0, p)) + "__drop") {
-                    // The package's own struct DOES have a drop — use its real
-                    // (possibly `__f__sig`-mangled) symbol rather than the
-                    // invented convention name.
-                    drop_fn = rs;
-                } else if (owns) {
-                    // No drop in the owning package. Whatever the pkg-blind
-                    // chokepoint would bind the invented bare name to is, by
-                    // construction, some OTHER package's method — check, and
-                    // if so emit nothing. (A def that carries no package, or
-                    // one in this same package, is left alone: this arm only
-                    // refuses a cross-package bind.)
-                    if (auto other = find_func_op(mod, drop_fn)) {
-                        std::string_view onm = other.getName();
-                        if (auto dd = onm.rfind('.'); dd != std::string_view::npos) {
-                            std::string_view opkg = onm.substr(0, dd);
-                            if (auto mm = opkg.rfind(".."); mm != std::string_view::npos)
-                                opkg = opkg.substr(mm + 2);
-                            if (!opkg.empty() && opkg != TypeRef(vt).pkg_name())
-                                drop_fn.clear();
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if (!drop_fn.empty()) {
-        // find_func_op (THE chokepoint) resolves the module-qualified link form:
-        // drop_fn is the LIR's bare-pkg symbol, but the drop FuncOp is emitted
-        // module-qualified, so a direct lookupSymbol(bare) would miss and SKIP
-        // the destructor entirely (Rc/Box/RAII scope-drop holes under modules).
         auto fn = find_func_op(mod, drop_fn);
-        if (!fn) {
-            std::string_view dfn = drop_fn;
-            // Strip a `pkg.` prefix if present, then `__drop[__...]`. The
-            // stripped prefix IS the owning package of the struct whose drop
-            // this is, so hand it to resolve_method_symbol as the qualified
-            // key — without it the re-resolution is package-blind and a
-            // homonym in another package can answer (see the note there).
-            std::string_view dpkg;
-            if (auto dot = dfn.rfind('.'); dot != std::string_view::npos) {
-                dpkg = dfn.substr(0, dot);
-                dfn  = dfn.substr(dot + 1);
-            }
-            if (auto p = dfn.find("__drop"); p != std::string_view::npos) {
-                // TAKE THE AUTHORITATIVE NEGATIVE, as the pass above does.
-                bool owns2 = false;
-                std::string resolved;
-                if (const std::string* tab = drop_table_lookup_(dfn.substr(0, p), dpkg)) {
-                    resolved = *tab;   // S9b row 3: by identity
-                } else {
-                    resolved = resolve_method_symbol(dfn.substr(0, p), "drop", dpkg, &owns2);
-                    if (owns2 && resolved == std::string(dfn.substr(0, p)) + "__drop")
-                        resolved.clear();
-                }
-                if (!resolved.empty())
-                    fn = find_func_op(mod, resolved);
-            }
-        }
+        if (!fn)
+            bug("drop of '{}' names destructor '{}', which no function defines", var_name, drop_fn);
         if (fn) {
             // `Drop::drop(&mut self)` takes the ADDRESS; a var with no slot (a
             // C-like / uninhabited enum parameter is its bare discriminant)

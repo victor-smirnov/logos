@@ -1,0 +1,8 @@
+package const_static_pub_cross_pkg;
+// `pub const`, `pub static` and a `pub static` of an extern block are read
+// from an importing package; the private ones only through the package's fns.
+use myvis;
+fn main() -> i32 {
+    let env_set: i32 = if unsafe { environ } as u64 != 0u64 { 1 } else { 0 };
+    OPEN + SHOWN + secret_plus() + env_set
+}

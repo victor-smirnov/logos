@@ -1,0 +1,8 @@
+package const_qualified_homonym;
+// `pkg::C` names that package's const, and `use alpha.LIMIT;` settles the bare
+// name that two imported packages declare. Codegen reads the identity sema
+// resolved; re-resolving the bare `LIMIT` there found it ambiguous (an ICE).
+use alpha;
+use beta;
+use alpha.LIMIT;
+fn main() -> i32 { LIMIT + alpha::LIMIT + beta::LIMIT * 2 }

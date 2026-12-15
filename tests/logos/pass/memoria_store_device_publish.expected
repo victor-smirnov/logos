@@ -1,0 +1,9 @@
+exit: 0
+stdout:
+before publish true true
+publish true
+removed true
+reopened true true true
+publish again true
+reopened again true true
+blank true

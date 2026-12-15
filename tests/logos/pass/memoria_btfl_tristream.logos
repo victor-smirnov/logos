@@ -372,7 +372,7 @@ fn run_all() -> i32 {
         if s0.found { return 15i32; }
         let sk: BtflSeek = btfl_seek::<3, CowProfile>(&snap, &t, 42u64);
         if sk.found { return 16i32; }
-        btfl_drop::<3, CowProfile>(&t);
+        btfl_drop::<3, CowProfile>(&snap, &t);
     }
 
     // ── 20..49: config A — small leaves, leaf + branch splits ───────────────
@@ -383,14 +383,14 @@ fn run_all() -> i32 {
         let rc: i32 = drive(&mut snap, &mut t, &mut md, &mut lcg,
                             120i64, 4000u64, 4u64, 3u64);
         if rc != 0i32 {
-            btfl_drop::<3, CowProfile>(&t);
+            btfl_drop::<3, CowProfile>(&snap, &t);
             return section(20i32, rc);
         }
         if t.level == 0u32 {
-            btfl_drop::<3, CowProfile>(&t);
+            btfl_drop::<3, CowProfile>(&snap, &t);
             return 48i32;   // the scenario never split — not a valid gate run
         }
-        btfl_drop::<3, CowProfile>(&t);
+        btfl_drop::<3, CowProfile>(&snap, &t);
     }
 
     // ── 50..79: config B — tiny branches, deeper trees ──────────────────────
@@ -401,14 +401,14 @@ fn run_all() -> i32 {
         let rc: i32 = drive(&mut snap, &mut t, &mut md, &mut lcg,
                             140i64, 900u64, 3u64, 2u64);
         if rc != 0i32 {
-            btfl_drop::<3, CowProfile>(&t);
+            btfl_drop::<3, CowProfile>(&snap, &t);
             return section(50i32, rc);
         }
         if t.level < 2u32 {
-            btfl_drop::<3, CowProfile>(&t);
+            btfl_drop::<3, CowProfile>(&snap, &t);
             return 78i32;   // wanted at least two branch levels
         }
-        btfl_drop::<3, CowProfile>(&t);
+        btfl_drop::<3, CowProfile>(&snap, &t);
     }
 
     return 0i32;

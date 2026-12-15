@@ -19,6 +19,12 @@ namespace mlir { class ModuleOp; }
 
 namespace logos::compiler {
 
+// MLIR's per-context thread pool (hardware_concurrency threads, a task and two
+// gettid syscalls per function) only when LOGOS_MLIR_THREADS is set: a
+// compile is one of many running at once — the test corpus runs 32 — and the
+// pools oversubscribed the box.
+bool mlir_multithreading();
+
 struct LowerEmitOpts {
     int  opt_level         = 0;     // 0 = no opt-pipeline, 1..3 → O1/O2/O3
     bool function_sections = true;  // per-fn / per-data sections (--gc-sections)

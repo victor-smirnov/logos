@@ -47,6 +47,12 @@
 
 namespace logos::compiler {
 
+bool mlir_multithreading() {
+    static const bool on = std::getenv("LOGOS_MLIR_THREADS") != nullptr;
+    return on;
+}
+
+
 std::string resolve_target_cpu(const std::string& target_cpu)
 {
     std::string cpu = target_cpu.empty() ? "generic" : target_cpu;
@@ -99,6 +105,29 @@ bool lower_mlir_to_llvm_dialect(mlir::ModuleOp module) {
         if (!fn.getFunctionBody().empty())
             (void)mlir::eraseUnreachableBlocks(rewriter, fn.getFunctionBody());
     });
+    // The private declarations nothing references (every binary-linked stdlib
+    // fn is declared, ~6700) go before they are converted and translated. A
+    // vtable slot is named only in `logos.vtable_specs` (materialised after
+    // lowering), so those names are kept; definitions are never touched.
+    {
+        std::unordered_set<std::string> used;
+        // Every symbol reference in every op's attributes (SymbolTable::
+        // getSymbolUses gives up on an op it cannot classify).
+        module.walk([&](mlir::Operation* op) {
+            op->getAttrDictionary().walk([&](mlir::SymbolRefAttr r) {
+                used.insert(r.getRootReference().str());
+            });
+        });
+        if (auto specs = module->getAttrOfType<mlir::ArrayAttr>("logos.vtable_specs"))
+            for (auto one : specs)
+                if (auto arr = mlir::dyn_cast<mlir::ArrayAttr>(one))
+                    for (auto e : arr)
+                        if (auto s = mlir::dyn_cast<mlir::StringAttr>(e)) used.insert(s.str());
+        std::vector<mlir::func::FuncOp> dead;
+        for (auto f : module.getOps<mlir::func::FuncOp>())
+            if (f.isExternal() && f.isPrivate() && !used.count(f.getName().str())) dead.push_back(f);
+        for (auto f : dead) f.erase();
+    }
     mlir::PassManager pm(module.getContext());
     pm.addPass(logos::compat::create_scf_to_cf_pass());
     pm.addPass(mlir::createConvertControlFlowToLLVMPass());
@@ -113,7 +142,8 @@ int lower_and_emit_object(lir::LProgram& prog,
                            const LowerEmitOpts& opts)
 {
     // ── L-IR → MLIR ─────────────────────────────────────────────
-    mlir::MLIRContext mlir_ctx;
+    mlir::MLIRContext mlir_ctx(mlir_multithreading() ? mlir::MLIRContext::Threading::ENABLED
+                                                     : mlir::MLIRContext::Threading::DISABLED);
     mlir_ctx.getOrLoadDialect<mlir::func::FuncDialect>();
     mlir_ctx.getOrLoadDialect<mlir::arith::ArithDialect>();
     mlir_ctx.getOrLoadDialect<mlir::scf::SCFDialect>();

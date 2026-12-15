@@ -1,0 +1,12 @@
+package myffi;
+
+// Extern items follow Rust's visibility: private unless declared `pub`.
+extern "C" fn abs(x: i32) -> i32;
+pub extern "C" fn labs(x: i64) -> i64;
+extern "C" {
+    pub fn llabs(x: i64) -> i64;
+    fn toupper(c: i32) -> i32;
+}
+
+pub fn wrapped_abs(x: i32) -> i32 { unsafe { abs(x) } }
+pub fn wrapped_upper(c: i32) -> i32 { unsafe { toupper(c) } }

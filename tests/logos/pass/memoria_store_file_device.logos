@@ -1,0 +1,284 @@
+// ADR 0040 B3: a store on a FILE device. A checkpoint (a publication)
+// survives a restart, and a crash injected at any device operation of a
+// publication recovers the last checkpoint.
+//
+// With no arguments the fixture runs in one process; each restart opens the
+// file through a new device, which reads it back from the OS. With arguments
+// it is one phase of `tests/logos/device_crash_gate.sh`, which runs each
+// phase in a process of its own and injects the crash:
+//   prep P           write checkpoint cp1 to a new file P
+//   crash P K MODE   open P, cool cp1, commit cp2 and publish it through a device that
+//                    ends the process at its K-th write or barrier, logging
+//                    every operation first: `kill` keeps the writes issued
+//                    before it (the K-th one torn), `lose` keeps only those
+//                    flushed by a barrier
+//   check P          open P and report the checkpoint found; truncate a cold
+//                    cp1 under a recovered cp2; then publish
+//                    around an open transaction, commit it as cp3, publish
+//   verify P         open P and report the checkpoint found
+// The expected contents are formulas of the checkpoint, never read back, and
+// each report also requires every counter to match a full recount (ADR 0040 C4).
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.bt.device;
+use logos.mem.sync;
+use logos.mem.boxed;
+use logos.mem.string;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.mem;
+use logos.std.fmt;
+use logos.std.env;
+use logos.std.os;
+use logos.std.io.fs;
+
+container Ledger {
+    kind ordered_map;
+    entry { key: u64, val: u64 }
+    measure max(key);
+}
+
+const LEDGER: u64 = 1u64;
+const N: u64 = 400u64;
+const SEG: u64 = 65536u64;
+const CACHE: u64 = 4096u64;
+
+fn need(o: Option<Arc<dyn Snapshot>>) -> Arc<dyn Snapshot> {
+    match o {
+        Option::Some(s) => { return s; }
+        Option::None => { panic("file device: a required snapshot is absent"); }
+    }
+}
+
+fn open_dev(path: &str) -> Box<dyn BlockDevice> {
+    match file_device_open(path, SEG) {
+        Option::Some(d) => { return box_new(d); }
+        Option::None => { panic("file device: cannot open the file"); }
+    }
+}
+
+// Every store opened on the file runs with a cache smaller than its blocks,
+// so blocks leave memory and come back from the file.
+fn restore(dev: Box<dyn BlockDevice>) -> Arc<MemoryStore> {
+    match store_open(dev) {
+        Option::Some(s) => { let mut st: Arc<MemoryStore> = s; store_set_cache(&mut st, CACHE); return st; }
+        Option::None => { panic("file device: no checkpoint on the file"); }
+    }
+}
+
+// sum over the first N keys k = 3i of (i + 1) * value(k), plus the size
+fn digest(s: &Arc<dyn Snapshot>) -> u64 {
+    let l = open_ctr::<typeof(Ledger)>(s, LEDGER);
+    let mut h: u64 = l.size();
+    let mut i: u64 = 0u64;
+    while i < N { h = h + (i + 1u64) * l.get_or(i * 3u64, 0u64); i = i + 1u64; }
+    return h;
+}
+
+// the same digest from the formula value(3i) = i + off over `size` entries
+fn expect(off: u64, size: u64) -> u64 {
+    let mut h: u64 = size;
+    let mut i: u64 = 0u64;
+    while i < N { h = h + (i + 1u64) * (i + off); i = i + 1u64; }
+    return h;
+}
+
+// cp1: 3i -> i+5 for i < N.  cp2: 3i -> i+7 for i < N, 3i+1 -> i for i < 3N.
+// cp3: 3i -> i+13 and 3i+1 -> i for i < 3N, over either. cp 0 writes cp3's
+// keys with value 0: a placeholder the transaction overwrites in its own blocks.
+fn write_cp(s: &Arc<dyn Snapshot>, cp: u64) {
+    let mut l = if cp == 1u64 { create_ctr::<typeof(Ledger)>(s, LEDGER) } else { open_ctr::<typeof(Ledger)>(s, LEDGER) };
+    let mut i: u64 = 0u64;
+    while i < 3u64 * N {
+        if cp == 1u64 && i < N { l.insert(i * 3u64, i + 5u64); }
+        if cp == 2u64 { if i < N { l.insert(i * 3u64, i + 7u64); } l.insert(i * 3u64 + 1u64, i); }
+        if cp == 3u64 { l.insert(i * 3u64, i + 13u64); l.insert(i * 3u64 + 1u64, i); }
+        if cp == 0u64 { l.insert(i * 3u64, 0u64); l.insert(i * 3u64 + 1u64, 0u64); }
+        i = i + 1u64;
+    }
+}
+
+// Commit a child of master as checkpoint `cp`, labelled "cp<cp>".
+fn commit_cp(st: &mut Arc<MemoryStore>, cp: u64) {
+    let s: Arc<dyn Snapshot> = store_fork_arc(st);
+    write_cp(&s, cp);
+    s.commit();
+    store_set_label(st, s.snapshot_id(), format!("cp{}", cp).as_str());
+}
+
+// The checkpoint master holds, and whether its contents match its formula
+// and every counter matches a full recount (ADR 0040 C4).
+fn found(st: &mut Arc<MemoryStore>) {
+    let m: Arc<dyn Snapshot> = need(store_master(st));
+    let lbl: String = store_label(&*st, m.snapshot_id());
+    let d: u64 = digest(&m);
+    let ok: bool = (lbl.as_str() == "cp1" && d == expect(5u64, N))
+                || (lbl.as_str() == "cp2" && d == expect(7u64, 4u64 * N))
+                || (lbl.as_str() == "cp3" && d == expect(13u64, 6u64 * N));
+    let ok: bool = ok && store_verify_counters(st);
+    println!("restored {} {}", lbl, ok);
+}
+
+fn prep(path: &str) {
+    let _ = unlink(path);
+    let mut st: Arc<MemoryStore> = store_new_on(open_dev(path));
+    store_set_cache(&mut st, CACHE);
+    commit_cp(&mut st, 1u64);
+    println!("prep publish {}", store_publish(&mut st));
+}
+
+fn check(path: &str) {
+    let mut st: Arc<MemoryStore> = restore(open_dev(path));
+    found(&mut st);
+    // after a recovered cp2 its cold parent cp1 goes: a cold truncation
+    let up: u64 = store_snapshot_parent(&st, store_branch_head(&st, "master"));
+    if up != 0u64 && !store_truncate(&mut st, up) { println!("truncate cp1 false"); }
+    let t: Arc<dyn Snapshot> = store_fork_arc(&mut st);
+    write_cp(&t, 0u64);
+    // t's blocks are free in this image; it then rewrites them in place, and
+    // the publication that commits t must write them again
+    println!("publish open {}", store_publish(&mut st));
+    write_cp(&t, 3u64);
+    t.commit();
+    store_set_label(&mut st, t.snapshot_id(), "cp3");
+    println!("publish cp3 {}", store_publish(&mut st));
+}
+
+fn verify(path: &str) {
+    let mut st: Arc<MemoryStore> = restore(open_dev(path));
+    found(&mut st);
+}
+
+// A file device that ends the process at its `at`-th write or barrier.
+struct CrashDevice {
+    inner: FileDevice,
+    n: u64,
+    at: u64,
+    lose: bool,
+    pend: Vec<u64>,      // lose mode: (position, length, copy) of each write since the last barrier
+}
+
+fn crash_now() {
+    println!("crash");
+    exit_process(77i32);
+}
+
+impl BlockDevice for CrashDevice {
+    fn segment(self: &CrashDevice) -> u64 { return self.inner.segment(); }
+    fn size(self: &CrashDevice) -> u64 { return self.inner.size(); }
+    fn grow(self: &mut CrashDevice) -> bool { return self.inner.grow(); }
+    // lose mode: the file, overlaid by the writes not flushed yet, in order
+    fn read(self: &mut CrashDevice, pos: u64, dst: *mut u8, len: u64) -> bool {
+        if !self.inner.read(pos, dst, len) { return false; }
+        let mut i: i64 = 0i64;
+        while i < self.pend.len() {
+            let p: u64 = self.pend.get(i);
+            let e: u64 = p + self.pend.get(i + 1i64);
+            let a: u64 = if p > pos { p } else { pos };
+            let b: u64 = if e < pos + len { e } else { pos + len };
+            if a < b { unsafe { copy_bytes((dst as u64 + (a - pos)) as *mut u8, (self.pend.get(i + 2i64) + (a - p)) as *const u8, (b - a) as i64); } }
+            i = i + 3i64;
+        }
+        return true;
+    }
+    fn write(self: &mut CrashDevice, pos: u64, src: *const u8, len: u64) -> bool {
+        self.n = self.n + 1u64;
+        println!("op {} write {} {}", self.n, pos, len);
+        if self.lose {
+            if self.n == self.at { crash_now(); }
+            let c: *mut u8 = alloc(len as i64);
+            unsafe { copy_bytes(c, src, len as i64); }
+            self.pend.push(pos);
+            self.pend.push(len);
+            self.pend.push(c as u64);
+            return true;
+        }
+        if self.n == self.at { let _ = self.inner.write(pos, src, len / 2u64); crash_now(); }
+        return self.inner.write(pos, src, len);
+    }
+    fn barrier(self: &mut CrashDevice) -> bool {
+        self.n = self.n + 1u64;
+        println!("op {} barrier", self.n);
+        if self.n == self.at { crash_now(); }
+        let mut i: i64 = 0i64;
+        while i < self.pend.len() {
+            let c: *mut u8 = self.pend.get(i + 2i64) as *mut u8;
+            if !self.inner.write(self.pend.get(i), c as *const u8, self.pend.get(i + 1i64)) { return false; }
+            dealloc(c);
+            i = i + 3i64;
+        }
+        self.pend.clear();
+        return self.inner.barrier();
+    }
+}
+
+fn crash(path: &str, at: u64, lose: bool) {
+    let fd: FileDevice = match file_device_open(path, SEG) {
+        Option::Some(d) => { d }
+        Option::None => { panic("file device: cannot open the file"); }
+    };
+    let dev: Box<dyn BlockDevice> = box_new(CrashDevice { inner: fd, n: 0u64, at: at, lose: lose, pend: vec_new::<u64>() });
+    let mut st: Arc<MemoryStore> = restore(dev);
+    // cp1 cools first, so the publication carries a cold table (ADR 0040 B5)
+    let cp1: u64 = store_branch_head(&st, "master");
+    store_cool(&mut st, cp1);
+    commit_cp(&mut st, 2u64);
+    println!("published {}", store_publish(&mut st));
+}
+
+fn num(s: &str) -> u64 {
+    let mut k: u64 = 0u64;
+    for b in s.bytes() { k = k * 10u64 + ((b - 48u8) as u64); }
+    return k;
+}
+
+fn main() -> i32 {
+    let mode: &str = arg(1i32);
+    if mode == "prep" { prep(arg(2i32)); return 0i32; }
+    if mode == "crash" { crash(arg(2i32), num(arg(3i32)), arg(4i32) == "lose"); return 0i32; }
+    if mode == "check" { check(arg(2i32)); return 0i32; }
+    if mode == "verify" { verify(arg(2i32)); return 0i32; }
+    let path: String = format!("memoria_store_file_device.{}.dev", pid());
+    prep(path.as_str());
+    {
+        let mut st: Arc<MemoryStore> = restore(open_dev(path.as_str()));
+        found(&mut st);
+    }
+    check(path.as_str());
+    verify(path.as_str());
+    {
+        // With the cache bounded at zero, a quiescent point leaves resident
+        // only what may not leave: the directory roots of the two snapshots
+        // (cp1, cp3), one 4096-byte directory block each; the store has more.
+        let mut st: Arc<MemoryStore> = restore(open_dev(path.as_str()));
+        store_set_cache(&mut st, 0u64);
+        let _m: Arc<dyn Snapshot> = need(store_master(&mut st));
+        println!("bounded {} {}", store_cache_bytes(&st) == 2u64 * 4096u64, store_device_blocks(&st) > 2u64);
+    }
+    {
+        // An evicted block's counter is the store's, not the device's: a child
+        // of cp3 copies one path, sharing cp3's published blocks beside it; a
+        // quiescent point evicts them; the child closes uncommitted and its
+        // tree is released. Exactly its own blocks go, and cp3 is intact.
+        let mut st: Arc<MemoryStore> = restore(open_dev(path.as_str()));
+        store_set_cache(&mut st, 0u64);
+        let before: u64 = store_device_blocks(&st);
+        {
+            let c: Arc<dyn Snapshot> = store_fork_arc(&mut st);
+            { let mut l = open_ctr::<typeof(Ledger)>(&c, LEDGER); l.insert(1u64, 7u64); }
+            let _m: Arc<dyn Snapshot> = need(store_master(&mut st));
+        }
+        let m: Arc<dyn Snapshot> = need(store_master(&mut st));
+        println!("shared {} {}", store_device_blocks(&st) == before, digest(&m) == expect(13u64, 6u64 * N));
+    }
+    let blank: String = format!("memoria_store_file_device.{}.blank", pid());
+    let _ = unlink(blank.as_str());
+    println!("blank {}", store_open(open_dev(blank.as_str())).is_none());
+    let _ = unlink(blank.as_str());
+    let _ = unlink(path.as_str());
+    return 0i32;
+}

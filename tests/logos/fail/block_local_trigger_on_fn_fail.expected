@@ -1,0 +1,1 @@
+the attribute `#[derive_clone]` on a block-local item other than a type is not supported yet

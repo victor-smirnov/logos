@@ -12,6 +12,7 @@ use logos.lang.option;
 use logos.lang.iter;
 use logos.lang.ops;
 use logos.lang.cmp;
+use logos.lang.hash;
 use logos.lang.panic;
 use logos.lang.result;
 use logos.lang.clone;
@@ -573,6 +574,17 @@ impl<T: PartialEq> PartialEq for Vec<T> {
     }
 }
 impl<T: Eq> Eq for Vec<T> {}
+
+// Hashes its length, then its elements in order (Rust's `impl<T: Hash> Hash
+// for Vec<T>`, through `[T]`), so equal vectors hash equally.
+impl<T: Hash> Hash for Vec<T> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let n: i64 = self.length();
+        state.write_u64(n as u64);
+        let mut i: i64 = 0i64;
+        while i < n { self.borrow(i).hash(state); i = i + 1i64; }
+    }
+}
 
 // §2 Wave 9 — `vec.contains(&val)` method-call shape (Rust API parity).
 // Bound `T: Eq` keyed on a separate impl block so the bare `impl<T> Vec<T>`

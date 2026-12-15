@@ -1,0 +1,7 @@
+// `pkg.path.Type::<A>::m()` calls that package's type, not a local homonym (rustc E0308).
+package qualified_turbofish_type_not_the_local_homonym;
+struct Vec { n: i64 }
+fn main() -> i32 {
+    let v: Vec = logos.mem.collections.vec.Vec::<i64>::new();
+    0
+}

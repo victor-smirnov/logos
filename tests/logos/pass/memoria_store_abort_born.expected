@@ -1,0 +1,9 @@
+exit: 0
+stdout:
+tick0 provisional true true
+commit published true true
+fork born nothing true
+tick1 provisional true true true
+tick2 unlinked true true
+after aborts true true
+tick3 committed true true

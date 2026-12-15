@@ -1,0 +1,31 @@
+// A TRAIT RENAMED BY `use … as` IN EVERY TRAIT SLOT, BESIDE A LOCAL HOMONYM.
+//
+// `logos.lang.clone.Clone as Cl` names the lang trait in an impl header, a
+// supertrait list, a bound, `impl Trait` and UFCS, while the package's own
+// `Clone` names a different trait in an impl header, `dyn` and UFCS. Each
+// slot must pick its own trait: the codes differ per slot. rustc, the same
+// program with `std::clone::Clone as Cl`: exit 0.
+package use_as_renamed_trait_slots_homonym;
+use logos.lang.clone.Clone as Cl;
+
+trait Clone { fn k(&self) -> i64; }
+struct S { v: i64 }
+impl Cl for S { fn clone(&self) -> S { return S { v: self.v + 1 }; } }
+impl Clone for S { fn k(&self) -> i64 { return self.v * 10; } }
+
+trait Tr: Cl { fn g(&self) -> i64; }
+impl Tr for S { fn g(&self) -> i64 { return self.v; } }
+
+fn mk() -> impl Cl + Tr { return S { v: 5 }; }
+fn twice<T: Tr>(x: &T) -> i64 { return x.clone().g(); }
+fn kk(x: &dyn Clone) -> i64 { return x.k(); }
+
+fn main() -> i32 {
+    let s = S { v: 4 };
+    if twice(&s) != 5 { return 1; }
+    if mk().g() != 5 { return 2; }
+    if kk(&s) != 40 { return 3; }
+    if Cl::clone(&s).v != 5 { return 4; }
+    if Clone::k(&s) != 40 { return 5; }
+    return 0;
+}

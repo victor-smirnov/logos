@@ -13,16 +13,56 @@ LangIds LangIds::active() {
             id("eq"), id("partial_eq"), id("ord"), id("partial_ord")};
 }
 
+namespace {
+std::string_view declared_name(std::string_view n);
+}
+
+// unify takes a pattern of another kind only when the pattern is a variable.
+std::string ImplTable::head_key(TypeRef t) {
+    if (!t || t.kind() == K::TypeVar || t.kind() == K::ConstVar) return {};
+    std::string k(1, static_cast<char>(static_cast<int>(t.kind()) + 1));
+    if (t.kind() == K::Struct || t.kind() == K::ZonedStruct) k += declared_name(t.struct_name());
+    else if (t.kind() == K::Enum) k += declared_name(t.enum_name());
+    return k;
+}
+
 void ImplTable::add(ImplFact f) {
     const uint32_t i = static_cast<uint32_t>(facts_.size());
-    by_trait_[f.trait].push_back(i);
+    OfTrait& o = by_trait_[f.trait];
+    o.all.push_back(i);
+    std::string h = head_key(f.self);
+    (h.empty() ? o.wild : o.by_head[std::move(h)]).push_back(i);
     facts_.push_back(std::move(f));
+}
+
+void ImplTable::truncate(size_t n) {
+    while (facts_.size() > n) {
+        OfTrait& o = by_trait_[facts_.back().trait];
+        o.all.pop_back();
+        std::string h = head_key(facts_.back().self);
+        (h.empty() ? o.wild : o.by_head[h]).pop_back();
+        facts_.pop_back();
+    }
 }
 
 const std::vector<uint32_t>& ImplTable::of(std::string_view trait) const {
     static const std::vector<uint32_t> none;
     auto it = by_trait_.find(std::string(trait));
-    return it == by_trait_.end() ? none : it->second;
+    return it == by_trait_.end() ? none : it->second.all;
+}
+
+void ImplTable::of_head(std::string_view trait, TypeRef self, std::vector<uint32_t>& out) const {
+    out.clear();
+    auto it = by_trait_.find(std::string(trait));
+    if (it == by_trait_.end()) return;
+    const OfTrait& o = it->second;
+    auto add = [&](const std::string& h) {
+        if (auto b = o.by_head.find(h); b != o.by_head.end()) out.insert(out.end(), b->second.begin(), b->second.end());
+    };
+    out.insert(out.end(), o.wild.begin(), o.wild.end());
+    if (std::string h = head_key(self); !h.empty()) add(h);
+    if (self && self.kind() == K::Slice) add(std::string(1, static_cast<char>(static_cast<int>(K::Ref) + 1)));
+    std::sort(out.begin(), out.end());
 }
 
 namespace {
@@ -85,7 +125,8 @@ bool unify(TypeRef c, TypeRef p, const std::vector<std::string>& generics, Subst
     case K::Ref:
     case K::MutRef:
         return unify(c.pointee(), p.pointee(), generics, s, pack);
-    case K::Slice:
+    case K::Slice:   // `&[T]` and `&mut [T]` are two types
+        return p.mut_ptr() == c.mut_ptr() && unify(c.elem(), p.elem(), generics, s, pack);
     case K::UnsizedSlice:
         return unify(c.elem(), p.elem(), generics, s, pack);
     case K::Array:
@@ -192,6 +233,7 @@ bool heads_unify(TypeRef a, TypeRef b, const std::vector<std::string>& vars, Sub
     case K::MutRef:
         return heads_unify(a.pointee(), b.pointee(), vars, s);
     case K::Slice:
+        return a.mut_ptr() == b.mut_ptr() && heads_unify(a.elem(), b.elem(), vars, s);
     case K::UnsizedSlice:
         return heads_unify(a.elem(), b.elem(), vars, s);
     case K::Array:
@@ -360,7 +402,9 @@ struct Solver {
                        std::vector<Selection>* all = nullptr) {
         Selection out;
         const ImplFact* neg = nullptr;
-        for (uint32_t i : table.of(trait)) {
+        std::vector<uint32_t> facts;
+        table.of_head(trait, self, facts);
+        for (uint32_t i : facts) {
             const ImplFact& f = table.at(i);
             Subst s;
             if (!unify_self(self, f, s)) continue;

@@ -129,6 +129,9 @@ public:
     // A name bound OUTSIDE the body being lowered (a parameter; the caller's
     // locals around a fragment).
     void set_local_probe(std::function<bool(std::string_view)> f) { local_ = std::move(f); }
+    // Entering (true) and leaving (false) a block: its own items and `use`s
+    // are in scope inside it only, and the resolvers above answer so.
+    void set_block_scope(std::function<void(writ::TinyMapView, bool)> f) { block_scope_ = std::move(f); }
 
 private:
     enum class Ctx { Stmt, Expr };
@@ -178,6 +181,10 @@ private:
     struct Barrier   { size_t depth = 0; bool closure = false; };
     std::vector<LoopScope> loops_;
     std::vector<Barrier>   barriers_;
+    // Inside an item of the body (a nested fn, an impl, a trait): its names
+    // resolve in its own scope, when sema lowers it as an item of its own
+    // (its body passes through here again), not in the enclosing body's.
+    int                    item_depth_ = 0;
     bool                   labeled_body_ = false;   // the next loop node is a LABELED_LOOP's body
     bool                   fragment_ = false;
     std::vector<const void*> valued_loops_;         // loop nodes a break-with-value targets
@@ -202,6 +209,7 @@ private:
     std::function<std::string(std::string_view)> lang_path_;
     std::function<std::string(std::string_view)> type_res_;
     std::function<std::string(std::string_view)> val_res_;
+    std::function<void(writ::TinyMapView, bool)> block_scope_;
     std::function<bool(std::string_view)>        local_;
 
     writ::Writ        doc_;

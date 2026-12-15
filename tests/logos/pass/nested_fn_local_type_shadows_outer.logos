@@ -1,0 +1,11 @@
+package nested_fn_local_type_shadows_outer;
+fn main() -> i32 {
+    fn inner() -> i32 {
+        struct W { x: i32 }
+        let w: W = W { x: 7 };
+        return w.x;
+    }
+    struct W { y: i32 }
+    let t: W = W { y: 2 };
+    return inner() + t.y;
+}

@@ -11,13 +11,15 @@ S3 edfb71a85 (2026-09-29); S4 3293945dc (2026-09-29); S5 30ea1415f
 57a0df8a6 (2026-10-01); S0-S7 gap rounds 428cce311, d5e27d7b7; S8 2eb554d31
 (2026-10-04); S9 c37200668 (2026-10-06); S9a 08fda1d3a (2026-10-06); S10
 cef000d9e (2026-10-07). S9b rows (4), (1), (2), (3) and the cleanup landed on
-2026-10-07 (75d2439dd, 2eb39f1f6, 44b28d10b, 32172e035, c1db2ddbe). The S9b
-section does not declare the step closed by row: enums and `dst_len` keep the
-name scan. Q1 (path resolution into the HIR) rows 1-5 landed: b8d59a6d6
-(2026-10-07) through fb1f6b81a (2026-10-09). Open: Q1's last item,
-`pkg.path::Type::m` qualified type paths; Q3 (not landed); Q5, HIR exposure to `metacall`
-reflection (#649, OPEN); R0's by-reason exclusions (M2/M3/M6/M7, D1); the
-matrix re-run issues #740, #742, #743 (OPEN). Inputs:
+(75d2439dd, 2eb39f1f6, 44b28d10b, 32172e035, c1db2ddbe). S9b closed by
+row: enums and `dst_len` by identity (29e21163e, 2ab740d66), SDrop
+(de719c3d1), `trait_method_registry_` retired into a set of collided bases with
+traits compared by identity (see the S9b section). Q1 (path resolution into the HIR) rows 1-5 landed: b8d59a6d6
+ through fb1f6b81a; Q1's last item, qualified type
+paths, landed 94c4308d9 + e6f27f9ca + a265ca212 + f019dd0ae. Q3 landed with S10 row 1 (c5894e741): no `for` or `?` fast path; sema's `Origin::For` readers are diagnostics only (E0005, E0571, E0277). Open: Q5, HIR exposure to `metacall`
+reflection (#649, OPEN); R0's by-reason exclusions all landed (M2, M3, M6, M7,
+D1). The matrix re-run issues are closed: #740 by d5524c4bc, #742 by
+ae2b50a3e, #743 by 7d3158d4a. Inputs:
 `docs/audit/2026-09-26-sema-path-inventory.md` (the "path inventory"),
 `docs/audit/2026-09-26-representation-pipeline.md` (the "repr audit"),
 `docs/audit/2026-09-26-rust-parity.md`. Open questions for the pair are in the
@@ -1103,6 +1105,29 @@ set, `ambiguous_type_arg_fingerprint`, the dependency-decls plumbing that fed
 them and the `LOGOS_NO_FOLD` switch are deleted (no symbol changes: abi/logos.abi
 is byte-identical).
 
+
+**Row 2 and row 3 remainders, .** Row 2: lower_impl_block reads
+the impl's facts by its node (e82cf34c8); type -> declaration by identity at
+seven sites (95a76630f); tuple `==` / `!=` through the variadic impl that owns
+every tuple (de6a631b7), each element compared as `eq(&a.i, &b.i)` (c93e242f9);
+sema calls a resolved fn by its symbol, the 71 composed-key fallbacks are an
+ICE (dfa039ac8); auto-trait / assoc-type impls and generic-enum methods by
+owner (8f6d944ac); E0184 by the Copy impl's own Self (ae8db0cc0). Row 3: generic
+enum instances fold the declaring package (29e21163e); drop glue and `dst_len`
+read mono's identity tables, a miss is an ICE (2ab740d66); SDrop names
+`drop_symbol_`'s selection for every nominal type and resolve_method_symbol is
+deleted (de719c3d1). Downstream of the rows: the borrow checker asks has-Drop
+by `pkg::Name` (e688d3bda); a bound's method retargets to the impl of the
+call's trait identity, not of every homonym (e96c0d295). Row 2's last
+retirement: `trait_method_registry_` (plain base -> trait spellings, whose
+values nothing read) is a set of collided bases, and collect_fn's collision
+test compares traits by identity (name + package) and the G156-5 `Drop` case by
+the lang item. With it every row's retire list is met; **S9b is closed by row**.
+Named residue: `impls_` keeps the target as the owner encoder's folded
+spelling (consistent by construction, one encoder for registration and
+lookup); a trait named by a qualified path is backlog
+qualified_trait_path_in_bound_dyn_impl_header_unparsed.
+
 ## Q1 (path resolution into the HIR) — rows
 
 Planned 2026-10-07 (Q1 confirmed by Victor the same day), from a survey of
@@ -1154,8 +1179,44 @@ fallbacks removed), a74a78123 + 20f4c372a (calls, consts, statics read the
 resolution or require scope); (5) this commit. Census at acceptance (stdlib
 build + task s9 L0): filter_visible_'s fallback ~214k firings -> removed;
 bare value names resolved by spelling with no RES outside metaprogram rounds
--> 0 (inside a round: 380, the names a later round emits). Open beyond Q1:
-`pkg.path::Type::m` qualified type paths (row 2's last item).
+-> 0 (inside a round: 380, the names a later round emits). Row 2's last
+item, qualified type paths, landed: 94c4308d9 (`pkg.path.Type` in type,
+static-call, literal position pins the name to its package — a local homonym
+captured it; E0412 for a type the package lacks; non-trait `use … as` type
+renames resolve to the item instead of being refused) and e6f27f9ca
+(`pkg.path.Type<A>`, `pkg.path.Type::<A>::m()`), a265ca212 (qualified
+struct-literal and pattern heads; variant/struct patterns checked against the
+scrutinee by identity, not name), f019dd0ae (the qualified tuple-struct constructor
+`pkg.path::T(a)` and its function value `pkg.path::T`). Renaming a trait
+(`use … as`) landed with 7a2649fa8 and holds in every trait slot
+beside a local homonym (pass/use_as_renamed_trait_slots_homonym).
+Qualified trait paths landed: `pkg.path.Tr` in every trait slot
+(impl header, bound, `where`, supertrait list, `dyn`, `impl Trait`) keys the
+trait by `pkg.path::Tr` (`trait_slot_name_`), and an impl target `pkg.S`
+keys by its name where that name denotes the type
+(pass/qualified_trait_path_slots, pass/coex_trait_qualified_path). A struct
+target its bare name does not denote (`pkg.S` with `S` shadowed, or `use pkg.S
+as T`) keys by the struct's identity (`method_owner_base_`) with Self bound to
+it (pass/qualified_impl_target_shadowed,
+pass/renamed_impl_target_shadowed). A qualified generic target
+`pkg.W<T>` / `pkg.W<i64>` whose name denotes the type keys as the written
+`W<…>` does (pass/qualified_generic_impl_target).: such a target
+that is an enum keys by its name folded with its package, Self bound to the
+enum (pass/qualified_impl_target_shadowed_enum,
+pass/renamed_impl_target_shadowed_enum); a qualified generic or
+lifetime-carrying one likewise, Self the resolved type
+(pass/qualified_generic_impl_target_shadowed,
+pass/qualified_generic_enum_impl_target_shadowed,
+pass/qualified_lifetime_impl_target_shadowed); a qualified target its package
+lacks is E0412 (fail/qualified_generic_impl_target_unknown_fail). Attributes
+on block-local types and impls go through the module walk's attribute door
+(collect_annotated_type_item_); a metaprog handler trigger on a block-local
+type runs there: the target carries its home (`<ast>:<offset>`), the
+dispatcher stamps it on every doc the handler emits (SemaOptions::ast_home),
+and sema collects and lowers such a doc's impls as items of that block
+(collect_homed_items_; pass/block_local_derive, pass/block_local_derive_homonym).
+A trigger on a block-local item other than a type is refused
+(fail/block_local_trigger_on_fn_fail).
 
 **Feature-interaction matrix re-run after S10 (2026-10-09).** 251 clusters
 against rustc 1.98.1 (stdout + exit code): 477 -> 220 differing members since
@@ -1165,7 +1226,7 @@ hint's `_` holes (`Some(Box::new(Tree { .., left: None }))` -> a `Tree<_, _>`
 instance reached mlir) - fixed with pass/struct_lit_hole_hint_field_retyped;
 and `iter().map(|p| &p.0)` refused since S9a, because the projection
 `Iter<'a, T>::Item` loses `'a` and the closure's parameter reads as
-higher-ranked - #740 (region-carrying projections).
+higher-ranked - #740; closed by d5524c4bc (the hint's parameter is early-bound when the bound's parameter is a type parameter or projection), locked by pass/closure_returns_iter_item_projection_data.
 
 **Matrix re-run after the triage burn-down (2026-10-10).** 220 -> 172 differing
 members (676/848 agree), 48 fixed, none new. The triage's sixteen severity-1
@@ -1993,7 +2054,39 @@ Not done in R0, by reason:
   which S10 does not use. The double report of an erroneous operand is closed.
 - M2/M3/M6/M7 (metacall block thunk, Writ-returning thunk, container factory
   config text, deem bind text), D1 (`--gen-dir -g` body check): metaprog and
-  driver text paths, not user-code desugarings; they follow R0.
+  driver text paths, not user-code desugarings; they follow R0. M2 landed
+: the block / expression thunk is the parsed template with the
+  site's subtree deep-copied into its body, emitted as a module blob
+  (`THUNK_BLOB`); fixture pass/metacall_block_thunk_as_ast. D1 landed
+: the reparse must equal the emitted AST item by item, positions
+  aside; only grouping parens, the empty-list spellings, a statement-position
+  block and a `##name` string literal's quotes are read as equal. Its first run
+  found `pub(#v)` with v empty leaving a const public, `'_` dropped from
+  rendered refs, the antiquote call / field landing in NAME, and a census read
+  that crashed past the head arena chunk; the rest are `gendir_*` entries in
+  tests/logos/unrowed_backlog.ledger.
+: the `gendir_*` entries are closed — over the 467 metaprogramming
+  pass fixtures every dump reparses to the emitted AST (372 dumps did not
+  parse, 33 differed). The renderer prints `T::Assoc` / `<T as Tr>::Assoc`,
+  field doc comments, a resolved `<type:T>` (its spelling), `deem` items,
+  `instantiate`, `let <pattern>`; the grammar takes `W<>` as Rust does; one
+  slot table places an antiquoted identifier for all three substitutions
+  (antiquote_ident_slot). Read as equal besides: a null / empty-list array
+  element, a WritStatic wrapper at expression position, `E::V(x)` built as
+  ENUM_LIT_DATA vs parsed as STATIC_CALL, and a resolved `<type:T>` whose
+  canonical name, spelling and parse are one bare name. Run with `-g` (the
+  reparsed dumps compiled in place of the emitted docs), 459 pass; the other
+  8 do not run without their registry flags at all.
+  M3 landed with M1/M4: the call form (value, Writ) and the
+  item-position call copy the call subtree into the thunk as AST; a thunk
+  carries the site's value imports and aliases, and a thunk blob is filed as
+  `<metaprog-thunk>` (never stubbed or archived) like a thunk source; fixtures
+  pass/metacall_value_import_args, pass/metacall_block_str_ret.
+  M7 landed: the deem plan keeps its params as (name, type src)
+  pairs and sema reads the class source and its arity off the type AST, so no
+  comma / bracket count runs over text (`fn(u64) -> u64` broke both); the
+  `__deem_bind` text is unchanged and M8, the generated `deem` item, stays
+  DSL text by design.
 - Include file attribution: nodes of an included file still name the
   includer as their file until spans carry a file id (H0).
 

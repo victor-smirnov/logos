@@ -1,0 +1,4 @@
+// A qualified type path names a type the package declares (rustc: E0412).
+package qualified_type_path_unknown_in_package;
+fn f(x: logos.lang.any.NoSuchType) -> i32 { return 0; }
+fn main() -> i32 { return 0; }

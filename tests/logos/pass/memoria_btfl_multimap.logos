@@ -415,7 +415,7 @@ fn check_bulk_build(rng: &mut Lcg, entries: u64, maxvals: u64,
     }
     let rcb: i32 = check_full(&snap, &tb, &md);
     if rcb != 0i32 {
-        btfl_drop::<2, CowProfile>(&tb);
+        btfl_drop::<2, CowProfile>(&snap, &tb);
         return 900i32 + rcb;
     }
 
@@ -432,23 +432,23 @@ fn check_bulk_build(rng: &mut Lcg, entries: u64, maxvals: u64,
             w = w + 1u64;
         }
         if !mm_insert(&mut snap, &mut ts, md.mk.get(q), &vals) {
-            btfl_drop::<2, CowProfile>(&tb);
-            btfl_drop::<2, CowProfile>(&ts);
+            btfl_drop::<2, CowProfile>(&snap, &tb);
+            btfl_drop::<2, CowProfile>(&snap, &ts);
             return 904i32;
         }
         q = q + 1i64;
     }
     if !btfl_check::<2, CowProfile>(&snap, &ts) {
-        btfl_drop::<2, CowProfile>(&tb);
-        btfl_drop::<2, CowProfile>(&ts);
+        btfl_drop::<2, CowProfile>(&snap, &tb);
+        btfl_drop::<2, CowProfile>(&snap, &ts);
         return 905i32;
     }
 
     // both paths answer identically (the model check already ran on each)
     let rcs: i32 = check_full(&snap, &ts, &md);
     if rcs != 0i32 {
-        btfl_drop::<2, CowProfile>(&tb);
-        btfl_drop::<2, CowProfile>(&ts);
+        btfl_drop::<2, CowProfile>(&snap, &tb);
+        btfl_drop::<2, CowProfile>(&snap, &ts);
         return 940i32 + rcs;
     }
 
@@ -456,20 +456,20 @@ fn check_bulk_build(rng: &mut Lcg, entries: u64, maxvals: u64,
     let lb: u64 = p6b_leaf_count(&snap, &tb);
     let ls: u64 = p6b_leaf_count(&snap, &ts);
     if lb > ls {
-        btfl_drop::<2, CowProfile>(&tb);
-        btfl_drop::<2, CowProfile>(&ts);
+        btfl_drop::<2, CowProfile>(&snap, &tb);
+        btfl_drop::<2, CowProfile>(&snap, &ts);
         return 906i32;
     }
     // with many entries per leaf, bulk packing must be STRICTLY better —
     // otherwise the fill is not filling and the rung buys nothing.
     if ls > 2u64 && lb >= ls {
-        btfl_drop::<2, CowProfile>(&tb);
-        btfl_drop::<2, CowProfile>(&ts);
+        btfl_drop::<2, CowProfile>(&snap, &tb);
+        btfl_drop::<2, CowProfile>(&snap, &ts);
         return 907i32;
     }
 
-    btfl_drop::<2, CowProfile>(&tb);
-    btfl_drop::<2, CowProfile>(&ts);
+    btfl_drop::<2, CowProfile>(&snap, &tb);
+    btfl_drop::<2, CowProfile>(&snap, &ts);
     return 0i32;
 }
 
@@ -503,7 +503,7 @@ fn run_all() -> i32 {
         if btfl_key_stream::<2, CowProfile>(&snap, &t0, 7u64, 1u32, &mut none) {
             return 16i32;
         }
-        btfl_drop::<2, CowProfile>(&t0);
+        btfl_drop::<2, CowProfile>(&snap, &t0);
     }
 
     // ── 20..39: config A — small nodes, per-mutation equivalence ──
@@ -519,7 +519,7 @@ fn run_all() -> i32 {
         if t.level < 2u32 {
             return 38i32;   // the scenario must cross branch-split depth
         }
-        btfl_drop::<2, CowProfile>(&t);
+        btfl_drop::<2, CowProfile>(&snap, &t);
     }
 
     // ── 40..59: config B — default nodes, long value runs ──
@@ -536,7 +536,7 @@ fn run_all() -> i32 {
         if t.level < 1u32 {
             return 58i32;   // must have split at least once
         }
-        btfl_drop::<2, CowProfile>(&t);
+        btfl_drop::<2, CowProfile>(&snap, &t);
     }
 
     // ── 60..79: config C — volume run across ≥ 3 levels ──
@@ -552,7 +552,7 @@ fn run_all() -> i32 {
         if t.level < 3u32 {
             return 78i32;
         }
-        btfl_drop::<2, CowProfile>(&t);
+        btfl_drop::<2, CowProfile>(&snap, &t);
     }
 
     // ── 80..99: config D (P7.3) — WIDE branch: fanout past the SUM-index
@@ -578,7 +578,7 @@ fn run_all() -> i32 {
                 return 99i32;
             }
         }
-        btfl_drop::<2, CowProfile>(&t);
+        btfl_drop::<2, CowProfile>(&snap, &t);
     }
 
     // ── 900..949: P6b bulk build ──

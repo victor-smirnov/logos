@@ -1,0 +1,14 @@
+// `T: Tr` at `T = &mut [i64]` with only `impl Tr for &[i64]` (C-OBL unified the two slices ignoring mutability).
+// rustc 1.98.1, the same program: E0277.
+package impl_ref_slice_bound_at_mut_ref_slice_fail;
+
+trait Tr { fn g(&self) -> i64; }
+impl<'a> Tr for &'a [i64] { fn g(&self) -> i64 { return 1; } }
+trait Tm { fn m(&self) -> i64; }
+impl<'a> Tm for &'a mut [i64] { fn m(&self) -> i64 { return 2; } }
+fn via<T: Tr>(t: &T) -> i64 { return t.g(); }
+
+fn main() -> i32 {
+    let mut a: [i64; 1] = [1];
+    let mb: &mut [i64] = &mut a; return via(&mb) as i32;
+}

@@ -1,7 +1,8 @@
-# ⚠ GENERATED FROM THE GITHUB ISSUES — DO NOT EDIT BY HAND.
-# The issues are the source of truth (2026-09-17). Regenerate with
-#   scripts/issues-to-ledger.py --list squeue --write
-# and check for drift with `--check`. A hand edit here is lost at the next pull.
+# ⚠ HAND-MAINTAINED (the public issues are frozen; User: keep the
+# ledger instead of issues, sync later). Edit the rows, record each edit in
+# tests/logos/ledger_issue_sync.pending, then
+#   scripts/issues-to-ledger.py --list squeue --restamp
+# `--write` (a pull from the issues) refuses while that file lists edits.
 
 # soundness_queue.ledger — OPEN SOUNDNESS DEFECTS, ONE PER ROW. Every row is a
 # program that logosc compiles clean and that is WRONG: it runs incorrectly, it
@@ -34,8 +35,6 @@ enum_type_param_variance_admitted 1 tests/soundness/open/enum_type_param_varianc
 iter_filter_capturing_closure_refused 1 tests/soundness/open/iter_filter_capturing_closure_refused refuses
 
 let_binding_named_like_const_admitted 1 tests/soundness/open/let_binding_named_like_const_admitted admits
-
-loop_local_move_closure_shares_slot_wrong 1 tests/soundness/open/loop_local_move_closure_shares_slot_wrong run 0
 
 array_nonconst_length_crash 2 tests/soundness/open/array_nonconst_length_crash refuses
 
@@ -368,5 +367,14 @@ rpit_hidden_type_visible_admitted 4 tests/soundness/open/rpit_hidden_type_visibl
 # 2026-09-14 owner ruling on A6 (a list comprehension's element type is the VALUE's type): re-filed from
 # listcomp_nonscalar_elem_internal_verifier_diag (tier 4 diag) as a legal program refused; re-measured on 0230e503bd682184 43.
 
-# TOTAL 93
-# SYNC-HASH 6e4bd44a57f8f64cb4b9b3a1da5d6df4
+
+# ── found while probing ADR 0030 S9b row 2 (two `From<_>` impls of one type) ──
+where_concrete_self_generic_trait_arg_static_call_refused 3 tests/soundness/open/where_concrete_self_generic_trait_arg_static_call_refused refuses
+
+# ── found with the BC store bound for fields declared `&'static` ──
+static_annotated_local_store_admitted 1 tests/soundness/open/static_annotated_local_store_admitted admits
+static_annotated_tup_store_admitted 1 tests/soundness/open/static_annotated_tup_store_admitted admits
+static_annotated_arr_store_admitted 1 tests/soundness/open/static_annotated_arr_store_admitted admits
+
+# TOTAL 96
+# SYNC-HASH 05c68bf3a21c497edc5b9ee2634d3d62

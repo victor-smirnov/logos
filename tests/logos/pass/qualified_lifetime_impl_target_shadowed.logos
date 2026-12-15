@@ -1,0 +1,16 @@
+// A QUALIFIED LIFETIME-CARRYING IMPL TARGET WHOSE NAME A HOMONYM HOLDS HERE
+// (ADR 0030 Q1): `impl<'a, T> Tr for logos.lcm.sync.MutexGuard<'a, T>` beside
+// this package's `struct MutexGuard<T>`. rustc 1.98.1 twin (std::sync) exits 82.
+package qualified_lifetime_impl_target_shadowed;
+use logos.lcm.sync;
+struct MutexGuard<T> { v: T }
+trait Tr { fn g(&self) -> i64; }
+impl<T> Tr for MutexGuard<T> { fn g(&self) -> i64 { return 2; } }
+impl<'a, T> Tr for logos.lcm.sync.MutexGuard<'a, T> { fn g(&self) -> i64 { return 40; } }
+fn by_bound<X: Tr>(x: &X) -> i64 { return x.g(); }
+fn main() -> i32 {
+    let m = logos.lcm.sync.Mutex::new(5i64);
+    let guard = m.lock().unwrap();
+    let mine = MutexGuard { v: 1i64 };
+    return (guard.g() + by_bound(&guard) + mine.g() + by_bound(&mine) - 2) as i32;
+}

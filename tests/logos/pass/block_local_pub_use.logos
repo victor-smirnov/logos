@@ -1,0 +1,16 @@
+// A `pub use` in a block imports into that block as a `use` does; `pub`
+// exports nothing from a fn body (Rust: same). rustc 1.98.1 (alpha/beta as
+// inline mods): exit 19.
+package block_local_pub_use;
+use alpha.shared;
+fn main() -> i32 {
+    let a = shared(1);
+    let b = {
+        pub use beta.shared;
+        fn g() -> i32 { return shared(2); }
+        shared(1) + g()
+    };
+    pub use beta.Ping as P;
+    let p = P { x: 30, y: 40 };
+    return (a + b + (p.x + p.y) as i32) % 256;
+}

@@ -1,0 +1,163 @@
+// deem_circuit_join_e2e — ADR 0033 I2 (S3): the circuit of inner joins under
+// the D9 oracle. Random ticks of inserts and retractions over three sources;
+// after every tick each maintained output equals its one-shot query over the
+// integrated inputs, as multisets, and step(Δ) then step(-Δ) is the identity.
+// Covers a two-way join with a `where`, a three-way join, a self join (one
+// source read twice) and a scalar parameter, each over a hash index on the
+// equi-key; a String key; and a join with no equi-key (`<`), which keeps the
+// nested loop. A tick whose weight product overflows is Err and changes nothing.
+package test;
+
+use logos.std.wql.wql;
+use logos.std.wql.el;
+use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+use logos.mem.string;
+use logos.lang.option;
+use logos.lang.result;
+use logos.std.io;
+
+pub struct R { k: i64, v: i64 }
+pub struct S { k: i64, w: i64, tag: String }
+pub struct T { w: i64, x: i64 }
+
+pub deem j2(rs: &[R], ss: &[S]) { from rs r join ss s on r.k == s.k where r.v > 0 select (r.v, s.w) }
+pub deem j3(rs: &[R], ss: &[S], ts: &[T]) { from rs r join ss s on r.k == s.k join ts t on s.w == t.w select (r.k, t.x) }
+pub deem jself(rs: &[R]) { from rs a join rs b on a.k == b.v select (a.k, b.k) }
+pub deem jp(rs: &[R], ss: &[S], lo: i64) { from rs r join ss s on r.k == s.k where s.w > lo select (r.k, s.w) }
+pub deem jtag(ss: &[S]) { from ss a join ss b on a.tag == b.tag select (a.k, b.w) }
+pub deem jlt(rs: &[R], ss: &[S]) { from rs r join ss s on r.k < s.k select (r.v, s.w) }
+
+struct Lcg { s: u64 }
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 { self.s = self.s.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64); return self.s >> 33u64; }
+}
+
+fn zs(v: &Vec<(i64, i64)>) -> ZSet<(i64, i64)> {
+    let mut z: ZSet<(i64, i64)> = ZSet::new();
+    let mut i: i64 = 0i64;
+    while i < v.len() { z.insert(v[i], 1i64); i = i + 1i64; }
+    return z;
+}
+
+fn same(a: &ZSet<(i64, i64)>, b: &ZSet<(i64, i64)>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut it = a.iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => { if b.weight(kw.0) != kw.1 { return false; } }
+            Option::None => { break; }
+        }
+    }
+    return true;
+}
+
+fn run_all() -> i32 {
+    let mut rng: Lcg = Lcg { s: 29u64 };
+    let mut c2: J2Circuit = J2Circuit::new();
+    let mut c3: J3Circuit = J3Circuit::new();
+    let mut cs: JselfCircuit = JselfCircuit::new();
+    let mut cp: JpCircuit = JpCircuit::new(2i64);
+    let mut cg: JtagCircuit = JtagCircuit::new();
+    let mut cl: JltCircuit = JltCircuit::new();
+    let mut rs: Vec<R> = Vec::new();
+    let mut ss: Vec<S> = Vec::new();
+    let mut ts: Vec<T> = Vec::new();
+    let mut tick: i64 = 0i64;
+    while tick < 40i64 {
+        let mut d2: J2DeltaIn = J2DeltaIn::new();
+        let mut d3: J3DeltaIn = J3DeltaIn::new();
+        let mut dsf: JselfDeltaIn = JselfDeltaIn::new();
+        let mut dp: JpDeltaIn = JpDeltaIn::new();
+        let mut dg: JtagDeltaIn = JtagDeltaIn::new();
+        let mut dl: JltDeltaIn = JltDeltaIn::new();
+        let n: u64 = 1u64 + rng.next() % 5u64;
+        let mut i: u64 = 0u64;
+        while i < n {
+            let pick: u64 = rng.next() % 3u64;
+            let del: bool = rng.next() % 3u64 == 0u64;
+            if pick == 0u64 {
+                if del && rs.len() > 0i64 {
+                    let r: R = rs.remove((rng.next() % (rs.len() as u64)) as i64);
+                    d2.rs.insert(j2_row_rs(&r), -1i64); d3.rs.insert(j3_row_rs(&r), -1i64);
+                    dsf.rs.insert(jself_row_rs(&r), -1i64); dp.rs.insert(jp_row_rs(&r), -1i64); dl.rs.insert(jlt_row_rs(&r), -1i64);
+                } else {
+                    let r: R = R { k: (rng.next() % 4u64) as i64, v: (rng.next() % 6u64) as i64 - 2i64 };
+                    d2.rs.insert(j2_row_rs(&r), 1i64); d3.rs.insert(j3_row_rs(&r), 1i64);
+                    dsf.rs.insert(jself_row_rs(&r), 1i64); dp.rs.insert(jp_row_rs(&r), 1i64); dl.rs.insert(jlt_row_rs(&r), 1i64);
+                    rs.push(r);
+                }
+            } else if pick == 1u64 {
+                if del && ss.len() > 0i64 {
+                    let s: S = ss.remove((rng.next() % (ss.len() as u64)) as i64);
+                    d2.ss.insert(j2_row_ss(&s), -1i64); d3.ss.insert(j3_row_ss(&s), -1i64); dp.ss.insert(jp_row_ss(&s), -1i64);
+                    dg.ss.insert(jtag_row_ss(&s), -1i64); dl.ss.insert(jlt_row_ss(&s), -1i64);
+                } else {
+                    let mut tg: String = String::new(); tg.push_str("t"); tg.push_i64((rng.next() % 3u64) as i64);
+                    let s: S = S { k: (rng.next() % 4u64) as i64, w: (rng.next() % 5u64) as i64, tag: tg };
+                    d2.ss.insert(j2_row_ss(&s), 1i64); d3.ss.insert(j3_row_ss(&s), 1i64); dp.ss.insert(jp_row_ss(&s), 1i64);
+                    dg.ss.insert(jtag_row_ss(&s), 1i64); dl.ss.insert(jlt_row_ss(&s), 1i64);
+                    ss.push(s);
+                }
+            } else {
+                if del && ts.len() > 0i64 {
+                    let t: T = ts.remove((rng.next() % (ts.len() as u64)) as i64);
+                    d3.ts.insert(j3_row_ts(&t), -1i64);
+                } else {
+                    let t: T = T { w: (rng.next() % 5u64) as i64, x: (rng.next() % 7u64) as i64 };
+                    d3.ts.insert(j3_row_ts(&t), 1i64);
+                    ts.push(t);
+                }
+            }
+            i = i + 1u64;
+        }
+        match c2.step(&d2) { Result::Ok(_o) => {} Result::Err(_) => { return 1i32; } }
+        match c3.step(&d3) { Result::Ok(_o) => {} Result::Err(_) => { return 2i32; } }
+        match cs.step(&dsf) { Result::Ok(_o) => {} Result::Err(_) => { return 3i32; } }
+        match cp.step(&dp) { Result::Ok(_o) => {} Result::Err(_) => { return 4i32; } }
+        match cg.step(&dg) { Result::Ok(_o) => {} Result::Err(_) => { return 7i32; } }
+        match cl.step(&dl) { Result::Ok(_o) => {} Result::Err(_) => { return 8i32; } }
+        match j2(rs.as_slice(), ss.as_slice()) { Result::Ok(v) => { if !same(c2.snapshot(), &zs(&v)) { return 11i32; } } Result::Err(_) => { return 21i32; } }
+        match j3(rs.as_slice(), ss.as_slice(), ts.as_slice()) { Result::Ok(v) => { if !same(c3.snapshot(), &zs(&v)) { return 12i32; } } Result::Err(_) => { return 22i32; } }
+        match jself(rs.as_slice()) { Result::Ok(v) => { if !same(cs.snapshot(), &zs(&v)) { return 13i32; } } Result::Err(_) => { return 23i32; } }
+        match jp(rs.as_slice(), ss.as_slice(), 2i64) { Result::Ok(v) => { if !same(cp.snapshot(), &zs(&v)) { return 14i32; } } Result::Err(_) => { return 24i32; } }
+        match jtag(ss.as_slice()) { Result::Ok(v) => { if !same(cg.snapshot(), &zs(&v)) { return 16i32; } } Result::Err(_) => { return 26i32; } }
+        match jlt(rs.as_slice(), ss.as_slice()) { Result::Ok(v) => { if !same(cl.snapshot(), &zs(&v)) { return 17i32; } } Result::Err(_) => { return 27i32; } }
+        // metamorphic: Δ then -Δ is the identity on the three-way join's state
+        let before: ZSet<(i64, i64)> = c3.snapshot().clone_zset();
+        let mut nd: J3DeltaIn = J3DeltaIn::new();
+        nd.rs = d3.rs.negated(); nd.ss = d3.ss.negated(); nd.ts = d3.ts.negated();
+        match c3.step(&nd) { Result::Ok(_o) => {} Result::Err(_) => { return 5i32; } }
+        match c3.step(&d3) { Result::Ok(_o) => {} Result::Err(_) => { return 6i32; } }
+        if !same(c3.snapshot(), &before) { return 15i32; }
+        tick = tick + 1i64;
+    }
+
+    // a weight product past i64 is Err; the state is the pre-step state
+    let mut o: J2Circuit = J2Circuit::new();
+    let mut d1: J2DeltaIn = J2DeltaIn::new();
+    d1.rs.insert(j2_row_rs(&R { k: 1, v: 5 }), 1i64);
+    d1.ss.insert(j2_row_ss(&S { k: 1, w: 9, tag: String::new() }), 1i64);
+    match o.step(&d1) { Result::Ok(_o) => {} Result::Err(_) => { return 30i32; } }
+    let mut big: J2DeltaIn = J2DeltaIn::new();
+    big.rs.insert(j2_row_rs(&R { k: 2, v: 5 }), 4294967296i64);
+    big.ss.insert(j2_row_ss(&S { k: 2, w: 9, tag: String::new() }), 4294967296i64);
+    match o.step(&big) { Result::Ok(_o) => { return 31i32; } Result::Err(_) => {} }
+    if o.snapshot().len() != 1i64 || o.snapshot().weight(&(5i64, 9i64)) != 1i64 { return 32i32; }
+    // and the integrals too: a later row joins only what step 1 committed
+    let mut d3b: J2DeltaIn = J2DeltaIn::new();
+    d3b.ss.insert(j2_row_ss(&S { k: 2, w: 4, tag: String::new() }), 1i64);
+    match o.step(&d3b) { Result::Ok(_o) => {} Result::Err(_) => { return 33i32; } }
+    if o.snapshot().len() != 1i64 { return 34i32; }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL circuit_join: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

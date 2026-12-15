@@ -190,6 +190,14 @@ const uint8_t* logos_rule_ir(uint64_t site_id) {
     metaprog_unavailable("logos_rule_ir");
 }
 
+// CFG-document handoff for the container factory (ADR 0030 R0 M6). The
+// factory's thunk body references it; dead in a compiled binary.
+__attribute__((weak))
+const uint8_t* logos_wstatic_cfg(const uint8_t* hash_hex, uint64_t len) {
+    (void)hash_hex; (void)len;
+    metaprog_unavailable("logos_wstatic_cfg");
+}
+
 __attribute__((weak))
 int32_t logos_emit_item_blob_subst(const void* blob) {
     (void)blob;

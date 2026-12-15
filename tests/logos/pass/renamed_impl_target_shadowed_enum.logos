@@ -1,0 +1,20 @@
+// A RENAMED IMPORT OF A SHADOWED ENUM AS AN IMPL TARGET keys by the enum's
+// identity (ADR 0030 Q1): `use alpha.Sack as ASack; impl Tr for ASack` beside
+// this package's `enum Sack`. rustc 1.98.1 twin (`use alpha::Sack as ASack`) exits 35.
+package renamed_impl_target_shadowed_enum;
+use alpha;
+use alpha.Sack as ASack;
+enum Sack { A }
+trait Tr { fn g(&self) -> i64; }
+impl Tr for Sack { fn g(&self) -> i64 { return 7; } }
+impl Tr for ASack {
+    fn g(&self) -> i64 {
+        match self { alpha.Sack::Nul => { return 30; } alpha.Sack::One(x) => { return *x as i64; } }
+    }
+}
+fn take(s: alpha.Sack) -> i64 { return s.g(); }
+fn by_bound<T: Tr>(t: &T) -> i64 { return t.g(); }
+fn main() -> i32 {
+    let mine = Sack::A;
+    return (mine.g() + take(alpha.Sack::Nul) + by_bound(&alpha.Sack::One(5u8)) - by_bound(&mine)) as i32;
+}

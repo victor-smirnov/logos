@@ -1,0 +1,8 @@
+// `logos.lang.any.TypeId` is that package's type, not the local `TypeId`
+// (rustc: E0308 for `let v: m::S = S { .. }`).
+package qualified_type_path_not_the_local_homonym;
+pub struct TypeId { pub lo: u64 }
+fn main() -> i32 {
+    let v: logos.lang.any.TypeId = TypeId { lo: 7 };
+    return v.lo as i32;
+}

@@ -1,0 +1,42 @@
+// AN `impl … for &[T]` REACHED THROUGH A BOUND (ADR 0030 Q1).
+//
+// `impl Tr for &[i64]` binds its Self to the unsized `[i64]` in sema (`&self`
+// is the fat `&[i64]`), while the C-OBL fact's Self is the written `&[i64]`.
+// Sema's table keyed the fact so; the LIR impl's Self, mono's fact, carried
+// the unsized form, so `via(&b)` with `T = &[i64]` passed sema's bound check
+// and then found no impl in mono (ICE "resolves to no impl at the concrete
+// receiver `&&[i64]`"). The direct call `b.g()` worked. Here: a concrete
+// `&[i64]`, a generic `&[T]` at two element types, `&mut [i64]` (its own trait:
+// beside `impl Tr for &[i64]` it is refused as E0119, backlog row
+// impl_for_ref_and_mut_ref_slice_one_key), and the impl by value (`T = &[i64]`).
+// rustc 1.98.1, the same program: exit 0.
+package impl_ref_slice_bound_dispatch;
+
+trait Tr { fn g(&self) -> i64; }
+impl<'a> Tr for &'a [i64] { fn g(&self) -> i64 { return self.len() as i64 * 10; } }
+trait Tm { fn m(&self) -> i64; }
+impl<'a> Tm for &'a mut [i64] { fn m(&self) -> i64 { return self.len() as i64 * 100; } }
+
+trait Gen { fn h(&self) -> i64; }
+impl<'a, T> Gen for &'a [T] { fn h(&self) -> i64 { return self.len() as i64 + 1; } }
+
+fn via<T: Tr>(t: &T) -> i64 { return t.g(); }
+fn via_m<T: Tm>(t: &T) -> i64 { return t.m(); }
+fn via_h<T: Gen>(t: &T) -> i64 { return t.h(); }
+fn by_val<T: Tr>(t: T) -> i64 { return t.g(); }
+
+fn main() -> i32 {
+    let a: [i64; 3] = [1, 2, 3];
+    let b: &[i64] = &a;
+    if b.g() != 30 { return 1; }
+    if via(&b) != 30 { return 2; }
+    if via_h(&b) != 4 { return 3; }
+    let arr: [u8; 2] = [7, 8];
+    let c: &[u8] = &arr;
+    if via_h(&c) != 3 { return 4; }
+    if by_val(b) != 30 { return 5; }
+    let mut m: [i64; 2] = [1, 2];
+    let mb: &mut [i64] = &mut m;
+    if via_m(&mb) != 200 { return 6; }
+    return 0;
+}

@@ -1,0 +1,27 @@
+// `pub(#v)` with v = "" is PRIVATE for every item kind (ADR 0030 R0 D1). The
+// subst walk used to clear IS_PUB but keep the VIS node, and a const / static /
+// extern fn reads a VIS node alone as `pub` — so this const, emitted into
+// another package, was reachable from here. rustc: E0603 private constant.
+package quote_vis_empty_const_private_fail;
+
+use logos.std.compiler.metaprog;
+use logos.mem.string;
+
+fn gen() -> ItemList {
+    let s_priv: &str = "";
+    let vpriv: Ident = Ident::new(s_priv);
+    let item: QuoteItemBlob = quote_item! {
+        pub(#vpriv) const HIDDEN: i64 = 7i64;
+    };
+    let mut pkg: String = String::new();
+    pkg.push_str("quote_vis_empty_const_private_fail.side");
+    pkg.push_u8(0u8);
+    unsafe { logos_emit_item_blob_subst_pkg(&item, pkg.as_ptr()); }
+    return item_list_new();
+}
+
+metacall gen();
+
+fn main() -> i32 {
+    return quote_vis_empty_const_private_fail.side::HIDDEN as i32;
+}

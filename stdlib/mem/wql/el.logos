@@ -21,6 +21,7 @@ use logos.lang.option;  // Option — checked_* return type (el_add/…/el_neg)
 use logos.lang.result;  // Result — the error-returning el_* arithmetic
 use logos.lang.cmp;     // i64 checked_add/sub/mul/div/rem/neg
 use logos.lang.arith;   // wrapping_* — the 128-bit towers detect overflow on the wrapped result
+use logos.mem.collections.zset;   // Delta — StoredCircuit
 
 // ── Operator ids (CEL canon; stable across backends) ──────────────────────
 // SBin op ids.
@@ -119,6 +120,24 @@ pub fn OP_NEG() -> i32 { return 2i32; }   // unary -
 /// `deem_incr_static_retract_e2e`), i.e. it charged every CALLER a new arm for a
 /// condition no caller can cause. This enum is the caller's error surface.
 pub enum ElError { Overflow, DivByZero, Underflow, RetractAbsent, SrcUnknown, Parse }
+
+/// A circuit whose state is a function of its sources' integrals (ADR 0039
+/// M8, D9). A workspace keeps those integrals and the output's as one Z-set of
+/// tagged rows: the tag (a u32) is the source's index, or the source count for
+/// the output; the row follows (logos.mem.collections.rowkey). The translator
+/// implements it for a circuit whose rows all have a row codec.
+pub trait StoredCircuit {
+    type Tick;
+    type Out;
+    /// One tick (the circuit's `step`).
+    fn tick(self: &mut Self, d: &Self::Tick) -> Result<Delta<Self::Out>, ElError>;
+    /// The tick's input deltas and its output delta as tagged rows, sorted and
+    /// coalesced.
+    fn tick_rows(d: &Self::Tick, out: &Delta<Self::Out>) -> Vec<(Vec<u8>, i64)>;
+    /// Steps the stored integrals once into this new circuit: false when its
+    /// output differs from the stored output integral.
+    fn replay(self: &mut Self, rows: &Vec<(Vec<u8>, i64)>) -> Result<bool, ElError>;
+}
 
 // i64 checked arithmetic returning ElError. `checked_add/sub/mul/div/rem/neg`
 // (Option<i64>) already exist in logos.lang.cmp.ord. The generated static

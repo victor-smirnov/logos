@@ -1,0 +1,31 @@
+// A result whose only references are `'static` carries no loan of the call's
+// `&mut` argument (B has no lifetime parameter): the argument may be borrowed
+// again while the result lives. Reported by the deem session.
+// rustc: exit 0.
+package bc_static_field_result_no_arg_loan;
+struct Lcg { s: u64 }
+impl Lcg { fn next(self: &mut Lcg) -> u64 { self.s = self.s + 1u64; return self.s; } }
+struct B { nm: &'static str, k: i64 }
+struct C { p: &'static i64 }
+struct D { t: (i64, &'static str) }
+struct E { o: Option<&'static str> }
+static FIVE: i64 = 5i64;
+fn gen_b(rng: &mut Lcg) -> B { if rng.next() % 2u64 == 0u64 { return B { nm: "a", k: 1i64 }; } return B { nm: "b", k: 1i64 }; }
+fn gen_c(rng: &mut Lcg) -> C { rng.next(); return C { p: &FIVE }; }
+fn gen_d(rng: &mut Lcg) -> D { rng.next(); return D { t: (1i64, "d") }; }
+fn gen_e(rng: &mut Lcg) -> E { rng.next(); return E { o: Some("e") }; }
+fn main() -> i32 {
+    let mut rng: Lcg = Lcg { s: 1u64 };
+    let b1: B = gen_b(&mut rng);
+    let b2: B = gen_b(&mut rng);
+    let c1: C = gen_c(&mut rng);
+    let c2: C = gen_c(&mut rng);
+    let d1: D = gen_d(&mut rng);
+    let d2: D = gen_d(&mut rng);
+    let e1: E = gen_e(&mut rng);
+    let e2: E = gen_e(&mut rng);
+    let x: u64 = rng.next();
+    let mut n: i64 = b1.k + b2.k + *c1.p + *c2.p + d1.t.0 + d2.t.0;
+    if e1.o.is_some() && e2.o.is_some() { n = n + 1i64; }
+    return (n - 15i64 + (x as i64) - 10i64) as i32;
+}

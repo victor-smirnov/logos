@@ -670,11 +670,22 @@ static bool cond_copy_type_has(const TypeSets& ts, TypeRef t, std::string_view n
     return ts.cond_copy_types.count(std::string(name)) > 0;
 }
 
+// A nominal type has a `Drop` impl: asked by IDENTITY (`pkg::Name`, the
+// declared name — a mono instance's `$G…` / `$M…` tail stripped) when the type
+// carries a package and every impl carried its identity; by the bare name
+// otherwise. A bare key alone gave a user `struct String` without Drop the
+// stdlib String's destructor (a dropck refusal rustc does not make).
+static bool has_drop_impl(const TypeSets& ts, TypeRef t, std::string_view name) {
+    if (std::string_view pk = t ? t.pkg_name() : std::string_view{}; ts.drop_ids_complete && !pk.empty())
+        return ts.drop_type_ids.count(std::string(pk) + "::" + std::string(name.substr(0, name.find('$')))) > 0;
+    return ts.drop_types.count(std::string(name)) > 0;
+}
+
 static bool has_droppable_fields(TypeRef, const lir::LProgram&, const TypeSets&);
 
 static bool needs_drop(TypeRef t, const lir::LProgram& prog, const TypeSets& ts) {
     if (!t || t.kind() != LogosType::Kind::Struct) return false;
-    return ts.drop_types.count(std::string(t.struct_name())) || has_droppable_fields(t, prog, ts);
+    return has_drop_impl(ts, t, t.struct_name()) || has_droppable_fields(t, prog, ts);
 }
 
 static bool has_droppable_fields(TypeRef t, const lir::LProgram& prog,
@@ -802,7 +813,7 @@ static bool is_move_type(TypeRef t, const lir::LProgram& prog, const TypeSets& t
         std::string en(TypeRef(x).enum_name());
         if (copy_type_has(ts, x, en)) return false;    // explicitly Copy enum
         if (cond_copy(x, en)) return false;            // a generic Copy impl, args Copy
-        if (ts.drop_types.count(en)) return true;       // has a Drop impl
+        if (has_drop_impl(ts, x, en)) return true;      // has a Drop impl
         // A generic enum INSTANCE's def is keyed by the name mono composed
         // (`Option__String`), not by the base, so the bare key missed and the
         // payload walk never ran — the same defect has_droppable_fields was
@@ -15771,7 +15782,7 @@ void BorrowChecker::visit(lir_view::ExprRef e, bool consuming, uint32_t line) {
                                 else if (rt.kind() == LogosType::Kind::Enum)
                                     owner = std::string(rt.enum_name());
                             }
-                            if (!owner.empty() && ts_.drop_types.count(owner)) {
+                            if (!owner.empty() && has_drop_impl(ts_, rt, owner)) {
                                 // ⚠ THE PLACE IS NAMED BY THE USER'S SPELLING OR
                                 // NOT AT ALL. Sema rewrites `let S{f:x} = s;`
                                 // into `let __dst_0 = s; let x = __dst_0.f;`, so
@@ -16952,6 +16963,11 @@ lir::LProgram borrow_check(lir::LProgram prog, bool generic_templates_only, bool
 
     auto check = [&](lir_view::FunctionView fn) {
         if (fn.is_extern())           return;
+        // A signature-only stub (mono's binary-symbol fast path: the body is in
+        // a linked archive, checked when that archive was built) has nothing
+        // to check; running the checker over it cost ~6.7K empty evaluations
+        // per compile of a trivial program.
+        if (!fn.body())               return;
         // Skip functions loaded from a precompiled binary module (.writ0 in a
         // `-L` archive): they were already borrow-checked when THEIR layer was
         // built, so re-checking them on every downstream/user compile is pure
@@ -17011,6 +17027,14 @@ lir::LProgram borrow_check(lir::LProgram prog, bool generic_templates_only, bool
                 }
                 return;
             }
+            // ADR 0028 S7 census: every function the old checker still answers.
+            if (const char* fl = std::getenv("LOGOS_BC_FALLBACK_LOG"))
+                if (std::FILE* f = std::fopen(fl, "a")) {
+                    std::fprintf(f, "%s\t%s\t%s\t%s\n", v.unsupported.front().c_str(),
+                                 generic_templates_only ? "template" : "instance",
+                                 std::string(fn.name()).c_str(), std::string(fn.source_file()).c_str());
+                    std::fclose(f);
+                }
         }
         RegionInferer ri;
         if (!generic_templates_only)

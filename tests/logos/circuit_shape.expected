@@ -1,0 +1,90 @@
+[circuit] q_lin n0 Scan rs as r
+[circuit] q_lin n1 Filter n0
+[circuit] q_lin n2 Project n1
+[circuit] q_lin out n2 emitted
+[circuit] q_join n0 Scan rs as r
+[circuit] q_join n1 Scan ss as s
+[circuit] q_join n2 Probe n0 n1 cross
+[circuit] q_join n3 Filter n2
+[circuit] q_join n4 Project n3
+[circuit] q_join out n4 emitted
+[circuit] q_anti n0 Scan rs as r
+[circuit] q_anti n1 Scan ss as s
+[circuit] q_anti n2 Anti n0 n1
+[circuit] q_anti n3 Project n2
+[circuit] q_anti out n3 (emission: no use of the circuit type (O1))
+[circuit] q_dist n0 Scan rs as r
+[circuit] q_dist n1 Project n0
+[circuit] q_dist n2 Distinct n1
+[circuit] q_dist out n2 (emission: no use of the circuit type (O1))
+[circuit] q_grp n0 Scan rs as r
+[circuit] q_grp n1 Group n0 aggs count,sum
+[circuit] q_grp n2 Filter n1
+[circuit] q_grp n3 Project n2
+[circuit] q_grp out n3 (emission: no use of the circuit type (O1))
+[circuit] q_env n0 Scan rs as r
+[circuit] q_env n1 Project n0
+[circuit] q_env out n1 +order +limit (emission: no use of the circuit type (O1))
+[circuit] q_lim n0 Scan rs as r
+[circuit] q_lim n1 Project n0
+[circuit] q_lim out n1 +limit (emission: a limit without an order: the scan order is not maintained (S5))
+[circuit] q_dord n0 Scan rs as r
+[circuit] q_dord n1 Project n0
+[circuit] q_dord n2 Distinct n1
+[circuit] q_dord out n2 +order (emission: an order over a distinct output: its key is not the row (S5))
+[circuit] q_rel n0 Scan rs as r
+[circuit] q_rel n1 Project n0
+[circuit] q_rel n2 Scan ss as s
+[circuit] q_rel n3 Project n2
+[circuit] q_rel n4 Union n1 n3 rel u
+[circuit] q_rel n5 Distinct n4 set of rel u
+[circuit] q_rel n6 Project n5
+[circuit] q_rel out n6 (emission: no use of the circuit type (O1))
+[circuit] q_rec n0 Fix rel path as p
+[circuit] q_rec/n0/path n0 Scan es as e
+[circuit] q_rec/n0/path n1 Project n0
+[circuit] q_rec/n0/path n2 Rec prev round of path as p
+[circuit] q_rec/n0/path n3 Scan es as e
+[circuit] q_rec/n0/path n4 Probe n2 n3 cross
+[circuit] q_rec/n0/path n5 Filter n4
+[circuit] q_rec/n0/path n6 Project n5
+[circuit] q_rec/n0/path n7 Union n1 n6 rel path
+[circuit] q_rec/n0/path n8 Distinct n7 set of rel path
+[circuit] q_rec/n0/path out n8 (the Fix's rows)
+[circuit] q_rec n1 Project n0
+[circuit] q_rec out n1 (emission: no use of the circuit type (O1))
+[circuit] q_min n0 Scan rs as r
+[circuit] q_min n1 Group n0 aggs min
+[circuit] q_min n2 Project n1
+[circuit] q_min out n2 (emission: no use of the circuit type (O1))
+[circuit] q_fsum n0 Scan rs as r
+[circuit] q_fsum n1 Group n0 aggs sum
+[circuit] q_fsum gap n1 an f64 aggregate: no exact inverse, per-group recompute in the integral's order (I3)
+[circuit] q_left n0 Scan rs as r
+[circuit] q_left n1 Scan ss as s
+[circuit] q_left n2 Probe n0 n1
+[circuit] q_left n3 Anti n0 n1
+[circuit] q_left n4 Outer n2 n3
+[circuit] q_left n5 Project n4
+[circuit] q_left out n5 (emission: no use of the circuit type (O1))
+[circuit] q_full n0 Scan rs as r
+[circuit] q_full n1 Scan ss as s
+[circuit] q_full gap n0 a full outer join: the left row is optional too (I2)
+[circuit] q_lrel n0 Scan rs as r
+[circuit] q_lrel n1 Scan ss as s
+[circuit] q_lrel n2 Project n1
+[circuit] q_lrel n3 Distinct n2 set of rel u
+[circuit] q_lrel gap n3 an outer join over a rel: its optional fields read a struct row (I2)
+[circuit] q_trav n0 Scan ts as t
+[circuit] q_trav n1 Trav n0 t.ks.as_slice() as y
+[circuit] q_trav n2 Filter n1
+[circuit] q_trav n3 Project n2
+[circuit] q_trav out n3 (emission: no use of the circuit type (O1))
+[circuit] q_atrav n0 Scan ts as t
+[circuit] q_atrav n1 Trav n0 anti t.ks.as_slice() as y
+[circuit] q_atrav n2 Project n1
+[circuit] q_atrav out n2 (emission: no use of the circuit type (O1))
+[circuit] q_otrav n0 Scan ts as t
+[circuit] q_otrav n1 Trav n0 outer t.es.as_slice() as e
+[circuit] q_otrav n2 Project n1
+[circuit] q_otrav out n2 (emission: no use of the circuit type (O1))

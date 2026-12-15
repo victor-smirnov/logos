@@ -1,0 +1,27 @@
+// #742: Rust 2024 if-let chains — bindings and scrutinee temporaries of a failed chain drop BEFORE the else runs (stmt, value, early-return, loop/break, while-let forms). Expected output = rustc 1.98.1 --edition 2024 on the same program.
+package let_chain_drops_before_else;
+use logos.std.fmt;
+use logos.lang.option;
+struct D { id: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop {}", self.id); } }
+fn mk(i: i64, s: bool) -> Option<D> { if s { Some(D { id: i }) } else { None } }
+struct H { d: D }
+impl H { fn get(&self) -> Option<i64> { Some(self.d.id) } }
+fn mkh(i: i64) -> H { H { d: D { id: i } } }
+fn early(i: i64) -> i64 { if let Some(x) = mk(i, true) && x.id == 0 { return x.id; } else { println!("else-early"); return 1; } }
+fn main() {
+    if let Some(x) = mk(5, true) && x.id == 6 { println!("chain"); } else { println!("else-chain"); }
+    if let Some(x) = mk(11, true) && let Some(y) = mk(12, false) { println!("both {} {}", x.id, y.id); } else { println!("else-2"); }
+    if let Some(x) = mk(21, true) && let Some(y) = mk(22, true) && x.id + y.id == 0 { println!("no"); } else { println!("else-3"); }
+    if let Some(x) = mk(31, true) && let Some(y) = mk(32, true) { println!("then {} {}", x.id, y.id); } else { println!("never"); }
+    let v = if let Some(x) = mk(41, true) && x.id == 0 { x.id } else { println!("else-val"); 7 };
+    println!("v {}", v);
+    if let Some(n) = mkh(51).get() && n == 0 { println!("no"); } else { println!("else-temp"); }
+    println!("e {}", early(61));
+    let mut k = 0;
+    while let Some(x) = mk(70 + k, true) && x.id < 72 { println!("loop {}", x.id); k += 1; }
+    println!("after {}", k);
+    let mut q = 0;
+    loop { q += 1; if let Some(x) = mk(80, true) && x.id == 0 { println!("no"); } else { println!("brk"); break; } }
+    println!("end {}", q);
+}

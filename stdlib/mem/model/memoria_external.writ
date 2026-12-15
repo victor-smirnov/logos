@@ -1,0 +1,16 @@
+{
+    model: "memoria-external",
+    levels: [
+        { name: "cache", addressing: "byte", domain: "host", coherence: "coherent",
+          agents: "all", visible: "commit", volatile: true, atomicity: "object",
+          latency: "ns", bandwidth: "GB/s" },
+        { name: "backing", addressing: "block", domain: "device", coherence: "single-agent",
+          agents: "one", visible: "commit", volatile: false, atomicity: "block",
+          latency: "us", bandwidth: "GB/s" }
+    ],
+    edges: [
+        { from: "backing", to: "cache", movement: "fill", guarantee: "atomic-unit" },
+        { from: "cache", to: "backing", movement: "evict", guarantee: "none" },
+        { from: "cache", to: "backing", movement: "publication", guarantee: "transactional" }
+    ]
+}

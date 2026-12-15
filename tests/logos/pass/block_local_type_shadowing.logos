@@ -1,0 +1,21 @@
+package block_local_type_shadowing;
+struct P { a: i32 }
+fn mk() -> P { return P { a: 1000 }; }
+fn main() -> i32 {
+    let m = mk().a / 1000;
+    struct P { x: i32, y: i32 }
+    let p = P { x: 2, y: 3 };
+    let mut s = p.x * p.y + m;
+    if true {
+        struct P { z: i64 }
+        let q = P { z: 10 };
+        s += q.z as i32;
+    }
+    {
+        enum P { One, Two(i32) }
+        let e = P::Two(20);
+        match e { P::Two(v) => { s += v; } P::One => {} }
+    }
+    let p2 = P { x: 100, y: 0 };
+    return s + p2.x + p2.y;
+}

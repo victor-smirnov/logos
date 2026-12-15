@@ -1,0 +1,12 @@
+package qualified_tuple_struct_constructor;
+// `pkg.path::T(a)` constructs the tuple struct T of that package, and
+// `pkg.path::T` is its constructor as a function value; a local homonym
+// `struct Reverse` captures neither.
+struct Reverse(u8);
+fn main() -> i32 {
+    let r: logos.lang.cmp.Reverse<i32> = logos.lang.cmp::Reverse(7);
+    let l = Reverse(1);
+    let w: Vec<i32> = vec![2];
+    let v: Vec<logos.lang.cmp.Reverse<i32>> = w.into_iter().map(logos.lang.cmp::Reverse).collect();
+    r.0 + (l.0 as i32) + v[0].0
+}

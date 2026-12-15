@@ -1,0 +1,13 @@
+package static_homonym_cross_pkg;
+// Same-named statics in two packages are two globals: each package's code reads
+// its own, and `alpha::COUNT` / `beta::COUNT` name each from outside. Statics
+// were filed by the bare name, so beta's `COUNT` read alpha's.
+use alpha;
+use beta;
+fn main() -> i32 {
+    if alpha_count() != 3 { return 1; }
+    if beta_count() != 5 { return 2; }
+    if alpha::COUNT != 3 { return 3; }
+    if beta::COUNT != 5 { return 4; }
+    return 42;
+}

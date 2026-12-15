@@ -103,8 +103,12 @@ CREATE TABLE IF NOT EXISTS series_closes(series TEXT, run INTEGER, head TEXT, re
 CREATE TABLE IF NOT EXISTS series_waivers(series TEXT, test TEXT, why TEXT, PRIMARY KEY(series, test));
 """
 
+DB_BUSY_TIMEOUT = 600.0
+
 def db_open(build):
-    con = sqlite3.connect(os.path.join(build, "testdb.sqlite"), check_same_thread=False)
+    # A worker's read waits out the runner's commit (every 200 results) on a
+    # loaded box: sqlite's default 5 s busy timeout killed a 12k-test run.
+    con = sqlite3.connect(os.path.join(build, "testdb.sqlite"), check_same_thread=False, timeout=DB_BUSY_TIMEOUT)
     con.executescript(SCHEMA)
     return con
 
@@ -193,17 +197,26 @@ def ensure_synced(build, con):
 
 # ── selection ────────────────────────────────────────────────────────────────
 
-def all_tests(con):
-    return [r[0] for r in con.execute("SELECT name FROM tests WHERE present=1")]
+# A `tier_explicit` test (the Soufflé oracle shards: ~20 min each) is in no
+# level, group run or /regex/ selection; it runs only when named exactly.
+EXPLICIT_LABEL = '"tier_explicit"'
+
+def all_tests(con, explicit=False):
+    q = "SELECT name FROM tests WHERE present=1"
+    if not explicit:
+        q += " AND instr(labels, ?) = 0"
+        return [r[0] for r in con.execute(q, (EXPLICIT_LABEL,))]
+    return [r[0] for r in con.execute(q)]
 
 def resolve_sel(con, sels):
     names = set(all_tests(con))
+    named = set(all_tests(con, explicit=True))
     out = []
     for s in sels:
         if s.startswith("/") and s.endswith("/") and len(s) > 2:
             rx = re.compile(s[1:-1])
             out += sorted(n for n in names if rx.search(n))
-        elif s in names:
+        elif s in named:
             out.append(s)
         else:
             sys.exit(f"lt: no such test: {s}  (use /regex/ for a pattern)")
@@ -333,7 +346,8 @@ class Runner:
     def con_local(self):
         c = getattr(self._tls, "con", None)
         if c is None:
-            c = sqlite3.connect(os.path.join(self.build, "testdb.sqlite"), check_same_thread=False)
+            c = sqlite3.connect(os.path.join(self.build, "testdb.sqlite"), check_same_thread=False,
+                                timeout=DB_BUSY_TIMEOUT)
             self._tls.con = c
         return c
 
@@ -390,7 +404,10 @@ def run_set(con, build, names, args, task, label):
         r.one(n, len(sel))
     with ThreadPoolExecutor(max_workers=jobs) as ex:
         list(ex.map(lambda n: r.one(n, len(sel)), ready))
-    for n in later:   # fixture / DEPENDS consumers: after everything they could need
+    # Fixture / DEPENDS consumers: after everything they could need, in waves —
+    # each wave the consumers whose setups and DEPENDS (when selected) all have
+    # a status, run in parallel (one at a time, they were ~10% of a full run).
+    def run_later(n):
         fx, dep = req[n]
         blocked = [s for f in fx for s in setups.get(f, []) if r.status.get(s) not in ("passed", "skipped", "disabled")]
         blocked += [d for d in dep if d in r.status and r.status[d] not in ("passed", "skipped", "disabled")]
@@ -398,6 +415,16 @@ def run_set(con, build, names, args, task, label):
             r.record(n, "notrun", None, 0.0, ("required setup failed: " + ", ".join(blocked[:5])).encode(), len(sel))
         else:
             r.one(n, len(sel))
+    pending = list(later)
+    while pending:
+        waiting = set(pending)
+        wave = [n for n in pending
+                if not any(s in waiting for f in req[n][0] for s in setups.get(f, []))
+                and not any(d in waiting for d in req[n][1])]
+        if not wave: wave = pending[:1]   # a cycle: one at a time, as before
+        with ThreadPoolExecutor(max_workers=jobs) as ex:
+            list(ex.map(run_later, wave))
+        pending = [n for n in pending if n not in set(wave)]
     secs = time.monotonic() - t0
     con.execute("UPDATE runs SET finished=?, failed=?, seconds=? WHERE id=?",
                 (datetime.datetime.now().isoformat(timespec="seconds"), len(r.failed), secs, run_id))
@@ -705,7 +732,7 @@ def cmd_run(con, build, args):
         names -= {r[0] for r in con.execute("SELECT test FROM groups WHERE grp=?", (g,))}
     if not names:
         sys.exit("lt run: nothing selected (see `lt --help`)")
-    return run_set(con, build, names & everything, args, None, "selection")
+    return run_set(con, build, names & set(all_tests(con, explicit=True)), args, None, "selection")
 
 def cmd_task(con, build, args):
     ensure_synced(build, con)

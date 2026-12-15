@@ -1,0 +1,14 @@
+package use_item_by_name;
+// `use pkg.path.Item;` binds the item under its own name (Rust's `use a::B;`),
+// and so does each name of a group `use pkg.path.{A, B};`.
+use logos.mem.collections.heap.BinaryHeap;
+use logos.mem.collections.deque.{VecDeque};
+fn main() -> i32 {
+    let mut h: BinaryHeap<i32> = BinaryHeap::new();
+    h.push(4); h.push(9); h.push(1);
+    let mut d: VecDeque<i32> = VecDeque::new();
+    d.push_back(2); d.push_front(7);
+    let top = match h.pop() { Some(x) => x, None => 0 };
+    let front = match d.pop_front() { Some(x) => x, None => 0 };
+    top * 10 + front
+}

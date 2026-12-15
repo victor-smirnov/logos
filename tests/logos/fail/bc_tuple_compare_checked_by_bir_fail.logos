@@ -1,0 +1,10 @@
+package bc_tuple_compare_checked_by_bir_fail;
+fn grow(v: &mut Vec<(i64, i64)>) -> bool {
+    let first = &v[0];
+    v.push((1, 1));
+    return *first == (1, 1);
+}
+fn main() -> i32 {
+    let mut v = vec![(1, 1)];
+    return if grow(&mut v) { 1 } else { 0 };
+}

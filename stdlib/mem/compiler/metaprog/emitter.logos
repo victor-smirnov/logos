@@ -20,24 +20,24 @@ use logos.mem.string;
 use logos.lang.str;
 use logos.mem.collections.vec;
 
-extern fn logos_emit_source(src: *const u8) -> i32;
+pub extern fn logos_emit_source(src: *const u8) -> i32;
 
 // Slice 3 of metaprog-quote: receive a complete Writ-arena snapshot
 // (one module document) and splice it into the entry-file ast list.
 // Slice 4's `quote_item!` will produce these bytes; for now they come
 // from logos_metaprog_test_module_blob which parses an inline source.
-extern fn logos_emit_item_blob(data: *const u8, size: u64) -> i32;
+pub extern fn logos_emit_item_blob(data: *const u8, size: u64) -> i32;
 
 // Slice 5a.1: substitution variant. Reads QuoteItemBlob fields, copies
 // the template into a fresh arena, replaces `NAME_VAR=idx` placeholders
 // with NAME strings drawn from `idents[idx]`, then forwards to the
 // regular item-blob path.
-extern fn logos_emit_item_blob_subst(blob: *const QuoteItemBlob) -> i32;
+pub extern fn logos_emit_item_blob_subst(blob: *const QuoteItemBlob) -> i32;
 // `logos_emit_item_blob_subst`, landing the item in package `pkg` (dotted,
 // NUL-terminated) instead of the metacall site's — an emitter whose metacall is
 // rendered into one package and whose item belongs to another
 // (`logos.std.wql.deem_bind`). Null/empty `pkg` = the site's package.
-extern fn logos_emit_item_blob_subst_pkg(blob: *const QuoteItemBlob, pkg: *const u8) -> i32;
+pub extern fn logos_emit_item_blob_subst_pkg(blob: *const QuoteItemBlob, pkg: *const u8) -> i32;
 
 // UnitGraph §1.2 — declare which compile UNIT the items emitted from here on
 // belong to. A generator that knows it is producing ONE container family says
@@ -49,8 +49,8 @@ extern fn logos_emit_item_blob_subst_pkg(blob: *const QuoteItemBlob, pkg: *const
 // PAIRED. Push/pop nest, and the compiler clears the stack around every hook
 // invocation, so a metaprogram that returns between them mis-attributes only
 // its OWN items. `key` must be NUL-terminated (`String::c_str()`).
-extern fn logos_emit_unit_push(key: *const u8);
-extern fn logos_emit_unit_pop();
+pub extern fn logos_emit_unit_push(key: *const u8);
+pub extern fn logos_emit_unit_pop();
 
 // QIB ident-blob lifecycle. `qib_pack_idents` snapshots the stack-local
 // `[*const Ident; N]` array into a single owned heap allocation that
@@ -60,15 +60,15 @@ extern fn logos_emit_unit_pop();
 // Layout written by the host:
 //   [u64 N] [N × Ident{ptr,len}] [packed bytes...]
 // where each Ident.ptr points into the bytes section of the same blob.
-extern fn logos_qib_pack_idents(arr: *const *const Ident, n: u64) -> *const u8;
-extern fn logos_qib_free_idents(blob: *const u8);
+pub extern fn logos_qib_pack_idents(arr: *const *const Ident, n: u64) -> *const u8;
+pub extern fn logos_qib_free_idents(blob: *const u8);
 
 // Pack `[*const u8; N]` of ExprBlob.ptr values into an owned heap blob.
 // Each input pointer points past an 8-byte length prefix; pack_blobs
 // snapshots `*(p-8)` bytes so the QIB owns its blob lifetimes. Layout:
 //   [u64 N] [N × {offset:u64, size:u64}] [concatenated bodies]
-extern fn logos_qib_pack_blobs(arr: *const *const u8, n: u64) -> *const u8;
-extern fn logos_qib_free_blobs(blob: *const u8);
+pub extern fn logos_qib_pack_blobs(arr: *const *const u8, n: u64) -> *const u8;
+pub extern fn logos_qib_free_blobs(blob: *const u8);
 
 // Pack `[*const Vec<Ident>; N]` into an owned heap blob. Each input is
 // a pointer to a Vec<Ident>; pack reads its `ptr` and `len` and
@@ -79,8 +79,8 @@ extern fn logos_qib_free_blobs(blob: *const u8);
 // Sites in the template are encoded as `NAME_VAR=int(idx | 0x40000000)`.
 // `depths[i]` = nesting depth of cursor i (1 = Vec<Ident>, 2 = Vec<Vec<Ident>>
 // for T2-30 nested `#(…)*`). The compiler emits this call directly.
-extern fn logos_qib_pack_cursors(arr: *const *const u8, depths: *const u8, n: u64) -> *const u8;
-extern fn logos_qib_free_cursors(blob: *const u8);
+pub extern fn logos_qib_pack_cursors(arr: *const *const u8, depths: *const u8, n: u64) -> *const u8;
+pub extern fn logos_qib_free_cursors(blob: *const u8);
 
 // Slice 5c+8: substitution + repetition shim for `quote_expr!`.
 // `kind` discriminates the substitution mode:
@@ -105,7 +105,7 @@ pub struct IdentSpan {
     pub kind: u64,
 }
 
-extern fn logos_quote_expr_subst(tpl: *const u8, tpl_size: u64,
+pub extern fn logos_quote_expr_subst(tpl: *const u8, tpl_size: u64,
                                  idents_ptr: *const IdentSpan,
                                  idents_count: u64) -> *const u8;
 
@@ -120,7 +120,7 @@ extern fn logos_quote_expr_subst(tpl: *const u8, tpl_size: u64,
 //   rule 0 = type_param_list ("<T: Ord + CanonCol>"); 1 = type_ref ("VecCtr<T>");
 //   2 = expr ("0x1f3cu64"); 3 = wstatic_lit_type ("@{...}" → LIT_WSTATIC);
 //   4 = block; 5 = param_list; 6 = raw brace-group text (not parsed).
-extern fn logos_parse_as(s: *const u8, len: u64, rule_id: u32) -> *const u8;
+pub extern fn logos_parse_as(s: *const u8, len: u64, rule_id: u32) -> *const u8;
 
 /// Parse a generics header string ("<T: Ord + CanonCol>") into a spliceable
 /// `type_param_list` fragment. Splice at an impl/fn generics position: `#(gp)`.
@@ -204,7 +204,7 @@ pub fn parse_raw(s: &str) -> ExprBlob {
 // Test fixture for Slice 3. Parses `src` (NUL-terminated) and writes the
 // resulting Writ arena's base+size into out-params. The blob keepalive
 // lives on the host side, valid through the rest of compilation.
-extern fn logos_metaprog_test_module_blob(src: *const u8, src_len: u64,
+pub extern fn logos_metaprog_test_module_blob(src: *const u8, src_len: u64,
                                           out_data: *mut *const u8,
                                           out_size: *mut u64) -> i32;
 
@@ -212,9 +212,9 @@ extern fn logos_metaprog_test_module_blob(src: *const u8, src_len: u64,
 // The host attributes the message to the originating hook and fails
 // compilation after the hook returns. Hooks may report multiple
 // errors per invocation; all surface together.
-extern fn logos_metaprog_error(msg: *const u8) -> ();
-extern fn logos_metaprog_error_at(target_offset: u32, msg: *const u8) -> ();
-extern fn logos_metaprog_error_located(msg: *const u8) -> ();
+pub extern fn logos_metaprog_error(msg: *const u8) -> ();
+pub extern fn logos_metaprog_error_at(target_offset: u32, msg: *const u8) -> ();
+pub extern fn logos_metaprog_error_located(msg: *const u8) -> ();
 
 // Push a NUL-terminated copy of `msg` to the host diag channel.
 // Allocates a small heap buffer (str isn't NUL-terminated by default).

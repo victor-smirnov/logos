@@ -2,14 +2,17 @@
 // items. Sema registers it under a module-level symbol (`__ldeem_<outer>_<q>`)
 // and binds `q` and its companions in the enclosing body; it captures nothing
 // (deem_local_item_captures_fail). Pinned here: the same name in two fns, a
-// recursive rel block inside a method, the incremental handle's companions
-// inside a nested fn, a generic enclosing fn, and a local `q` shadowing a
+// recursive rel block inside a method, the incremental circuit's companions
+// (`g_circuit`, `g_delta_in`, `g_row_edges`, ADR 0033 I2) inside a nested fn, a
+// generic enclosing fn, and a local `q` shadowing a
 // module-level `q` (the module one still answers its own callers).
 // Rows: hand-derived.
 package test;
 use logos.std.wql.wql;
 use logos.mem.collections.vec;
 use logos.lang.result;
+use logos.std.wql.el;
+use logos.mem.collections.zset;
 use logos.std.fmt;
 struct Edge { pub src: i64, pub dst: i64 }
 struct Cnt { pub base: i64 }
@@ -36,13 +39,16 @@ impl Cnt {
         return self.base + r(es).unwrap().len();
     }
 }
-// the incremental handle's companions, inside a nested fn
+// the incremental circuit's companions, inside a nested fn
 fn outer() -> i64 {
     fn inner(es: &[Edge]) -> i64 {
         deem g(edges: &[Edge]) { from edges e group by e.src aggregate n = count() select (key, n) }
-        let mut h = g_incremental();
-        g_epoch(&mut h, es).unwrap();
-        return g_snapshot(&h).unwrap().len();
+        let mut h = g_circuit();
+        let mut d = g_delta_in();
+        let mut i: i64 = 0i64;
+        while i < es.len() { d.edges.insert(g_row_edges(&es[i]), 1i64); i = i + 1i64; }
+        h.step(&d).unwrap();
+        return h.snapshot().len();
     }
     let es: [Edge; 3] = [ Edge { src: 1, dst: 2 }, Edge { src: 1, dst: 3 }, Edge { src: 2, dst: 4 } ];
     return inner(&es[..]);

@@ -34,6 +34,7 @@ extern fn logos_io_uring_prep_write(sqe: *mut u8, fd: i32, buf: *const u8,
 extern fn logos_io_uring_prep_openat(sqe: *mut u8, dirfd: i32,
                                       path: *const u8, flags: i32, mode: i32);
 extern fn logos_io_uring_prep_close(sqe: *mut u8, fd: i32);
+extern fn logos_io_uring_prep_fsync(sqe: *mut u8, fd: i32);
 extern fn logos_io_uring_submit_and_wait(ring: *mut u8, wait_nr: i32)  -> i32;
 extern fn logos_io_uring_wait_cqe2(ring: *mut u8, cqe_out: *mut *mut u8) -> i32;
 extern fn logos_io_uring_cqe_result(cqe: *mut u8)                      -> i32;
@@ -148,6 +149,20 @@ impl IoRing {
             }
             match self.finish(sqe) {
                 Result::Ok(v)  => { return Result::Ok(v as i32); }
+                Result::Err(e) => { return Result::Err(e); }
+            }
+        }
+    }
+
+    /// Flushes `fd`'s data and metadata to stable storage.
+    pub fn fsync(self: &mut IoRing, fd: i32) -> Result<(), IoUringError> {
+        unsafe {
+            let sqe: *mut u8 = logos_io_uring_get_sqe(self.ring);
+            if sqe != 0 as *mut u8 {
+                logos_io_uring_prep_fsync(sqe, fd);
+            }
+            match self.finish(sqe) {
+                Result::Ok(_)  => { return Result::Ok(()); }
                 Result::Err(e) => { return Result::Err(e); }
             }
         }

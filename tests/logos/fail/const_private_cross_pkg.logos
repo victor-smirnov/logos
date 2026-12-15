@@ -1,0 +1,4 @@
+package const_private_cross_pkg;
+// A const without `pub` is not in scope in another package (Rust E0425).
+use myvis;
+fn main() -> i32 { SECRET }

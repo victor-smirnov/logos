@@ -376,13 +376,14 @@ static bool write_writ0(const std::string& path,
     }
     // header
     f.write("WRITAST0", 8);
-    write_u32(f, 3);  // version 3: adds trailing exports section
+    write_u32(f, 4);  // version 4: each file's AST is an arena image (v3: exports trailer)
     write_u32(f, static_cast<uint32_t>(modules.size()));
 
     for (auto& mod : modules) {
-        auto enc = writ::binary_encode(mod.ast);
+        // The compacted single-segment arena, loaded by a copy (no decode).
+        auto enc = writ::compactify(mod.ast);
         if (!enc) {
-            std::fprintf(stderr, "emit_module: binary_encode failed for %s\n",
+            std::fprintf(stderr, "emit_module: compactify failed for %s\n",
                          mod.path.c_str());
             return false;
         }
@@ -392,9 +393,9 @@ static bool write_writ0(const std::string& path,
         uint32_t pkg_len = static_cast<uint32_t>(mod.package.size());
         write_u32(f, pkg_len);
         f.write(mod.package.data(), pkg_len);
-        uint64_t ast_len = enc->size();
+        uint64_t ast_len = enc->blob_size();
         write_u64(f, ast_len);
-        f.write(reinterpret_cast<const char*>(enc->data()), ast_len);
+        f.write(reinterpret_cast<const char*>(enc->blob_data()), ast_len);
     }
     // M3 step 2: exports trailer. Empty `exports` writes a 0 length-prefix
     // (interpreted by readers as "no exports"); a non-null `exports`
@@ -780,6 +781,7 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
     // family key. Owned here because it must outlive dispatch and be handed to
     // the final sema pass.
     std::vector<std::string> ast_unit_key(asts.size());
+    std::vector<std::string> ast_home;   // SemaOptions::ast_home, grown by the dispatcher
     // UnitGraph §1.4: the ORDER-edge source, accumulated across dispatch
     // rounds. Declared here (not next to the build) because the rounds that
     // hold the facts run below and the graph is built after they are gone.
@@ -846,6 +848,7 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
         mopts.binary_symbols = dep_symbols;  // skeleton-skip gate for dispatch sema
         mopts.module_ids     = &module_ids;  // module system: parallel to asts; grows with it
         mopts.ast_unit_key   = &ast_unit_key; // UnitGraph §1.2: ditto, fifth array
+        mopts.ast_home       = &ast_home;
         mopts.order_facts    = &unit_order_facts; // §1.4: edge source, per round
         mopts.self_module_id = module_id;    // hook-appended asts belong to THIS module
         mopts.module_name_to_id = module_name_to_id;  // §B-coex: `use … from` in discovery
@@ -965,6 +968,7 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
     sema_opts.implicit_prelude = implicit_prelude;
     sema_opts.binary_symbols = dep_symbols;  // skeleton-skip gate
     sema_opts.ast_unit_key   = ast_unit_key; // UnitGraph §1.2 — stamped onto every lowered fn
+    sema_opts.ast_home       = ast_home;
     sema_opts.module_name_to_id = module_name_to_id;  // §3/§B-coex: resolve `use … from`
     sema_opts.module_prelude = module_prelude;
     std::optional<PhaseTimer> _pt;

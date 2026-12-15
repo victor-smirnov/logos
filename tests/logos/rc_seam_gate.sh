@@ -66,7 +66,7 @@
 #   V1  the evidence fixture's object must contain >= 1 RC and >= 1 atomic call
 #       site overall (measured: 113 RC, 95 atomic, almost all `Arc::drop` in
 #       `main`). The derivation itself carries canaries (`Arc::clone_arc`,
-#       `Rc::clone_rc`, `Weak::upgrade`, `node_inc_rc`, `MemBlockPtr::inc_rc`,
+#       `Rc::clone_rc`, `Weak::upgrade`, `node_inc_rc`, `MemBlocks::share` (the store's lifetime event, ADR 0040 D2),
 #       atomic `Arc::drop_arc`): a seed the source no longer matches is exit 2. This is the sensitivity control: the
 #       reading "0 in the hot set" is a comparison, not an absence of data.
 #   V2  the hot closure must contain a container descent symbol
@@ -166,7 +166,7 @@ COUNT  = closure(re.compile(r'\.(strong|weak)\s*=[^=]|\.(strong|weak)\)\.fetch_\
 ATOMIC = closure(re.compile(r'\b(' + '|'.join(rmw) + r')\(')) if rmw else set()
 # canaries: the derivation reaches every owner, or it measures nothing
 for want, st in ((('Arc', 'clone_arc'), COUNT), (('Rc', 'clone_rc'), COUNT), (('Weak', 'upgrade'), COUNT),
-                 ((None, 'node_inc_rc'), COUNT), (('MemBlockPtr', 'inc_rc'), COUNT), (('Arc', 'drop_arc'), ATOMIC)):
+                 ((None, 'node_inc_rc'), COUNT), (('MemBlocks', 'share'), COUNT), (('Arc', 'drop_arc'), ATOMIC)):
     if want not in st:
         print(f"FAIL(2): the counting derivation lost its canary {want} — the source moved; re-derive the seeds")
         sys.exit(2)

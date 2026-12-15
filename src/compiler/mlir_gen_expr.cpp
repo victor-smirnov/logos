@@ -1576,6 +1576,9 @@ mlir::Value MLIRGenImpl::gen_lvalue_addr(lir_view::ExprRef e) {
             auto pidx = gen_expr(irv.index());
             if (!pidx) return nullptr;
             TypeRef pit = irv.index().type(pool_impl());
+            // `&[mut] [T; N]` value: N bounds the index (array_len_of_type peels
+            // the reference, not a raw pointer, which stays unchecked).
+            index_bounds_check(pidx, pit, array_len_of_type(recv_t));
             if (pit && LogosType::is_unsigned_repr_kind(pit.kind()) && pidx.getType() != builder_.getI64Type())
                 pidx = builder_.create<mlir::arith::ExtUIOp>(loc_, builder_.getI64Type(), pidx);
             llvm::SmallVector<mlir::LLVM::GEPArg> pgi{pidx};
@@ -1621,6 +1624,7 @@ mlir::Value MLIRGenImpl::gen_lvalue_addr(lir_view::ExprRef e) {
                              ? TypeRef(pe).elem() : pe;
             stride = place_slot_type(et);
             if (!stride) stride = builder_.getI32Type();
+            blen = array_len_of_type(recv_t);   // `&[mut] [T; N]` only; null for a raw pointer
         } else if (recv.kind() == ec::Code::FieldRead &&
                    (rk == LogosType::Kind::Ptr || rk == LogosType::Kind::MutRef ||
                     rk == LogosType::Kind::Ref) && TypeRef(recv_t).pointee() &&
@@ -1904,6 +1908,26 @@ mlir::Value MLIRGenImpl::build_promoted_value_(lir_view::ExprRef e, TypeRef t, m
     case ec::Code::ArrLit: {
         auto aty = mlir::dyn_cast<mlir::LLVM::LLVMArrayType>(lty);
         if (!aty || !t) return nullptr;
+        // Scalars: one dense constant. An insertvalue chain costs LLVM a copy
+        // of the whole aggregate per element (the stdlib's Unicode tables).
+        if (auto ety = aty.getElementType(); mlir::isa<mlir::IntegerType, mlir::FloatType>(ety)) {
+            llvm::SmallVector<mlir::Attribute> elems;
+            bool scalar = true;
+            lir_view::EArrLitView{e}.each_elem([&](lir_view::ExprRef el) {
+                if (!scalar) return;
+                const auto k = el.kind();
+                if (auto ity = mlir::dyn_cast<mlir::IntegerType>(ety); ity && (k == ec::Code::LitInt || k == ec::Code::LitBool))
+                    elems.push_back(builder_.getIntegerAttr(ity, promoted_int_(el, ity.getWidth())));
+                else if (auto fty = mlir::dyn_cast<mlir::FloatType>(ety); fty && k == ec::Code::LitFloat)
+                    elems.push_back(builder_.getFloatAttr(fty, lir_view::ELitFloatView{el}.value()));
+                else
+                    scalar = false;
+            });
+            if (scalar && elems.size() == aty.getNumElements() && !elems.empty()) {
+                auto tt = mlir::RankedTensorType::get({(int64_t)elems.size()}, ety);
+                return builder_.create<mlir::LLVM::ConstantOp>(loc_, aty, mlir::DenseElementsAttr::get(tt, elems));
+            }
+        }
         mlir::Value v = builder_.create<mlir::LLVM::UndefOp>(loc_, aty);
         int64_t i = 0;
         bool ok = true;
@@ -2173,6 +2197,8 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::EAddrOfTempView v, TypeRef resu
             auto idx = gen_expr(ir_index);
             if (!idx) return nullptr;
             TypeRef ir_idx_t = ir_index.type(pool_impl());
+            // `[T; N]` or `&[mut] [T; N]` receiver: N bounds the index (null for a raw pointer).
+            index_bounds_check(idx, ir_idx_t, array_len_of_type(ir_recv_t));
             bool idx_unsigned = ir_idx_t &&
                 LogosType::is_unsigned_repr_kind(ir_idx_t.kind());
             if (idx_unsigned && idx.getType() != builder_.getI64Type())
@@ -5140,21 +5166,25 @@ mlir::Value MLIRGenImpl::emit_dst_len(mlir::Value thin_ptr, TypeRef dstref_t) {
     std::string dstref_pkg(TypeRef(dstref_t).pkg_name());
     std::string sname = concrete_struct_name_raw(
         std::string(TypeRef(dstref_t).struct_name()), targ_vec, dstref_pkg);
-    auto sym = resolve_method_symbol(sname, "dst_len", dstref_pkg);
+    // ADR 0030 S9b: the `SelfDescribing` lang item's `dst_len`, selected by
+    // identity in mono (LProgram::dst_len_symbols). No entry, no impl or no
+    // emitted function is a malfunction (sema requires the impl): ICE.
+    const std::string* sym = prog_ ? symbol_table_lookup_(prog_->dst_len_symbols, sname, dstref_pkg) : nullptr;
     auto parent_mod = builder_.getBlock()->getParent()
                           ->getParentOfType<mlir::ModuleOp>();
     mlir::Value len;
-    if (parent_mod) {
-        if (auto fn = parent_mod.lookupSymbol<mlir::func::FuncOp>(sym)) {
+    if (parent_mod && sym && !sym->empty()) {
+        if (auto fn = find_func_op(parent_mod, *sym)) {
             auto call = builder_.create<mlir::func::CallOp>(
                 loc_, fn, mlir::ValueRange{thin_ptr});
             if (call.getNumResults() == 1) len = call.getResult(0);
         }
     }
-    // No SelfDescribing impl found (sema enforces one for #[self_describing]
-    // structs, so this is a defensive 0-length fallback only).
-    if (!len)
+    if (!len) {
+        bug("self-describing DST '{}' (pkg '{}'): no dst_len {}", sname, dstref_pkg,
+            !sym ? "table entry" : sym->empty() ? "impl selected" : "function emitted");
         len = builder_.create<mlir::arith::ConstantIntOp>(loc_, 0, 64);
+    }
     if (len.getType() != builder_.getI64Type())
         len = coerce_numeric(len, builder_.getI64Type());
     return len;

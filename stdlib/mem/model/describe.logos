@@ -1,0 +1,347 @@
+// Logos standard library — logos.mem.model.describe
+//
+// A memory-model description (ADR 0039 D1, M0): LEVELS and the EDGES between
+// them, read from a Writ document (O1). `x86_host`, `lcm`, `memoria_in_memory`
+// and `memoria_external` are the built-in descriptions (the `.writ` files beside
+// this one).
+//
+// A document is refused, not read in part: a missing or ill-typed field, a value
+// outside its enum, an unknown key, a duplicate level, an edge naming an
+// undeclared level.
+
+package logos.mem.model.describe;
+
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.str;
+use logos.mem.string;
+use logos.mem.collections.vec;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.lang.writ.wstring;
+use logos.lang.writ.array;
+use logos.mem.writ.parser;
+
+pub enum Addressing { Byte, Block, Page, Key }
+pub enum Coherence { Coherent, Incoherent, SingleAgent }
+/// Which agents observe a write to the level.
+pub enum Agents { One, Group, All }
+/// When a write becomes observable to them.
+pub enum Visibility { Immediate, Fence, Commit }
+pub enum Granularity { Byte, Line, Block, Page, Object }
+pub enum Latency { Ns, Us, Ms }
+pub enum Bandwidth { GBs, MBs, KBs }
+pub enum Movement { Fill, WriteBack, Evict, Copy, Replication, Publication, Message }
+pub enum Guarantee { None, AtomicUnit, Transactional }
+
+impl Addressing {
+    pub fn name(self: &Addressing) -> &'static str {
+        match self { Addressing::Byte => "byte", Addressing::Block => "block", Addressing::Page => "page", Addressing::Key => "key" }
+    }
+}
+impl Coherence {
+    pub fn name(self: &Coherence) -> &'static str {
+        match self { Coherence::Coherent => "coherent", Coherence::Incoherent => "incoherent", Coherence::SingleAgent => "single-agent" }
+    }
+}
+impl Agents {
+    pub fn name(self: &Agents) -> &'static str {
+        match self { Agents::One => "one", Agents::Group => "group", Agents::All => "all" }
+    }
+}
+impl Visibility {
+    pub fn name(self: &Visibility) -> &'static str {
+        match self { Visibility::Immediate => "immediate", Visibility::Fence => "fence", Visibility::Commit => "commit" }
+    }
+}
+impl Granularity {
+    pub fn name(self: &Granularity) -> &'static str {
+        match self { Granularity::Byte => "byte", Granularity::Line => "line", Granularity::Block => "block", Granularity::Page => "page", Granularity::Object => "object" }
+    }
+}
+impl Latency {
+    pub fn name(self: &Latency) -> &'static str {
+        match self { Latency::Ns => "ns", Latency::Us => "us", Latency::Ms => "ms" }
+    }
+}
+impl Bandwidth {
+    pub fn name(self: &Bandwidth) -> &'static str {
+        match self { Bandwidth::GBs => "GB/s", Bandwidth::MBs => "MB/s", Bandwidth::KBs => "KB/s" }
+    }
+}
+impl Movement {
+    pub fn name(self: &Movement) -> &'static str {
+        match self {
+            Movement::Fill => "fill", Movement::WriteBack => "write-back", Movement::Evict => "evict", Movement::Copy => "copy",
+            Movement::Replication => "replication", Movement::Publication => "publication", Movement::Message => "message"
+        }
+    }
+}
+impl Guarantee {
+    pub fn name(self: &Guarantee) -> &'static str {
+        match self { Guarantee::None => "none", Guarantee::AtomicUnit => "atomic-unit", Guarantee::Transactional => "transactional" }
+    }
+}
+
+/// A coherence domain: the agents that observe a level's writes, and when.
+/// Levels that name the same domain share it.
+pub struct Domain {
+    pub name: String,
+    pub coherence: Coherence,
+    pub agents: Agents,
+    pub visible: Visibility,
+}
+
+pub struct Level {
+    pub name: String,
+    pub addressing: Addressing,
+    pub domain: Domain,
+    pub volatile: bool,
+    pub atomicity: Granularity,
+    pub latency: Latency,
+    pub bandwidth: Bandwidth,
+}
+
+pub struct Edge {
+    pub from: String,
+    pub to: String,
+    pub movement: Movement,
+    pub guarantee: Guarantee,
+}
+
+pub struct MemoryModel {
+    pub name: String,
+    pub levels: Vec<Level>,
+    pub edges: Vec<Edge>,
+}
+
+pub struct ModelError {
+    pub message: String,
+}
+
+impl MemoryModel {
+    pub fn level(self: &MemoryModel, name: &str) -> Option<&Level> {
+        let mut i: i64 = 0i64;
+        while i < self.levels.len() {
+            if self.levels[i].name.as_str() == name { return Option::Some(&self.levels[i]); }
+            i = i + 1i64;
+        }
+        return Option::None;
+    }
+    /// The coherence domain of level `name`.
+    pub fn domain(self: &MemoryModel, name: &str) -> Option<&Domain> {
+        match self.level(name) { Option::Some(l) => { return Option::Some(&l.domain); } Option::None => { return Option::None; } }
+    }
+    /// The edges leaving level `name`, in document order.
+    pub fn edges_from(self: &MemoryModel, name: &str) -> Vec<&Edge> {
+        let mut out: Vec<&Edge> = Vec::new();
+        let mut i: i64 = 0i64;
+        while i < self.edges.len() {
+            if self.edges[i].from.as_str() == name { out.push(&self.edges[i]); }
+            i = i + 1i64;
+        }
+        return out;
+    }
+}
+
+fn fail(what: &str, key: &str) -> ModelError {
+    let mut m: String = String::new();
+    m.push_str("memory model: ");
+    m.push_str(what);
+    m.push_str(" '");
+    m.push_str(key);
+    m.push_str("'");
+    return ModelError { message: m };
+}
+
+// Every key of `m` is one of `keys`.
+fn only_keys(m: &WMap<WString, WAny>, keys: &[&str]) -> Result<(), ModelError> {
+    let mut i: i64 = 0i64;
+    while i < m.slots() {
+        let k: WAny = m.key_at(i);
+        if !k.is_null() {
+            let ks: &str = k.as_string().as_str();
+            let mut known: bool = false;
+            let mut j: i64 = 0i64;
+            while j < keys.len() { if keys[j] == ks { known = true; } j = j + 1i64; }
+            if !known { return Result::Err(fail("unknown key", ks)); }
+        }
+        i = i + 1i64;
+    }
+    return Result::Ok(());
+}
+
+fn field(m: &WMap<WString, WAny>, key: &str) -> Result<WAny, ModelError> {
+    let v: WAny = m.get(key);
+    if v.is_null() { return Result::Err(fail("missing field", key)); }
+    return Result::Ok(v);
+}
+
+fn text(m: &WMap<WString, WAny>, key: &str) -> Result<String, ModelError> {
+    let v: WAny = field(m, key)?;
+    if !v.is_string() { return Result::Err(fail("not a string:", key)); }
+    let mut s: String = String::new();
+    s.push_str(v.as_string().as_str());
+    return Result::Ok(s);
+}
+
+fn flag(m: &WMap<WString, WAny>, key: &str) -> Result<bool, ModelError> {
+    let v: WAny = field(m, key)?;
+    if !v.is_bool() { return Result::Err(fail("not a bool:", key)); }
+    return Result::Ok(v.as_bool());
+}
+
+fn map_of<'a>(v: WAny, what: &str) -> Result<&'a WMap<WString, WAny>, ModelError> {
+    if !v.is_map() { return Result::Err(fail("not a map:", what)); }
+    return Result::Ok(v.as_map());
+}
+
+fn bad(key: &str, s: &str) -> ModelError {
+    let mut m: String = String::new();
+    m.push_str(key);
+    m.push_str(" = ");
+    m.push_str(s);
+    return fail("no such value:", m.as_str());
+}
+
+fn addressing(m: &WMap<WString, WAny>, key: &str) -> Result<Addressing, ModelError> {
+    let s: String = text(m, key)?;
+    let t: &str = s.as_str();
+    if t == Addressing::Byte.name() { return Result::Ok(Addressing::Byte); }
+    if t == Addressing::Block.name() { return Result::Ok(Addressing::Block); }
+    if t == Addressing::Page.name() { return Result::Ok(Addressing::Page); }
+    if t == Addressing::Key.name() { return Result::Ok(Addressing::Key); }
+    return Result::Err(bad(key, t));
+}
+fn coherence(m: &WMap<WString, WAny>, key: &str) -> Result<Coherence, ModelError> {
+    let s: String = text(m, key)?;
+    let t: &str = s.as_str();
+    if t == Coherence::Coherent.name() { return Result::Ok(Coherence::Coherent); }
+    if t == Coherence::Incoherent.name() { return Result::Ok(Coherence::Incoherent); }
+    if t == Coherence::SingleAgent.name() { return Result::Ok(Coherence::SingleAgent); }
+    return Result::Err(bad(key, t));
+}
+fn agents(m: &WMap<WString, WAny>, key: &str) -> Result<Agents, ModelError> {
+    let s: String = text(m, key)?;
+    let t: &str = s.as_str();
+    if t == Agents::One.name() { return Result::Ok(Agents::One); }
+    if t == Agents::Group.name() { return Result::Ok(Agents::Group); }
+    if t == Agents::All.name() { return Result::Ok(Agents::All); }
+    return Result::Err(bad(key, t));
+}
+fn visibility(m: &WMap<WString, WAny>, key: &str) -> Result<Visibility, ModelError> {
+    let s: String = text(m, key)?;
+    let t: &str = s.as_str();
+    if t == Visibility::Immediate.name() { return Result::Ok(Visibility::Immediate); }
+    if t == Visibility::Fence.name() { return Result::Ok(Visibility::Fence); }
+    if t == Visibility::Commit.name() { return Result::Ok(Visibility::Commit); }
+    return Result::Err(bad(key, t));
+}
+fn granularity(m: &WMap<WString, WAny>, key: &str) -> Result<Granularity, ModelError> {
+    let s: String = text(m, key)?;
+    let t: &str = s.as_str();
+    if t == Granularity::Byte.name() { return Result::Ok(Granularity::Byte); }
+    if t == Granularity::Line.name() { return Result::Ok(Granularity::Line); }
+    if t == Granularity::Block.name() { return Result::Ok(Granularity::Block); }
+    if t == Granularity::Page.name() { return Result::Ok(Granularity::Page); }
+    if t == Granularity::Object.name() { return Result::Ok(Granularity::Object); }
+    return Result::Err(bad(key, t));
+}
+fn latency(m: &WMap<WString, WAny>, key: &str) -> Result<Latency, ModelError> {
+    let s: String = text(m, key)?;
+    let t: &str = s.as_str();
+    if t == Latency::Ns.name() { return Result::Ok(Latency::Ns); }
+    if t == Latency::Us.name() { return Result::Ok(Latency::Us); }
+    if t == Latency::Ms.name() { return Result::Ok(Latency::Ms); }
+    return Result::Err(bad(key, t));
+}
+fn bandwidth(m: &WMap<WString, WAny>, key: &str) -> Result<Bandwidth, ModelError> {
+    let s: String = text(m, key)?;
+    let t: &str = s.as_str();
+    if t == Bandwidth::GBs.name() { return Result::Ok(Bandwidth::GBs); }
+    if t == Bandwidth::MBs.name() { return Result::Ok(Bandwidth::MBs); }
+    if t == Bandwidth::KBs.name() { return Result::Ok(Bandwidth::KBs); }
+    return Result::Err(bad(key, t));
+}
+fn movement(m: &WMap<WString, WAny>, key: &str) -> Result<Movement, ModelError> {
+    let s: String = text(m, key)?;
+    let t: &str = s.as_str();
+    if t == Movement::Fill.name() { return Result::Ok(Movement::Fill); }
+    if t == Movement::WriteBack.name() { return Result::Ok(Movement::WriteBack); }
+    if t == Movement::Evict.name() { return Result::Ok(Movement::Evict); }
+    if t == Movement::Copy.name() { return Result::Ok(Movement::Copy); }
+    if t == Movement::Replication.name() { return Result::Ok(Movement::Replication); }
+    if t == Movement::Publication.name() { return Result::Ok(Movement::Publication); }
+    if t == Movement::Message.name() { return Result::Ok(Movement::Message); }
+    return Result::Err(bad(key, t));
+}
+fn guarantee(m: &WMap<WString, WAny>, key: &str) -> Result<Guarantee, ModelError> {
+    let s: String = text(m, key)?;
+    let t: &str = s.as_str();
+    if t == Guarantee::None.name() { return Result::Ok(Guarantee::None); }
+    if t == Guarantee::AtomicUnit.name() { return Result::Ok(Guarantee::AtomicUnit); }
+    if t == Guarantee::Transactional.name() { return Result::Ok(Guarantee::Transactional); }
+    return Result::Err(bad(key, t));
+}
+
+fn read_level(v: WAny) -> Result<Level, ModelError> {
+    let m: &WMap<WString, WAny> = map_of(v, "level")?;
+    only_keys(m, &["name", "addressing", "domain", "coherence", "agents", "visible", "volatile", "atomicity", "latency", "bandwidth"])?;
+    let dom: Domain = Domain { name: text(m, "domain")?, coherence: coherence(m, "coherence")?, agents: agents(m, "agents")?, visible: visibility(m, "visible")? };
+    return Result::Ok(Level {
+        name: text(m, "name")?,
+        addressing: addressing(m, "addressing")?,
+        domain: dom,
+        volatile: flag(m, "volatile")?,
+        atomicity: granularity(m, "atomicity")?,
+        latency: latency(m, "latency")?,
+        bandwidth: bandwidth(m, "bandwidth")?,
+    });
+}
+
+fn read_edge(v: WAny) -> Result<Edge, ModelError> {
+    let m: &WMap<WString, WAny> = map_of(v, "edge")?;
+    only_keys(m, &["from", "to", "movement", "guarantee"])?;
+    return Result::Ok(Edge { from: text(m, "from")?, to: text(m, "to")?, movement: movement(m, "movement")?, guarantee: guarantee(m, "guarantee")? });
+}
+
+fn array_of<'a>(m: &WMap<WString, WAny>, key: &str) -> Result<&'a WArray<WAny>, ModelError> {
+    let v: WAny = field(m, key)?;
+    if !v.is_array() { return Result::Err(fail("not an array:", key)); }
+    return Result::Ok(v.as_array());
+}
+
+/// Reads a description from a Writ-SDN document:
+///   { model: "...", levels: [ { name, addressing, domain, coherence, agents,
+///     visible, volatile, atomicity, latency, bandwidth } ... ],
+///     edges: [ { from, to, movement, guarantee } ... ] }
+pub fn parse_model(doc: &str) -> Result<MemoryModel, ModelError> {
+    let h: Writ = parse_writ(doc);
+    let m: &WMap<WString, WAny> = map_of(h.root(), "document")?;
+    only_keys(m, &["model", "levels", "edges"])?;
+    let mut model: MemoryModel = MemoryModel { name: text(m, "model")?, levels: Vec::new(), edges: Vec::new() };
+    let ls: &WArray<WAny> = array_of(m, "levels")?;
+    let mut i: i64 = 0i64;
+    while i < ls.len() {
+        let l: Level = read_level(ls.get(i))?;
+        if model.level(l.name.as_str()).is_some() { return Result::Err(fail("duplicate level", l.name.as_str())); }
+        model.levels.push(l);
+        i = i + 1i64;
+    }
+    let es: &WArray<WAny> = array_of(m, "edges")?;
+    i = 0i64;
+    while i < es.len() {
+        let e: Edge = read_edge(es.get(i))?;
+        if model.level(e.from.as_str()).is_none() { return Result::Err(fail("edge from an undeclared level", e.from.as_str())); }
+        if model.level(e.to.as_str()).is_none() { return Result::Err(fail("edge to an undeclared level", e.to.as_str())); }
+        model.edges.push(e);
+        i = i + 1i64;
+    }
+    return Result::Ok(model);
+}
+
+pub fn x86_host() -> Result<MemoryModel, ModelError> { return parse_model(include_str!("x86_host.writ")); }
+pub fn lcm() -> Result<MemoryModel, ModelError> { return parse_model(include_str!("lcm.writ")); }
+pub fn memoria_in_memory() -> Result<MemoryModel, ModelError> { return parse_model(include_str!("memoria_in_memory.writ")); }
+pub fn memoria_external() -> Result<MemoryModel, ModelError> { return parse_model(include_str!("memoria_external.writ")); }

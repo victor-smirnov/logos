@@ -37,6 +37,7 @@ pub struct HashMap<K, V> {
     entries: *mut Slot<K, V>,
     len:     i64,
     cap:     i64,
+    tombs:   i64,
 }
 
 /// Creates an empty `HashMap` with capacity 16.
@@ -61,6 +62,7 @@ pub fn hashmap_with_capacity<K: Hash + Eq, V>(cap_hint: i64) -> HashMap<K, V> {
         entries: entries_raw as *mut Slot<K, V>,
         len:     0 as i64,
         cap:     cap,
+        tombs:   0i64,
     };
 }
 
@@ -123,14 +125,28 @@ impl<K: Hash + Eq, V> HashMap<K, V> {
         return -1i64;
     } }
 
+    // Room for one more entry: live entries plus tombstones stay at most 0.75 of the
+    // table, so a probe always meets an empty slot. The table doubles when live
+    // entries pass half of it; otherwise it is rebuilt at its size, dropping the
+    // tombstones a remove leaves.
+    unsafe fn make_room(&mut self) {
+        if (self.len + self.tombs + 1i64) * 4i64 > self.cap * 3i64 {
+            if (self.len + 1i64) * 2i64 > self.cap { self.resize(self.cap * 2i64); }
+            else { self.resize(self.cap); }
+        }
+    }
+
+    // Marks the vacant slot `idx` (empty or a tombstone) occupied.
+    unsafe fn occupy(&mut self, idx: i64) {
+        if self.states[idx] == SLOT_TOMBSTONE { self.tombs = self.tombs - 1i64; }
+        self.states[idx] = SLOT_OCCUPIED;
+        self.len = self.len + 1i64;
+    }
+
     /// Inserts `key` → `val`, overwriting the value if `key` is already present.
     /// Resizes (x2) when the post-insert load factor would exceed 0.75.
     pub fn insert(&mut self, key: K, val: V) -> Option<V> { unsafe {
-        // Resize when load factor exceeds 0.75.
-        // (self.len + 1) * 4 > self.cap * 3  ⇔  load > 0.75 after insert.
-        if (self.len + 1 as i64) * 4 as i64 > self.cap * 3 as i64 {
-            self.resize(self.cap * 2 as i64);
-        }
+        self.make_room();
         let (idx, found) = self.probe(&key);
         let e: *mut Slot<K, V> = &mut self.entries[idx];
         if found {
@@ -143,8 +159,7 @@ impl<K: Hash + Eq, V> HashMap<K, V> {
         }
         e.key = key;
         e.val = val;
-        self.states[idx] = SLOT_OCCUPIED;
-        self.len = self.len + 1 as i64;
+        self.occupy(idx);
         return Option::None;
     } }
 
@@ -177,6 +192,7 @@ impl<K: Hash + Eq, V> HashMap<K, V> {
         let v: V = logos.lang.ptr::read(&e.val as *const V);
         self.states[idx] = SLOT_TOMBSTONE;
         self.len = self.len - 1 as i64;
+        self.tombs = self.tombs + 1i64;
         return Option::Some(v);
     } }
 
@@ -194,6 +210,7 @@ impl<K: Hash + Eq, V> HashMap<K, V> {
             i = i + 1;
         }
         self.len = 0 as i64;
+        self.tombs = 0i64;
     } }
 
     // Rebuild into a larger table (always a power of two).
@@ -213,6 +230,7 @@ impl<K: Hash + Eq, V> HashMap<K, V> {
         self.entries = new_entries;
         self.cap     = new_cap;
         self.len     = 0 as i64;
+        self.tombs   = 0i64;
 
         let mut j: i64 = 0;
         while j < old_cap {
@@ -388,9 +406,7 @@ impl<K: Hash + Eq, V> HashMap<K, V> {
     pub fn entry<'a>(self: &'a mut HashMap<K, V>, key: K) -> Entry<'a, K, V> {
         unsafe {
             let p: *mut HashMap<K, V> = self as *mut HashMap<K, V>;
-            if (p.len + 1 as i64) * 4 as i64 > p.cap * 3 as i64 {
-                (*p).resize(p.cap * 2 as i64);
-            }
+            (*p).make_room();
             let (idx, found) = (*p).probe(&key);
             return Entry { map: p, idx: idx, found: found, key: key, _inv: PhantomData::<&'a mut V> {} };
         }
@@ -433,8 +449,7 @@ impl<'a, K: Hash + Eq, V> Entry<'a, K, V> {
             if !e.found {
                 slot.key = e.key;
                 slot.val = default;
-                p.states[e.idx] = SLOT_OCCUPIED;
-                p.len = p.len + 1 as i64;
+                (*p).occupy(e.idx);
             }
             let vp: *mut V = &mut slot.val as *mut V;
             return &mut *vp;
@@ -450,8 +465,7 @@ impl<'a, K: Hash + Eq, V> Entry<'a, K, V> {
             if !e.found {
                 slot.key = e.key;
                 slot.val = f();
-                p.states[e.idx] = SLOT_OCCUPIED;
-                p.len = p.len + 1 as i64;
+                (*p).occupy(e.idx);
             }
             let vp: *mut V = &mut slot.val as *mut V;
             return &mut *vp;
@@ -482,8 +496,7 @@ impl<'a, K: Hash + Eq, V: Default> Entry<'a, K, V> {
             if !e.found {
                 slot.key = e.key;
                 slot.val = V::default();
-                p.states[e.idx] = SLOT_OCCUPIED;
-                p.len = p.len + 1 as i64;
+                (*p).occupy(e.idx);
             }
             let vp: *mut V = &mut slot.val as *mut V;
             return &mut *vp;

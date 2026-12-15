@@ -9,7 +9,7 @@
 // else:
 //   - fork  = share the directory root (one inc_rc), NOT an O(D) copy;
 //   - lookup/update = O(log D) descent / CoW upsert, NOT an O(D) scan;
-//   - drop  = ONE `release_block(dir_root)` that cascades to every container
+//   - drop  = ONE `drop_tree(dir_root)` that cascades to every container
 //             root through the leaves' value-ref columns.
 //
 // BLOCK PLANE: every stored id is turned into a block handle THROUGH the store
@@ -111,7 +111,7 @@ fn dir_leaf_private<S: BlockStore>(st: &S, node: MemBlockPtr, cur: u64) -> MemBl
     let m: u64 = vb.size();
     let mut j: u64 = 0u64;
     while j < m {
-        st.resolve(vb.get(0u32, j)).inc_rc();
+        st.share(st.id_at(vb.get(0u32, j)));
         j = j + 1u64;
     }
     return n;
@@ -127,7 +127,7 @@ fn dir_branch_private<S: BlockStore>(st: &S, node: MemBlockPtr, cur: u64) -> Mem
     let m: u64 = cb.size();
     let mut j: u64 = 0u64;
     while j < m {
-        st.resolve(cb.get(0u32, j)).inc_rc();
+        st.share(st.id_at(cb.get(0u32, j)));
         j = j + 1u64;
     }
     return n;
@@ -158,7 +158,7 @@ fn dir_set_cell(nv: &mut NodeView, slot: u32, pos: u32, v: u64) {
 
 /// The child handle at branch row `ci` — resolved THROUGH the store.
 fn dir_child_at<S: BlockStore>(st: &S, nv: &NodeView, ci: u64) -> MemBlockPtr {
-    return st.resolve(nv.col(DIR_REF).get(0u32, ci));
+    return st.resolve_at(nv.col(DIR_REF).get(0u32, ci));
 }
 
 // ── read path ────────────────────────────────────────────────────────────────
@@ -294,9 +294,9 @@ fn dir_set_rec<S: BlockStore>(st: &S, node: MemBlockPtr, level: u32, key: u64,
     let old_child: MemBlockPtr = dir_child_at::<S>(st, &nv, ci as u64);
     let r: DirIns = dir_set_rec::<S>(st, old_child, level - 1u32, key, new_ref, cur);
     dir_set_cell(&mut nv, DIR_KEY, ci, r.sep_l);      // child's max may have grown
-    if r.node.id() != old_child.id() {
-        dir_set_cell(&mut nv, DIR_REF, ci, r.node.id());  // repoint to the private child
-        st.release_block(old_child, level - 1u32);    // release the old child (clone bumped it)
+    if st.id_of(r.node) != st.id_of(old_child) {
+        dir_set_cell(&mut nv, DIR_REF, ci, st.cell_of(st.id_of(r.node)));  // repoint to the private child
+        st.retire(st.id_of(old_child), level - 1u32);    // release the old child (clone bumped it)
     }
     if !r.split {
         return DirIns { node: work, split: false, sep_l: dir_max_key(&nv),
@@ -305,7 +305,7 @@ fn dir_set_rec<S: BlockStore>(st: &S, node: MemBlockPtr, level: u32, key: u64,
     // Graft the new right child at ci+1.
     if nv.fits_row(DIR_NSLOTS) {
         nv.put_cell(DIR_KEY, ci + 1u32, r.sep_r);
-        nv.put_cell(DIR_REF, ci + 1u32, r.right.id());
+        nv.put_cell(DIR_REF, ci + 1u32, st.cell_of(st.id_of(r.right)));
         return DirIns { node: work, split: false, sep_l: dir_max_key(&nv),
                         sep_r: 0u64, right: block_null() };
     }
@@ -318,10 +318,10 @@ fn dir_set_rec<S: BlockStore>(st: &S, node: MemBlockPtr, level: u32, key: u64,
     let lc: u32 = nv.count();
     if ci + 1u32 < lc {
         nv.put_cell(DIR_KEY, ci + 1u32, r.sep_r);
-        nv.put_cell(DIR_REF, ci + 1u32, r.right.id());
+        nv.put_cell(DIR_REF, ci + 1u32, st.cell_of(st.id_of(r.right)));
     } else {
         rbv.put_cell(DIR_KEY, (ci + 1u32) - lc, r.sep_r);
-        rbv.put_cell(DIR_REF, (ci + 1u32) - lc, r.right.id());
+        rbv.put_cell(DIR_REF, (ci + 1u32) - lc, st.cell_of(st.id_of(r.right)));
     }
     return DirIns { node: work, split: true, sep_l: dir_max_key(&nv),
                     sep_r: dir_max_key(&rbv), right: rb };
@@ -361,9 +361,9 @@ fn dir_privatize_rec<S: BlockStore>(st: &S, node: MemBlockPtr, level: u32,
     let ci: u32 = dir_find_child(&nv, key);
     let old_child: MemBlockPtr = dir_child_at::<S>(st, &nv, ci as u64);
     let r: DirPrivRec = dir_privatize_rec::<S>(st, old_child, level - 1u32, key, cur);
-    if r.node.id() != old_child.id() {
-        dir_set_cell(&mut nv, DIR_REF, ci, r.node.id());
-        st.release_block(old_child, level - 1u32);   // clone bumped it; release the old child
+    if st.id_of(r.node) != st.id_of(old_child) {
+        dir_set_cell(&mut nv, DIR_REF, ci, st.cell_of(st.id_of(r.node)));
+        st.retire(st.id_of(old_child), level - 1u32);   // clone bumped it; release the old child
     }
     return DirPrivRec { node: work, val: r.val };
 }
@@ -372,9 +372,9 @@ pub fn dir_privatize<S: BlockStore>(st: &S, root: MemBlockPtr, level: u32,
                                     key: u64, cur: u64) -> DirPriv {
     let r: DirPrivRec = dir_privatize_rec::<S>(st, root, level, key, cur);
     let mut nrt: MemBlockPtr = root;
-    if r.node.id() != root.id() {
+    if st.id_of(r.node) != st.id_of(root) {
         nrt = r.node;
-        st.release_block(root, level);
+        st.retire(st.id_of(root), level);
     }
     return DirPriv { root: nrt, level: level, val: r.val };
 }
@@ -388,16 +388,16 @@ pub fn dir_set<S: BlockStore>(st: &S, root: MemBlockPtr, level: u32, key: u64,
     let r: DirIns = dir_set_rec::<S>(st, root, level, key, new_ref, cur);
     let mut nrt: MemBlockPtr = r.node;
     let mut nlv: u32 = level;
-    if r.node.id() != root.id() {
-        st.release_block(root, level);
+    if st.id_of(r.node) != st.id_of(root) {
+        st.retire(st.id_of(root), level);
     }
     if r.split {
         let top: MemBlockPtr = dir_branch_new::<S>(st, level + 1u32);
         let mut tv: NodeView = node_view(top);
         tv.put_cell(DIR_KEY, 0u32, r.sep_l);
-        tv.put_cell(DIR_REF, 0u32, r.node.id());
+        tv.put_cell(DIR_REF, 0u32, st.cell_of(st.id_of(r.node)));
         tv.put_cell(DIR_KEY, 1u32, r.sep_r);
-        tv.put_cell(DIR_REF, 1u32, r.right.id());
+        tv.put_cell(DIR_REF, 1u32, st.cell_of(st.id_of(r.right)));
         nrt = top;
         nlv = level + 1u32;
     }

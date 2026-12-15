@@ -1,0 +1,1 @@
+unresolved import `logos.lang.cmp.Reversed`: package `logos.lang.cmp` declares no `Reversed` (E0432)

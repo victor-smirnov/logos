@@ -1,0 +1,141 @@
+// ADR 0040 B2: a store on a RAM device publishes its committed state by a
+// header switch, and reopening the device restores exactly that state.
+//
+// The expected contents are computed from the insertion formulas, never read
+// back from the store. The published snapshot X is dropped and reclaimed AFTER
+// the publication, and a later (unpublished) snapshot then allocates heavily:
+// X's blocks are reusable only after the next switch (postponed frees), so a
+// store that reused them at once writes over X, and the reopened X no longer
+// matches its formula.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.bt.device;
+use logos.mem.sync;
+use logos.mem.boxed;
+use logos.lang.option;
+use logos.std.fmt;
+
+container Ledger {
+    kind ordered_map;
+    entry { key: u64, val: u64 }
+    measure max(key);
+}
+
+const LEDGER: u64 = 1u64;
+const N: u64 = 2000u64;
+
+fn need(o: Option<Arc<dyn Snapshot>>) -> Arc<dyn Snapshot> {
+    match o {
+        Option::Some(s) => { return s; }
+        Option::None => { panic("device publish: a required snapshot is absent"); }
+    }
+}
+
+// sum over the first N keys k = 3i of (i + 1) * value(k), plus the size
+fn digest(s: &Arc<dyn Snapshot>) -> u64 {
+    let l = open_ctr::<typeof(Ledger)>(s, LEDGER);
+    let mut h: u64 = l.size();
+    let mut i: u64 = 0u64;
+    while i < N { h = h + (i + 1u64) * l.get_or(i * 3u64, 0u64); i = i + 1u64; }
+    return h;
+}
+
+// the same digest from the formula value(3i) = i + off over `size` entries
+fn expect(off: u64, size: u64) -> u64 {
+    let mut h: u64 = size;
+    let mut i: u64 = 0u64;
+    while i < N { h = h + (i + 1u64) * (i + off); i = i + 1u64; }
+    return h;
+}
+
+fn main() -> i32 {
+    let dev: Box<dyn BlockDevice> = box_new(ram_device_new(DEV_RAM_SEGMENT));
+    let mut st: Arc<MemoryStore> = store_new_on(dev);
+    let mut s1_id: u64 = 0u64;
+    let mut x_id: u64 = 0u64;
+    {
+        let s1: Arc<dyn Snapshot> = store_fork_arc(&mut st);
+        {
+            let mut l = create_ctr::<typeof(Ledger)>(&s1, LEDGER);
+            let mut i: u64 = 0u64;
+            while i < N { l.insert(i * 3u64, i + 5u64); i = i + 1u64; }
+        }
+        s1.commit();
+        s1_id = s1.snapshot_id();
+        // X: a side branch rewriting every value, so its tree is its own
+        let x: Arc<dyn Snapshot> = need(store_fork_from(&mut st, s1_id));
+        x.set_as_branch("tmp");
+        {
+            let mut l = open_ctr::<typeof(Ledger)>(&x, LEDGER);
+            let mut i: u64 = 0u64;
+            while i < N { l.insert(i * 3u64, i + 9u64); i = i + 1u64; }
+        }
+        x.commit();
+        x_id = x.snapshot_id();
+        println!("before publish {} {}", digest(&s1) == expect(5u64, N), digest(&x) == expect(9u64, N));
+    }
+    println!("publish {}", store_publish(&mut st));
+
+    // after the cut: X goes away (its last wrapper closes on a removed entry,
+    // which frees its blocks); a new snapshot allocates more than X held;
+    // none of it is published
+    store_remove_branch(&mut st, "tmp");
+    {
+        let x: Arc<dyn Snapshot> = need(store_find(&mut st, x_id));
+        x.remove();
+    }
+    println!("removed {}", store_find(&mut st, x_id).is_none());
+    {
+        let s3: Arc<dyn Snapshot> = need(store_fork_from(&mut st, s1_id));
+        {
+            let mut l = open_ctr::<typeof(Ledger)>(&s3, LEDGER);
+            let mut i: u64 = 0u64;
+            while i < 3u64 * N { l.insert(i * 3u64 + 1u64, i); i = i + 1u64; }
+        }
+        s3.commit();
+    }
+
+    // restart: the published state, X included; the later commit is gone
+    let mut st2: Arc<MemoryStore> = match store_reopen(st) {
+        Option::Some(s) => { s }
+        Option::None => { panic("device publish: no publication on the device"); }
+    };
+    let mut x_again: u64 = 0u64;
+    {
+        let m: Arc<dyn Snapshot> = need(store_master(&mut st2));
+        let x: Arc<dyn Snapshot> = need(store_find(&mut st2, x_id));
+        x_again = digest(&x);
+        println!("reopened {} {} {}", m.snapshot_id() == s1_id, digest(&m) == expect(5u64, N),
+                 x_again == expect(9u64, N));
+    }
+
+    // the reopened store writes, publishes into the other slot, and reopens
+    {
+        let s4: Arc<dyn Snapshot> = store_fork_arc(&mut st2);
+        {
+            let mut l = open_ctr::<typeof(Ledger)>(&s4, LEDGER);
+            let mut i: u64 = 0u64;
+            while i < N { l.insert(i * 3u64, i + 11u64); i = i + 1u64; }
+        }
+        s4.commit();
+    }
+    println!("publish again {}", store_publish(&mut st2));
+    let mut st3: Arc<MemoryStore> = match store_reopen(st2) {
+        Option::Some(s) => { s }
+        Option::None => { panic("device publish: the second publication is lost"); }
+    };
+    {
+        let m: Arc<dyn Snapshot> = need(store_master(&mut st3));
+        let x: Arc<dyn Snapshot> = need(store_find(&mut st3, x_id));
+        println!("reopened again {} {}", digest(&m) == expect(11u64, N), digest(&x) == expect(9u64, N));
+    }
+
+    // a device that never published opens to nothing
+    let blank: Box<dyn BlockDevice> = box_new(ram_device_new(DEV_RAM_SEGMENT));
+    println!("blank {}", store_open(blank).is_none());
+    return 0i32;
+}

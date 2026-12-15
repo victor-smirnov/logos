@@ -1,0 +1,6 @@
+// An unknown generic type in a named package is E0412.
+package qualified_generic_type_path_unknown_in_package;
+fn main() -> i32 {
+    let o: logos.lang.option.Nope<i64> = 5;
+    0
+}

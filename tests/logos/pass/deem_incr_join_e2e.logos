@@ -1,197 +1,107 @@
-// deem_incr_join_e2e — P3: A TWO-RELATION RULE BODY, MAINTAINED INCREMENTALLY.
+// deem_incr_join_e2e — a two-relation rule body (join + group + count/sum/min)
+// maintained by the query's circuit, checked against hand constants and the
+// one-shot query over the integrated inputs.
+// Ported from the handle API (`qj_incremental`/`qj_apply`/`qj_snapshot`) in
+// ADR 0033 I3.
 //
-// A Datalog rule body IS a join (`from path p join edges e on p.b == e.src`), so
-// nothing recursive can be incremental until a join can be. `incr_eligible` used
-// to refuse a join chain outright; it now admits ONE step, the handle keeps both
-// sides, and `<q>_apply(&mut h, __src, __w, …)` dispatches on the chain position
-// (base = 0, step = 1).
+// API. `QjCircuit::new()`; one tick is a `QjDeltaIn` holding a Z-set per source
+// (`d.aa`, `d.bb`, rows via `qj_row_aa`/`qj_row_bb`, i64 weights, negative =
+// retraction). `c.step(&d)` returns the output delta of the tick
+// (`Delta<(i64,i64,i64,i64)>`, the group rows that left at -1 and arrived at
+// +1) or `Err`, in which case no state moved. `c.snapshot()` is the maintained
+// output as a Z-set.
 //
-// ── THE ALGEBRAIC FORM, AND WHY THIS FIXTURE IS SHAPED THE WAY IT IS ────────
-// The surface names exactly ONE source per call, so ∆B is identically zero while
-// ∆A is being applied and the rule reduces to
+// THE ALGEBRAIC FORM. A tick carrying ∆A and ∆B produces
+//        ∆J = ∆A ⋈ B + A ⋈ ∆B + ∆A ⋈ ∆B        (A, B before the tick)
+// Two circuits run the same scenario:
+//   `h`  — one source per tick, as the handle API forced (∆B = 0 while ∆A is
+//          applied, so ∆J = ∆A ⋈ B and the cross term is what the NEXT tick
+//          reads). The content is an ORDER: the second tick must see the row the
+//          first one integrated.
+//   `hj` — both sides of an epoch in ONE tick, so the cross term ∆A ⋈ ∆B is a
+//          term inside the tick. Epoch 0 and epochs 2+3 are pure cross terms
+//          (the stored other side has no partner).
+// Both must reach the same state.
 //
-//        ∆J = ∆S_k ⋈ (every other side at its CURRENT stored contents)
-//
-// with the delta integrated into `__s<k>` AFTER the fold. The three-term rule's
-// cross term ∆A⋈∆B is not a term inside one call — it is what the NEXT call
-// computes when it reads A at its post-integration contents. So the entire
-// content of the rule is an ORDER, and the only way to see an order is a
-// fixture where BOTH SIDES CHANGE IN THE SAME EPOCH. Block 1 is that fixture and
-// everything else exists to keep it honest.
-//
-// ── THE HAND-DERIVED TABLE. Tag 0 = `aa` (rows of A), tag 1 = `bb` (rows of B).
-// The query joins on `p.k == e.k`, groups by `p.k`, and computes
-//     c = count()      — pairs in the group
-//     t = sum(e.w)     — over the JOINED side's column, so a wrong pair set
-//                        moves it independently of `c`
-//     lo = min(p.x)    — over the BASE side's column, and it carries the
-//                        semilattice multiplicity map, which is the state a
-//                        wrong pair weight corrupts without moving `c` at all
-//
+// THE HAND-DERIVED TABLE. Join on `p.k == e.k`, group by `p.k`:
+//     c = count()   pairs in the group
+//     t = sum(e.w)  the JOINED side's column, so a wrong pair set moves it
+//                   independently of `c`
+//     lo = min(p.x) the BASE side's column; it carries the multiset of values,
+//                   which a wrong pair weight corrupts without moving `c`
 //   A rows: a1 = (k 1, x 10)   a2 = (k 1, x 11)   a9 = (k 9, x 1)
 //   B rows: b1 = (k 1, w 100)  b2 = (k 1, w 101)  b9 = (k 9, w 7)
+// The old API's per-call `n` (pairs matched) is not observable; each tick's
+// OUTPUT DELTA is asserted instead (old group row at -1, new at +1, or empty),
+// which pins the same pair set and the resulting cells.
 //
-//   EPOCH 0 — one side at a time, and the FIRST call matches NOTHING because the
-//             other side is still empty. That is not a miss: `Ok(0)` from a join
-//             apply means "accepted, matched nothing".
-//     apply(0, +1, [a1]) -> n = 0    (stored B is empty)
-//     apply(1, +1, [b1]) -> n = 1    (stored A = {a1})
-//     snapshot: one group, key 1:  c = 1  t = 100  lo = 10
+//   EPOCH 0  +a1 -> delta {} (B empty)     +b1 -> +(1,1,100,10)
+//   EPOCH 1  ⚠ BOTH SIDES CHANGE — the double-count control.
+//            +a2 -> (1,1,100,10) => (1,2,200,10)
+//            +b2 -> (1,2,200,10) => (1,4,402,10)   b2 pairs with a1 AND a2
+//            correct c=4 t=402 · double-count c=5 t=503 · lost cross term
+//            c=3 t=301. `hj` takes {+a2,+b2} in one tick to the same row.
+//   EPOCH 2  +a9 -> delta {}: an unmatched row creates no group.
+//   EPOCH 3  +b9 -> +(9,1,7,1)
+//   EPOCH 4  ⚠ RETRACTION ON BOTH SIDES.
+//            -a2 -> (1,4,402,10) => (1,2,201,10)
+//            -b2 -> (1,2,201,10) => (1,1,100,10)   ONE pair: a2 is gone
+//            `hj`: {-a2,-b2} in one tick: -2 -2 +1 = -3 pairs, same row.
+//   EPOCH 5  +a2 -> (1,1,100,10) => (1,2,200,10)
+//            -a1 -> (1,2,200,10) => (1,1,100,11)   lo RE-DERIVED to 11
+//   EPOCH 6  |w| > 1: the pair weight is a PRODUCT.
+//            b1 at +2 -> (1,1,100,11) => (1,3,300,11)
+//            +a1      -> (1,3,300,11) => (1,6,600,10)  b1 is held 3×
+//   EPOCH 7  refused ticks, each `Err(RetractAbsent)` with no state moved:
+//            -(5,5)   a row with no partner and never held;
+//            -(1,999) a row that MATCHES on the join key but was never held
+//                     (folding before refusing would corrupt group 1);
+//            {aa: -(1,999), bb: +(1,100)} a multi-source tick with one legal
+//                     and one absent row — refused whole.
+//   EPOCH 8  (handle API) an out-of-range source tag -> `Err(SrcUnknown)`.
+//            NOT PORTABLE: a tick names its sources as typed fields of
+//            `QjDeltaIn`, so a delta for a source the query lacks does not
+//            type-check. Codes 31, 57-59, 70-75 are retired with it.
 //
-//   EPOCH 1 — ⚠⚠ BOTH SIDES CHANGE. THIS IS THE DOUBLE-COUNT CONTROL.
-//     apply(0, +1, [a2]) -> n = 1    a2 ⋈ {b1}
-//     apply(1, +1, [b2]) -> n = 2    {a1,a2} ⋈ b2   ← a1 AND the a2 just added
-//     A is 2 rows, B is 2 rows, all four pair, so c MUST be 2·2 = 4.
-//     snapshot: c = 4   t = 100 + 100 + 101 + 101 = 402   lo = 10
+// WITNESSES. (i) the hand constants above; (ii) the batch fn `qj()` over the
+// surviving multiset (a row held w times is listed w times), compared BY KEY:
+// a Z-set has no order.
 //
-//     THREE emitters answer three different numbers here and nothing else in
-//     this file separates them:
-//       correct  (compute-then-integrate, joined side from the HANDLE)  c=4 t=402
-//       DOUBLE   (joined side read from the VERBATIM PARAMETER, i.e. B's
-//                 full current contents on call 1 and A's on call 2)     c=5 t=503
-//       UNDER    (call 2 reads A as it was BEFORE call 1 integrated a2)  c=3 t=301
-//     `c` and `t` move independently, so a single wrong pair is visible twice.
+// EXIT CODES. `TOP_CODE` is checked against `EXIT_MAX` before any assertion
+// runs, and the returned code against `TOP_CODE`; 126+ belong to the shell.
+//   1-8      plumbing on `h` (a tick that must succeed returned `Err`)
+//   96       plumbing on `hj`
+//   10-13    epoch 0        14-19  epoch 1        20-23  epoch 2
+//   24-30    epoch 3        32-39  epoch 4        40-44  epoch 5
+//   45-51    epoch 6
+//   52-56    epoch 7 refusal (i)    83-87  refusal (ii)    94-95  refusal (iii)
+//   60-69    witness (ii)
+//   78-82    the post-refusal state comparison
+//   88-93    the one-tick twin `hj`
+// Retired: 9, 31, 57-59, 70-77 (epoch 8; `snapshot` no longer returns Result).
 //
-//   EPOCH 2 — A DELTA ROW WITH NO PARTNER MUST CREATE NO GROUP.
-//     apply(0, +1, [a9]) -> n = 0    (no B row has k = 9 yet)
-//     snapshot still has exactly ONE group. Group creation lives inside the
-//     match body; the batch fn agrees because an unmatched row never reaches the
-//     fold. An emitter that created the group in the base loop answers 2 rows
-//     here, one of them all-zero.
+// THE CENSUS. `chk` counts assertion sites that executed (`bad`, `arm_ok`);
+// `rows` sums the lengths of snapshots and batch results. `.expected` pins the
+// line, so an assertion that stops running turns the file red. It cannot see an
+// assertion weakened in place (a tautology still calls `bad` once).
 //
-//   EPOCH 3 — the partner arrives and the SECOND group appears.
-//     apply(1, +1, [b9]) -> n = 1
-//     snapshot: key 1 (c 4, t 402, lo 10), key 9 (c 1, t 7, lo 1)
-//
-//   EPOCH 4 — ⚠⚠ RETRACTION ON BOTH SIDES IN THE SAME EPOCH, the mirror of the
-//             block-1 control. Live A = {a1,a2,a9}, live B = {b1,b2,b9}.
-//     apply(0, -1, [a2]) -> n = 2    a2 ⋈ {b1,b2}, both at weight -1
-//        c 4 -> 2,  t 402 - 100 - 101 = 201,  lo still 10
-//     apply(1, -1, [b2]) -> n = 1    ⚠ ONE, not two: a2 is already at
-//        multiplicity 0 in the stored side, so only a1 pairs.
-//        c 2 -> 1,  t 201 - 101 = 100,  lo still 10
-//     snapshot: key 1 (c 1, t 100, lo 10), key 9 (c 1, t 7, lo 1)
-//     An emitter that retracted against a STALE A answers n = 2 on the second
-//     call and drives `c` to 0, emptying a group that must stay.
-//
-//   EPOCH 5 — the MULTIPLICITY MAP under a retraction that must RE-DERIVE `lo`.
-//     apply(0, +1, [a2]) -> n = 1    a2 ⋈ {b1}   (b2 is at multiplicity 0)
-//        c 1 -> 2,  t 100 + 100 = 200,  lo = min(10, 11) = 10
-//     apply(0, -1, [a1]) -> n = 1    a1 ⋈ {b1}
-//        c 2 -> 1,  t 200 - 100 = 100,  lo must be RE-DERIVED to 11 — the cached
-//        best 10 is now present in no pair. A scalar `min` cell answers 10.
-//
-//   EPOCH 6 — |w| > 1, so the PAIR weight is a PRODUCT and not a sign.
-//     apply(1, +2, [b1]) -> n = 1    one pair fold, at weight 1·2 = 2
-//        c 1 -> 3,  t 100 + 2·100 = 300,  lo = 11
-//     An emitter that folded the pair at the DELTA's weight rather than at
-//     `__wd · __sw` is invisible while every stored multiplicity is 1; here b1's
-//     multiplicity becomes 3 and the next line is what reads it:
-//     apply(0, +1, [a1]) -> n = 1    a1 ⋈ b1, and b1 has multiplicity 3, so the
-//        pair carries weight 3.
-//        c 3 -> 6,  t 300 + 3·100 = 600,  lo = min(11, 10) = 10
-//
-//   EPOCH 7 — RETRACTING A ROW THE RELATION NEVER HELD is the same caller
-//     mistake as retracting an absent group, and gets the same name.
-//     apply(0, -1, [(k 5, x 5)])  ->  Err(RetractAbsent)
-//
-//   EPOCH 8 — AN OUT-OF-RANGE SOURCE TAG IS AN ERROR AND NOT `Ok(0)`.
-//     apply(2, +1, …) -> Err(SrcUnknown).  Until P3 this answered `Ok(0)` — a
-//     call that folded nothing while reading as a successful epoch. There are
-//     two relations here, so 2 names none of them.
-//
-// ── THE WITNESSES, AND ONE THAT DOES NOT EXIST ─────────────────────────────
-//   (i)  a HAND-DERIVED constant for every cell, the table above;
-//   (ii) the static BATCH fn `qj()` over the SURVIVING multiset, which shares
-//        with the incremental path only the argument-expression emission.
-//   (iii) DOES NOT EXIST FOR THIS SHAPE, and its silence is not an answer.
-//        `logos.mem.deem.incr` opens `IncrJoin::epoch` with
-//        `if self.is_aggr { self.ag_run(da); return; }` — the aggregate path
-//        consumes only `da` and DROPS `db` — and the construction path refuses
-//        the shape outright with "aggregate input is not a bare scan —
-//        join/where+aggregate is out of slice-3". The interpreter is `is_aggr`
-//        XOR `is_join`, never both: it has no branch for a joined aggregate
-//        maintained incrementally, so it did not answer and no agreement may be
-//        cited from it. TWO witnesses here, not three, and that is stated rather
-//        than papered over.
-//
-// ⚠ (ii) IS COMPARED BY KEY, NOT ELEMENTWISE, AND THE REASON IS REAL. On a bare
-// scan the handle's groups appear in source order and `<q>_snapshot` is
-// elementwise-equal to `<q>()`. On a JOIN, first-occurrence order is the order
-// groups are first MATCHED, which depends on how the caller split the input into
-// epochs. Here group 9 is created in epoch 3, after group 1, and `qj()` over the
-// survivors visits `aa` in array order — the orders happen to agree, but
-// asserting elementwise would pin a coincidence. `find_key` below makes the
-// comparison say what it means.
-//
-// ── EXIT CODES: THE CEILING IS A NUMBER THE PROGRAM REFUSES TO RUN WITHOUT ──
-// `.expected` says `exit: 0`, so a non-zero code is a DIAGNOSTIC naming the
-// assertion that fired. 126, 127 and 128+signal belong to the shell, so no code
-// here may reach them — a fixture code up there is one number standing for two
-// states, which this corpus has already paid for once.
-//
-// ⚠ AND UNTIL 2026-08-07 THAT WAS ONLY A SENTENCE. This block said "EVERY ONE
-// ≤ 125" and NOTHING in the file refused a 126th: no `TOP_CODE`, no
-// `check_layout`, no chokepoint — the same form the sister fixtures record as
-// having failed twice ("All ≤ 122" while using 130-162). `TOP_CODE` is declared
-// and checked against `EXIT_MAX` on every run now, and the value `assertions()`
-// actually returns is checked against `TOP_CODE` before it leaves the process.
-// PROVEN TO BITE, three controls each predicted then reverted:
-//   · `TOP_CODE` 87 → 130 (a block declaring itself into SIGQUIT's number) →
-//     exit 125 before any assertion runs, "declared top 130 exceeds the ceiling
-//     124".
-//   · epoch 0's first assertion made to return 110 without bumping `TOP_CODE` →
-//     exit 125, "an assertion returned 110 > TOP_CODE 87".
-//   · THE CONTROL, because a chokepoint that swallows everything is not a
-//     chokepoint: the same assertion broken at its OWN code exits 10, and stdout
-//     is EMPTY. The guard narrows nothing and the census does not mask it.
-//
-// THE ALLOCATION AS IT ACTUALLY IS — RE-DERIVED FROM THE SOURCE 2026-08-07, not
-// carried forward. The table that stood here stopped at "60-79 witness (ii)"
-// while 80-87 were live and undocumented, and it read "24-31 epoch 3" while 31
-// is epoch 8's `Overflow` arm. A reader who greps is entitled to find what the
-// header says.
-//   1-8      plumbing (a call that must succeed returned `Err`), one per epoch
-//   10-13    epoch 0        14-19  epoch 1 (the double-count control)
-//   20-23    epoch 2        24-30  epoch 3
-//   32-39    epoch 4        40-44  epoch 5      45-51  epoch 6
-//   52-56    epoch 7, refusal (i): the row that matches NO partner
-//   83-87    epoch 7, refusal (ii): the row that matches ON THE JOIN KEY
-//   57-59, 31, 70-75        epoch 8, the two out-of-range tags
-//   60-69    witness (ii), the batch recompute
-//   76-82    the post-refusal state comparison
-// One code, one assertion.
-// ⚠ 9 IS RESERVED AND NEVER EMITTED, named here rather than left for a reader to
-// find: it was epoch 8's plumbing slot, and epoch 8 has no plumbing — its only
-// calls are the two `qj_apply`s that ARE the assertions, so no must-succeed call
-// is left over to fail. The slot is kept rather than closed because closing it
-// renumbers 78 codes to reclaim one, and every control revert recorded against
-// this file would land somewhere else. A reader who counts 1-9 and finds eight
-// is looking at this, not at a deleted assertion.
-// ⚠ 31, 45, 70-75 AND 83-87 SIT OUT OF SEQUENCE, likewise on purpose: each was
-// appended after its band was allocated, and appending beat shifting the codes
-// every recorded control revert was measured against.
-//
-// exit 0 = a two-relation rule body is maintained across epochs, under inserts
-//          AND retractions on EITHER side, and agrees with the batch recompute
-//          of the same query at every epoch.
+// exit 0 = a two-relation rule body is maintained across ticks, under inserts
+//          and retractions on either side, one source per tick and both in one
+//          tick, agrees with the batch recompute, and a refused tick moves
+//          nothing.
 package test;
 
 use logos.std.wql.wql;
 use logos.std.wql.el;
 use logos.lang.result;
+use logos.lang.option;
 use logos.mem.collections.vec;
-use logos.std.fmt;       // println! — the ceiling guard and the census
+use logos.mem.collections.zset;
+use logos.std.fmt;
 
 struct A { pub k: i64, pub x: i64 }
 struct B { pub k: i64, pub w: i64 }
 
-// ⚠ EVERY FIELD IS AN INTEGER, AND THAT IS ELIGIBILITY AND NOT TASTE. The handle
-// stores whole rows of both sides in Z-set NORMAL FORM, so it must be able to
-// OWN a row (no `str` — that would be a borrow of source bytes) and to IDENTIFY
-// one (field-by-field `==`, which on `f64` is not identity: NaN != NaN, and
-// -0.0 == +0.0). `wql_incr_eligibility_matrix.logos` pins both refusals from the
-// other side.
 pub deem qj(aa: &[A], bb: &[B]) {
     from aa p join bb e on p.k == e.k
     group by p.k
@@ -199,20 +109,44 @@ pub deem qj(aa: &[A], bb: &[B]) {
     select (key, c, t, lo)
 }
 
-fn a_row(k: i64, x: i64) -> Vec<A> {
-    let mut v: Vec<A> = vec_new::<A>();
-    v.push(A { k: k, x: x });
-    return v;
+fn tick_a(h: &mut QjCircuit, k: i64, x: i64, w: i64) -> Result<Delta<(i64, i64, i64, i64)>, ElError> {
+    let mut d: QjDeltaIn = QjDeltaIn::new();
+    d.aa.insert(qj_row_aa(&A { k: k, x: x }), w);
+    return h.step(&d);
 }
-fn b_row(k: i64, w: i64) -> Vec<B> {
-    let mut v: Vec<B> = vec_new::<B>();
-    v.push(B { k: k, w: w });
+fn tick_b(h: &mut QjCircuit, k: i64, wv: i64, w: i64) -> Result<Delta<(i64, i64, i64, i64)>, ElError> {
+    let mut d: QjDeltaIn = QjDeltaIn::new();
+    d.bb.insert(qj_row_bb(&B { k: k, w: wv }), w);
+    return h.step(&d);
+}
+// one tick carrying one A row and one B row, each at its own weight
+fn tick_ab(h: &mut QjCircuit, ak: i64, ax: i64, aw: i64, bk: i64, bv: i64, bw: i64) -> Result<Delta<(i64, i64, i64, i64)>, ElError> {
+    let mut d: QjDeltaIn = QjDeltaIn::new();
+    d.aa.insert(qj_row_aa(&A { k: ak, x: ax }), aw);
+    d.bb.insert(qj_row_bb(&B { k: bk, w: bv }), bw);
+    return h.step(&d);
+}
+
+// The snapshot as a Vec, each element repeated at its multiplicity; a
+// non-positive weight becomes a `(-2, 0, 0, 0)` row so no check can pass on it.
+fn rows_of(z: &ZSet<(i64, i64, i64, i64)>) -> Vec<(i64, i64, i64, i64)> {
+    let mut v: Vec<(i64, i64, i64, i64)> = vec_new::<(i64, i64, i64, i64)>();
+    let mut it = z.iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => {
+                if kw.1 <= 0i64 { v.push((0i64 - 2i64, 0i64, 0i64, 0i64)); }
+                let mut j: i64 = 0i64;
+                while j < kw.1 { v.push(*kw.0); j = j + 1i64; }
+            }
+            Option::None => { break; }
+        }
+    }
     return v;
 }
 
-// The snapshot row for `key`, or a sentinel `(-1, 0, 0, 0)` when the key has no
-// LIVE group. Used for both witnesses, so a group that vanished and a group that
-// answered wrongly are different failures.
+// The row for `key`, or `(-1, 0, 0, 0)` when the key has no live group, so a
+// group that vanished and a group that answered wrongly are different failures.
 fn find_key(v: &Vec<(i64, i64, i64, i64)>, k: i64) -> (i64, i64, i64, i64) {
     let mut i: i64 = 0i64;
     while i < v.len() {
@@ -222,14 +156,29 @@ fn find_key(v: &Vec<(i64, i64, i64, i64)>, k: i64) -> (i64, i64, i64, i64) {
     return (0i64 - 1i64, 0i64, 0i64, 0i64);
 }
 
-// ── THE CEILING, AS A MECHANISM RATHER THAN A SENTENCE ──────────────────────
-// The header used to say "EVERY ONE ≤ 125" and nothing refused a 126th. That is
-// the same form the sister fixtures record as having failed twice, so it is a
-// declaration the program checks now. `TOP_CODE` is the highest code an
-// assertion below may return; `check_layout` refuses a layout that does not fit
-// before any assertion runs, and `main` checks the code that actually came back.
-fn TOP_CODE()     -> i32 { return 87i32; }
-// 88..124 are headroom; 125 is the guard; 126/127/128+N belong to the shell.
+// A delta that creates exactly `g`.
+fn d_new(d: &ZSet<(i64, i64, i64, i64)>, g: (i64, i64, i64, i64)) -> bool {
+    return d.len() == 1i64 && d.weight(&g) == 1i64;
+}
+// A delta that replaces group row `o` by `n`.
+fn d_move(d: &ZSet<(i64, i64, i64, i64)>, o: (i64, i64, i64, i64), n: (i64, i64, i64, i64)) -> bool {
+    return d.len() == 2i64 && d.weight(&o) == 0i64 - 1i64 && d.weight(&n) == 1i64;
+}
+
+fn same(a: &ZSet<(i64, i64, i64, i64)>, b: &ZSet<(i64, i64, i64, i64)>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut it = a.iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => { if b.weight(kw.0) != kw.1 { return false; } }
+            Option::None => { break; }
+        }
+    }
+    return true;
+}
+
+fn TOP_CODE()     -> i32 { return 96i32; }
+// 97..124 are headroom; 125 is the guard; 126/127/128+N belong to the shell.
 fn EXIT_MAX()     -> i32 { return 124i32; }
 fn EXIT_OVERRUN() -> i32 { return 125i32; }
 
@@ -242,9 +191,7 @@ fn check_layout() -> i32 {
         println!("EXIT-CODE LAYOUT: ceiling {} collides with the guard {}", EXIT_MAX(), EXIT_OVERRUN());
         return EXIT_OVERRUN();
     }
-    // ⚠ A HARD 125, NOT `EXIT_OVERRUN()`: this branch fires exactly when
-    // `EXIT_OVERRUN` has been edited into the band it exists to stay out of, so
-    // reporting through it would report the defect using the defect.
+    // A hard 125: this branch fires when `EXIT_OVERRUN` itself is wrong.
     if EXIT_OVERRUN() > 125i32 {
         println!("EXIT-CODE LAYOUT: guard {} is itself in the shell/signal band", EXIT_OVERRUN());
         return 125i32;
@@ -252,44 +199,6 @@ fn check_layout() -> i32 {
     return 0i32;
 }
 
-// ── THE CENSUS: A STATE WITH NO CODE ────────────────────────────────────────
-// `.expected` was `exit: 0` with NO `stdout:` key, and `run_test.sh:217`
-// compares stdout only when the key is present — so an assertion that STOPPED
-// RUNNING was invisible here exactly as it was in
-// `deem_incr_static_retract_e2e`: delete one, the file still exits 0 and nothing
-// moves. This file needed the census for the same reason and by the same
-// evidence, and it is NOT a straight-line constant here: the four cells of the
-// post-refusal loop at the end are counted PER ITERATION, so a loop that stops
-// iterating lowers `chk` even though every `if` is still in the source.
-//
-// `chk` counts ASSERTION SITES THAT EXECUTED (via `bad`, the chokepoint all 56
-// predicates pass through, and `arm_ok` in the four `ElError` blocks' accepting
-// arm); `rows` accumulates the `.len()` each snapshot and each batch recompute
-// actually returned. Two axes of different kind on purpose: `chk` counts SYNTAX
-// that ran, `rows` counts DATA that came back, so deleting a predicate moves one
-// and deleting an EPOCH moves both.
-//
-// PINNED: `join ok chk=64 rows=23`. 64 = 52 single-line predicates + 4·2 in the
-// post-refusal loop + 4 refusal arms; 23 = the rows 13 snapshots and batch
-// recomputes handed back. HAND-DERIVED FIRST AND MEASURED SECOND, and they
-// agreed — a disagreement would have been evidence about the code, not a licence
-// to write down whatever printed.
-// PROVEN TO BITE, predicted then reverted: delete the `post.1 != pre.1` line in
-// the post-refusal loop — the count cell the pre-P3 emitter halved — and the run
-// still exits 0 but prints `chk=62`, TWO lower for ONE deleted line, because the
-// loop runs once per surviving group. `run_test.sh` says `FAIL: stdout mismatch`
-// and a fixture that used to swallow the deletion is red.
-// ⚠ WHAT THIS DOES NOT COVER, NAMED AT THE MECHANISM RATHER THAN LEFT TO BE
-// FOUND: a census sees an assertion that stops RUNNING, not one WEAKENED IN
-// PLACE. Rewriting a comparison into a tautology still calls the chokepoint once
-// and still reads the same rows, so `chk` and `rows` are unmoved — MEASURED
-// 2026-08-07 on the sister file, where `f64_to_bits(x) != f64_to_bits(x)` passed
-// green with the census at its full count. That failure belongs to review, not
-// to this counter.
-// ⚠ THIS PARAGRAPH WAS MISSING HERE while the sister file carried it and the
-// slice's report claimed all three files did. Two of the three census fixtures
-// documented a blind spot the third did not — added 2026-08-07. A limitation
-// recorded in one file of a family reads, from the other two, as no limitation.
 struct Tally { pub chk: i64, pub rows: i64 }
 
 fn bad(t: &mut Tally, c: bool) -> bool { t.chk = t.chk + 1i64; return c; }
@@ -304,70 +213,69 @@ fn main() -> i32 {
         println!("EXIT-CODE OVERRUN: an assertion returned {} > TOP_CODE {}", r, TOP_CODE());
         return EXIT_OVERRUN();
     }
-    // THE CENSUS, AND IT IS AN ASSERTION: `.expected` pins this line. Printed
-    // only on the success path, so a failing run still says nothing on stdout
-    // and is already red on its code.
+    // The census; printed only on success.
     if r == 0i32 { println!("join ok chk={} rows={}", t.chk, t.rows); }
     return r;
 }
 
 fn assertions(t: &mut Tally) -> i32 {
-    let mut h: QjIncr = qj_incremental();
+    let mut h: QjCircuit = QjCircuit::new();
+    let mut hj: QjCircuit = QjCircuit::new();
 
-    // ══ EPOCH 0 — one side at a time; the first call matches nothing ═══════
-    let a1: Vec<A> = a_row(1i64, 10i64);
-    let b1: Vec<B> = b_row(1i64, 100i64);
-    let n0a: i64 = match qj_apply(&mut h, 0i32, 1i64, a1.as_slice(), b1.as_slice()) {
-        Result::Ok(n) => { n } Result::Err(_e) => { return 1i32; }
+    // ══ EPOCH 0 — one side at a time; the first tick matches nothing ═══════
+    let d0a: Delta<(i64, i64, i64, i64)> = match tick_a(&mut h, 1i64, 10i64, 1i64) {
+        Result::Ok(d) => { d } Result::Err(_e) => { return 1i32; }
     };
-    if bad(t, n0a != 0i64) { return 10i32; }
-    let n0b: i64 = match qj_apply(&mut h, 1i32, 1i64, a1.as_slice(), b1.as_slice()) {
-        Result::Ok(n) => { n } Result::Err(_e) => { return 1i32; }
+    if bad(t, d0a.len() != 0i64) { return 10i32; }
+    let d0b: Delta<(i64, i64, i64, i64)> = match tick_b(&mut h, 1i64, 100i64, 1i64) {
+        Result::Ok(d) => { d } Result::Err(_e) => { return 1i32; }
     };
-    if bad(t, n0b != 1i64) { return 11i32; }
-    let s0: Vec<(i64, i64, i64, i64)> = match qj_snapshot(&h) {
-        Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; }
-    };
+    if bad(t, !d_new(&d0b, (1i64, 1i64, 100i64, 10i64))) { return 11i32; }
+    let s0: Vec<(i64, i64, i64, i64)> = rows_of(h.snapshot());
     t.rows = t.rows + s0.len();
     if bad(t, s0.len() != 1i64) { return 12i32; }
     let g0: (i64, i64, i64, i64) = find_key(&s0, 1i64);
     if bad(t, g0.1 != 1i64 || g0.2 != 100i64 || g0.3 != 10i64) { return 13i32; }
 
+    // twin: {+a1, +b1} in one tick — the pair is the cross term alone
+    let j0: Delta<(i64, i64, i64, i64)> = match tick_ab(&mut hj, 1i64, 10i64, 1i64, 1i64, 100i64, 1i64) {
+        Result::Ok(d) => { d } Result::Err(_e) => { return 96i32; }
+    };
+    if bad(t, !d_new(&j0, (1i64, 1i64, 100i64, 10i64))) { return 88i32; }
+
     // ══ EPOCH 1 — BOTH SIDES CHANGE. THE DOUBLE-COUNT CONTROL. ════════════
-    // correct 4/402 · double-count 5/503 · lost-cross-term 3/301.
-    let a2: Vec<A> = a_row(1i64, 11i64);
-    let b2: Vec<B> = b_row(1i64, 101i64);
-    let n1a: i64 = match qj_apply(&mut h, 0i32, 1i64, a2.as_slice(), b2.as_slice()) {
-        Result::Ok(n) => { n } Result::Err(_e) => { return 2i32; }
+    // correct 4/402 · double-count 5/503 · lost cross term 3/301.
+    let d1a: Delta<(i64, i64, i64, i64)> = match tick_a(&mut h, 1i64, 11i64, 1i64) {
+        Result::Ok(d) => { d } Result::Err(_e) => { return 2i32; }
     };
-    if bad(t, n1a != 1i64) { return 14i32; }
-    let n1b: i64 = match qj_apply(&mut h, 1i32, 1i64, a2.as_slice(), b2.as_slice()) {
-        Result::Ok(n) => { n } Result::Err(_e) => { return 2i32; }
+    if bad(t, !d_move(&d1a, (1i64, 1i64, 100i64, 10i64), (1i64, 2i64, 200i64, 10i64))) { return 14i32; }
+    let d1b: Delta<(i64, i64, i64, i64)> = match tick_b(&mut h, 1i64, 101i64, 1i64) {
+        Result::Ok(d) => { d } Result::Err(_e) => { return 2i32; }
     };
-    // ⚠ TWO, AND THIS SINGLE NUMBER IS WHERE THE ORDER SHOWS. `b2` pairs with
-    // BOTH stored A rows because `a2` was integrated by the previous call. An
-    // emitter that read A pre-delta answers 1 here.
-    if bad(t, n1b != 2i64) { return 15i32; }
-    let s1: Vec<(i64, i64, i64, i64)> = match qj_snapshot(&h) {
-        Result::Ok(v) => { v } Result::Err(_e) => { return 2i32; }
-    };
+    // ⚠ b2 pairs with BOTH stored A rows because the previous tick integrated
+    // a2. A circuit reading A pre-delta lands on (1,3,301,10).
+    if bad(t, !d_move(&d1b, (1i64, 2i64, 200i64, 10i64), (1i64, 4i64, 402i64, 10i64))) { return 15i32; }
+    let s1: Vec<(i64, i64, i64, i64)> = rows_of(h.snapshot());
     t.rows = t.rows + s1.len();
     if bad(t, s1.len() != 1i64) { return 16i32; }
     let g1: (i64, i64, i64, i64) = find_key(&s1, 1i64);
-    if bad(t, g1.1 != 4i64  ) { return 17i32; }   // ← THE double-count assertion
-    if bad(t, g1.2 != 402i64) { return 18i32; }   // ← and its independent witness
+    if bad(t, g1.1 != 4i64  ) { return 17i32; }   // the double-count assertion
+    if bad(t, g1.2 != 402i64) { return 18i32; }   // and its independent witness
     if bad(t, g1.3 != 10i64 ) { return 19i32; }
 
+    // twin: {+a2, +b2} in one tick — ∆A⋈B + A⋈∆B + ∆A⋈∆B = 1 + 1 + 1 pairs
+    let j1: Delta<(i64, i64, i64, i64)> = match tick_ab(&mut hj, 1i64, 11i64, 1i64, 1i64, 101i64, 1i64) {
+        Result::Ok(d) => { d } Result::Err(_e) => { return 96i32; }
+    };
+    if bad(t, !d_move(&j1, (1i64, 1i64, 100i64, 10i64), (1i64, 4i64, 402i64, 10i64))) { return 89i32; }
+    if bad(t, !same(hj.snapshot(), h.snapshot())) { return 90i32; }
+
     // ══ EPOCH 2 — an unmatched delta row creates NO group ══════════════════
-    let a9: Vec<A> = a_row(9i64, 1i64);
-    let b9: Vec<B> = b_row(9i64, 7i64);
-    let n2: i64 = match qj_apply(&mut h, 0i32, 1i64, a9.as_slice(), b9.as_slice()) {
-        Result::Ok(n) => { n } Result::Err(_e) => { return 3i32; }
+    let d2: Delta<(i64, i64, i64, i64)> = match tick_a(&mut h, 9i64, 1i64, 1i64) {
+        Result::Ok(d) => { d } Result::Err(_e) => { return 3i32; }
     };
-    if bad(t, n2 != 0i64) { return 20i32; }
-    let s2: Vec<(i64, i64, i64, i64)> = match qj_snapshot(&h) {
-        Result::Ok(v) => { v } Result::Err(_e) => { return 3i32; }
-    };
+    if bad(t, d2.len() != 0i64) { return 20i32; }
+    let s2: Vec<(i64, i64, i64, i64)> = rows_of(h.snapshot());
     t.rows = t.rows + s2.len();
     if bad(t, s2.len() != 1i64) { return 21i32; }
     if bad(t, find_key(&s2, 9i64).0 != (0i64 - 1i64)) { return 22i32; }
@@ -375,13 +283,11 @@ fn assertions(t: &mut Tally) -> i32 {
     if bad(t, g2.1 != 4i64) { return 23i32; }
 
     // ══ EPOCH 3 — the partner arrives; the second group appears ════════════
-    let n3: i64 = match qj_apply(&mut h, 1i32, 1i64, a9.as_slice(), b9.as_slice()) {
-        Result::Ok(n) => { n } Result::Err(_e) => { return 4i32; }
+    let d3: Delta<(i64, i64, i64, i64)> = match tick_b(&mut h, 9i64, 7i64, 1i64) {
+        Result::Ok(d) => { d } Result::Err(_e) => { return 4i32; }
     };
-    if bad(t, n3 != 1i64) { return 24i32; }
-    let s3: Vec<(i64, i64, i64, i64)> = match qj_snapshot(&h) {
-        Result::Ok(v) => { v } Result::Err(_e) => { return 4i32; }
-    };
+    if bad(t, !d_new(&d3, (9i64, 1i64, 7i64, 1i64))) { return 24i32; }
+    let s3: Vec<(i64, i64, i64, i64)> = rows_of(h.snapshot());
     t.rows = t.rows + s3.len();
     if bad(t, s3.len() != 2i64) { return 25i32; }
     let g3a: (i64, i64, i64, i64) = find_key(&s3, 1i64);
@@ -392,21 +298,24 @@ fn assertions(t: &mut Tally) -> i32 {
     if bad(t, g3b.2 != 7i64) { return 29i32; }
     if bad(t, g3b.3 != 1i64) { return 30i32; }
 
-    // ══ EPOCH 4 — RETRACTION ON BOTH SIDES IN ONE EPOCH ═══════════════════
-    let n4a: i64 = match qj_apply(&mut h, 0i32, 0i64 - 1i64, a2.as_slice(), b2.as_slice()) {
-        Result::Ok(n) => { n } Result::Err(_e) => { return 5i32; }
+    // twin: epochs 2+3 as {+a9, +b9} in one tick — the cross term alone
+    let j3: Delta<(i64, i64, i64, i64)> = match tick_ab(&mut hj, 9i64, 1i64, 1i64, 9i64, 7i64, 1i64) {
+        Result::Ok(d) => { d } Result::Err(_e) => { return 96i32; }
     };
-    if bad(t, n4a != 2i64) { return 32i32; }
-    let n4b: i64 = match qj_apply(&mut h, 1i32, 0i64 - 1i64, a2.as_slice(), b2.as_slice()) {
-        Result::Ok(n) => { n } Result::Err(_e) => { return 5i32; }
+    if bad(t, !d_new(&j3, (9i64, 1i64, 7i64, 1i64))) { return 91i32; }
+
+    // ══ EPOCH 4 — RETRACTION ON BOTH SIDES ═══════════════════════════════
+    let d4a: Delta<(i64, i64, i64, i64)> = match tick_a(&mut h, 1i64, 11i64, 0i64 - 1i64) {
+        Result::Ok(d) => { d } Result::Err(_e) => { return 5i32; }
     };
-    // ⚠ ONE, NOT TWO. `a2` sits at multiplicity 0 after the previous call, so it
-    // must not pair. An emitter joining against a stale side answers 2 and
+    if bad(t, !d_move(&d4a, (1i64, 4i64, 402i64, 10i64), (1i64, 2i64, 201i64, 10i64))) { return 32i32; }
+    let d4b: Delta<(i64, i64, i64, i64)> = match tick_b(&mut h, 1i64, 101i64, 0i64 - 1i64) {
+        Result::Ok(d) => { d } Result::Err(_e) => { return 5i32; }
+    };
+    // ⚠ ONE pair, not two: a2 is no longer held. Joining against a stale A
     // empties the group.
-    if bad(t, n4b != 1i64) { return 33i32; }
-    let s4: Vec<(i64, i64, i64, i64)> = match qj_snapshot(&h) {
-        Result::Ok(v) => { v } Result::Err(_e) => { return 5i32; }
-    };
+    if bad(t, !d_move(&d4b, (1i64, 2i64, 201i64, 10i64), (1i64, 1i64, 100i64, 10i64))) { return 33i32; }
+    let s4: Vec<(i64, i64, i64, i64)> = rows_of(h.snapshot());
     t.rows = t.rows + s4.len();
     if bad(t, s4.len() != 2i64) { return 34i32; }
     let g4: (i64, i64, i64, i64) = find_key(&s4, 1i64);
@@ -417,7 +326,14 @@ fn assertions(t: &mut Tally) -> i32 {
     if bad(t, g4b.1 != 1i64) { return 38i32; }
     if bad(t, g4b.2 != 7i64) { return 39i32; }
 
-    // ── WITNESS (ii) HERE: the batch fn over the SURVIVING multiset ────────
+    // twin: {-a2, -b2} in one tick — -2 -2 +1 = -3 pairs
+    let j4: Delta<(i64, i64, i64, i64)> = match tick_ab(&mut hj, 1i64, 11i64, 0i64 - 1i64, 1i64, 101i64, 0i64 - 1i64) {
+        Result::Ok(d) => { d } Result::Err(_e) => { return 96i32; }
+    };
+    if bad(t, !d_move(&j4, (1i64, 4i64, 402i64, 10i64), (1i64, 1i64, 100i64, 10i64))) { return 92i32; }
+    if bad(t, !same(hj.snapshot(), h.snapshot())) { return 93i32; }
+
+    // ── witness (ii): the batch fn over the surviving multiset ─────────────
     // live A = {a1, a9}, live B = {b1, b9}.
     let av1: Vec<A> = { let mut o: Vec<A> = vec_new::<A>();
                         o.push(A { k: 1i64, x: 10i64 });
@@ -435,24 +351,22 @@ fn assertions(t: &mut Tally) -> i32 {
     let w1b: (i64, i64, i64, i64) = find_key(&q1, 9i64);
     if bad(t, w1b.1 != g4b.1 || w1b.2 != g4b.2 || w1b.3 != g4b.3) { return 62i32; }
 
-    // ══ EPOCH 5 — the map RE-DERIVES `lo` when the cached best is retracted ═
-    let n5a: i64 = match qj_apply(&mut h, 0i32, 1i64, a2.as_slice(), b2.as_slice()) {
-        Result::Ok(n) => { n } Result::Err(_e) => { return 7i32; }
+    // ══ EPOCH 5 — `lo` is RE-DERIVED when the best value is retracted ═════
+    let d5a: Delta<(i64, i64, i64, i64)> = match tick_a(&mut h, 1i64, 11i64, 1i64) {
+        Result::Ok(d) => { d } Result::Err(_e) => { return 7i32; }
     };
-    if bad(t, n5a != 1i64) { return 40i32; }
-    let n5b: i64 = match qj_apply(&mut h, 0i32, 0i64 - 1i64, a1.as_slice(), b1.as_slice()) {
-        Result::Ok(n) => { n } Result::Err(_e) => { return 7i32; }
+    if bad(t, !d_move(&d5a, (1i64, 1i64, 100i64, 10i64), (1i64, 2i64, 200i64, 10i64))) { return 40i32; }
+    let d5b: Delta<(i64, i64, i64, i64)> = match tick_a(&mut h, 1i64, 10i64, 0i64 - 1i64) {
+        Result::Ok(d) => { d } Result::Err(_e) => { return 7i32; }
     };
-    if bad(t, n5b != 1i64) { return 41i32; }
-    let s5: Vec<(i64, i64, i64, i64)> = match qj_snapshot(&h) {
-        Result::Ok(v) => { v } Result::Err(_e) => { return 7i32; }
-    };
+    if bad(t, !d_move(&d5b, (1i64, 2i64, 200i64, 10i64), (1i64, 1i64, 100i64, 11i64))) { return 41i32; }
+    let s5: Vec<(i64, i64, i64, i64)> = rows_of(h.snapshot());
     t.rows = t.rows + s5.len();
     let g5: (i64, i64, i64, i64) = find_key(&s5, 1i64);
     if bad(t, g5.1 != 1i64  ) { return 42i32; }
     if bad(t, g5.2 != 100i64) { return 43i32; }
-    // ⚠ 11, RE-DERIVED. The cached best 10 came from `a1`, which is gone; a
-    // scalar `min` cell with no multiplicity map answers 10 here.
+    // ⚠ 11: the best 10 came from a1, which is gone; a scalar `min` cell
+    // answers 10.
     if bad(t, g5.3 != 11i64 ) { return 44i32; }
 
     // witness (ii): live A = {a2, a9}, live B = {b1, b9}
@@ -470,37 +384,30 @@ fn assertions(t: &mut Tally) -> i32 {
     if bad(t, w2b.1 != g5b.1 || w2b.2 != g5b.2 || w2b.3 != g5b.3) { return 64i32; }
 
     // ══ EPOCH 6 — |w| > 1: the pair weight is a PRODUCT ════════════════════
-    let n6a: i64 = match qj_apply(&mut h, 1i32, 2i64, a1.as_slice(), b1.as_slice()) {
-        Result::Ok(n) => { n } Result::Err(_e) => { return 8i32; }
+    let d6a: Delta<(i64, i64, i64, i64)> = match tick_b(&mut h, 1i64, 100i64, 2i64) {
+        Result::Ok(d) => { d } Result::Err(_e) => { return 8i32; }
     };
-    if bad(t, n6a != 1i64) { return 46i32; }
-    let s6: Vec<(i64, i64, i64, i64)> = match qj_snapshot(&h) {
-        Result::Ok(v) => { v } Result::Err(_e) => { return 8i32; }
-    };
+    if bad(t, !d_move(&d6a, (1i64, 1i64, 100i64, 11i64), (1i64, 3i64, 300i64, 11i64))) { return 46i32; }
+    let s6: Vec<(i64, i64, i64, i64)> = rows_of(h.snapshot());
     t.rows = t.rows + s6.len();
     let g6: (i64, i64, i64, i64) = find_key(&s6, 1i64);
-    // ONE fold, at weight 1·2 = 2. An emitter folding at the delta's own weight
-    // answers c = 2 and t = 200.
+    // the pair at weight 1·2 = 2; folding at the delta's sign answers 2/200
     if bad(t, g6.1 != 3i64  ) { return 47i32; }
     if bad(t, g6.2 != 300i64) { return 48i32; }
-    let n6b: i64 = match qj_apply(&mut h, 0i32, 1i64, a1.as_slice(), b1.as_slice()) {
-        Result::Ok(n) => { n } Result::Err(_e) => { return 8i32; }
+    let d6b: Delta<(i64, i64, i64, i64)> = match tick_a(&mut h, 1i64, 10i64, 1i64) {
+        Result::Ok(d) => { d } Result::Err(_e) => { return 8i32; }
     };
-    if bad(t, n6b != 1i64) { return 49i32; }
-    let s6b: Vec<(i64, i64, i64, i64)> = match qj_snapshot(&h) {
-        Result::Ok(v) => { v } Result::Err(_e) => { return 8i32; }
-    };
+    if bad(t, !d_move(&d6b, (1i64, 3i64, 300i64, 11i64), (1i64, 6i64, 600i64, 10i64))) { return 49i32; }
+    let s6b: Vec<(i64, i64, i64, i64)> = rows_of(h.snapshot());
     t.rows = t.rows + s6b.len();
     let g6b: (i64, i64, i64, i64) = find_key(&s6b, 1i64);
-    // b1 now has multiplicity 3, so a1 ⋈ b1 carries weight 3.
+    // b1 is held 3×, so a1 ⋈ b1 carries weight 3.
     if bad(t, g6b.1 != 6i64  ) { return 50i32; }
     if bad(t, g6b.2 != 600i64) { return 51i32; }
     if bad(t, g6b.3 != 10i64 ) { return 45i32; }
 
-    // witness (ii): live A = {a1×1, a2×1, a9×1}, live B = {b1×3, b9×1} — a
-    // multiplicity of 3 IS three copies of the row, so the batch array lists it
-    // three times. That identity is what makes weighted apply and batch
-    // recompute the same question.
+    // witness (ii): live A = {a1, a2, a9}, live B = {b1×3, b9}; a multiplicity
+    // of 3 is three copies of the row.
     let av3: Vec<A> = { let mut o: Vec<A> = vec_new::<A>();
                         o.push(A { k: 1i64, x: 11i64 });
                         o.push(A { k: 9i64, x:  1i64 });
@@ -524,30 +431,14 @@ fn assertions(t: &mut Tally) -> i32 {
     if bad(t, w3b.1 != g6c.1 || w3b.2 != g6c.2 || w3b.3 != g6c.3) { return 69i32; }
 
     // ══ EPOCH 7 — retracting a row the relation never held ════════════════
-    // ⚠ THE ARM IS NAMED. `Result::Err(_e) => {}` would pass on any arm, and the
-    // arms exist because one name used to stand for two different mistakes.
-    //
-    // ⚠⚠ AND THE ARM IS NOT ENOUGH — THIS IS THE CELL THAT WAS MISSING AND IT
-    // COST A REAL DEFECT. Asserting only that `Err(RetractAbsent)` comes back
-    // says nothing about the HANDLE, and the first emitter to pass this block
-    // ran the identity search AFTER the fold nest: it folded every matching
-    // pair at a negative weight and only then refused. On this very data the
-    // group read (n 2, sv -1976, sm 70) where the truth is (n 4, sv 22, sm 140)
-    // — a value present in no row subtracted twice out of `sum`, an untouched
-    // group's count halved — and the block was GREEN, because it only ever
-    // looked at the error. A refusal is a promise about state, so the state is
-    // what must be asserted.
-    // ⚠ The neighbouring `three_ways` block G pins exactly this contract for
-    // the TAG path ("THE HANDLE IS UNTOUCHED BY THE REFUSAL"). Until this
-    // block existed the corpus asserted it for one refusal and not the other,
-    // so a caller could not tell the two `Err`s apart.
-    let snap_pre: Vec<(i64, i64, i64, i64)> = match qj_snapshot(&h) {
-        Result::Ok(v) => { v } Result::Err(_e) => { return 76i32; }
-    };
-    t.rows = t.rows + snap_pre.len();
-    let a5: Vec<A> = a_row(5i64, 5i64);
-    match qj_apply(&mut h, 0i32, 0i64 - 1i64, a5.as_slice(), b1.as_slice()) {
-        Result::Ok(_n) => { return 52i32; }
+    // The arm is named, and the state after the refusals is asserted below: a
+    // refusal is a promise about state.
+    let snap_pre: ZSet<(i64, i64, i64, i64)> = h.snapshot().clone_zset();
+    let pre_rows: Vec<(i64, i64, i64, i64)> = rows_of(&snap_pre);
+    t.rows = t.rows + pre_rows.len();
+    // (i) no partner on `k`, never held
+    match tick_a(&mut h, 5i64, 5i64, 0i64 - 1i64) {
+        Result::Ok(_d) => { return 52i32; }
         Result::Err(e7) => {
             match e7 {
                 ElError::RetractAbsent => { arm_ok(t); }
@@ -559,19 +450,11 @@ fn assertions(t: &mut Tally) -> i32 {
             }
         }
     }
-    // ⚠⚠ AND THE ROW ABOVE CANNOT SEE THE DEFECT THIS BLOCK EXISTS FOR — MEASURED,
-    // NOT REASONED. `(5,5)` matches NO stored partner on `k`, so the fold nest
-    // runs zero iterations and there is nothing to corrupt: with the refusal
-    // deliberately moved back below the nest, this fixture stayed GREEN. The
-    // discriminating row must MATCH ON THE JOIN KEY while being ABSENT BY
-    // IDENTITY — then the nest folds every partner at a negative weight before
-    // the refusal is ever reached. `k = 1` is populated on both sides; `x = 999`
-    // is in no row.
-    // This is the same selection rule the sister fixtures state: an assertion
-    // that cannot reach the mechanism is not a weaker test, it is not a test.
-    let a1x: Vec<A> = a_row(1i64, 999i64);
-    match qj_apply(&mut h, 0i32, 0i64 - 1i64, a1x.as_slice(), b1.as_slice()) {
-        Result::Ok(_n) => { return 83i32; }
+    // (ii) MATCHES on the join key (k = 1 is populated on both sides) but is
+    // absent by identity (x = 999 is in no row). Folding the pairs before
+    // refusing corrupts group 1; (i) cannot see that, since it pairs nothing.
+    match tick_a(&mut h, 1i64, 999i64, 0i64 - 1i64) {
+        Result::Ok(_d) => { return 83i32; }
         Result::Err(e7b) => {
             match e7b {
                 ElError::RetractAbsent => { arm_ok(t); }
@@ -583,58 +466,39 @@ fn assertions(t: &mut Tally) -> i32 {
             }
         }
     }
-
-    // ══ EPOCH 8 — AN OUT-OF-RANGE SOURCE TAG IS AN ERROR ══════════════════
-    // ⚠ THIS IS THE ASSERTION THE OLD `Ok(0)` COULD NOT CARRY. There are two
-    // relations, so tag 2 names neither; before P3 the emitted body answered
-    // `Ok(0)` — a call that folded nothing and reported success.
-    match qj_apply(&mut h, 2i32, 1i64, a1.as_slice(), b1.as_slice()) {
-        Result::Ok(_n) => { return 57i32; }
-        Result::Err(e8) => {
-            match e8 {
-                ElError::SrcUnknown => { arm_ok(t); }
-                ElError::RetractAbsent => { return 58i32; }
-                ElError::Underflow  => { return 59i32; }
-                ElError::Overflow   => { return 31i32; }
-                ElError::DivByZero  => { return 70i32; }
-                ElError::Parse      => { return 70i32; }
-            }
-        }
-    }
-    // …and a NEGATIVE tag is out of range at the other end.
-    match qj_apply(&mut h, 0i32 - 1i32, 1i64, a1.as_slice(), b1.as_slice()) {
-        Result::Ok(_n) => { return 71i32; }
-        Result::Err(e9) => {
-            match e9 {
-                ElError::SrcUnknown => { arm_ok(t); }
-                ElError::RetractAbsent => { return 72i32; }
-                ElError::Underflow  => { return 73i32; }
-                ElError::Overflow   => { return 74i32; }
-                ElError::DivByZero  => { return 75i32; }
-                ElError::Parse      => { return 75i32; }
+    // (iii) one tick over BOTH sources: a legal +b1 and the absent -(1,999).
+    // Refused whole; the +b1 must not land.
+    match tick_ab(&mut h, 1i64, 999i64, 0i64 - 1i64, 1i64, 100i64, 1i64) {
+        Result::Ok(_d) => { return 94i32; }
+        Result::Err(e7c) => {
+            match e7c {
+                ElError::RetractAbsent => { arm_ok(t); }
+                ElError::Underflow  => { return 95i32; }
+                ElError::Overflow   => { return 95i32; }
+                ElError::DivByZero  => { return 95i32; }
+                ElError::Parse      => { return 95i32; }
+                ElError::SrcUnknown => { return 95i32; }
             }
         }
     }
 
-    // ══ THE STATE AFTER THREE REFUSALS — element by element ═══════════════
-    // Epoch 7 refused a never-held retraction; epoch 8 refused an out-of-range
-    // tag twice. None of the three may have moved a cell. Compared against the
-    // snapshot taken BEFORE epoch 7, not against hand constants, so this stays
-    // true when the numbers above change.
-    let snap_post: Vec<(i64, i64, i64, i64)> = match qj_snapshot(&h) {
-        Result::Ok(v) => { v } Result::Err(_e) => { return 77i32; }
-    };
-    t.rows = t.rows + snap_post.len();
-    if bad(t, snap_post.len() != snap_pre.len()) { return 78i32; }
-    let mut __z: i64 = 0i64;
-    while __z < snap_pre.len() {
-        let pre: (i64, i64, i64, i64) = snap_pre.get(__z);
-        let post: (i64, i64, i64, i64) = snap_post.get(__z);
+    // ══ EPOCH 8 — not portable (see header): a tick cannot name a source
+    // the query lacks.
+
+    // ══ THE STATE AFTER THREE REFUSALS — group by group ═══════════════════
+    // Compared against the snapshot taken BEFORE epoch 7, by key.
+    let post_rows: Vec<(i64, i64, i64, i64)> = rows_of(h.snapshot());
+    t.rows = t.rows + post_rows.len();
+    if bad(t, post_rows.len() != pre_rows.len()) { return 78i32; }
+    let mut z: i64 = 0i64;
+    while z < pre_rows.len() {
+        let pre: (i64, i64, i64, i64) = pre_rows.get(z);
+        let post: (i64, i64, i64, i64) = find_key(&post_rows, pre.0);
         if bad(t, post.0 != pre.0) { return 79i32; }
-        if bad(t, post.1 != pre.1) { return 80i32; }   // count — halved by the old order
-        if bad(t, post.2 != pre.2) { return 81i32; }   // sum   — the 999 subtracted twice
-        if bad(t, post.3 != pre.3) { return 82i32; }   // min   — the map rescanned
-        __z = __z + 1i64;
+        if bad(t, post.1 != pre.1) { return 80i32; }   // count
+        if bad(t, post.2 != pre.2) { return 81i32; }   // sum
+        if bad(t, post.3 != pre.3) { return 82i32; }   // min
+        z = z + 1i64;
     }
 
     return 0i32;

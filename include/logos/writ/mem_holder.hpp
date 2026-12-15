@@ -35,8 +35,8 @@ public:
     // Wrap a rigid single-segment blob (a compactify() dump) as a fresh holder
     // (refcount 1). Self-relative pointers in the blob resolve in place.
     [[nodiscard]] static logos::expected<MemHolder*>
-    from_bytes(const void* data, size_t size) noexcept {
-        LOGOS_TRY(auto arena, Arena::from_bytes(data, size));
+    from_bytes(const void* data, size_t size, ArenaMode mode = ArenaMode::GrowableSingleChunk) noexcept {
+        LOGOS_TRY(auto arena, Arena::from_bytes(data, size, mode));
         auto* h = new (std::nothrow) MemHolder(std::move(arena));
         if (!h) [[unlikely]] return std::unexpected(logos::err(ErrCode::out_of_memory));
         h->ref_count_.store(1, std::memory_order_relaxed);

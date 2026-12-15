@@ -1,0 +1,14 @@
+// A block-form metacall returning `&str`: the thunk is built as a blob, and a
+// blob thunk is a `<metaprog-thunk>` like a source thunk, so its `&str` result
+// (serialized back as a constant) needs no lifetime to borrow from.
+package metacall_block_str_ret;
+
+fn pick(a: &str) -> &str {
+    return a;
+}
+
+fn main() -> i32 {
+    let s: &str = metacall { pick("abc") };
+    if s.len() != 3 { return 1; }
+    return 42;
+}

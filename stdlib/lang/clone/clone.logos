@@ -37,6 +37,10 @@ impl Clone for f32   { fn clone(&self) -> f32   { return *self; } }
 impl Clone for f64   { fn clone(&self) -> f64   { return *self; } }
 impl Clone for bool  { fn clone(&self) -> bool  { return *self; } }
 impl Clone for char  { fn clone(&self) -> char  { return *self; } }
+impl Clone for u24   { fn clone(&self) -> u24   { return *self; } }
+impl Clone for i24   { fn clone(&self) -> i24   { return *self; } }
+impl Clone for u56   { fn clone(&self) -> u56   { return *self; } }
+impl Clone for i56   { fn clone(&self) -> i56   { return *self; } }
 
 impl Copy for i8    {}
 impl Copy for i16   {}
@@ -54,6 +58,10 @@ impl Copy for f32   {}
 impl Copy for f64   {}
 impl Copy for bool  {}
 impl Copy for char  {}
+impl Copy for u24   {}
+impl Copy for i24   {}
+impl Copy for u56   {}
+impl Copy for i56   {}
 
 // A shared reference is Clone by copying the reference (Rust's
 // `impl<T: ?Sized> Clone for &T`).

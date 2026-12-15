@@ -1,0 +1,1 @@
+pattern: enum 'logos.lang.option.Option' != scrutinee 'qualified_variant_pattern_not_the_local_homonym.Option'

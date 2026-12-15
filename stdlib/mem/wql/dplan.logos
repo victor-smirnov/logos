@@ -949,7 +949,7 @@ pub fn plan_incremental(ds: &DSimple, prm: &MacroParams, qn: &str, h: &Writ) -> 
         let mut rty: String = String::new();
         let mut rex: String = String::new();
         let mut owned: bool = false;
-        rowid = incr_rowid_text(&ty, ch.base_ty, ch.base_var, &mut rty, &mut rex, &mut owned);
+        rowid = incr_rowid_text(&ty, ch.base_ty, ch.base_var, &mut rty, &mut rex, &mut owned, false);
         rid_trace(qn, if rowid { RI_ROW() } else { RI_FOOTPRINT() });
     }
     return DIncr { admit: true, retract: retr, dred: dred, rowid: rowid };
@@ -1591,9 +1591,23 @@ pub fn incr_retract_eligible(aggs: &Vec<CAgg>, acc: &Vec<&str>,
 /// `false` (nothing written that matters) when a field is none of scalar,
 /// `str`, `String`, float — a named type is not walked, for `incr_row_ty_ok`'s
 /// transitivity reason — or the row was never stamped. `owned` is set when a
-/// component is a `String`, so the store's copies must clone.
+/// component is a `String`, so the store's copies must clone. `zrow`: the row
+/// is a circuit's Z-set row, so a named field needs `Hash` too, and a `Vec<E>`
+/// field is carried whole (E an integer / bool, or named with Eq + Hash +
+/// Clone): the circuit's rows hold what a traversal step walks.
+// `Vec<E>` with E a set element by value: an integer, a bool, or a named type
+// with Eq + Hash + Clone.
+fn vec_elem_carried(t: &ElTypes, ftn: &str) -> bool {
+    if !str_starts_with(ftn, "Vec<") || !str_ends_with(ftn, ">") { return false; }
+    let e: &str = unsafe { str_from_raw((ftn.as_ptr() as i64 + 4i64) as *const u8, ftn.len() - 5i64) };
+    let cls: i32 = el_class_lookup(e);
+    if cls == EL_TY_INT() || cls == EL_TY_BOOL() { return true; }
+    return cls < 0i32 && t.is_named(e) && has_trait_named("logos.lang.cmp::Eq", e)
+        && has_trait_named("logos.lang.hash::Hash", e) && has_trait_named("logos.lang.clone::Clone", e);
+}
+
 pub fn incr_rowid_text(t: &ElTypes, row_ty: &str, v: &str, ty_out: &mut String,
-                   ex_out: &mut String, owned: &mut bool) -> bool {
+                   ex_out: &mut String, owned: &mut bool, zrow: bool) -> bool {
     if row_ty.len() == 0i64 { return false; }
     if !t.type_stamped(row_ty) { return false; }
     ty_out.push_str("(");
@@ -1626,7 +1640,8 @@ pub fn incr_rowid_text(t: &ElTypes, row_ty: &str, v: &str, ty_out: &mut String,
                 ty_out.push_str(ftn);
                 ex_out.push_str(v); ex_out.push_str("."); ex_out.push_str(col);
             } else if cls < 0i32 && t.is_named(ftn)
-                      && has_trait_named("logos.lang.cmp::Eq", ftn) {
+                      && has_trait_named("logos.lang.cmp::Eq", ftn)
+                      && (!zrow || has_trait_named("logos.lang.hash::Hash", ftn)) {
                 // A NAMED field joins the identity under Rust's bounds for a
                 // set element: `Eq` (an identity must be reflexive), and
                 // `Copy` (held by value) or `Clone` (copied, so the store owns
@@ -1643,6 +1658,12 @@ pub fn incr_rowid_text(t: &ElTypes, row_ty: &str, v: &str, ty_out: &mut String,
                 } else {
                     return false;
                 }
+            } else if zrow && str_eq(ftn, "Vec") && vec_elem_carried(t, host_field_type(&oview_module_ast(), row_ty, col)) {
+                // the stamp spells a Vec field bare: its element from the host
+                ty_out.push_str(host_field_type(&oview_module_ast(), row_ty, col));
+                ex_out.push_str("("); ex_out.push_str(v); ex_out.push_str(".");
+                ex_out.push_str(col); ex_out.push_str(").clone()");
+                *owned = true;
             } else {
                 return false;
             }

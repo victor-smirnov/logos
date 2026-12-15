@@ -1,0 +1,10 @@
+// A HANDLER TRIGGER ON A BLOCK-LOCAL ITEM OTHER THAN A TYPE IS REFUSED, NOT
+// DROPPED (rustc refuses `#[derive]` on a fn too: "derive may only be applied
+// to structs, enums and unions").
+package block_local_trigger_on_fn_fail;
+use logos.std.compiler.metaprog;
+fn main() -> i32 {
+    #[derive_clone]
+    fn f() -> i32 { return 1; }
+    return f();
+}

@@ -1,0 +1,12 @@
+package extern_pub_cross_pkg;
+// A `pub extern fn` and a `pub fn` inside an extern block are callable from
+// an importing package; private externs are reached through the package's
+// own pub wrappers.
+use myffi;
+fn main() -> i32 {
+    let a: i64 = unsafe { myffi::labs(-20i64) };
+    let b: i64 = unsafe { myffi::llabs(-3i64) };
+    let c: i32 = myffi::wrapped_abs(-7);
+    let d: i32 = myffi::wrapped_upper(97);
+    (a + b) as i32 + c + d - 65
+}

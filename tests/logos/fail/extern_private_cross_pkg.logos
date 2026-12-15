@@ -1,0 +1,4 @@
+package extern_private_cross_pkg;
+// An `extern fn` without `pub` is private to its package (Rust E0603).
+use myffi;
+fn main() -> i32 { unsafe { myffi::abs(-7) } }

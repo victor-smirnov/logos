@@ -187,7 +187,7 @@ struct MetaprogHandlerStage { std::string trigger; std::string hook_fn;
                               // gains — a capability being synthesized is not absent (#723).
                               std::string implements; };
 struct MetaprogTargetStage  { size_t ast_idx; uint32_t item_offset; std::string trigger;
-                              std::string target_name; };
+                              std::string target_name; std::string home = {}; };
 
 class SemaChecker {
 public:
@@ -241,7 +241,12 @@ public:
     // the EMITTER for a generated doc; empty for an ordinary source file, which
     // then keys on its own path. Lifetime-borrowed like the others.
     void set_ast_unit_key(const std::vector<std::string>* v) { ast_unit_key_ = v; }
+    void set_ast_home(const std::vector<std::string>* v) { ast_home_ = v; }
     void set_module_name_to_id(const std::unordered_map<std::string, std::string>* m) { module_name_to_id_ = m; }
+    // A free fn of the current AST that a metaprog handler or a kept callee
+    // calls, directly or through other such fns: its body runs at compile time
+    // (a proc-macro crate's helpers are compiled too), so it is never stubbed.
+    bool fn_in_metaprog_reach_(std::string_view name);
     bool fn_is_metaprog_keep(std::string_view name) const {
         // metacall_sites store the raw callee token (bare base name);
         // compare against the bare form of `name` (which may carry
@@ -285,17 +290,21 @@ private:
         };
         return unit(a) != 0 && unit(a) == unit(b);
     }
-    // A bare unsized `str` in a VALUE position — itself, or a tuple / array
-    // element (not behind a reference, pointer or generic argument): rustc E0277.
-    static bool bare_str_value(TypeRef t) {
-        if (!t) return false;
+    // A bare unsized `str` / `[T]` (an alias names one) in a VALUE position —
+    // itself, or a tuple / array element (not behind a reference, pointer or
+    // generic argument): rustc E0277. Returns that unsized type, or null.
+    static TypeRef bare_unsized_slice_value(TypeRef t) {
+        if (!t) return nullptr;
         TypeRef tr(t);
-        if (tr.kind() == LogosType::Kind::UnsizedSlice)
-            return tr.elem() && TypeRef(tr.elem()).kind() == LogosType::Kind::Str;
-        if (tr.kind() == LogosType::Kind::Array) return bare_str_value(tr.elem());
+        if (tr.kind() == LogosType::Kind::UnsizedSlice) return t;
+        if (tr.kind() == LogosType::Kind::Array) return bare_unsized_slice_value(tr.elem());
         if (tr.kind() == LogosType::Kind::Tuple)
-            for (auto e : tr.tuple_elems()) if (bare_str_value(e)) return true;
-        return false;
+            for (auto e : tr.tuple_elems()) if (TypeRef u = bare_unsized_slice_value(e)) return u;
+        return nullptr;
+    }
+    // What to take instead of the unsized `u`: `&str` for `str`, else `&[T]`.
+    static std::string unsized_slice_ref_hint(TypeRef u) {
+        return is_str_type(u) ? std::string("&str") : "&" + type_str(u);
     }
     // `t` is a string slice: `&str` / `&mut str` / `*const str`, or bare unsized `str`.
     static bool is_str_type(TypeRef t) {
@@ -3300,6 +3309,11 @@ private:
     const std::vector<std::string>* module_ids_   = nullptr;
     // UnitGraph §1.2: per-AST compile-unit key, parallel to filenames_.
     const std::vector<std::string>* ast_unit_key_ = nullptr;
+    // SemaOptions::ast_home: a doc emitted for a block-local trigger target.
+    const std::vector<std::string>* ast_home_ = nullptr;
+    std::string_view home_of_(size_t ai) const {
+        return ast_home_ && ai < ast_home_->size() ? std::string_view((*ast_home_)[ai]) : std::string_view{};
+    }
     // Module system: package dotted-name → owning-module id, accumulated across
     // all files (own + binary). Copied into LProgram::pkg_module_ids so mono
     // can module-qualify synthesised method-call symbols. One package maps to
@@ -3353,8 +3367,53 @@ private:
         // type-namespace binding: it answers a type / trait lookup of Alias
         // and shadows every wildcard import of that name.
         std::unordered_map<std::string, std::pair<std::string, std::string>> item_aliases;
+        // `use pkg.path.f;` naming no type: a value item (fn / const / static)
+        // under its own name. Resolved by the value resolver after the
+        // package's own items; checked once every value is interned
+        // (check_value_imports_), since collect interns fns as it walks.
+        struct ValueImport { std::string pkg, item; uint32_t line; int64_t span; bool reexported = false; };
+        std::unordered_map<std::string, ValueImport> value_aliases;
     };
     ImportScope cur_imports_;
+    // E0432 for a value import whose package declares no value of the name.
+    void check_value_imports_() { check_value_imports_of_(cur_imports_.value_aliases); }
+    void check_value_imports_of_(const std::unordered_map<std::string, ImportScope::ValueImport>& aliases) {
+        for (auto& [name, vi] : aliases)
+            if (vi.reexported) continue;
+            else if (DefId d = defs_.find(DefNs::Value, vi.pkg, vi.item);
+                     d && defs_[d].kind != DefKind::Fn && !value_item_visible_(vi.pkg, vi.item)) {
+                const uint32_t saved_line = node_line_;
+                const auto saved_span = node_span_;
+                const auto saved_ctx = ctx_;
+                node_line_ = vi.line; node_span_ = vi.span; ctx_.clear();
+                error(std::format("`{}` is private to package '{}' (E0603)", vi.item, vi.pkg));
+                node_line_ = saved_line; node_span_ = saved_span; ctx_ = saved_ctx;
+            }
+            else if (DefId d = defs_.find(DefNs::Value, vi.pkg, vi.item);
+                     d && name != vi.item && defs_[d].kind != DefKind::Fn) {
+                const uint32_t saved_line = node_line_;
+                const auto saved_span = node_span_;
+                const auto saved_ctx = ctx_;
+                node_line_ = vi.line; node_span_ = vi.span; ctx_.clear();
+                error(std::format("`use {}.{} as {};`: renaming a constant or static is not supported "
+                                  "(import it by its own name)", vi.pkg, vi.item, name));
+                node_line_ = saved_line; node_span_ = saved_span; ctx_ = saved_ctx;
+            }
+            else if (!defs_.find(DefNs::Value, vi.pkg, vi.item) ||
+                (vi.pkg != cur_package_ && defs_.find(DefNs::Value, cur_package_, vi.item))) {
+                const uint32_t saved_line = node_line_;
+                const auto saved_span = node_span_;
+                const auto saved_ctx = ctx_;
+                node_line_ = vi.line; node_span_ = vi.span; ctx_.clear();
+                if (!defs_.find(DefNs::Value, vi.pkg, vi.item))
+                    error(std::format("unresolved import `{}.{}`: package `{}` declares no `{}` (E0432)",
+                                      vi.pkg, vi.item, vi.pkg, vi.item));
+                else
+                    error(std::format("the name `{}` is defined multiple times: imported and declared "
+                                      "in this package (E0255)", vi.item));
+                node_line_ = saved_line; node_span_ = saved_span; ctx_ = saved_ctx;
+            }
+    }
     ImportScope build_import_scope_(writ::TinyMapView root, bool diagnose);
 
     // Qualified key: "pkg::name" or "name" if pkg empty
@@ -4228,9 +4287,12 @@ private:
             // `<I: Iterator<T>, T>`, T appears inside I's bound only.
             for (auto& tp : fi.type_params) {
                 if (!tp.bounds.empty()) tv_uses.insert(tp.name);
-                for (auto& b : tp.bounds)
+                for (auto& b : tp.bounds) {
                     for (auto ba : b.type_args)
                         collect_type_var_uses(ba, tv_uses, lt_uses);
+                    for (auto& [_n, ty] : b.assoc_eqs)
+                        collect_type_var_uses(ty, tv_uses, lt_uses);
+                }
             }
             ctx_ = std::format("fn {}", fi.base_name);
             for (auto& tp : fi.type_params) {
@@ -4799,6 +4861,7 @@ private:
         ~ItemSignatureGuard() { flag = saved; }
     };
     std::vector<std::string> metaprog_keep_fns_;
+    std::unordered_map<size_t, StrSet> metaprog_reach_;   // per AST index
     size_t cur_ast_idx_             = static_cast<size_t>(-1);
 
     // Skeleton-skip gate: symbol names already compiled into a linked
@@ -4836,6 +4899,18 @@ private:
     // Populated at top of each per-AST loop in collect when
     // cur_from_binary_ is false; reset across runs.
     StrSet user_pkgs_;
+    // Every loaded AST's package, read before collect walks them: `use a.b.C;`
+    // names the item `C` of package `a.b` exactly when `a.b.C` is no package.
+    StrSet loaded_pkgs_;
+    // `full` (a `use` path) as an item import: {package, item} when `full` is
+    // not a loaded package and its prefix is; nullopt otherwise.
+    std::optional<std::pair<std::string, std::string>> item_import_(const std::string& full) const {
+        auto dot = full.rfind('.');
+        if (dot == std::string::npos || loaded_pkgs_.count(full) ||
+            !loaded_pkgs_.count(std::string_view(full).substr(0, dot)))
+            return std::nullopt;
+        return std::pair{full.substr(0, dot), full.substr(dot + 1)};
+    }
     // Bare-key maps (no pkg in key) — record user-origin keys at insert
     // time so take_snapshot can drop them. Map-keyed-by-name doesn't
     // give us the pkg from the key alone; the value's .package field
@@ -5983,7 +6058,7 @@ private:
     // that name shadows it). Static muts live in no local scope, so
     // `lookup_is_mut` alone reports them immutable.
     bool names_static_mut(std::string_view name) const {
-        if (!module_static_muts_.count(std::string(name))) return false;
+        if (!static_is_mut_(name)) return false;
         for (auto it = scope_.rbegin(); it != scope_.rend(); ++it)
             if (it->vars.count(std::string(name))) return false;
         return !current_type_params_.count(std::string(name));
@@ -6159,6 +6234,9 @@ private:
                             // correctly instead of positional binding of
                             // type_args. Null otherwise.
                             TypeRef impl_target_pattern = nullptr;
+                            // `impl … for &[T]` / `&mut [T]`: the written reference
+                            // (Self is the unsized `[T]`); the probe matches its mutability.
+                            TypeRef written_ref_slice = nullptr;
                             // How many of type_params are the impl's (they come
                             // first): a turbofish names the method's own.
                             uint32_t impl_tparam_count = 0;
@@ -6204,7 +6282,7 @@ private:
                             // the same method on the same type+signature, the
                             // colliding methods are lazily re-keyed under the
                             // trait-qualified base `<target>__<trait>__<method>`
-                            // (see trait_method_registry_).
+                            // (see collided_method_bases_).
                             std::string trait_name;
                             // THE PACKAGE THE IMPL'S TRAIT WAS DECLARED IN.
                             // `trait_name` is a SPELLING: two packages may each
@@ -6434,6 +6512,7 @@ private:
     // Propagated to SemaFuncInfo::impl_target_pattern for impl methods so
     // finish_generic_call can pattern-unify against concrete receivers.
     TypeRef impl_target_typeref_ = nullptr;
+    TypeRef impl_written_ref_slice_ = nullptr;   // `impl … for &[T]` / `&mut [T]`: the written reference
     // ADR 0030 S9b: the base an impl's METHODS register under (collect_impl and
     // lower_impl_block alike): the target's spelling, except that a plain
     // nominal struct (no type arguments) is spelled by concrete_struct_name —
@@ -6603,6 +6682,16 @@ private:
     // `pub use pkg.Enum.{V, …};` — a package's re-exported variants: the bare
     // variant name → the enum's path (`pkg::Enum`).
     logos::compiler::StrMap<StrMap<std::string>> pub_variant_aliases_;
+    // `pub use pkg.Item [as A];` — a package's re-exported items: A (or Item)
+    // → (package, item). A module importing the package binds A as if it
+    // had imported the item itself; `pkg.A` names it too.
+    logos::compiler::StrMap<StrMap<std::pair<std::string, std::string>>> pub_item_aliases_;
+    const std::pair<std::string, std::string>* pub_item_alias_(std::string_view pkg, std::string_view name) const {
+        auto pit = pub_item_aliases_.find(pkg);
+        if (pit == pub_item_aliases_.end()) return nullptr;
+        auto it = pit->second.find(name);
+        return it == pit->second.end() ? nullptr : &it->second;
+    }
 
     // #438: nominal types by identity. A struct, a Writ datatype and an enum
     // share Rust's TYPE namespace, so one (package, name) is one DefId whichever
@@ -6665,7 +6754,7 @@ private:
                     if (!rv.is_null() && rv.is_value() &&
                         rv.as_value<uint8_t>() != 0) continue;
                     TraitBound tb;
-                    tb.trait_name = std::string(str_of(bn.get(sema_detail::la::NAME.code)));
+                    tb.trait_name = trait_slot_name_(bn);
                     resolve_bound_trait_(tb);
                     tp.bounds.push_back(std::move(tb));
                 }
@@ -6682,13 +6771,10 @@ private:
     logos::compiler::StrMap<SemaFuncInfo>     generic_funcs_;
     // base name -> generic overload symbols stored in generic_funcs_.
     logos::compiler::StrMap<std::vector<std::string>> generic_overloads_;
-    // Trait-aware method mangling: plain base `<target>__<method>` -> the
-    // distinct traits that define a method of that name on that type with the
-    // same signature. Populated lazily when a collision is detected in
-    // collect_fn; the colliding methods get re-keyed under the trait-qualified
-    // base `<target>__<trait>__<method>`. A plain base present here with >1
-    // entry is ambiguous for concrete-receiver dispatch (needs disambiguation).
-    logos::compiler::StrMap<std::vector<std::string>> trait_method_registry_;
+    // Trait-aware method mangling: the plain bases `<target>__<method>` on
+    // which collect_fn met a collision; every later trait method on one is
+    // filed under its trait-qualified base `<target>__<trait>__<method>`.
+    logos::compiler::StrSet collided_method_bases_;
     // Generic type alias entry: non-generic aliases have type_params empty.
     struct TypeAliasEntry {
         TypeRef         type;
@@ -6714,6 +6800,8 @@ private:
     // B-mv-02 probe order (cur_package_ :: name, bare, wildcard imports), once.
     // Bare-first hands a FOREIGN same-name alias to the reader — PROBES.md 2026-09-11i.
     auto alias_find(std::string_view name) {
+        if (const std::string* ppkg = pinned_type_pkg_(name))
+            return type_aliases_.find(sema_key(*ppkg, name));
         if (!cur_package_.empty()) {
             auto it = type_aliases_.find(sema_key(cur_package_, name));
             if (it != type_aliases_.end()) return it;
@@ -6766,11 +6854,20 @@ private:
     // Resolve a bare const name to its package-qualified map key, current package
     // first, then a uniquely-named const. Empty ⇒ not a const OR ambiguous.
     std::string resolve_const_key(std::string_view name) const {
+        // An identity `pkg::C` the lowering already resolved.
+        if (name.find("::") != std::string_view::npos)
+            return module_consts_.count(std::string(name)) ? std::string(name) : std::string{};
         // A block-local const of an enclosing body (`<outer>$N`) is the nearer item.
         if (std::string li = local_fn_item_(name); !li.empty())
             if (std::string lq = sema_key(cur_package_, li); module_consts_.count(lq)) return lq;
         std::string q = sema_key(cur_package_, name);
         if (module_consts_.count(q)) return q;
+        // `use pkg.C;` names that package's const (an explicit import settles a
+        // name several packages declare).
+        if (auto vit = cur_imports_.value_aliases.find(std::string(name));
+            vit != cur_imports_.value_aliases.end() && vit->second.item == name)
+            if (std::string k = sema_key(vit->second.pkg, name);
+                module_consts_.count(k) && value_item_visible_(vit->second.pkg, name)) return k;
         if (!ambiguous_const_names_.count(std::string(name))) {
             auto it = const_pkg_of_.find(std::string(name));
             if (it != const_pkg_of_.end()) {
@@ -6781,7 +6878,7 @@ private:
                 if (!it->second.empty() && it->second != cur_package_ &&
                     std::find(im.begin(), im.end(), it->second) == im.end())
                     return {};
-                if (module_consts_.count(k)) return k;
+                if (module_consts_.count(k) && value_item_visible_(it->second, name)) return k;
             }
         }
         return {};
@@ -6829,8 +6926,8 @@ private:
     // (items.extern.static vs items.static.mut.safety).
     bool static_access_needs_unsafe(std::string_view name, bool& is_extern) const {
         std::string n(name);
-        const bool ext = module_extern_statics_.count(n) != 0;
-        if (!ext && module_static_muts_.count(n) == 0) return false;
+        const bool ext = static_is_extern_(n);
+        if (!ext && !static_is_mut_(n)) return false;
         // Shadowed by a LOCAL in any frame: the name denotes the binding, not
         // the global. A SET OF STRINGS CANNOT SAY WHICH BINDING A NAME DENOTES.
         for (auto it = scope_.rbegin(); it != scope_.rend(); ++it)
@@ -6842,17 +6939,39 @@ private:
     }
 
 
+    // A const or static of `pkg` is visible here: own package or the root, a
+    // `pub` item, or a `pub(module)` item of this module (Rust E0603).
+    bool value_item_visible_(std::string_view pkg, std::string_view name) const {
+        if (pkg.empty() || pkg == cur_package_) return true;
+        DefId d = defs_.find(DefNs::Value, pkg, name);
+        if (!d) return true;
+        switch (defs_[d].vis) {
+        case DefVis::Pub:     return true;
+        case DefVis::Private: return false;
+        case DefVis::Module: {
+            auto mit = pkg_module_ids_.find(std::string(pkg));
+            return mit != pkg_module_ids_.end() && mit->second == cur_module_id_;
+        }
+        }
+        return false;
+    }
+    // Statics are filed by identity `pkg::NAME`, as consts are (a static is
+    // also a const entry); a written name resolves as a const name does —
+    // in scope (this package, the root, an import) and visible, or not at all.
+    std::string static_key_(std::string_view name) const {
+        std::string k = resolve_const_key(name);
+        return !k.empty() && module_statics_.count(k) ? k : std::string{};
+    }
+    bool static_is_mut_(std::string_view name) const {
+        std::string k = static_key_(name);
+        return !k.empty() && module_static_muts_.count(k);
+    }
+    bool static_is_extern_(std::string_view name) const {
+        std::string k = static_key_(name);
+        return !k.empty() && module_extern_statics_.count(k);
+    }
     bool is_module_static_unshadowed(std::string_view name) const {
-        if (module_statics_.find(std::string(name)) == module_statics_.end())
-            return false;
-        // In scope or not at all (Q1 row 4): a static of this package, the
-        // root, or an imported (re-exported) one — module_statics_ is keyed by
-        // the bare name, the DefTable by package.
-        bool in = static_cast<bool>(defs_.find(DefNs::Value, cur_package_, name)) ||
-                  static_cast<bool>(defs_.find(DefNs::Value, "", name));
-        for (const auto& p : effective_import_pkgs())
-            if (!in) in = static_cast<bool>(defs_.find(DefNs::Value, p, name));
-        if (!in) return false;
+        if (static_key_(name).empty()) return false;
         for (auto it = scope_.rbegin(); it != scope_.rend(); ++it)
             if (it->vars.count(std::string(name))) return false;
         if (current_type_params_.count(std::string(name))) return false;
@@ -6861,7 +6980,7 @@ private:
 
     // The address-expr name for a static: "__static_addr:<sym>".
     std::string static_addr_name(std::string_view name) const {
-        auto it = module_statics_.find(std::string(name));
+        auto it = module_statics_.find(static_key_(name));
         return "__static_addr:" + (it != module_statics_.end()
                                        ? it->second : std::string(name));
     }
@@ -7149,10 +7268,22 @@ private:
             take(OwnerId{{}, o.ref, o.shape.substr(4, o.shape.size() - 5)});
         // `impl<T> Tr for &T` / `&mut T` owns every reference.
         if (o.ref && o.shape != "_") take(OwnerId{{}, o.ref, "_"});
+        // `impl<A...> Tr for (A...)` owns every tuple.
+        if (o.shape.size() > 2 && o.shape[0] == '(' && o.shape != "(..)") take(OwnerId{{}, o.ref, "(..)"});
         // Declaration order, not the registries' hash order (an overload set's
         // diagnostics cite its first member).
         std::stable_sort(out.begin(), out.end(), [](auto* a, auto* b) { return a->reg_seq < b->reg_seq; });
         return out;
+    }
+    // ADR 0030 S9b row 2: a resolved fn's symbol. Every registration names one
+    // (collect_fn), so an empty symbol is an unresolved callee — an ICE, never
+    // a composed `<owner>__<method>` spelling standing in for it.
+    static const std::string& symbol_of_(const SemaFuncInfo& fi) {
+        if (fi.symbol_name.empty()) {
+            std::fprintf(stderr, "internal compiler error: fn `%s` resolved without a symbol\n", fi.base_name.c_str());
+            std::abort();
+        }
+        return fi.symbol_name;
     }
     // Does a candidate's declared self (its impl's parameters as type variables)
     // match `act` structurally? (sema_expr.cpp)
@@ -7165,6 +7296,22 @@ private:
         TypeRef p0 = c->param_types[0];
         if (p0 && is_ref_like(TypeRef(p0).kind()) && TypeRef(p0).pointee()) p0 = TypeRef(p0).pointee();
         return p0 && types_equal(p0, self_t);
+    }
+    // `impl<A...> Tr for (A...)`: a method whose receiver is the pack tuple
+    // `(A)` (the impl's one, variadic, parameter).
+    static bool variadic_tuple_self_(const SemaFuncInfo* c) {
+        if (!c || c->type_params.size() != 1 || !c->type_params[0].is_variadic || c->param_types.empty()) return false;
+        TypeRef p0 = c->param_types[0];
+        if (p0 && is_ref_like(TypeRef(p0).kind()) && TypeRef(p0).pointee()) p0 = TypeRef(p0).pointee();
+        if (!p0 || TypeRef(p0).kind() != LogosType::Kind::Tuple) return false;
+        auto e = TypeRef(p0).tuple_elems();
+        return e.size() == 1 && e[0] && TypeRef(e[0]).kind() == LogosType::Kind::TypeVar &&
+               TypeRef(e[0]).type_var_name() == c->type_params[0].name;
+    }
+    // The tuple under `t`'s references, or null.
+    static TypeRef tuple_under_refs_(TypeRef t) {
+        while (t && is_ref_like(TypeRef(t).kind()) && TypeRef(t).kind() != LogosType::Kind::Ptr) t = TypeRef(t).pointee();
+        return t && TypeRef(t).kind() == LogosType::Kind::Tuple ? t : TypeRef(nullptr);
     }
     // ADR 0030 S9b row 2: impls by (trait identity, owner identity) — a cache
     // over impls_, rebuilt when impls_gen_ moves. find_impl_ answers the impl
@@ -7258,6 +7405,18 @@ private:
     size_t         obl_no_self_ = 0;
     std::optional<SemaImplInfo> obl_pending_impl_;   // the impl collect_impl is checking
     logos::compiler::StrMap<std::string> obl_trait_of_node_;   // impl node -> its fact's trait
+    // The table grows with each registered impl (impls_log_) and is rebuilt
+    // only when impls_all_ is replaced (impls_full_gen_); the pending impl's
+    // facts sit last and are cut off when it changes.
+    uint64_t impls_full_gen_ = 0;
+    uint64_t obl_full_gen_ = UINT64_MAX;
+    std::vector<std::pair<DefId, const SemaImplInfo*>> impls_log_;
+    size_t obl_log_n_ = 0;
+    std::unordered_set<std::string> obl_seen_;
+    struct OblPendingMark { size_t facts, infos, no_self; std::string seen, node; };
+    std::optional<OblPendingMark> obl_pending_mark_;
+    void obl_add_fact_(const SemaImplInfo& info, DefId trait_def, OblPendingMark* mark);
+    void log_impl_(const ImplKey& k) { impls_log_.emplace_back(k.trait_def, &impls_all_[k].back()); ++impls_gen_; }
     const obl::ImplTable& obl_table_now_();
     const obl::Env& obl_env_();
     void obl_str_facts_(obl::ImplFact f);
@@ -7302,6 +7461,9 @@ private:
         std::vector<obl::AssocItem> types;
         std::vector<std::pair<std::string, uint32_t>> consts;   // into impl_assoc_consts_
         logos::compiler::StrMap<std::string> methods;           // trait item -> its declaration (decl_key)
+        std::vector<TypeRef> trait_type_args;
+        std::vector<std::string> lifetime_params;
+        std::vector<std::pair<std::string, std::string>> lifetime_outlives;
     };
     logos::compiler::StrMap<std::string> collecting_method_keys_;   // collect_impl's
     logos::compiler::StrMap<ImplItems> impl_items_by_node_;
@@ -7324,7 +7486,7 @@ private:
     // Used by check_type_bounds to verify a parametrized bound `T: Trait<Args>`
     // against the impls' actual trait-args (single-valued impls_ can't, which
     // let `I: Iterator<i32>` be satisfied by an `Iterator<&i32>` impl).
-    ImplMap<std::vector<SemaImplInfo>> impls_all_;
+    ImplMap<std::deque<SemaImplInfo>> impls_all_;   // a deque: obl_infos_ points into it
 
     // "TraitName::TypeName::ConstName" → assoc const type (value evaluated lazily at call site)
     struct AssocConstEntry {
@@ -7477,6 +7639,15 @@ private:
         auto it = enums_.find(type_id(tr.pkg_name(), tr.enum_name()));
         return it != enums_.end() ? &it->second : nullptr;
     }
+    const SemaStructInfo* get_struct_si(TypeRef tr) const {
+        return const_cast<SemaChecker*>(this)->get_struct_si(tr);
+    }
+    const SemaStructInfo* get_datatype_si(TypeRef tr) const {
+        return const_cast<SemaChecker*>(this)->get_datatype_si(tr);
+    }
+    const SemaEnumInfo* get_enum_si(TypeRef tr) const {
+        return const_cast<SemaChecker*>(this)->get_enum_si(tr);
+    }
 
     // Collect all packages reachable from `pkg` via pub use re-exports (transitive, cycle-safe).
     void collect_reexports(const std::string& pkg,
@@ -7535,15 +7706,29 @@ private:
         if (auto* ti = trait_info(id)) return ti->is_pub;
         return true;
     }
-    void refuse_ambiguous_import_(std::string_view name, DefId first, const std::string& first_pkg) {
+    // The packages imported other than by the prelude, with their re-exports;
+    // memoised as effective_import_pkgs is.
+    const StrSet& explicit_import_pkgs_() const {
         const auto& prelude = current_prelude_();
+        if (xip_gen_ == reexports_gen_ && xip_prelude_ == prelude && xip_key_ == cur_imports_.wildcard_packages)
+            return xip_cache_;
         StrSet explicit_pkgs;
-        {
-            std::vector<std::string> out;
-            for (auto& pkg : cur_imports_.wildcard_packages)
-                if (pkg != prelude && explicit_pkgs.insert(pkg).second)
-                    collect_reexports(pkg, explicit_pkgs, out);
-        }
+        std::vector<std::string> out;
+        for (auto& pkg : cur_imports_.wildcard_packages)
+            if (pkg != prelude && explicit_pkgs.insert(pkg).second)
+                collect_reexports(pkg, explicit_pkgs, out);
+        xip_cache_ = std::move(explicit_pkgs);
+        xip_key_ = cur_imports_.wildcard_packages;
+        xip_prelude_ = prelude;
+        xip_gen_ = reexports_gen_;
+        return xip_cache_;
+    }
+    mutable StrSet xip_cache_;
+    mutable std::vector<std::string> xip_key_;
+    mutable std::string xip_prelude_;
+    mutable uint64_t xip_gen_ = ~0ull;
+    void refuse_ambiguous_import_(std::string_view name, DefId first, const std::string& first_pkg) {
+        const StrSet& explicit_pkgs = explicit_import_pkgs_();
         const bool first_explicit = explicit_pkgs.count(first_pkg) > 0;
         for (auto& pkg : effective_import_pkgs()) {
             if (pkg == first_pkg) continue;
@@ -7556,6 +7741,98 @@ private:
             return;
         }
     }
+    // A type head whose package the source names: a qualified path
+    // `pkg.path.Type`, or a renamed import `use pkg.Type as Alias;` (the head
+    // is rewritten to `Type`). While pinned, the head's name answers from that
+    // package alone, before any scope tier; a type argument under the head
+    // suspends the pin (an empty entry), so a bare `Type` written there
+    // resolves by scope again.
+    std::vector<std::pair<std::string, std::string>> type_pins_;
+    struct TypePin {
+        SemaChecker* s;
+        TypePin(SemaChecker* sc, std::string name, std::string pkg) : s(sc) {
+            s->type_pins_.emplace_back(std::move(name), std::move(pkg));
+        }
+        ~TypePin() { s->type_pins_.pop_back(); }
+        TypePin(const TypePin&) = delete;
+        TypePin& operator=(const TypePin&) = delete;
+    };
+    const std::string* pinned_type_pkg_(std::string_view name) const {
+        if (type_pins_.empty() || name.empty() || type_pins_.back().first != name) return nullptr;
+        return &type_pins_.back().second;
+    }
+    // The package a type head names, rewriting `name` to the item's own name:
+    // `qual_pkg` (the dotted prefix of a qualified path, `name` already its last
+    // segment), or a renamed import's target. nullopt: the head resolves by scope.
+    std::optional<std::string> type_head_pkg_(std::string& name, std::string qual_pkg) {
+        if (!qual_pkg.empty()) {
+            if (!defs_.find(DefNs::Type, qual_pkg, name)) {
+                if (const auto* re = pub_item_alias_(qual_pkg, name)) {   // `pub use p.Item as A;` in qual_pkg
+                    name = re->second;
+                    return re->first;
+                }
+                error(std::format("cannot find type `{}` in package `{}` (E0412)", name, qual_pkg));
+            }
+            return qual_pkg;
+        }
+        if (renamed_alias_(name)) {
+            const auto target = cur_imports_.item_aliases[name];
+            if (trait_info(defs_.find(DefNs::Type, target.first, target.second))) return std::nullopt;
+            name = target.second;
+            return target.first;
+        }
+        return std::nullopt;
+    }
+    // `.seg` for every QUAL_PARTS segment of a node ("" when unqualified).
+    std::string qual_suffix_(writ::TinyMapView node) {
+        std::string s;
+        if (!node.has_key(sema_detail::la::QUAL_PARTS)) return s;
+        auto parts = arr_of(node.get(sema_detail::la::QUAL_PARTS.code));
+        for (uint64_t i = 0; i < parts.size(); ++i)
+            s += "." + std::string(str_of(map_of(parts.get(i)).get(sema_detail::la::NAME.code)));
+        return s;
+    }
+    // The dotted package prefix of a qualified node: `first` + every QUAL_PARTS
+    // segment but the last (the item); "" when the node is not qualified.
+    std::string qual_prefix_(std::string_view first, writ::TinyMapView node) {
+        if (!node.has_key(sema_detail::la::QUAL_PARTS)) return {};
+        auto parts = arr_of(node.get(sema_detail::la::QUAL_PARTS.code));
+        if (parts.size() == 0) return {};
+        std::string pkg(first);
+        for (uint64_t i = 0; i + 1 < parts.size(); ++i)
+            pkg += "." + std::string(str_of(map_of(parts.get(i)).get(sema_detail::la::NAME.code)));
+        return pkg;
+    }
+    // A node's type head `name` (its NAME, unrewritten): for a qualified path
+    // the last QUAL_PARTS segment, for a renamed import the item; pinned to the
+    // package either names.
+    void pin_type_head_(writ::TinyMapView node, std::string& name, std::optional<TypePin>& pin) {
+        const std::string qp = qual_prefix_(name, node);
+        if (!qp.empty()) {
+            auto parts = arr_of(node.get(sema_detail::la::QUAL_PARTS.code));
+            name = std::string(str_of(map_of(parts.get(parts.size() - 1)).get(sema_detail::la::NAME.code)));
+        }
+        if (auto hp = type_head_pkg_(name, qp)) pin.emplace(this, name, *hp);
+    }
+    // A pattern's enum / struct must be the (reference-peeled) scrutinee's, by
+    // identity: a homonym in another package is another type (rustc E0308).
+    // Homonyms are named with their packages.
+    static TypeRef peel_refs_(TypeRef t) {
+        while (t && (t.kind() == LogosType::Kind::Ref || t.kind() == LogosType::Kind::MutRef) && t.pointee())
+            t = t.pointee();
+        return t;
+    }
+    void check_pattern_enum_scrut_(const SemaEnumInfo& pat_enum, std::string_view pat_name, TypeRef scrut) {
+        const TypeRef st = peel_refs_(scrut);
+        if (!st || st.kind() != LogosType::Kind::Enum) return;
+        const SemaEnumInfo* se = enum_of(st).second;
+        if (se ? se == &pat_enum : st.enum_name() == pat_name) return;
+        if (st.enum_name() == pat_name)
+            error(std::format("pattern: enum '{}.{}' != scrutinee '{}.{}'", pat_enum.package, pat_name,
+                              st.pkg_name(), st.enum_name()));
+        else
+            error(std::format("pattern: enum '{}' != scrutinee '{}'", pat_name, type_str(scrut)));
+    }
     template <bool PubCheck, class Map>
     auto lookup_qualified_(Map& m, std::string_view name)
         -> std::pair<std::string, typename Map::mapped_type*>
@@ -7566,6 +7843,18 @@ private:
             auto it = m.find(d);
             return it == m.end() ? nullptr : &it->second;
         };
+        if (const std::string* ppkg = pinned_type_pkg_(name)) {
+            auto* v = probe(*ppkg);
+            if (!v) return {std::string{}, nullptr};
+            if constexpr (PubCheck) {
+                if (*ppkg != cur_package_) {
+                    auto mit = pkg_module_ids_.find(*ppkg);
+                    std::string pkg_mod = (mit != pkg_module_ids_.end()) ? mit->second : std::string{};
+                    check_pub_access(v->is_pub, v->package, name, v->is_module_only, pkg_mod);
+                }
+            }
+            return {*ppkg, v};
+        }
         if (!cur_package_.empty())
             if (auto* v = probe(cur_package_)) return {cur_package_, v};
         if (auto ait = cur_imports_.item_aliases.find(std::string(name));
@@ -7675,6 +7964,21 @@ private:
         }
         return nullptr;
     }
+    // The Rust prelude's variant names and the enum each belongs to (`None` /
+    // `Some` of Option, `Ok` / `Err` of Result), or null. ONE table: every bare
+    // prelude-variant route (expression and pattern) reads it, and each is taken
+    // only when no fn or local of that name shadows it.
+    static const char* prelude_variant_enum_(std::string_view name) {
+        if (name == "None" || name == "Some") return "Option";
+        if (name == "Ok" || name == "Err") return "Result";
+        return nullptr;
+    }
+    // Pins a prelude variant's enum `en` to its lang item for the pin's scope:
+    // the prelude's `Some` is logos.lang's, never a homonym `enum Option` in
+    // scope (as in Rust, where a local `Option` shadows only the type name).
+    void prelude_pin_(std::optional<TypePin>& pin, const char* en) {
+        if (const LangItem* li = lang_item(en)) pin.emplace(this, en, li->package);
+    }
     // The enum a lang item names (ADR 0030 L0), by identity — never a homonym in scope.
     std::pair<std::string, SemaEnumInfo*> lang_enum_(std::string_view lang) {
         const LangItem* li = lang_item(lang);
@@ -7727,6 +8031,13 @@ private:
     const SemaTraitInfo* resolve_trait(std::string_view name) const {
         if (name.empty()) return nullptr;
         if (name.find("::") != std::string_view::npos) return trait_by_key(name);
+        // A renamed alias (a block-local trait's `<outer>$T`, `use p.T as U`)
+        // is the nearer name, as resolve_type_path_ takes it.
+        if (renamed_alias_(name)) {
+            const auto& target = cur_imports_.item_aliases.at(std::string(name));
+            auto id = defs_.find(DefNs::Type, target.first, target.second);
+            return id ? trait_info(id) : nullptr;
+        }
         if (auto id = defs_.find(DefNs::Type, cur_package_, name); id)
             if (auto* ti = trait_info(id)) return ti;
         if (auto ait = cur_imports_.item_aliases.find(std::string(name));
@@ -7742,6 +8053,13 @@ private:
     SemaTraitInfo* resolve_trait(std::string_view name) {
         if (name.empty()) return nullptr;
         if (name.find("::") != std::string_view::npos) return trait_by_key(name);
+        // A renamed alias (a block-local trait's `<outer>$T`, `use p.T as U`)
+        // is the nearer name, as resolve_type_path_ takes it.
+        if (renamed_alias_(name)) {
+            const auto& target = cur_imports_.item_aliases.at(std::string(name));
+            auto id = defs_.find(DefNs::Type, target.first, target.second);
+            return id ? trait_info(id) : nullptr;
+        }
         if (auto id = defs_.find(DefNs::Type, cur_package_, name); id)
             if (auto* ti = trait_info(id)) return ti;
         if (auto ait = cur_imports_.item_aliases.find(std::string(name));
@@ -7755,6 +8073,25 @@ private:
         return nullptr;
     }
     SemaTraitInfo* find_trait_iter_scoped(std::string_view name) { return resolve_trait(name); }
+    // ADR 0030 Q1: the trait a trait slot names (impl header, bound, `dyn`,
+    // `impl Trait`). NAME is the first segment, QUAL_PARTS the TRAIT_QUAL_SEG
+    // rest (empty for a bare name); the last segment is the trait. A path that
+    // names the trait the bare name resolves to here is spelled bare, as every
+    // registry spells it; one naming another trait (a homonym's, or none) is
+    // its key `pkg.path::Name`, which resolve_trait reads as a path.
+    std::string trait_slot_name_(writ::TinyMapView n) {
+        std::string first(str_of(n.get(sema_detail::la::NAME.code)));
+        if (!n.has_key(sema_detail::la::QUAL_PARTS)) return first;
+        auto parts = arr_of(n.get(sema_detail::la::QUAL_PARTS.code));
+        if (parts.size() == 0) return first;
+        std::string pkg = first;
+        for (uint64_t i = 0; i + 1 < parts.size(); ++i)
+            pkg += "." + std::string(str_of(map_of(parts.get(i)).get(sema_detail::la::NAME.code)));
+        std::string name(str_of(map_of(parts.get(parts.size() - 1)).get(sema_detail::la::NAME.code)));
+        std::string key = pkg + "::" + name;
+        auto* named = resolve_trait(key);
+        return named && named == resolve_trait(name) ? name : key;
+    }
     // Canonical registry key for a trait NAME as resolved in the current scope:
     // the bare name for a trait that uniquely owns the bare slot (no behaviour
     // change vs the legacy registry), or `pkg::Name` for a same-name trait that
@@ -9265,6 +9602,14 @@ private:
     // hash (resolve_wstatic_value) AND the source render (render_writ_val_inner_
     // / render_expr_src), so a value type has ONE CFG representation.
     std::string cfg_str_tag_(TypeRef t) const;
+    // ADR 0030 R0 M6: the CFG document handed to the container factory, as a
+    // compacted Writ doc (root LIT_WSTATIC) instead of rendered text. The copy
+    // is CANONICAL: a `<type:T>` slot becomes WRIT_TYPE_LIT{NAME: type_str(T),
+    // VALUE: T's spelling} (or WRIT_STR "str" for an unsized slot), so it
+    // re-hashes to `hash` with no type in scope. `rehash` is the identity walk;
+    // a copy that hashes differently is an ICE, never a look-alike family.
+    std::string wstatic_cfg_doc_(writ::TinyMapView val_node, uint64_t hash,
+                                 const std::function<uint64_t(writ::TinyMapView)>& rehash);
     // ADR 0021: the metaclass wrapper type over a config document —
     // `CtrClass<@hs(CFG)>`. Canonical construction site (pkg threaded).
     TypeRef make_metaclass_wrapper(TypeRef cfg) {
@@ -9338,12 +9683,17 @@ private:
         return ok;
     }
     void collect_module(writ::TinyMapView mod, int phase);
+    void collect_annotated_type_item_(writ::TinyMapView item, const std::vector<writ::TinyMapView>& pending_annots);
     // ADR 0021: container-decl registration split from collect phase 2 —
     // also runs for cache-skipped binary holders (containers_ is not cached).
     void register_container_decls(writ::TinyMapView mod);
     void collect_enum(writ::TinyMapView node);
     void collect_type_alias(writ::TinyMapView node);
     void collect_const(writ::TinyMapView node);
+    void collect_static_(writ::TinyMapView item);
+    void lower_static_def_(writ::TinyMapView item, lir::LProgram& prog);
+    void lower_named_trait_(writ::TinyMapView item, lir::LProgram& prog,
+                            const std::function<void(DeclBuilder&)>& annots = {});
     void collect_trait(writ::TinyMapView node);
     void collect_impl(writ::TinyMapView node);
     void collect_struct_spec(writ::TinyMapView node,
@@ -9370,14 +9720,156 @@ private:
     // node, so its address is no key.
     StrMap<std::string> nested_fn_sym_;
     std::vector<StrMap<std::string>> local_fn_items_;   // the enclosing bodies' name -> symbol
-    struct PendingNestedFn { writ::TinyMapView node; std::string sym; std::vector<StrMap<std::string>> scope; };
+    struct PendingNestedFn { writ::TinyMapView node; std::string sym; std::vector<StrMap<std::string>> scope;
+                             std::vector<StrMap<std::string>> types; std::optional<ImportScope> imports; };
+    // Block-local TYPE items (`struct P {..}` in a body): registered at collect
+    // under `<outer>$P` (a copy of the node carrying that name), lowered as
+    // items of their module, and named `P` in the enclosing body — its
+    // statements, its other local items, its nested fns — through a scoped
+    // item alias, as a `use … as P` names a type (LocalTypeScope).
+    struct LocalTypeItem { size_t ast_idx; writ::TinyMapView node; std::vector<StrMap<std::string>> types;
+                           std::optional<ImportScope> imports; };
+    std::map<std::string, LocalTypeItem> local_type_items_;  // nested_fn_key_ -> the hoisted copy
+    // The attributes before the statement item being collected, and every
+    // attribute seen in a body (ast index, node) for the unknown-attribute walk.
+    std::vector<writ::TinyMapView> local_item_annots_;
+    std::vector<std::pair<size_t, writ::TinyMapView>> local_annots_;
+    // A block-local type with attributes: a handler trigger among them makes it
+    // a metaprog target whose emitted docs live in its block (SemaOptions::
+    // ast_home = `home`, the "<ast>:<offset>" of the item).
+    struct LocalAnnotated { size_t ast_idx; writ::TinyMapView item; std::vector<writ::TinyMapView> annots;
+                            std::string home, sym; };
+    std::vector<LocalAnnotated> local_annotated_;
+    // home -> the block a local type was collected in: its fn, its local types
+    // in scope, its block imports. A homed doc's items are collected there.
+    struct LocalHome { std::string outer; std::vector<StrMap<std::string>> types; std::optional<ImportScope> imports; };
+    std::map<std::string, LocalHome> local_homes_;
+    static std::string local_home_key_(size_t ai, writ::TinyMapView n) {
+        return std::to_string(ai) + ":" + std::to_string(n.offset().value());
+    }
+    void collect_homed_items_(writ::TinyMapView mod);
+    std::vector<StrMap<std::string>> local_type_scopes_;     // the enclosing bodies' name -> symbol
+    // `seen`: the local type names of the block being walked (a second one is
+    // E0428); `nested`: inside an inner block of the body.
+    // A block-local type item: a named struct, enum, type alias or trait.
+    bool local_type_item_(writ::TinyMapView n) {
+        using namespace sema_detail;
+        const int32_t c = code_of(n);
+        return (c == la::STRUCT || c == la::ENUM || c == la::TYPE_ALIAS || c == la::TRAIT_DEF) && n.has_key(la::NAME);
+    }
+    void assign_local_type_syms_(writ::AnyVal v, const std::string& outer, StrMap<uint32_t>& seen,
+                                 bool nested = false, int depth = 0);
+    void local_types_of_(writ::AnyVal v, const std::string& outer, StrMap<std::string>& out, int depth = 0);
+    struct LocalTypeScope {
+        SemaChecker& s;
+        std::vector<std::pair<std::string, std::optional<std::pair<std::string, std::string>>>> saved;
+        explicit LocalTypeScope(SemaChecker& sc) : s(sc) {
+            for (const auto& m : s.local_type_scopes_)
+                for (const auto& [name, sym] : m) {
+                    auto it = s.cur_imports_.item_aliases.find(name);
+                    saved.emplace_back(name, it == s.cur_imports_.item_aliases.end()
+                                                 ? std::nullopt : std::optional(it->second));
+                    s.cur_imports_.item_aliases[name] = {s.cur_package_, sym};
+                }
+        }
+        ~LocalTypeScope() {
+            for (auto it = saved.rbegin(); it != saved.rend(); ++it) {
+                if (it->second) s.cur_imports_.item_aliases[it->first] = *it->second;
+                else s.cur_imports_.item_aliases.erase(it->first);
+            }
+        }
+    };
+    // An inner block's own local items (fns, consts, types) are in scope in
+    // that block only, as Rust's are (the walkers stop at an inner block);
+    // `local_item_outer_`: the enclosing fn's symbol base, as they key them.
+    std::vector<std::string> local_item_outer_;
+    // A block's `use` declarations: merged into the import scope while the
+    // block is collected (`diagnose`: its import errors) and lowered (its value
+    // imports checked); an item hoisted out of the block keeps that scope.
+    int block_imports_active_ = 0;
+    // Building a block's import scope: a `pub use` there exports nothing
+    // (no package re-export is recorded), as in Rust.
+    int block_import_scope_ = 0;
+    std::optional<ImportScope> block_imports_snapshot_() const {
+        return block_imports_active_ ? std::optional<ImportScope>(cur_imports_) : std::nullopt;
+    }
+    struct BlockItemScope {
+        SemaChecker& s;
+        bool fns = false, types = false;
+        std::optional<ImportScope> saved_imports;
+        std::optional<LocalTypeScope> lts;
+        BlockItemScope(SemaChecker& sc, writ::TinyMapView block, std::string outer = {}, bool diagnose = false,
+                       bool check_values = true)
+            : s(sc) {
+            using namespace sema_detail;
+            if (block.is_null() || !block.has_key(la::ITEMS) || !s.block_has_items_(block)) return;
+            std::vector<writ::AnyVal> uses;
+            auto items = s.arr_of(block.get(la::ITEMS.code));
+            for (uint64_t i = 0; i < items.size(); ++i)
+                if (auto u = s.map_of(items.get(i));
+                    !u.is_null() && (s.code_of(u) == la::USE || s.code_of(u) == la::USE_VARIANTS))
+                    uses.push_back(items.get(i));
+            if (!uses.empty()) {
+                const uint32_t saved_line = s.node_line_;
+                const auto saved_ctx = s.ctx_;
+                auto root = s.map_of(s.synth_node(la::MODULE.code, s.node_line_, {{la::USES.code, s.synth_array(uses)}}));
+                ++s.block_import_scope_;
+                ImportScope add = s.build_import_scope_(root, diagnose);
+                --s.block_import_scope_;
+                if (!diagnose && check_values) s.check_value_imports_of_(add.value_aliases);
+                s.node_line_ = saved_line;
+                s.ctx_ = saved_ctx;
+                saved_imports = s.cur_imports_;
+                auto& ci = s.cur_imports_;
+                for (auto& p : add.wildcard_packages) ci.wildcard_packages.push_back(std::move(p));
+                for (auto& [k, v] : add.pkg_from_module_id) ci.pkg_from_module_id[k] = std::move(v);
+                for (auto& [k, v] : add.variant_aliases) ci.variant_aliases[k] = std::move(v);
+                for (auto& [k, v] : add.item_aliases) { ci.value_aliases.erase(k); ci.item_aliases[k] = std::move(v); }
+                for (auto& [k, v] : add.value_aliases) { ci.item_aliases.erase(k); ci.value_aliases[k] = std::move(v); }
+                ++s.block_imports_active_;
+            }
+            if (outer.empty() && !s.local_item_outer_.empty()) outer = s.local_item_outer_.back();
+            if (outer.empty()) return;
+            StrMap<std::string> f, t;
+            s.nested_fn_items_of_(block.get(la::ITEMS.code), outer, f, 1);
+            s.local_types_of_(block.get(la::ITEMS.code), outer, t, 1);
+            if (!f.empty()) { s.local_fn_items_.push_back(std::move(f)); fns = true; }
+            if (!t.empty()) { s.local_type_scopes_.push_back(std::move(t)); types = true; lts.emplace(s); }
+        }
+        ~BlockItemScope() {
+            lts.reset();
+            if (types) s.local_type_scopes_.pop_back();
+            if (fns) s.local_fn_items_.pop_back();
+            if (saved_imports) { s.cur_imports_ = std::move(*saved_imports); --s.block_imports_active_; }
+        }
+    };
+    std::vector<std::unique_ptr<BlockItemScope>> hir_block_scopes_;   // the blocks the HIR walk is inside
     std::vector<PendingNestedFn> pending_nested_fns_;
     void drain_nested_fns_(lir::LProgram& prog);
     static std::string nested_fn_key_(std::string_view outer, std::string_view name, uint32_t line) {
         return std::string(outer) + "|" + std::string(name) + "|" + std::to_string(line);
     }
+    // The symbol of the block-local item `name` of `outer`: `<outer>$<name>`,
+    // its line appended when another item already has that symbol. Its
+    // diagnostics say `name`, as rustc's do (hoisted_names_global).
+    std::string hoist_local_sym_(const std::string& outer, const std::string& name, uint32_t line) {
+        const std::string key = nested_fn_key_(outer, name, line);
+        if (auto it = nested_fn_sym_.find(key); it != nested_fn_sym_.end()) return it->second;
+        std::string sym = outer + "$" + name;
+        for (auto& [k, sv] : nested_fn_sym_) if (sv == sym) { sym += "$" + std::to_string(line); break; }
+        hoisted_names_global()[sym] = name;
+        nested_fn_sym_[key] = sym;
+        return sym;
+    }
     void collect_nested_fns_(writ::AnyVal v, const std::string& outer, int depth = 0);
     void nested_fn_items_of_(writ::AnyVal v, const std::string& outer, StrMap<std::string>& out, int depth = 0);
+    // Does the subtree declare a block-local item (or a block `use`)? The walks
+    // above and BlockItemScope act only on such nodes, so a body without one —
+    // nearly every stdlib body — skips them. Answering yes too often is safe.
+    // Blocks are memoized by node.
+    bool has_block_items_(writ::AnyVal v, int depth = 0);
+    bool block_has_items_(writ::TinyMapView block, int depth = 0);
+    std::unordered_map<const void*, bool> block_items_memo_;
     std::string local_fn_item_(std::string_view name) const {
         for (auto it = local_fn_items_.rbegin(); it != local_fn_items_.rend(); ++it)
             if (auto f = it->find(name); f != it->end()) return f->second;
@@ -9474,6 +9966,10 @@ private:
         hir_.set_type_resolver([this](std::string_view n) { return resolve_type_path_(n); });
         hir_.set_value_resolver([this](std::string_view n) { return resolve_value_path_(n); });
         hir_.set_local_probe([this](std::string_view n) { return is_local_binding_(n); });
+        hir_.set_block_scope([this](writ::TinyMapView b, bool enter) {
+            if (enter) hir_block_scopes_.push_back(std::make_unique<BlockItemScope>(*this, b, std::string(), false, false));
+            else hir_block_scopes_.pop_back();
+        });
         writ::AnyVal core = hir_.lower_body(body, /*stmt=*/false, fragment);
         hir_report_();
         return map_of(core);
@@ -9484,6 +9980,60 @@ private:
             "isize","usize","f32","f64","bool","char","str","void","!"};
         return prims.count(n) != 0;
     }
+    // ADR 0030 Q1: the written name of a nominal impl target (`pkg.path.S` →
+    // `S`). `denoted`: the item a qualified path or a renamed import names, as
+    // {pkg, name}; untouched when the bare name resolves by scope. A qualified
+    // GENERIC target is refused. `report`: collect_impl says it once;
+    // lower_impl_block only keys.
+    // One impl target: its registry key, the type `Self` binds to (null for a
+    // plain nominal target, recovered by name), and for `impl Tr for &[T]` the
+    // reference as written (the C-OBL fact's Self).
+    struct ImplTarget { std::string key; TypeRef self = nullptr; TypeRef written_ref_slice = nullptr; };
+    ImplTarget impl_target_(writ::TinyMapView tnode, const std::vector<TypeParam>& impl_tps, bool report);
+    // A qualified generic target `pkg.W<…>` whose head the bare name denotes
+    // here: keyed as the written `W<…>` is.
+    bool qual_generic_target_denoted_(writ::TinyMapView tnode) {
+        using namespace sema_detail;
+        if (code_of(tnode) != la::QUAL_TYPE || !tnode.has_key(la::TYPE)) return false;
+        const std::string pkg = std::string(str_of(tnode.get(la::NAME.code))) + qual_suffix_(tnode);
+        const std::string head(str_of(map_of(tnode.get(la::TYPE.code)).get(la::NAME.code)));
+        return defs_.find(DefNs::Type, pkg, head) && resolve_type_path_(head) == pkg + "::" + head;
+    }
+    // `pkg.path.W<..>` whose bare name another type holds here.
+    bool qual_generic_target_shadowed_(writ::TinyMapView tnode) {
+        using namespace sema_detail;
+        if (code_of(tnode) != la::QUAL_TYPE || !tnode.has_key(la::TYPE)) return false;
+        const std::string pkg = std::string(str_of(tnode.get(la::NAME.code))) + qual_suffix_(tnode);
+        const std::string head(str_of(map_of(tnode.get(la::TYPE.code)).get(la::NAME.code)));
+        if (resolve_type_path_(head) == pkg + "::" + head) return false;
+        return structs_.count(type_id(pkg, head)) || enums_.count(type_id(pkg, head));
+    }
+    std::string impl_target_name_(writ::TinyMapView tnode, bool report,
+                                  std::pair<std::string, std::string>& denoted) {
+        using namespace sema_detail;
+        std::string first(str_of(tnode.get(la::NAME.code)));
+        if (report) { node_line_ = get_line(tnode); node_span_ = get_span(tnode); }
+        if (code_of(tnode) == la::QUAL_TYPE) {   // qual_generic_target_denoted_ took the rest
+            if (report) error(std::format("cannot find type `{}` in package `{}` (E0412)",
+                              str_of(map_of(tnode.get(la::TYPE.code)).get(la::NAME.code)),
+                              first + qual_suffix_(tnode)));
+            return first;
+        }
+        auto parts = tnode.has_key(la::QUAL_PARTS) ? arr_of(tnode.get(la::QUAL_PARTS.code)) : writ::ArrayView{};
+        if (parts.size() == 0) {
+            std::string n = first;
+            if (auto p = type_head_pkg_(n, {})) denoted = {*p, n};
+            return first;
+        }
+        std::string pkg = first;
+        for (uint64_t i = 0; i + 1 < parts.size(); ++i)
+            pkg += "." + std::string(str_of(map_of(parts.get(i)).get(la::NAME.code)));
+        std::string last(str_of(map_of(parts.get(parts.size() - 1)).get(la::NAME.code)));
+        std::string n = last;
+        if (report || defs_.find(DefNs::Type, pkg, n))   // E0412 is said once
+            if (auto p = type_head_pkg_(n, pkg)) denoted = {*p, n};
+        return last;
+    }
     // Q1 row 3: the item a bare type name denotes here — an alias, or a
     // struct / datatype / enum ranked PER SCOPE (lookup_type_by_name's rule) —
     // as its path; "" for a primitive, a type parameter, `Self`, or nothing.
@@ -9491,6 +10041,10 @@ private:
         if (name.empty() || name == "Self" || name == "_" || current_type_params_.count(std::string(name))) return {};
         if (lookup_type_by_name_prim_(name)) return {};
         auto path = [](const std::string& pkg, std::string_view n) { return pkg + "::" + std::string(n); };
+        if (renamed_alias_(name)) {
+            const auto& target = cur_imports_.item_aliases.at(std::string(name));
+            return path(target.first, target.second);
+        }
         if (auto ait = alias_find(std::string(name)); ait != type_aliases_.end() && ait->second.type_params.empty())
             return path(ait->second.package, name);
         auto rank = [&](const std::string& pkg) { return pkg == cur_package_ ? 0 : pkg.empty() ? 2 : 1; };
@@ -9551,6 +10105,13 @@ private:
             return {};
         };
         if (auto r = item(cur_package_); !r.empty()) return r;
+        // `use pkg.f;` names that item; it shadows every wildcard import.
+        if (auto vit = cur_imports_.value_aliases.find(std::string(name)); vit != cur_imports_.value_aliases.end()) {
+            const auto& vi = vit->second;
+            if (vi.item == name) return item(vi.pkg);
+            DefId d = defs_.find(DefNs::Value, vi.pkg, vi.item);   // `use p.f as g;`: `g` is p's `f`
+            return d && defs_[d].kind == DefKind::Fn ? "fn:" + vi.pkg + "::" + vi.item : std::string();
+        }
         std::string hit;
         // Extern declarations of one C symbol are one function wherever they
         // were declared (filter_visible_ collapses them the same way).
@@ -10050,6 +10611,15 @@ private:
         const auto sep = r.rfind("::");
         return sep == std::string_view::npos ? std::string() : std::string(r.substr(0, sep));
     }
+    // The function name of RES `fn:pkg::name` — not the spelling when a
+    // `use p.f as g;` renamed it. "" for any other resolution.
+    std::string res_fn_name_(writ::TinyMapView node) {
+        if (!node.has_key(logos::compiler::ast::RES)) return {};
+        std::string_view r = str_of(node.get(logos::compiler::ast::RES.code));
+        if (!r.starts_with("fn:") && !r.starts_with("fns:")) return {};
+        const auto sep = r.rfind("::");
+        return sep == std::string_view::npos ? std::string() : std::string(r.substr(sep + 2));
+    }
     // Q1 row 4: a static call `Type::m(..)` names the methods of the TYPE its
     // path resolves to — not of every homonym type whose methods share the
     // spelled key `Type__m` (two `Buffer`s in the stdlib).
@@ -10234,6 +10804,13 @@ private:
     }
     // The function collected for a declaration (SemaFuncInfo::decl_key); null when none.
     const SemaFuncInfo* func_by_decl_(const std::string& decl_key);
+    // Every write to funcs_ / generic_funcs_ goes through these, so the index
+    // above follows the registry: an insert extends it, an erase (a re-key
+    // frees the node it points at) unlinks it, an overwrite drops it for a
+    // rebuild. take_func_ erases the entry and returns its value.
+    void put_func_(logos::compiler::StrMap<SemaFuncInfo>& tbl, const std::string& key, SemaFuncInfo&& info);
+    SemaFuncInfo take_func_(logos::compiler::StrMap<SemaFuncInfo>& tbl,
+                            logos::compiler::StrMap<SemaFuncInfo>::iterator it);
     logos::compiler::StrMap<std::pair<const SemaFuncInfo*, std::string>> func_by_decl_index_;   // decl -> (fn, registry key)
     size_t func_by_decl_size_ = SIZE_MAX;
     // The `<Type>__<op>_assign(&mut Self, Rhs)` impl for a compound assignment:
@@ -10498,6 +11075,8 @@ private:
 
     lir::WritValPtr lower_writ_val(writ::TinyMapView node);
     lir::LExprPtr lower_enum_lit(writ::TinyMapView node);
+    lir::LExprPtr lower_pkg_value_(const std::string& pkg,
+                                   const std::string& name, bool is_static);
     lir::LExprPtr lower_enum_lit_data(writ::TinyMapView node);
     // g9/B121: `T::CONST` where T is an abstract type-param whose bound trait
     // declares `const CONST`. Returns a zero-arg accessor call
@@ -11023,6 +11602,7 @@ public:
 private:
     // Item-rendering sub-helpers (sema_render.cpp Stage 2).
     std::string render_path_parts_(writ::TinyMapView node);
+    std::string render_trait_slot_(writ::TinyMapView node);   // NAME + `.Seg`… (TRAIT_QUAL_SEG)
     std::string render_type_param_src_(writ::TinyMapView node);
     // One element of a `<…>` list at USE position (a type ARGUMENT, not a
     // declared parameter) — the impl-header form `impl Trait<Args> for T`,
@@ -11479,13 +12059,25 @@ private:
         std::vector<MatchCoreArm>      arms;
         TypeRef                        result_type = nullptr;
         std::vector<lir_view::StmtRef> hoists;         // the Writ view / root / base lets
-        bool                           temp_scrut_hoisted = false;  // scope left open for the carrier
+        bool                           temp_scrut_hoisted = false;  // the carrier `let` below
+        bool                           temp_scope_open = false;     // scope left open for the carrier / scrutinee temps
         std::string                    temp_scrut_var;
         lir_view::StmtRef              temp_scrut_let;
+        std::vector<lir_view::StmtRef> scrut_temp_lets;  // an if-let's scrutinee temporaries
         lir_view::StmtRef              schema_stmt;    // ADR 0011 desugar took the match
         bool                           refused = false;
     };
     MatchCore lower_match_core(writ::TinyMapView node, MatchForm form);
+    // Rust 2024: an `if let` / let chain's scrutinee temporaries and bindings
+    // drop BEFORE its else block, and live through the then block. Each such
+    // match records the frame that holds its scrutinee temporaries, keyed by
+    // the ELSE subtree its fall-through sites share (a let chain lowers ELSE at
+    // every site). let_else_drops_ leaves every frame from the innermost down
+    // to the chain's outermost one: their drops, and the locals marked moved
+    // on this path.
+    struct LetElseScope { const void* else_node; size_t frame; };
+    std::vector<LetElseScope> let_else_scopes_;
+    std::vector<lir_view::StmtRef> let_else_drops_(const void* else_node);
     lir_view::StmtRef lower_match(writ::TinyMapView node);
     // ADR 0011 — desugar a `match` over a `schema enum` into an if-chain on the
     // pointee's schema_type_code. Assumes scrut_type is a schema-enum view.
@@ -12297,7 +12889,7 @@ public:
     std::map<DefId, SemaChecker::SemaTraitInfo> traits;
     DefTable                               defs;
     SemaChecker::ImplMap<SemaChecker::SemaImplInfo>     impls;
-    SemaChecker::ImplMap<std::vector<SemaChecker::SemaImplInfo>> impls_all;
+    SemaChecker::ImplMap<std::deque<SemaChecker::SemaImplInfo>> impls_all;
     SemaChecker::AssocMap<SemaChecker::AssocConstEntry>  assoc_const_impls;
     std::deque<SemaChecker::AssocConstEntry>             impl_assoc_consts;
     std::vector<SemaChecker::BlanketImpl>  blanket_impls;
@@ -12307,6 +12899,7 @@ public:
     std::map<DefId, std::vector<size_t>>    conditional_copy;
     StrMap<std::vector<std::string>>       pkg_reexports;
     StrMap<StrMap<std::string>>            pub_variant_aliases;
+    StrMap<StrMap<std::pair<std::string, std::string>>> pub_item_aliases;
     // ADR 0016 registries: cross-round persistence — the round-2 sema skips
     // re-collecting cached (stdlib) holders, so anything collect-derived that
     // is not snapshotted would silently VANISH between metaprog rounds (the

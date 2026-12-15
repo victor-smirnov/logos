@@ -1,0 +1,9 @@
+{
+    model: "memoria-in-memory",
+    levels: [
+        { name: "ram", addressing: "byte", domain: "host", coherence: "coherent",
+          agents: "all", visible: "commit", volatile: true, atomicity: "object",
+          latency: "ns", bandwidth: "GB/s" }
+    ],
+    edges: []
+}

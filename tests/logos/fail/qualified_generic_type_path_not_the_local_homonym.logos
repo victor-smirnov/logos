@@ -1,0 +1,7 @@
+// A qualified generic type is the package's type, not a local homonym (rustc E0308).
+package qualified_generic_type_path_not_the_local_homonym;
+enum Option<T> { Some(T), None }
+fn main() -> i32 {
+    let o: logos.lang.option.Option<i64> = Option::None;
+    0
+}

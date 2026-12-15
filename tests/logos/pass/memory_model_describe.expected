@@ -1,0 +1,37 @@
+model x86-host
+  level ram byte domain=host coherent all immediate volatile=true atomicity=line ns GB/s
+  level storage block domain=io single-agent one fence volatile=false atomicity=block us GB/s
+  edge storage -> ram copy none
+  edge ram -> storage copy none
+model lcm
+  level local byte domain=xpu coherent group immediate volatile=true atomicity=line ns GB/s
+  level distributed key domain=cluster incoherent all commit volatile=true atomicity=object us GB/s
+  edge local -> local message atomic-unit
+  edge local -> distributed publication transactional
+  edge distributed -> local fill atomic-unit
+model memoria-in-memory
+  level ram byte domain=host coherent all commit volatile=true atomicity=object ns GB/s
+model memoria-external
+  level cache byte domain=host coherent all commit volatile=true atomicity=object ns GB/s
+  level backing block domain=device single-agent one commit volatile=false atomicity=block us GB/s
+  edge backing -> cache fill atomic-unit
+  edge cache -> backing evict none
+  edge cache -> backing publication transactional
+model rest
+  level pages page domain=d coherent one fence volatile=true atomicity=byte ms MB/s
+  level tape block domain=d coherent one fence volatile=false atomicity=page ms KB/s
+  edge pages -> tape write-back none
+  edge tape -> pages replication atomic-unit
+x86-host.ram: domain host coherent all immediate
+lcm.local: domain xpu coherent group immediate
+lcm.distributed: domain cluster incoherent all commit
+memoria-external.backing: domain device single-agent one commit
+lcm.disk: no such level
+lcm edges from local: 2
+refused: memory model: unknown key 'speed'
+refused: memory model: no such value: 'addressing = word'
+refused: memory model: missing field 'domain'
+refused: memory model: not a bool: 'volatile'
+refused: memory model: duplicate level 'a'
+refused: memory model: edge to an undeclared level 'b'
+refused: memory model: not a map: 'document'

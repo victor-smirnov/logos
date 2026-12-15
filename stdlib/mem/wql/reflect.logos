@@ -219,7 +219,7 @@ fn is_module_type_alias(view: &OView, name: &str) -> bool {
 /// module-qualified struct name first (a bare name answers only when exactly
 /// one package declares it — `Item` is not such a name), then bare. The bytes
 /// are host-owned for the compilation.
-fn host_field_type(view: &OView, struct_name: &str, field: &str) -> &'static str {
+pub fn host_field_type(view: &OView, struct_name: &str, field: &str) -> &'static str {
     let mut q: String = String::new();
     view.module_package_append(&mut q);
     if q.len() > 0i64 {

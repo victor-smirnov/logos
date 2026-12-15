@@ -1,0 +1,5 @@
+package pkg_one_segment_call;
+// `pkg::f(..)` with a one-segment package names that package's function
+// (`pkg.path::f` with no path), not an associated fn of a type `pkg`.
+use mylib;
+fn main() -> i32 { mylib::make_point(1, 2) }

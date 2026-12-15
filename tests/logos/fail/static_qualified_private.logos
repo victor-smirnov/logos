@@ -1,0 +1,4 @@
+package static_qualified_private;
+// A qualified path to a private static of another package is E0603.
+use myvis;
+fn main() -> i32 { myvis::HIDDEN }

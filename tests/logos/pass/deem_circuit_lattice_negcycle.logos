@@ -1,0 +1,45 @@
+// deem_circuit_lattice_negcycle — ADR 0033 I7: a recursive min over a
+// NEGATIVE-weight cycle has no least fixpoint (the additive head mints
+// ever-smaller values around it). The one-shot aborts on a round cap
+// (wql_rel_neg_cycle_abort); the circuit's lattice member caps its rounds the
+// same way inside the tick that closes the cycle. The ticks before it stay
+// exact, so the abort is the cycle's and not the maintenance's.
+//
+// The guard fires `panic!` ⇒ SIGABRT ⇒ exit 134.
+package test;
+
+use logos.std.wql.wql;
+use logos.std.wql.el;
+use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+use logos.lang.result;
+
+pub struct Edge { src: i64, dst: i64, w: i64 }
+pub struct Node { id: i64 }
+
+pub deem sp(ns: &[Node], es: &[Edge]) {
+    rel d(n: i64, c: i64) {
+        from ns s select (s.id, 0);
+        from d x join es e on e.src == x.n group by e.dst aggregate m = min(x.c + e.w) select (key, m);
+    }
+    from d x select x.n * 1000 + x.c
+}
+
+fn ed(c: &mut SpCircuit, s: i64, d: i64, w: i64) -> i64 {
+    let mut x: SpDeltaIn = SpDeltaIn::new();
+    x.es.insert(sp_row_es(&Edge { src: s, dst: d, w: w }), 1i64);
+    match c.step(&x) { Result::Ok(_o) => { return 0i64; } Result::Err(_) => { return 1i64; } }
+}
+
+fn main() -> i32 {
+    let mut c: SpCircuit = SpCircuit::new();
+    let mut s0: SpDeltaIn = SpDeltaIn::new();
+    s0.ns.insert(sp_row_ns(&Node { id: 0 }), 1i64);
+    match c.step(&s0) { Result::Ok(_o) => {} Result::Err(_) => { return 1i32; } }
+    // 0→1 at 2, 1→2 at 3: d(2) = 5; a cycle 2→1 at -1 is not negative (3 - 1)
+    if ed(&mut c, 0i64, 1i64, 2i64) + ed(&mut c, 1i64, 2i64, 3i64) + ed(&mut c, 2i64, 1i64, -1i64) != 0i64 { return 2i32; }
+    if c.snapshot().weight(&2005i64) != 1i64 || c.snapshot().weight(&1002i64) != 1i64 || c.snapshot().len() != 3i64 { return 3i32; }
+    // 2→1 at -4 closes 1→2→1 at -1: no least fixpoint
+    let _ = ed(&mut c, 2i64, 1i64, -4i64);
+    return 4i32;
+}

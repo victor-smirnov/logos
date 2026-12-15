@@ -1,3 +1,47 @@
+// ══ PORTED TO THE CIRCUIT (ADR 0033 I4: recursive rels by nested time) ═══════
+// This fixture now drives `TcCircuit` / `TcDeltaIn` / `step` / `snapshot`.
+// The public retraction surface is no longer a name: a retraction is a tick
+// whose input rows carry weight -1, and `tc_retract(h, de)` reads
+// `c.step(&d)` with `d.es.insert(tc_row_es(&e), -1i64)` per row of `de`. Under
+// nested time the Fix needs no over-deletion: each member steps once per
+// round on the previous round's deltas, so a fact that supported itself
+// through a cycle loses its last derivation and goes. Cells, inputs, hand
+// triples, the insert-again epochs, the refusal and the oracle are kept.
+//
+// KEPT, every epoch, against `naive_closure(I ∖ R)`:
+//   • the group answer: `c.snapshot()` == `groups_of(naive_closure(I ∖ R))`,
+//     each group row at weight exactly 1 (code 1 for a row at another
+//     weight; code 2 for a set mismatch);
+//   • the RELATION, code 3: the handle exposed it as `__tot_path`; the
+//     circuit's Fix state is not a public name, so a companion deem `tcrel`
+//     — the SAME `rel path` text, selecting the rel itself — is stepped in
+//     lockstep with the same deltas and its snapshot must equal the closure,
+//     each pair at weight 1. That keeps the measured point below (an
+//     answer-only fixture is blind) without reading circuit internals;
+//   • the hand triple (|OD|, |S|, |RD|) against the OD oracle, codes 10..12 —
+//     it is computed from the inputs only, so it still pins the SHAPE of each
+//     cell (re-derivation present / absent / self-supporting); it no longer
+//     measures the engine (see below);
+//   • the refusal: retracting a row never inserted is `Err(RetractAbsent)` on
+//     BOTH circuits, and nothing moved (codes 200..208).
+// UNPORTABLE, named:
+//   • `h.__edb` == I ∖ R (old code 4): the circuit's input integral is an
+//     internal, numbered field. The insert-again epoch after every
+//     retraction — the behavioural half of that check — is kept.
+//   • `h.__lat` (|OD|, |S|, |RD|) and its `-1` sentinel (old codes 14..18):
+//     DRed phase counters. The circuit has no DRed phases; nested time
+//     retracts through the rounds.
+//   • `tc_retract` vs `tc_epoch` as distinct NAMES, the private
+//     `__wql_tc_scc0_dred` forwarder, the `if dred` emission control, the
+//     `[plan] rel dred driver` text and the DRed cost paragraph: all are the
+//     retired handle emitter's. The sign now lives in the weight.
+//   • snapshot `Err` (old code 1): `snapshot()` returns a reference and
+//     cannot fail; code 1 is reused for a row at weight != 1.
+// Every insert in this file is of an edge absent from `cur`, so the circuit's
+// multiset input and the oracle's set coincide; `insert_epoch` returns 5 if
+// that premise is ever broken by an edit.
+//
+// ── HISTORY: THE HANDLE-ERA HEADER, UNCHANGED BELOW ──────────────────────────
 // THE PUBLIC RETRACTION SURFACE OF A RECURSIVE `rel` — `tc_retract`.
 //
 // ⚠⚠ THIS FILE WAS `fail/wql_incr_rel_no_retract.logos` AND IT ASSERTED THE
@@ -89,6 +133,8 @@ use logos.std.wql.wql;
 use logos.std.wql.el;
 use logos.lang.result;
 use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+use logos.lang.option;
 
 struct E { pub a: i64, pub b: i64 }
 
@@ -98,6 +144,16 @@ pub deem tc(es: &[E]) {
         from path p join es e on p.b == e.a select (p.a, e.b);
     }
     from path p group by p.a aggregate c = count() select (key, c)
+}
+
+// The companion: the SAME rel, selecting the relation itself, so the relation
+// can be checked without reading the circuit's internal Fix state.
+pub deem tcrel(es: &[E]) {
+    rel path(a: i64, b: i64) {
+        from es e select (e.a, e.b);
+        from path p join es e on p.b == e.a select (p.a, e.b);
+    }
+    from path p select (p.a, p.b)
 }
 
 // ══ THE ORACLES — no delta, no shadow set, no SCC, no phase ═════════════════
@@ -241,49 +297,53 @@ fn od_oracle(all: &[E], de: &[E]) -> Vec<(i64, i64)> {
     return o;
 }
 
-fn edb_copy(h: &TcIncr) -> Vec<E> {
-    let mut o: Vec<E> = vec_new::<E>();
-    let mut i: i64 = 0i64;
-    while i < h.__edb.len() { let e: E = h.__edb.get(i); o.push(ed(e.a, e.b)); i = i + 1i64; }
-    return o;
-}
-
-fn tot_copy(h: &TcIncr) -> Vec<(i64, i64)> {
-    let mut o: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
-    let mut i: i64 = 0i64;
-    while i < h.__tot_path.len() { let p: (i64, i64) = h.__tot_path.get(i); o.push((p.0, p.1)); i = i + 1i64; }
-    return o;
-}
-
-fn edges_same(x: &[E], y: &[E]) -> bool {
-    if x.len() != y.len() { return false; }
-    let mut i: i64 = 0i64;
-    while i < x.len() { let e: E = x[i]; if !edge_has(y, e.a, e.b) { return false; } i = i + 1i64; }
-    let mut j: i64 = 0i64;
-    while j < y.len() { let e2: E = y[j]; if !edge_has(x, e2.a, e2.b) { return false; } j = j + 1i64; }
+// The rows of a Z-set of pairs into `out`; false if any row is held at a
+// weight other than 1 (a set-valued answer at multiplicity 2 is a leak).
+fn zrows(z: &ZSet<(i64, i64)>, out: &mut Vec<(i64, i64)>) -> bool {
+    let mut it = z.iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => { if kw.1 != 1i64 { return false; } out.push(*kw.0); }
+            Option::None => { break; }
+        }
+    }
     return true;
 }
 
-// ══ ONE CHECK OF EVERYTHING, at whatever epoch it is asked. Codes 1..9 ══════
-fn check(h: &TcIncr, cur: &[E]) -> i32 {
-    let cl: Vec<(i64, i64)> = naive_closure(cur);
-    let snap: Vec<(i64, i64)> = match tc_snapshot(h) {
-        Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; }
-    };
-    let want: Vec<(i64, i64)> = groups_of(&cl);
-    if !same_set(&snap, &want) { return 2i32; }
-    let tot: Vec<(i64, i64)> = tot_copy(h);
-    if !same_set(&tot, &cl) { return 3i32; }
-    let acc: Vec<E> = edb_copy(h);
-    if !edges_same(acc.as_slice(), cur) { return 4i32; }
+// One tick on BOTH circuits: every row of `de` at weight `w`. 0 = both Ok,
+// 1 = `tc` refused, 2 = `tcrel` refused.
+fn tick(c: &mut TcCircuit, r: &mut TcrelCircuit, de: &[E], w: i64) -> i32 {
+    let mut d: TcDeltaIn = TcDeltaIn::new();
+    let mut dr: TcrelDeltaIn = TcrelDeltaIn::new();
+    let mut i: i64 = 0i64;
+    while i < de.len() {
+        let e: E = de[i];
+        d.es.insert(tc_row_es(&e), w);
+        dr.es.insert(tcrel_row_es(&e), w);
+        i = i + 1i64;
+    }
+    match c.step(&d) { Result::Ok(_o) => { } Result::Err(_e) => { return 1i32; } }
+    match r.step(&dr) { Result::Ok(_o) => { } Result::Err(_e) => { return 2i32; } }
     return 0i32;
 }
 
-// ── ONE RETRACTION EPOCH THROUGH THE PUBLIC NAME. Codes 10..19 ─────────────
-fn retract_epoch(h: &mut TcIncr, cur: &mut Vec<E>, de: &[E],
+// ══ ONE CHECK OF EVERYTHING, at whatever epoch it is asked. Codes 1..9 ══════
+fn check(c: &TcCircuit, r: &TcrelCircuit, cur: &[E]) -> i32 {
+    let cl: Vec<(i64, i64)> = naive_closure(cur);
+    let mut snap: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    if !zrows(c.snapshot(), &mut snap) { return 1i32; }
+    let want: Vec<(i64, i64)> = groups_of(&cl);
+    if !same_set(&snap, &want) { return 2i32; }
+    let mut tot: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    if !zrows(r.snapshot(), &mut tot) { return 3i32; }
+    if !same_set(&tot, &cl) { return 3i32; }
+    return 0i32;
+}
+
+// ── ONE RETRACTION TICK. Codes 10..19 ──────────────────────────────────────
+fn retract_epoch(c: &mut TcCircuit, r: &mut TcrelCircuit, cur: &mut Vec<E>, de: &[E],
                  w_od: i64, w_s: i64, w_rd: i64) -> i32 {
-    // The oracles are computed from the PRE-call state: `OD` and `S` are
-    // properties of the total the surface is about to rewrite.
+    // The oracles are computed from the PRE-tick state.
     let od: Vec<(i64, i64)> = od_oracle(cur.as_slice(), de);
     let t_all: Vec<(i64, i64)> = naive_closure(cur.as_slice());
     let pres: Vec<E> = survivors(cur.as_slice(), de);
@@ -292,120 +352,111 @@ fn retract_epoch(h: &mut TcIncr, cur: &mut Vec<E>, de: &[E],
     let o_s:  i64 = t_all.len() - od.len();
     let o_rd: i64 = cl_pres.len() - o_s;
     // ⚠ THE HAND-WRITTEN TRIPLE IS CONFRONTED WITH THE ORACLE BEFORE THE ENGINE
-    // IS ASKED ANYTHING, so a cell whose shape was misread is caught here rather
-    // than blamed on the emitter.
+    // IS ASKED ANYTHING, so a cell whose shape was misread is caught here.
     if o_od != w_od { return 10i32; }
     if o_s  != w_s  { return 11i32; }
     if o_rd != w_rd { return 12i32; }
 
-    // ⚠ THE LINE THAT USED TO BE THE `fail/` DOOR — same call text, opposite
-    // sign. The private `__wql_tc_scc0_dred` is NOT named here on purpose: what
-    // is under test is the PUBLIC forwarder and its signature.
-    match tc_retract(h, de) {
-        Result::Ok(_n) => { } Result::Err(_e) => { return 13i32; }
-    }
+    // The retraction: the same rows at weight -1.
+    if tick(c, r, de, -1i64) != 0i32 { return 13i32; }
     let nc: Vec<E> = survivors(cur.as_slice(), de);
     cur.clear();
     let mut ci: i64 = 0i64;
     while ci < nc.len() { let e: E = nc.get(ci); cur.push(ed(e.a, e.b)); ci = ci + 1i64; }
-
-    if h.__lat.len() != 3i64        { return 14i32; }
-    if h.__lat.get(0i64) != o_od    { return 15i32; }
-    if h.__lat.get(1i64) != o_s     { return 16i32; }
-    // ⚠ THE SENTINEL, ASSERTED SEPARATELY FROM THE VALUE. `_cpt` pushes `-1` for
-    // |RD|; only the driver retires it, and at `o_rd == 0` (cell 2) a `-1` and
-    // the right answer differ only by arithmetic.
-    if h.__lat.get(2i64) == 0i64 - 1i64 { return 17i32; }
-    if h.__lat.get(2i64) != o_rd    { return 18i32; }
-    return check(h, cur.as_slice());
+    return check(c, r, cur.as_slice());
 }
 
-fn insert_epoch(h: &mut TcIncr, cur: &mut Vec<E>, de: &[E]) -> i32 {
-    match tc_epoch(h, de) {
-        Result::Ok(_n) => { } Result::Err(_e) => { return 19i32; }
-    }
+fn insert_epoch(c: &mut TcCircuit, r: &mut TcrelCircuit, cur: &mut Vec<E>, de: &[E]) -> i32 {
     let mut i: i64 = 0i64;
     while i < de.len() {
         let e: E = de[i];
-        if !edge_has(cur.as_slice(), e.a, e.b) { cur.push(ed(e.a, e.b)); }
+        if edge_has(cur.as_slice(), e.a, e.b) { return 5i32; }
         i = i + 1i64;
     }
-    return check(h, cur.as_slice());
+    if tick(c, r, de, 1i64) != 0i32 { return 19i32; }
+    let mut j: i64 = 0i64;
+    while j < de.len() {
+        let e: E = de[j];
+        if !edge_has(cur.as_slice(), e.a, e.b) { cur.push(ed(e.a, e.b)); }
+        j = j + 1i64;
+    }
+    return check(c, r, cur.as_slice());
 }
 
 fn main() -> i32 {
     // ══ CELL 1 — THE DIAMOND ═════════════════════════════════════════════
     // `T` = {12,13,24,34,14}. Retract (2,4): OD = {24,14} → |OD| = 2, |S| = 3,
-    // `closure(PRES)` = {12,13,34,14} so |RD| = 1 — `(1,4)` comes BACK, from
-    // the OLD survivor row `(1,3)` joined with the OLD surviving edge `(3,4)`.
-    let mut h1: TcIncr = tc_incremental();
+    // `closure(PRES)` = {12,13,34,14} so |RD| = 1 — `(1,4)` survives on its
+    // second derivation, `(1,3)` joined with the surviving edge `(3,4)`.
+    let mut h1: TcCircuit = TcCircuit::new();
+    let mut p1: TcrelCircuit = TcrelCircuit::new();
     let mut c1: Vec<E> = vec_new::<E>();
     let mut d1: Vec<E> = vec_new::<E>();
     d1.push(ed(1i64, 2i64)); d1.push(ed(1i64, 3i64));
     d1.push(ed(2i64, 4i64)); d1.push(ed(3i64, 4i64));
-    let a1: i32 = insert_epoch(&mut h1, &mut c1, d1.as_slice());
+    let a1: i32 = insert_epoch(&mut h1, &mut p1, &mut c1, d1.as_slice());
     if a1 != 0i32 { return 20i32 + a1; }
     let mut r1: Vec<E> = vec_new::<E>();
     r1.push(ed(2i64, 4i64));
-    let b1: i32 = retract_epoch(&mut h1, &mut c1, r1.as_slice(), 2i64, 3i64, 1i64);
+    let b1: i32 = retract_epoch(&mut h1, &mut p1, &mut c1, r1.as_slice(), 2i64, 3i64, 1i64);
     if b1 != 0i32 { return 40i32 + b1; }
-    // ⚠ INSERT AGAIN ON THE SURVIVOR HANDLE. If `__edb` had not shrunk, this
-    // epoch's round-0 pass over the accumulated input re-derives `(2,4)` and the
-    // retraction silently undoes itself.
+    // ⚠ INSERT AGAIN ON THE SURVIVOR CIRCUIT. If the input integral had not
+    // shrunk, (2,4) would still feed the rounds and the retraction would
+    // silently undo itself.
     let mut d1b: Vec<E> = vec_new::<E>();
     d1b.push(ed(4i64, 5i64));
-    let a1b: i32 = insert_epoch(&mut h1, &mut c1, d1b.as_slice());
+    let a1b: i32 = insert_epoch(&mut h1, &mut p1, &mut c1, d1b.as_slice());
     if a1b != 0i32 { return 60i32 + a1b; }
 
     // ══ CELL 2 — THE MID-CHAIN ═══════════════════════════════════════════
     // 1→2→3→4→5, `T` = 10 pairs. Retract (3,4): |OD| = 6, |S| = 4, |RD| = 0.
-    let mut h2: TcIncr = tc_incremental();
+    let mut h2: TcCircuit = TcCircuit::new();
+    let mut p2: TcrelCircuit = TcrelCircuit::new();
     let mut c2: Vec<E> = vec_new::<E>();
     let mut d2: Vec<E> = vec_new::<E>();
     d2.push(ed(1i64, 2i64)); d2.push(ed(2i64, 3i64));
     d2.push(ed(3i64, 4i64)); d2.push(ed(4i64, 5i64));
-    let a2: i32 = insert_epoch(&mut h2, &mut c2, d2.as_slice());
+    let a2: i32 = insert_epoch(&mut h2, &mut p2, &mut c2, d2.as_slice());
     if a2 != 0i32 { return 80i32 + a2; }
     let mut r2: Vec<E> = vec_new::<E>();
     r2.push(ed(3i64, 4i64));
-    let b2: i32 = retract_epoch(&mut h2, &mut c2, r2.as_slice(), 6i64, 4i64, 0i64);
+    let b2: i32 = retract_epoch(&mut h2, &mut p2, &mut c2, r2.as_slice(), 6i64, 4i64, 0i64);
     if b2 != 0i32 { return 100i32 + b2; }
-    // Re-inserting the very edge that was retracted: the strongest `__edb`
-    // witness, since the handle must arrive back at the original 10-pair closure
-    // through a path that has retracted and re-derived.
+    // Re-inserting the very edge that was retracted: the circuit must arrive
+    // back at the original 10-pair closure.
     let mut d2b: Vec<E> = vec_new::<E>();
     d2b.push(ed(3i64, 4i64));
-    let a2b: i32 = insert_epoch(&mut h2, &mut c2, d2b.as_slice());
+    let a2b: i32 = insert_epoch(&mut h2, &mut p2, &mut c2, d2b.as_slice());
     if a2b != 0i32 { return 120i32 + a2b; }
 
     // ══ CELL 3 — THE SELF-SUPPORTING CYCLE ═══════════════════════════════
     // 1→2→3→1, `T` = all 9 ordered pairs. Retract (3,1): |OD| = 9, `S = ∅`,
-    // |RD| = 3. The shape the refusal's own ground named.
-    let mut h3: TcIncr = tc_incremental();
+    // |RD| = 3. Every pair's support walks through the deleted edge; the
+    // closure that is left is {12,13,23}.
+    let mut h3: TcCircuit = TcCircuit::new();
+    let mut p3: TcrelCircuit = TcrelCircuit::new();
     let mut c3: Vec<E> = vec_new::<E>();
     let mut d3: Vec<E> = vec_new::<E>();
     d3.push(ed(1i64, 2i64)); d3.push(ed(2i64, 3i64)); d3.push(ed(3i64, 1i64));
-    let a3: i32 = insert_epoch(&mut h3, &mut c3, d3.as_slice());
+    let a3: i32 = insert_epoch(&mut h3, &mut p3, &mut c3, d3.as_slice());
     if a3 != 0i32 { return 140i32 + a3; }
     let mut r3: Vec<E> = vec_new::<E>();
     r3.push(ed(3i64, 1i64));
-    let b3: i32 = retract_epoch(&mut h3, &mut c3, r3.as_slice(), 9i64, 0i64, 3i64);
+    let b3: i32 = retract_epoch(&mut h3, &mut p3, &mut c3, r3.as_slice(), 9i64, 0i64, 3i64);
     if b3 != 0i32 { return 160i32 + b3; }
     let mut d3b: Vec<E> = vec_new::<E>();
     d3b.push(ed(3i64, 1i64));
-    let a3b: i32 = insert_epoch(&mut h3, &mut c3, d3b.as_slice());
+    let a3b: i32 = insert_epoch(&mut h3, &mut p3, &mut c3, d3b.as_slice());
     if a3b != 0i32 { return 180i32 + a3b; }
 
-    // ══ THE SURFACE'S OWN REFUSAL, THROUGH THE PUBLIC NAME ═══════════════
-    // `DE ⊆ EDB` is enforced by the driver; a caller reaching it through
-    // `tc_retract` must get the same `Err` and a handle nothing moved. The
-    // driver-level cases live in `pass/wql_incr_rel_dred_driver.logos` block D;
-    // what is asserted HERE is only that the forwarder does not swallow, remap
-    // or pre-empt the error — one row, never inserted.
-    let mut bad: Vec<E> = vec_new::<E>();
-    bad.push(ed(9i64, 9i64));
-    match tc_retract(&mut h3, bad.as_slice()) {
-        Result::Ok(_n) => { return 200i32; }
+    // ══ THE REFUSAL ══════════════════════════════════════════════════════
+    // Retracting a row never inserted takes its integrated weight below zero:
+    // `Err(ElError::RetractAbsent)`, and the state is the pre-step state —
+    // checked on both circuits, one row, never inserted.
+    let mut bd: TcDeltaIn = TcDeltaIn::new();
+    bd.es.insert(tc_row_es(&ed(9i64, 9i64)), -1i64);
+    match h3.step(&bd) {
+        Result::Ok(_o) => { return 200i32; }
         Result::Err(e) => {
             match e {
                 ElError::RetractAbsent => { }
@@ -413,7 +464,18 @@ fn main() -> i32 {
             }
         }
     }
-    let z: i32 = check(&h3, c3.as_slice());
+    let mut bdr: TcrelDeltaIn = TcrelDeltaIn::new();
+    bdr.es.insert(tcrel_row_es(&ed(9i64, 9i64)), -1i64);
+    match p3.step(&bdr) {
+        Result::Ok(_o) => { return 207i32; }
+        Result::Err(e) => {
+            match e {
+                ElError::RetractAbsent => { }
+                _ => { return 208i32; }
+            }
+        }
+    }
+    let z: i32 = check(&h3, &p3, c3.as_slice());
     if z != 0i32 { return 202i32 + z; }
     return 0i32;
 }

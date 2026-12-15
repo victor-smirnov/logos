@@ -93,6 +93,7 @@ use logos.std.wql.why;            // jg_render — the join strategy ground, ren
 use logos.std.wql.join_sel;       // the JOIN-STEP decision — decided here, read by the emitter
 use logos.std.wql.join_order;     // the entry's JOIN ORDER — decided here, read by the emitter (ADR 0031 R5.2)
 use logos.std.wql.optimize;       // refs_mask — does a clause read a row var
+use logos.std.wql.circuit;        // the incremental circuit (ADR 0033 I2)
 
 // ── The walker entry: the planned core's entry rule → the emitted native fn ──
 // `prelude` — statements spliced after the generated fn's opening brace (the
@@ -1707,8 +1708,76 @@ pub fn walk_program_params<'d>(root: WAny, pc: CProgram<'d>, name: &'d str, para
             p = p + 1i64;
         }
     }
+    // ADR 0033 I2 — the incremental circuit of the entry (printed for now).
+    {
+        let mut cc: Circuit = translate_program(prm, &scc, name, h);
+        let eg: &str = circuit_emit_gap(&cc, prm, name);
+        if eg.len() == 0i64 { recompute_preludes(&mut cc, name, prm, &scc); }
+        if circuit_dump_on() { circuit_dump(&cc, name, eg); }
+        circuit_facts(&cc, name);
+        if eg.len() == 0i64 && !emit_circuit(&cc, name, prm, h) { return false; }
+    }
     return walk_query(name, params_text, prm, jp,
                       string_as_str(&prelude), h);
+}
+
+// ADR 0033 I6 — each Recompute of an emitted circuit: the prelude it runs and
+// the recursive rels whose SCC driver that prelude calls again.
+fn recompute_preludes(cc: &mut Circuit, name: &str, prm: &MacroParams, scc: &RelScc) {
+    let mut i: i64 = 0i64;
+    while i < cc.kind.len() {
+        if cc.kind[i] == CN_RCMP() {
+            let mut pre: String = String::new();
+            let mut runs: String = String::new();
+            rel_closure_prelude(&mut pre, &mut runs, name, prm, scc, cc.fxk[i]);
+            cc.rtx[i].push_str(pre.as_str());
+            cc.rrn[i].push_str(runs.as_str());
+        }
+        i = i + 1i64;
+    }
+}
+
+// ADR 0033 I6 — the prelude that computes rel `r` and every rel it reads, in
+// the entry prelude's SCC order: a circuit's Recompute binds the deem's
+// params over its integrated slices and runs it to read `r`'s rows.
+pub fn rel_closure_prelude(out: &mut String, runs: &mut String, name: &str, prm: &MacroParams, scc: &RelScc, r: i64) {
+    let mut inc: RelSet = relset_new(prm.rel_n);
+    inc.add(r);
+    let mut grow: bool = true;
+    while grow {
+        grow = false;
+        let mut i: i64 = 0i64;
+        while i < prm.rel_n {
+            if inc.has(i) {
+                let mut j: i64 = 0i64;
+                while j < prm.rel_n {
+                    if !inc.has(j) && (scc.comp[j] == scc.comp[i] || scc.dep_mask[i].has(j)) { inc.add(j); grow = true; }
+                    j = j + 1i64;
+                }
+            }
+            i = i + 1i64;
+        }
+    }
+    let mut p: i64 = 0i64;
+    while p < scc.nscc {
+        let c: i64 = scc.order[p];
+        let mut hit: bool = false;
+        let mut m: i64 = 0i64;
+        while m < prm.rel_n { if scc.comp[m] == c && inc.has(m) { hit = true; } m = m + 1i64; }
+        if hit && scc.rec[c] {
+            emit_prelude_scc(out, name, prm, scc, c);
+            // the members whose accumulator this second call site lands again
+            m = 0i64;
+            while m < prm.rel_n {
+                if scc.comp[m] == c { if runs.len() > 0i64 { runs.push_str(","); } runs.push_str(prm.rel_names[m]); }
+                m = m + 1i64;
+            }
+        } else if hit {
+            m = 0i64;
+            while m < prm.rel_n { if scc.comp[m] == c { emit_prelude_oneshot(out, name, prm, scc, m); } m = m + 1i64; }
+        }
+        p = p + 1i64;
+    }
 }
 
 // Push the wql! param names + the `__rel_<j>_sl` slices selected by `mask`

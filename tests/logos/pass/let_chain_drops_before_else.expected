@@ -1,0 +1,29 @@
+exit: 0
+stdout:
+drop 5
+else-chain
+drop 11
+else-2
+drop 22
+drop 21
+else-3
+then 31 32
+drop 32
+drop 31
+drop 41
+else-val
+v 7
+drop 51
+else-temp
+drop 61
+else-early
+e 1
+loop 70
+drop 70
+loop 71
+drop 71
+drop 72
+after 2
+drop 80
+brk
+end 1

@@ -1,0 +1,1 @@
+impl Tr for i32: missing method 'foo'
